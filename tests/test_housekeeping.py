@@ -130,16 +130,27 @@ class TestLogs:
         (saved,) = (tmp_path / "delete_logs").iterdir()
         assert saved.read_bytes() == b"Deleted file: a.jpg\n"
 
+    def test_a_damaged_zip_does_not_keep_the_other_old_logs(self, tmp_path):
+        damaged = tmp_path / "logs" / "app_20260101.log.zip"
+        damaged.parent.mkdir()
+        with zipfile.ZipFile(damaged, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("a.log", b"Deleted file: a.jpg\n" * 50)
+        data = bytearray(damaged.read_bytes())
+        start = 30 + len("a.log")  # the compressed data follows the file header
+        data[start : start + 8] = b"\xff" * 8
+        _file(damaged, 20, bytes(data))
+        next_log = _file(tmp_path / "logs" / "app_20260102.log", 20)
+        trim_logs(tmp_path / "logs", tmp_path / "delete_logs")
+        assert damaged.exists() and not next_log.exists()
+
     def test_a_full_disk_never_empties_a_record_saved_earlier(self, tmp_path, monkeypatch):
         _file(tmp_path / "logs" / "app_20260101.log", 20, b"Deleted file: a\n")
         saved = _file(tmp_path / "delete_logs" / "from_app_20260101.log.txt", 0, b"Deleted file: a\n")
-        write = Path.write_bytes
 
-        def disk_full(path, data):
-            write(path, b"")
+        def disk_full(_handle):
             raise OSError(28, "No space left on device")
 
-        monkeypatch.setattr(Path, "write_bytes", disk_full)
+        monkeypatch.setattr(housekeeping.os, "fsync", disk_full)
         trim_logs(tmp_path / "logs", tmp_path / "delete_logs")
         assert saved.read_bytes() == b"Deleted file: a\n"
         assert list((tmp_path / "delete_logs").iterdir()) == [saved]

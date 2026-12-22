@@ -92,8 +92,8 @@ def trim_logs(log_dir: Path, delete_log_dir: Path) -> int:
             if info.st_mtime >= oldest:
                 continue
             _save_deletion_lines(path, delete_log_dir)
-        except (OSError, zipfile.BadZipFile) as exc:
-            logger.warning("old log {} stays: {}", path, exc)
+        except Exception as exc:  # noqa: BLE001 - an odd zip raises several types
+            logger.warning("old log {} stays: {!r}", path, exc)
             continue
         freed += _remove(path, info)
     return freed
@@ -109,7 +109,10 @@ def _save_deletion_lines(log: Path, delete_log_dir: Path) -> None:
     # leave a saved record empty after its log is gone.
     part = target.with_name(f"{target.name}.{uuid.uuid4().hex}.tmp")
     try:
-        part.write_bytes(b"".join(lines))
+        with part.open("wb") as handle:
+            handle.write(b"".join(lines))
+            handle.flush()
+            os.fsync(handle.fileno())  # on disk before its log is deleted
         os.replace(part, target)
     except OSError:
         part.unlink(missing_ok=True)
