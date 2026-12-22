@@ -4,7 +4,9 @@ The review screen shows one picture size: :data:`THUMBNAIL_SIDE` px on the
 long side, JPEG quality :data:`THUMBNAIL_QUALITY`. The scan makes that
 thumbnail while it holds the file's bytes (``scanner.hasher``) and reads the
 similarity signature from it, so no file is decoded a second time for
-either. Pillow only, so every layer can import this module.
+either. ``infrastructure.image_service`` makes its pictures with the same
+functions, so a thumbnail from the scan and one made on demand are the same.
+Pillow only, so every layer can import this module.
 """
 from __future__ import annotations
 
@@ -68,22 +70,22 @@ def turn_upright(image: Image.Image) -> None:
     image.load()
 
 
-def thumbnail_from_image(image: Image.Image) -> bytes:
-    """JPEG thumbnail of an upright, decoded picture.
+def thumbnail_from_image(image: Image.Image, side: int = THUMBNAIL_SIDE) -> bytes:
+    """JPEG thumbnail of an upright, decoded picture, ``side`` px at most.
 
     Shrinks ``image`` IN PLACE (no copy of a full-size decode); pass a copy
     if the picture is still needed at its own size. Never upscales.
     """
-    image.thumbnail((THUMBNAIL_SIDE, THUMBNAIL_SIDE), Image.Resampling.LANCZOS)
+    image.thumbnail((side, side), Image.Resampling.LANCZOS)
     out = io.BytesIO()
     image.convert("RGB").save(out, "JPEG", quality=THUMBNAIL_QUALITY)
     return out.getvalue()
 
 
-def thumbnail_from_jpeg(data: bytes) -> bytes:
+def thumbnail_from_jpeg(data: bytes, side: int = THUMBNAIL_SIDE) -> bytes:
     """JPEG thumbnail from JPEG bytes, decoded at the smallest libjpeg
     reduction that still meets the cap, with the EXIF Orientation applied."""
     with Image.open(io.BytesIO(data)) as image:
-        image.draft("RGB", draft_target(image.size, THUMBNAIL_SIDE))
+        image.draft("RGB", draft_target(image.size, side))
         turn_upright(image)
-        return thumbnail_from_image(image)
+        return thumbnail_from_image(image, side)

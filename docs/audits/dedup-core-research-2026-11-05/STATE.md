@@ -1201,3 +1201,10 @@ Next: wait for the owner merge word per PR; then similarity rule C into the engi
 
 - NEEDS-FIX on cff399d: several-image HEIC not shown (pillow-heif re-decodes on every load), JPEG with a damaged spot in the pixels dropped, PNG with a damaged chunk behind the pixels dropped. Cause of the last two: load() ran before the guard. 922-file corpus, master against new: before the correction 224 results lost, after it 0 lost, 50 recovered, 2,716 identical.
 - Lesson: 322 healthy real photos could not show any of the three. Compare old and new on damaged and odd files too.
+
+### 2026-12-23: step C built (owner said yes); #1080 merged (a405cc4)
+
+- Grouped rows only; key = resolved path + mtime of the bytes read; a thumbnail smaller than the review would make is left out; one recipe in scanner/thumbnail.py for scan and review.
+- Real scan of 260 files through a mapped drive: 42 of 42 grouped stills served from the cache, 0 decoded again, all byte-identical to the review's own. 70 more real DNG / JPEG byte-identical. 922-file corpus: no loss.
+- fstat costs about 3 ms a call on the NAS, resolving a path 5 to 14 ms, so the folder is resolved once for all its files.
+- Not built, waits for the owner to name it: nothing removes old files from the thumbnail cache.

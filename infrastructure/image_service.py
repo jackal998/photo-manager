@@ -32,7 +32,13 @@ if sys.platform == "win32":
 from loguru import logger
 
 from infrastructure.app_data import app_data_root
-from scanner.thumbnail import draft_target as _draft_target, turn_upright
+from scanner.thumbnail import (
+    THUMBNAIL_SIDE,
+    draft_target as _draft_target,
+    thumbnail_from_image,
+    thumbnail_from_jpeg,
+    turn_upright,
+)
 
 # Optional Pillow and HEIF support (top-level to satisfy linting)
 try:  # pragma: no cover - import availability
@@ -393,6 +399,28 @@ def _ensure_dir(p: Path) -> None:
     p.mkdir(parents=True, exist_ok=True)
 
 
+def _write_cache_file(target: Path, data: bytes) -> None:
+    """Write ``target`` in one step, so a concurrent reader (another request,
+    or the review during a scan) never sees half a picture."""
+    part = target.with_name(f"{target.stem}.{uuid.uuid4().hex}.tmp")
+    try:
+        part.write_bytes(data)
+        os.replace(part, target)
+    except OSError:
+        part.unlink(missing_ok=True)
+        raise
+
+
+def _encode(image: Any, requested_side: int, full_res_quality: int = 85) -> bytes:
+    """JPEG bytes of an upright, decoded picture: the thumbnail recipe at
+    ``requested_side``, or the whole picture for 0."""
+    if requested_side > 0:
+        return thumbnail_from_image(image, requested_side)
+    out = io.BytesIO()
+    image.convert("RGB").save(out, "JPEG", quality=full_res_quality)
+    return out.getvalue()
+
+
 @dataclass
 class _MemCacheItem:
     key: str
@@ -632,6 +660,20 @@ class ImageService:
         key = _compute_cache_key(path, size, source_mtime_ns)
         return self._versioned_disk_path / f"{key}.jpg"
 
+    def keep_thumbnail(self, path: str, source_mtime_ns: int, jpeg: bytes) -> bool:
+        """Store a review thumbnail the scan already made, so the first
+        request for it is a cache hit. ``False`` when the cache has it.
+
+        ``path`` must be resolved as the image route resolves it, and
+        ``source_mtime_ns`` must belong to the bytes ``jpeg`` was made from.
+        Raises ``OSError`` when it cannot be written.
+        """
+        disk_file = self.image_disk_cache_path(path, THUMBNAIL_SIDE, source_mtime_ns)
+        if disk_file.exists():
+            return False
+        _write_cache_file(disk_file, jpeg)
+        return True
+
     # Internal helpers
     def _get_image(
         self,
@@ -679,7 +721,7 @@ class ImageService:
             jpeg = _PLACEHOLDER_JPEG
         else:
             try:
-                disk_file.write_bytes(jpeg)
+                _write_cache_file(disk_file, jpeg)
             except OSError as ex:
                 logger.debug("Save disk cache failed for {}: {}", disk_file, ex)
 
@@ -740,18 +782,14 @@ class ImageService:
         try:
             assert Image is not None
             with Image.open(path) as im:
+                if requested_side > 0:
+                    # A no-op on anything but JPEG; see draft_target.
+                    im.draft("RGB", _draft_target(im.size, requested_side))
                 turn_upright(im)
-                # Detach from the file: pillow-heif decodes a HEIC holding
-                # several images again on every load(), which would undo the
-                # resize below and then fail.
-                im = im.copy()
-                if requested_side and requested_side > 0:
-                    resampling = getattr(Image, "Resampling", Image)
-                    resample = getattr(resampling, "LANCZOS", getattr(resampling, "BICUBIC", 3))
-                    im.thumbnail((requested_side, requested_side), resample)
-                out = io.BytesIO()
-                im.convert("RGB").save(out, "JPEG", quality=85)
-                return out.getvalue()
+                # convert() also detaches from the file: pillow-heif decodes a
+                # HEIC holding several images again on every load(), which
+                # would undo the resize and then fail.
+                return _encode(im.convert("RGB"), requested_side)
         except (OSError, ValueError) as ex:
             logger.debug("Pillow generic load failed for {}: {}", path, ex)
             return None
@@ -808,14 +846,7 @@ class ImageService:
 
             assert Image is not None
             pil = Image.fromarray(rgb, "RGB")  # type: ignore[attr-defined]
-            if requested_side and requested_side > 0:
-                resampling = getattr(Image, "Resampling", Image)
-                resample = getattr(resampling, "LANCZOS", getattr(resampling, "BICUBIC", 3))
-                pil.thumbnail((requested_side, requested_side), resample)
-            out = io.BytesIO()
-            quality = 95 if requested_side == 0 else 85
-            pil.save(out, "JPEG", quality=quality)
-            return out.getvalue()
+            return _encode(pil, requested_side, full_res_quality=95)
         except Exception as ex:  # pragma: no cover - optional path  # pylint: disable=W0718
             logger.debug("rawpy exception for {}: {}", path, ex)
             return None
@@ -844,70 +875,29 @@ class ImageService:
                 # tags (auto-rotate only fires via the reader API); Pillow + exif_transpose
                 # gives correct orientation for portrait-grip ProRAW DNGs.
                 assert Image is not None
-                with Image.open(io.BytesIO(bytes(thumb.data))) as pil_im:
-                    # True embedded size, read BEFORE draft() mutates the
-                    # reported size. Image.open is lazy, so this is the JPEG
-                    # header, not a decode (#865; same rule as
-                    # scanner/hasher.py:203).
-                    longest = max(pil_im.size)
-
-                    # Check size before committing. max() is invariant under
-                    # EXIF transposition (Orientation 5-8 swap the axes), so
-                    # this is the same verdict the post-transpose check used
-                    # to give — but a thumb that is about to be discarded no
-                    # longer pays for a full decode and a transposed copy
-                    # first.
-                    if viewport_cap > 0 and longest < viewport_cap:
+                data = bytes(thumb.data)
+                with Image.open(io.BytesIO(data)) as pil_im:
+                    # Judged on the header size: Image.open is lazy, so a thumb
+                    # that is too small costs no decode (#865). The long edge
+                    # is the same before and after the EXIF rotation.
+                    if max(pil_im.size) < viewport_cap:
                         return None  # too small — fall through to postprocess
-
-                    if viewport_cap > 0:
-                        # #865 — libjpeg DCT shrink-on-load. Decode at the
-                        # largest 1/8, 1/4 or 1/2 reduction that meets the cap
-                        # (within DRAFT_UNDERSHOOT) instead of at full size:
-                        # on iPhone ProRAW the embedded frame is the whole
-                        # 8064x6048 sensor (#826) against a 2048 cap, so this
-                        # decodes 3 MP rather than 48 MP, and the transpose and
-                        # the LANCZOS shrink below then run on that.
-                        #
-                        # Must precede turn_upright, which calls load() —
-                        # after it, draft() is a silent no-op. Returns None
-                        # when no reduction applies, and is a no-op on non-JPEG
-                        # data. See _draft_target for why the requested box is
-                        # aspect-matched rather than a square (cap, cap).
-                        #
-                        # Gated on > 0 because draft divides by the requested
-                        # size: draft("RGB", (0, 0)) would raise
-                        # ZeroDivisionError into the blanket except below and
-                        # silently strip the fast path from the full-res
-                        # viewer.
-                        pil_im.draft("RGB", _draft_target(pil_im.size, viewport_cap))
-
-                    turn_upright(pil_im)
-
-                    if viewport_cap > 0:
-                        resampling = getattr(Image, "Resampling", Image)
-                        resample = getattr(resampling, "LANCZOS", getattr(resampling, "BICUBIC", 3))
-                        pil_im.thumbnail((viewport_cap, viewport_cap), resample)
-                    out = io.BytesIO()
-                    pil_im.convert("RGB").save(out, "JPEG", quality=85)
-                    return out.getvalue()
+                    if viewport_cap == 0:
+                        # Never drafted: draft divides by the requested size.
+                        turn_upright(pil_im)
+                        return _encode(pil_im, 0)
+                # #865 — decodes at the largest libjpeg reduction that meets
+                # the cap: iPhone ProRAW embeds the whole 8064x6048 frame.
+                return thumbnail_from_jpeg(data, viewport_cap)
             else:
                 # Bitmap array (H, W, 3)
                 arr = thumb.data
                 assert Image is not None
                 pil = Image.fromarray(arr, "RGB")
 
-                if viewport_cap > 0:
-                    longest = max(pil.width, pil.height)
-                    if longest < viewport_cap:
-                        return None  # too small — fall through to postprocess
-                    resampling = getattr(Image, "Resampling", Image)
-                    resample = getattr(resampling, "LANCZOS", getattr(resampling, "BICUBIC", 3))
-                    pil.thumbnail((viewport_cap, viewport_cap), resample)
-
-                out = io.BytesIO()
-                pil.convert("RGB").save(out, "JPEG", quality=85)
-                return out.getvalue()
+                if max(pil.size) < viewport_cap:
+                    return None  # too small — fall through to postprocess
+                return _encode(pil, viewport_cap)
         except LibRawNoThumbnailError:
             return None
         except Exception as ex:

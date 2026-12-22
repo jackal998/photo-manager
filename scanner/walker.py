@@ -103,6 +103,8 @@ class FileRecord:
     file_type: str           # 'jpeg' | 'heic' | 'raw' | 'png' | 'mp4' | 'mov' | …
     pair_cluster: tuple[Path, ...] = ()  # Peers with same exact stem in same dir
     misnamed: bool = False   # True if magic bytes differ from file extension
+    # Modification time of the very bytes the hash pass read; None until then.
+    mtime_ns: int | None = None
 
 
 def scan_sources(

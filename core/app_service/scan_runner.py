@@ -18,6 +18,7 @@ from loguru import logger
 from core.app_service.cancel_token import _CancelToken
 from core.app_service.dtos import ScanConfig
 from core.app_service.events import ScanProgressBus
+from core.app_service.thumbnail_handover import KeepThumbnail, hand_over_thumbnails
 from scanner.grey_store import GreyBytes, GreySigStore, StoredGreySig
 from scanner.thumb_store import ThumbBytes, ThumbStore
 
@@ -596,6 +597,7 @@ def run_pipeline(
     config: ScanConfig,
     cancel_token: _CancelToken,
     bus: ScanProgressBus,
+    keep_thumbnail: KeepThumbnail | None = None,
 ) -> None:
     """Run the full scan pipeline — Qt-free.
 
@@ -607,13 +609,17 @@ def run_pipeline(
     inside every hot loop.  Callers cancel by calling
     ``cancel_token.request()``.
 
+    ``keep_thumbnail`` receives the review thumbnail of every grouped picture
+    (:mod:`core.app_service.thumbnail_handover`); without it they are dropped
+    with the scan's temporary file.
+
     GROUPING 11: this wrapper owns the scan-local grey signature store and
     the thumbnail store, and deletes their temporary files on every exit path.
     """
     grey_store = _new_grey_store()
     thumb_store = _new_thumb_store()
     try:
-        _run_pipeline(config, cancel_token, bus, grey_store, thumb_store)
+        _run_pipeline(config, cancel_token, bus, grey_store, thumb_store, keep_thumbnail)
     finally:
         grey_store.close_and_delete()
         thumb_store.close_and_delete()
@@ -625,6 +631,7 @@ def _run_pipeline(
     bus: ScanProgressBus,
     grey_store: GreySigStore,
     thumb_store: ThumbStore,
+    keep_thumbnail: KeepThumbnail | None = None,
 ) -> None:
     """The pipeline body; ``run_pipeline`` owns the lifetime of ``grey_store``
     and ``thumb_store``."""
@@ -1548,7 +1555,15 @@ def _run_pipeline(
             f"  WARNING: {thumb_store.failures:,} thumbnail(s) could not be stored or"
             " read; those files show no similarity number"
         )
-    # The similarity pass is the last reader; free the disk before the write.
+    if keep_thumbnail is not None:
+        stored, failed = hand_over_thumbnails(rows, hash_results, keep_thumbnail, cancel_token)
+        bus.log(f"Thumbnails: saved {stored:,} new one(s) for the review screen.")
+        if failed:
+            bus.log(
+                f"  WARNING: {failed:,} thumbnail(s) could not be saved; the review"
+                " screen makes those itself"
+            )
+    # That was the last reader; free the disk before the write.
     thumb_store.close_and_delete()
 
     buf = io.StringIO()

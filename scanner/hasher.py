@@ -48,7 +48,8 @@ from __future__ import annotations
 
 import hashlib
 import io
-from dataclasses import dataclass
+import os
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional, Union
 
@@ -407,6 +408,8 @@ def compute_hashes(
     ``None`` for video/gif/skip, on decode failure, or when it could not be made.
 
     All values are derived from one in-memory read — no extra file open.
+    For tests and probes: a scan goes through :func:`run_hash_for_record` or the
+    :func:`read_for_record` / :func:`compute_from_bytes` pair.
     ``dhash`` is a second, independent perceptual hash (gradient/brightness
     based, complementary to pHash's DCT) used by the dedup confidence vote
     (#517); ``None`` whenever ``phash`` is ``None``.
@@ -473,7 +476,7 @@ def run_hash_for_record(
     Returns ``(idx, outcome)`` where ``outcome`` is one of:
 
     * :class:`HashResult` — happy path, record was hashed successfully
-    * :class:`HashFailure` — ``compute_hashes`` raised OR returned
+    * :class:`HashFailure` — reading or hashing raised OR returned
       ``phash=None`` for a format where that means decode-failure
       (see :data:`_IMAGE_TYPES`)
     * ``None`` — currently unused; reserved for caller-driven skip
@@ -487,37 +490,10 @@ def run_hash_for_record(
     use) or a ``ProcessPoolExecutor`` (planned, see follow-up to #486).
     """
     try:
-        (
-            sha256, phash, dhash, mean_color, raw_date, px_w, px_h, inmemory_signals,
-            phash_quality, rgb32, grey128, thumb,
-        ) = compute_hashes(record.path, record.file_type)
+        return compute_from_bytes(*read_for_record(idx, record))
     except Exception as exc:  # pylint: disable=broad-exception-caught
         # One bad file must never abort the whole scan — caller logs + skips.
         return idx, HashFailure(type(exc).__name__, str(exc))
-    if record.file_type in _IMAGE_TYPES and phash is None:
-        # Silent decode failure: PIL couldn't produce a pHash for an
-        # image-typed file → truncated / corrupt. Caller routes this
-        # to its skipped[] log alongside real exceptions.
-        return idx, HashFailure(
-            "ImageDecodeError",
-            "image file could not be decoded (truncated or corrupt)",
-        )
-    pil_date = parse_exif_date(raw_date) if raw_date else None
-    return idx, HashResult(
-        record=record,
-        sha256=sha256,
-        phash=phash,
-        dhash=dhash,
-        mean_color=mean_color,
-        exif_date=pil_date,
-        pixel_width=px_w,
-        pixel_height=px_h,
-        inmemory_signals=inmemory_signals,
-        phash_quality=phash_quality,
-        rgb32=rgb32,
-        grey128=GreyBytes(grey128) if grey128 is not None else None,
-        thumb=ThumbBytes(thumb) if thumb is not None else None,
-    )
 
 
 def read_for_record(
@@ -525,7 +501,8 @@ def read_for_record(
 ) -> "tuple[int, FileRecord, bytes | None | ReadFailure]":
     """READ stage: load raw bytes for ``record`` without any decoding.
 
-    Returns ``(idx, record, data)`` where ``data`` is:
+    Returns ``(idx, record, data)``; for an image, ``record`` is a copy that
+    carries the file's ``mtime_ns``. ``data`` is:
 
     * ``None``              — video/gif/skip; no bytes to read (SHA will be
                              streamed from disk in :func:`compute_from_bytes`).
@@ -540,8 +517,11 @@ def read_for_record(
     if record.file_type in ("mp4", "mov", "gif", "skip"):
         return idx, record, None
     try:
-        data = record.path.read_bytes()
-        return idx, record, data
+        with record.path.open("rb") as handle:
+            # Taken from the open file, before the read: a file replaced
+            # during the scan can then never pass as the one hashed here.
+            stamped = replace(record, mtime_ns=os.fstat(handle.fileno()).st_mtime_ns)
+            return idx, stamped, handle.read()
     except OSError as exc:
         return idx, record, ReadFailure(type(exc).__name__, str(exc))
 

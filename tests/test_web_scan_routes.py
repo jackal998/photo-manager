@@ -66,7 +66,7 @@ def client(monkeypatch, tmp_path):
 
 def _noop_pipeline_factory(delay: float = 0.01):
     """Return a run_pipeline substitute that calls bus.finished() after ``delay``."""
-    def _noop(config, cancel_token, bus):
+    def _noop(config, cancel_token, bus, _keep_thumbnail=None):
         time.sleep(delay)
         bus.finished("/fake/out.sqlite")
     return _noop
@@ -104,7 +104,7 @@ class TestPostScan:
         """A second POST while first is still running must be rejected with 409."""
         barrier = threading.Barrier(2, timeout=5)
 
-        def _blocking_pipeline(config, cancel_token, bus):
+        def _blocking_pipeline(config, cancel_token, bus, _keep_thumbnail=None):
             # Wait until the test has sent the second POST, then finish.
             barrier.wait()
             bus.finished("/fake/out.sqlite")
@@ -183,7 +183,7 @@ class TestCancelScan:
     def test_cancel_running_scan_returns_200(self, client):
         barrier = threading.Barrier(2, timeout=5)
 
-        def _blocking(config, cancel_token, bus):
+        def _blocking(config, cancel_token, bus, _keep_thumbnail=None):
             barrier.wait()
             bus.finished("/fake/out.sqlite")
 
@@ -262,7 +262,7 @@ class TestLoadSettings:
 class TestCompletedEmpty:
     def test_completed_empty_sets_status_finished(self, client):
         """completed_empty() must set task.status='finished' and terminal_event."""
-        def _empty_pipeline(config, cancel_token, bus):
+        def _empty_pipeline(config, cancel_token, bus, _keep_thumbnail=None):
             bus.completed_empty()
 
         with patch("app.web.routes.scan.run_pipeline", _empty_pipeline):
@@ -290,7 +290,7 @@ class TestCompletedEmpty:
 class TestPipelineException:
     def test_pipeline_exception_calls_bus_failed(self, client):
         """If run_pipeline raises, the scan thread must call bus.failed()."""
-        def _crashing_pipeline(config, cancel_token, bus):
+        def _crashing_pipeline(config, cancel_token, bus, _keep_thumbnail=None):
             raise RuntimeError("disk full")
 
         with patch("app.web.routes.scan.run_pipeline", _crashing_pipeline):
@@ -445,7 +445,7 @@ class TestCalibrationReadback:
         genuine cache-miss shape, not the old hardcoded "thread"/2/None/{}."""
         captured = {}
 
-        def _capture(config, cancel_token, bus):
+        def _capture(config, cancel_token, bus, _keep_thumbnail=None):
             captured["config"] = config
             bus.finished("/fake/out.sqlite")
 
@@ -492,7 +492,7 @@ class TestCalibrationReadback:
 
         captured = {}
 
-        def _capture(config, cancel_token, bus):
+        def _capture(config, cancel_token, bus, _keep_thumbnail=None):
             captured["config"] = config
             bus.finished("/fake/out.sqlite")
 
@@ -553,7 +553,7 @@ class TestCalibrationReadback:
 
         captured = {}
 
-        def _capture(config, cancel_token, bus):
+        def _capture(config, cancel_token, bus, _keep_thumbnail=None):
             captured["config"] = config
             bus.finished("/fake/out.sqlite")
 
