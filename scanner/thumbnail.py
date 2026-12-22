@@ -1,4 +1,4 @@
-"""The one recipe for a review thumbnail.
+"""The one recipe for a review thumbnail, and for turning a picture upright.
 
 The review screen shows one picture size: :data:`THUMBNAIL_SIDE` px on the
 long side, JPEG quality :data:`THUMBNAIL_QUALITY`. The scan makes that
@@ -47,6 +47,27 @@ def draft_target(size: tuple[int, int], cap: int) -> tuple[int, int]:
     return (max(1, math.ceil(width * factor)), max(1, math.ceil(height * factor)))
 
 
+def turn_upright(image: Image.Image) -> None:
+    """Apply the EXIF Orientation to ``image``, in place.
+
+    Damaged metadata costs the rotation, never the picture (#1076). Pillow's
+    EXIF parser reports damage with whatever it tripped on (``SyntaxError``,
+    ``struct.error``, ``TypeError``, ...), and listing the types seen so far
+    lost readable photos from the scan three times, so every exception of the
+    metadata step is contained here.
+
+    The ``load()`` after the guard keeps a truncated picture a decode failure:
+    it raises again on every call. It must not come first. Pillow raises only
+    once for a damaged spot in the pixel data, or in a PNG chunk behind it,
+    and then holds what it decoded; that photo is kept, as it always was.
+    """
+    try:
+        ImageOps.exif_transpose(image, in_place=True)
+    except Exception:  # pylint: disable=broad-exception-caught  # noqa: BLE001
+        pass
+    image.load()
+
+
 def thumbnail_from_image(image: Image.Image) -> bytes:
     """JPEG thumbnail of an upright, decoded picture.
 
@@ -64,11 +85,5 @@ def thumbnail_from_jpeg(data: bytes) -> bytes:
     reduction that still meets the cap, with the EXIF Orientation applied."""
     with Image.open(io.BytesIO(data)) as image:
         image.draft("RGB", draft_target(image.size, THUMBNAIL_SIDE))
-        try:
-            upright = ImageOps.exif_transpose(image)
-        except (OSError, ValueError, AttributeError, SyntaxError):
-            # Only a malformed EXIF block raises (PIL reports a bad TIFF
-            # header as SyntaxError): keep the picture,
-            # lose the rotation (the same choice the hash pass makes).
-            upright = image
-        return thumbnail_from_image(upright)
+        turn_upright(image)
+        return thumbnail_from_image(image)

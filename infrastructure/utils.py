@@ -72,7 +72,10 @@ def get_exif_datetime_original(
             else:
                 dt = datetime.fromisoformat(val_str.replace("/", "-").replace(".", ":"))
             return dt
-    except (OSError, FileNotFoundError, ValueError, TypeError) as ex:
+    except Exception as ex:  # pylint: disable=broad-exception-caught
+        # Broad on purpose (#1076): Pillow reports a damaged EXIF block with
+        # whatever its parser tripped on, and the caller loads a whole
+        # manifest: one such photo must not stop the others from opening.
         logger.debug("EXIF read failed for {}: {}", path, ex)
         # Try rawpy fallback for DNG if available
         try:

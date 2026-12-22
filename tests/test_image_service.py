@@ -222,6 +222,33 @@ class TestBytesContract:
         assert isinstance(result, bytes), f"get_thumbnail must return bytes, got {type(result)}"
         assert result[:2] == b"\xff\xd8", "Result must start with JPEG SOI marker"
 
+    def test_a_photo_with_damaged_exif_is_still_shown(self, tmp_path):
+        """#1076: Pillow raises ``struct.error`` on an EXIF block cut short.
+        It escaped the loader, so the review screen got a server error for a
+        photo every viewer opens. The picture must come back as JPEG."""
+        path = tmp_path / "cut.jpg"
+        PILImage.new("RGB", (64, 48), (100, 150, 200)).save(
+            path, "JPEG", dpi=(72, 72), exif=b"Exif\x00\x00II*\x00\x08"
+        )
+
+        shown = ImageService()._load_via_pillow_generic(str(path), 32)
+
+        with PILImage.open(io.BytesIO(shown)) as image:
+            assert image.size == (32, 24)
+
+    def test_a_heic_holding_several_images_is_shown(self, tmp_path):
+        """pillow-heif decodes such a file again on every ``load()``: resizing
+        the opened image in place was undone and the loader returned nothing."""
+        pytest.importorskip("pillow_heif").register_heif_opener()
+        path = tmp_path / "burst.heic"
+        first, second = (PILImage.new("RGB", (1600, 1200), c) for c in ("red", "blue"))
+        first.save(path, "HEIF", save_all=True, append_images=[second])
+
+        shown = ImageService()._load_via_pillow_generic(str(path), 512)
+
+        with PILImage.open(io.BytesIO(shown)) as image:
+            assert image.size == (512, 384)
+
     def test_get_preview_bytes_returns_jpeg(self, tmp_path):
         """get_preview also returns JPEG bytes (same contract as get_thumbnail)."""
         svc = ImageService.__new__(ImageService)
@@ -563,7 +590,7 @@ class TestDngEmbeddedJpegFastPath:
         with (
             patch.object(JpegImageFile, "draft", draft),
             patch.object(PILImage.Image, "thumbnail", thumbnail),
-            patch.object(svc_mod.ImageOps, "exif_transpose", exif_transpose),
+            patch.object(_ImageOps, "exif_transpose", exif_transpose),
         ):
             yield calls
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 from pathlib import Path
+import struct
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -878,14 +879,20 @@ class TestMalformedExifDoesNotDropTheFile:
     on recipe "3", so this would be a regression *introduced by the orientation
     fix* — the worst kind, because it silently shrinks the manifest.
 
-    The repo already guards the identical call for the same reason at
-    ``infrastructure/image_service.py:716-722``; this mirrors it.
+    The guard lives in ``scanner.thumbnail.turn_upright``, shared with the
+    image service, and names no exception type (#1076).
     """
 
     @pytest.mark.parametrize(
         "exc",
-        [OSError("malformed exif"), ValueError("malformed exif"), AttributeError("malformed exif")],
-        ids=["oserror", "valueerror", "attributeerror"],
+        [
+            OSError("malformed exif"),
+            ValueError("malformed exif"),
+            AttributeError("malformed exif"),
+            struct.error("malformed exif"),
+            TypeError("malformed exif"),
+        ],
+        ids=["oserror", "valueerror", "attributeerror", "structerror", "typeerror"],
     )
     def test_malformed_exif_hashes_untransposed_instead_of_failing(
         self, tmp_path, monkeypatch, exc
@@ -900,7 +907,7 @@ class TestMalformedExifDoesNotDropTheFile:
         def _boom(*_a, **_kw):
             raise exc
 
-        monkeypatch.setattr(hasher.ImageOps, "exif_transpose", _boom)
+        monkeypatch.setattr("PIL.ImageOps.exif_transpose", _boom)
 
         idx, outcome = hasher.compute_from_bytes(
             3, _record(rot_path, "jpeg"), rot_path.read_bytes()
@@ -1496,21 +1503,19 @@ class TestReviewThumbnail:
         assert out[9] == full.resize((32, 32), Image.BOX).tobytes()
 
     def test_a_thumbnail_that_cannot_be_made_is_none_not_an_error(self):
-        """A JPEG whose EXIF block is cut short: Pillow raises ``struct.error``
-        while reading the Orientation, an exception none of the usual guards
-        name. The thumbnail is an extra, so the answer is "no thumbnail" and
-        the caller goes on to return the file's hashes."""
+        """A half-copied JPEG does not decode. The thumbnail is an extra, so
+        the answer is "no thumbnail" and the exception stays inside: what the
+        file's hashes make of the damage is the hash pass's own decision."""
         from scanner import hasher
         from scanner.thumbnail import thumbnail_from_jpeg
 
         buf = io.BytesIO()
-        Image.fromarray(_photo_array(160, 120), "RGB").save(
-            buf, "JPEG", dpi=(72, 72), exif=b"Exif\x00\x00II*\x00\x08"
-        )
+        Image.fromarray(_photo_array(160, 120), "RGB").save(buf, "JPEG")
+        half = buf.getvalue()[: len(buf.getvalue()) // 2]
 
-        with pytest.raises(Exception):  # noqa: B017, PT011 - the type is Pillow's to choose
-            thumbnail_from_jpeg(buf.getvalue())
-        assert hasher._thumbnail_or_none(thumbnail_from_jpeg, buf.getvalue()) is None
+        with pytest.raises(OSError):
+            thumbnail_from_jpeg(half)
+        assert hasher._thumbnail_or_none(thumbnail_from_jpeg, half) is None
 
     def test_thumbnail_is_the_review_size_not_the_hash_working_size(self, tmp_path):
         """The hash pass drafts a 1600 px JPEG down to 400 px. A thumbnail

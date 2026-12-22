@@ -767,3 +767,17 @@ class TestExiftoolMissingDateBackfill:
             "a decodable JPEG with a malformed EXIF block must not be dropped "
             f"from the manifest; got {rows!r}"
         )
+
+    def test_truncated_exif_jpeg_still_reaches_the_manifest(self, tmp_path, monkeypatch):
+        """#1076: an EXIF block cut short makes Pillow raise ``struct.error``,
+        which the guards did not list. The photo left the scan with only a
+        line in the skipped log. It must be there, with its hashes."""
+        src = tmp_path / "src"
+        src.mkdir()
+        Image.new("RGB", (32, 32), (200, 30, 30)).save(
+            src / "cut.jpg", "JPEG", dpi=(72, 72), exif=b"Exif\x00\x00II*\x00\x08"
+        )
+
+        rows, _bus = self._run(tmp_path, monkeypatch)
+
+        assert [Path(r["source_path"]).name for r in rows] == ["cut.jpg"]

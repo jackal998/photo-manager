@@ -2438,6 +2438,17 @@ class TestXmpTagValueAndDateString:
         malformed = b'<x:xmpmeta><rdf:RDF><rdf:Description exif:DateTimeOriginal="2024-07-15T10:30:00"'
         assert _xmp_tag_value(malformed, "DateTimeOriginal") is None
 
+    @pytest.mark.parametrize("encoding", ["utf-7", "no-such-encoding"])
+    def test_a_packet_in_an_odd_encoding_is_no_date_not_an_error(self, encoding):
+        """The XML parser raises ValueError / LookupError for these, not
+        ParseError. It escaped into the hash pass, which then dropped a
+        readable photo from the scan (#1076)."""
+        packet = (
+            f'<?xml version="1.0" encoding="{encoding}"?><a DateTimeOriginal="2024"/>'
+        ).encode()
+        assert _xmp_tag_value(packet, "DateTimeOriginal") is None
+        assert _xmp_has_local_name(packet, "DateTimeOriginal") is True
+
     def test_date_string_converts_iso_to_exif_colon_format(self):
         xmp = _xmp_date_packet(datetime_original="2024-07-15T10:30:00")
         assert _xmp_date_string(xmp, "DateTimeOriginal") == "2024:07:15 10:30:00"

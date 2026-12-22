@@ -32,17 +32,16 @@ if sys.platform == "win32":
 from loguru import logger
 
 from infrastructure.app_data import app_data_root
-from scanner.thumbnail import draft_target as _draft_target
+from scanner.thumbnail import draft_target as _draft_target, turn_upright
 
 # Optional Pillow and HEIF support (top-level to satisfy linting)
 try:  # pragma: no cover - import availability
-    from PIL import Image, ImageOps  # type: ignore
+    from PIL import Image  # type: ignore
 
     PIL_AVAILABLE = True
 except ImportError:  # pragma: no cover - optional dependency
     PIL_AVAILABLE = False
     Image = None  # type: ignore
-    ImageOps = None  # type: ignore
 
 try:  # pragma: no cover - optional dependency
     from pillow_heif import register_heif_opener  # type: ignore
@@ -739,12 +738,13 @@ class ImageService:
         if not self._pillow_available:
             return None
         try:
-            assert Image is not None and ImageOps is not None
+            assert Image is not None
             with Image.open(path) as im:
-                try:
-                    im = ImageOps.exif_transpose(im)
-                except (OSError, ValueError, AttributeError):
-                    pass
+                turn_upright(im)
+                # Detach from the file: pillow-heif decodes a HEIC holding
+                # several images again on every load(), which would undo the
+                # resize below and then fail.
+                im = im.copy()
                 if requested_side and requested_side > 0:
                     resampling = getattr(Image, "Resampling", Image)
                     resample = getattr(resampling, "LANCZOS", getattr(resampling, "BICUBIC", 3))
@@ -843,7 +843,7 @@ class ImageService:
                 # Raw byte loading via Qt's loadFromData ignores embedded JPEG Orientation
                 # tags (auto-rotate only fires via the reader API); Pillow + exif_transpose
                 # gives correct orientation for portrait-grip ProRAW DNGs.
-                assert Image is not None and ImageOps is not None
+                assert Image is not None
                 with Image.open(io.BytesIO(bytes(thumb.data))) as pil_im:
                     # True embedded size, read BEFORE draft() mutates the
                     # reported size. Image.open is lazy, so this is the JPEG
@@ -869,7 +869,7 @@ class ImageService:
                         # decodes 3 MP rather than 48 MP, and the transpose and
                         # the LANCZOS shrink below then run on that.
                         #
-                        # Must precede exif_transpose, which calls load() —
+                        # Must precede turn_upright, which calls load() —
                         # after it, draft() is a silent no-op. Returns None
                         # when no reduction applies, and is a no-op on non-JPEG
                         # data. See _draft_target for why the requested box is
@@ -882,13 +882,7 @@ class ImageService:
                         # viewer.
                         pil_im.draft("RGB", _draft_target(pil_im.size, viewport_cap))
 
-                    try:
-                        pil_im = ImageOps.exif_transpose(pil_im)
-                    except (OSError, ValueError, AttributeError):
-                        # exif_transpose only raises on malformed EXIF —
-                        # fall through to the un-rotated image rather than
-                        # failing the whole load.
-                        pass
+                    turn_upright(pil_im)
 
                     if viewport_cap > 0:
                         resampling = getattr(Image, "Resampling", Image)
