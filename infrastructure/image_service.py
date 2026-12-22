@@ -38,6 +38,7 @@ from scanner.thumbnail import (
     thumbnail_from_image,
     thumbnail_from_jpeg,
     turn_upright,
+    with_transparency,
 )
 
 # Optional Pillow and HEIF support (top-level to satisfy linting)
@@ -786,10 +787,10 @@ class ImageService:
                     # A no-op on anything but JPEG; see draft_target.
                     im.draft("RGB", _draft_target(im.size, requested_side))
                 turn_upright(im)
-                # convert() also detaches from the file: pillow-heif decodes a
-                # HEIC holding several images again on every load(), which
+                # The copy is also detached from the file: pillow-heif decodes
+                # a HEIC holding several images again on every load(), which
                 # would undo the resize and then fail.
-                return _encode(im.convert("RGB"), requested_side)
+                return _encode(with_transparency(im), requested_side)
         except (OSError, ValueError) as ex:
             logger.debug("Pillow generic load failed for {}: {}", path, ex)
             return None

@@ -21,6 +21,7 @@ from infrastructure.image_service import ImageService
 from scanner.dedup import HashResult, ManifestRow
 from scanner.hasher import read_for_record, run_hash_for_record
 from scanner.thumb_store import ThumbBytes
+from scanner.thumbnail import SCAN_ONLY, thumbnail_from_image
 from scanner.walker import FileRecord
 
 
@@ -135,6 +136,28 @@ class TestScanToReview:
         assert service.get_image_bytes(str(path), 512) == hashed.thumb.bytes()
 
 
+    @pytest.mark.parametrize("suffix, options", [("png", {}), ("webp", {"lossless": True, "exact": True})])
+    def test_a_shape_held_only_by_the_transparency_stays_visible(
+        self, tmp_path, service, suffix, options
+    ):
+        """A white logo on transparent ground: with the alpha dropped before
+        the resize, every such logo is the same blank white tile."""
+        path = tmp_path / f"logo.{suffix}"
+        alpha = Image.new("L", (1600, 1200), 0)
+        alpha.paste(255, (400, 300, 1200, 900))
+        logo = Image.new("RGB", (1600, 1200), "white")
+        logo.putalpha(alpha)
+        logo.save(path, **options)
+
+        shown = service.get_image_bytes(str(path), 512)
+        _, hashed = run_hash_for_record(0, FileRecord(path, "s", suffix))
+
+        with Image.open(io.BytesIO(shown)) as image:
+            low, high = image.convert("L").getextrema()
+        assert low < 20 and high > 235
+        assert hashed.thumb.bytes() == shown
+
+
 def _row_and_hash(path: Path, thumb_side: int, source_side: int, mtime_ns: int | None = 5):
     buf = io.BytesIO()
     Image.new("RGB", (thumb_side, thumb_side // 2)).save(buf, "JPEG")
@@ -159,6 +182,23 @@ class TestWhatIsHandedOver:
     ):
         row, hashed = _row_and_hash(tmp_path / "x.dng", thumb_side, source_side)
         assert hand_over_thumbnails([row], [hashed], lambda *_: True) == (expected, 0)
+
+    def test_a_raw_the_scan_developed_itself_is_left_to_the_review(self, tmp_path):
+        row, hashed = _row_and_hash(tmp_path / "x.dng", 512, 4000)
+        with Image.open(io.BytesIO(hashed.thumb.bytes())) as image:
+            hashed.thumb = ThumbBytes(thumbnail_from_image(image, comment=SCAN_ONLY))
+        assert hand_over_thumbnails([row], [hashed], lambda *_: True) == (0, 0)
+
+    def test_folders_that_differ_only_in_case_stay_apart(self, tmp_path, monkeypatch):
+        """A NAS can hold ``Trip`` and ``trip``; one shared cache name would
+        show one photo in the place of the other."""
+        monkeypatch.setattr(Path, "resolve", lambda self, strict=False: self)
+        pairs = [_row_and_hash(tmp_path / name / "a.jpg", 512, 4000) for name in ("Trip", "trip")]
+        kept = []
+        hand_over_thumbnails(
+            [r for r, _ in pairs], [h for _, h in pairs], lambda p, *_: bool(kept.append(p)) or True
+        )
+        assert [Path(p).parent.name for p in kept] == ["Trip", "trip"]
 
     def test_a_full_disk_is_counted_and_does_not_stop_the_scan(self, tmp_path):
         pairs = [_row_and_hash(tmp_path / f"{i}.dng", 512, 4000) for i in range(3)]

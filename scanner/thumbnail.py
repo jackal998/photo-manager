@@ -18,6 +18,12 @@ from PIL import Image, ImageOps
 THUMBNAIL_SIDE = 512
 THUMBNAIL_QUALITY = 85
 
+#: JPEG comment of a thumbnail that serves the similarity number only. The scan
+#: develops a RAW without an embedded JPEG with its own settings, because the
+#: hashes depend on them; the review develops it with gentler highlights, so
+#: the scan's picture must not take the place of the review's.
+SCAN_ONLY = b"scan-only"
+
 # How far below the cap a draft-mode decode is allowed to land (#865).
 # libjpeg's DCT scaler offers only 1/2, 1/4 and 1/8, so a JPEG whose reduced
 # size falls just under the cap would decode one whole step larger for want of
@@ -70,15 +76,29 @@ def turn_upright(image: Image.Image) -> None:
     image.load()
 
 
-def thumbnail_from_image(image: Image.Image, side: int = THUMBNAIL_SIDE) -> bytes:
+def with_transparency(image: Image.Image) -> Image.Image:
+    """A detached copy for :func:`thumbnail_from_image`: RGBA when the picture
+    has transparency, else RGB.
+
+    A logo can be one flat colour whose shape is only in the alpha channel.
+    Resized with its alpha, the transparent part turns black and the shape
+    stays visible; with alpha dropped first, the thumbnail is a blank tile.
+    """
+    return image.convert("RGBA" if image.has_transparency_data else "RGB")
+
+
+def thumbnail_from_image(
+    image: Image.Image, side: int = THUMBNAIL_SIDE, comment: bytes = b""
+) -> bytes:
     """JPEG thumbnail of an upright, decoded picture, ``side`` px at most.
 
     Shrinks ``image`` IN PLACE (no copy of a full-size decode); pass a copy
     if the picture is still needed at its own size. Never upscales.
+    ``comment`` is stored in the JPEG; see :data:`SCAN_ONLY`.
     """
     image.thumbnail((side, side), Image.Resampling.LANCZOS)
     out = io.BytesIO()
-    image.convert("RGB").save(out, "JPEG", quality=THUMBNAIL_QUALITY)
+    image.convert("RGB").save(out, "JPEG", quality=THUMBNAIL_QUALITY, comment=comment)
     return out.getvalue()
 
 

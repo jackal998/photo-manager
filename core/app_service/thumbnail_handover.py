@@ -14,22 +14,25 @@ from pathlib import Path
 from PIL import Image
 
 from scanner.dedup import HashResult, ManifestRow
-from scanner.thumbnail import DRAFT_UNDERSHOOT, THUMBNAIL_SIDE
+from scanner.thumbnail import DRAFT_UNDERSHOOT, SCAN_ONLY, THUMBNAIL_SIDE
 
 #: ``(resolved path, source mtime in ns, JPEG bytes) -> stored?``
 KeepThumbnail = Callable[[str, int, bytes], bool]
 
 
-def _large_enough(jpeg: bytes, hashed: HashResult) -> bool:
-    """Whether the thumbnail is as large as the review would make it.
+def _as_the_review_makes_it(jpeg: bytes, hashed: HashResult) -> bool:
+    """Whether the review would make this very picture from the file.
 
-    A RAW file can carry a small embedded preview. The scan measures from it,
-    but the review decodes such a file in full, so keeping the small picture
-    would blur the row.
+    Two kinds of RAW differ. One with a small embedded preview: the scan
+    measures from the preview, the review develops the file in full, so the
+    small picture would blur the row. One without an embedded JPEG: the scan
+    develops it with other settings (:data:`~scanner.thumbnail.SCAN_ONLY`).
     """
     wanted = THUMBNAIL_SIDE * (1.0 - DRAFT_UNDERSHOOT)
     source = max(hashed.pixel_width or 0, hashed.pixel_height or 0)
     with Image.open(io.BytesIO(jpeg)) as thumbnail:
+        if thumbnail.info.get("comment") == SCAN_ONLY:
+            return False
         return max(thumbnail.size) >= (min(source, wanted) if source else wanted)
 
 
@@ -49,7 +52,9 @@ def hand_over_thumbnails(
     names as they are on disk, so the last part needs no resolving.
     """
     grouped = {row.source_path for row in rows if row.group_id}
-    folders: dict[Path, Path] = {}
+    # Keyed on text: two Windows paths that differ only in case compare equal,
+    # but a NAS can hold both folders (#170).
+    folders: dict[str, Path] = {}
     stored = failed = 0
     for hashed in hash_results:
         if cancelled():
@@ -59,11 +64,11 @@ def hand_over_thumbnails(
             continue
         try:
             jpeg = hashed.thumb.bytes()
-            if not _large_enough(jpeg, hashed):
+            if not _as_the_review_makes_it(jpeg, hashed):
                 continue
-            parent = record.path.parent
+            parent = str(record.path.parent)
             if parent not in folders:
-                folders[parent] = parent.resolve()
+                folders[parent] = record.path.parent.resolve()
             stored += keep(str(folders[parent] / record.path.name), record.mtime_ns, jpeg)
         except (OSError, ValueError, IndexError, RuntimeError):
             failed += 1

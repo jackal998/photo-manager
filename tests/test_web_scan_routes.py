@@ -19,6 +19,7 @@ from __future__ import annotations
 import time
 import threading
 import uuid
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -99,6 +100,24 @@ class TestPostScan:
     def test_sources_empty_returns_400(self, client):
         resp = client.post("/api/scan", json=_valid_scan_body(sources={}))
         assert resp.status_code == 400
+
+    def test_the_scan_gets_the_picture_cache_the_review_reads(self, client):
+        """Without this hand-over the scan's thumbnails are thrown away and
+        the review decodes every grouped photo again, with no error anywhere."""
+        received = []
+        started = threading.Event()
+
+        def _capture(config, cancel_token, bus, keep_thumbnail=None):
+            received.append(keep_thumbnail)
+            bus.finished("/fake/out.sqlite")
+            started.set()
+
+        service = SimpleNamespace(keep_thumbnail=object())
+        client.app.state.image_service = service
+        with patch("app.web.routes.scan.run_pipeline", _capture):
+            assert client.post("/api/scan", json=_valid_scan_body()).status_code == 201
+            assert started.wait(5)
+        assert received == [service.keep_thumbnail]
 
     def test_second_post_while_running_returns_409(self, client):
         """A second POST while first is still running must be rejected with 409."""

@@ -1208,3 +1208,8 @@ Next: wait for the owner merge word per PR; then similarity rule C into the engi
 - Real scan of 260 files through a mapped drive: 42 of 42 grouped stills served from the cache, 0 decoded again, all byte-identical to the review's own. 70 more real DNG / JPEG byte-identical. 922-file corpus: no loss.
 - fstat costs about 3 ms a call on the NAS, resolving a path 5 to 14 ms, so the folder is resolved once for all its files.
 - Not built, waits for the owner to name it: nothing removes old files from the thumbnail cache.
+
+### 2026-12-23: #1081 merged (600a3a8); review of #1082 fixed; owner product principles
+
+- Review NEEDS-FIX on 32ce0f6, all four fixed with tests: a picture whose shape is only in its transparency became a blank tile (alpha now kept until after the resize, scan and review); a RAW the scan develops itself has other highlights than the review (marked SCAN_ONLY, not handed over); two folders that differ only in case shared one cache name; the route wiring had no test.
+- Owner, same day: every operation must feel instant; the app never leaves garbage; the app never crashes. With that held, the work goes on with grouping and auto-select.

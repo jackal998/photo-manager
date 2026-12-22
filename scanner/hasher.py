@@ -57,7 +57,13 @@ from scanner.dedup import HashResult
 from scanner.exif import extract_pil_scoring_signals, parse_exif_date
 from scanner.grey_store import GREY_SIDE, GreyBytes
 from scanner.thumb_store import ThumbBytes
-from scanner.thumbnail import thumbnail_from_image, thumbnail_from_jpeg, turn_upright
+from scanner.thumbnail import (
+    SCAN_ONLY,
+    thumbnail_from_image,
+    thumbnail_from_jpeg,
+    turn_upright,
+    with_transparency,
+)
 
 if TYPE_CHECKING:
     from scanner.walker import FileRecord
@@ -304,6 +310,7 @@ def _hashes_from_data(
     inmemory_signals: Optional[dict] = None
     raw_grey: Optional[bytes] = None  # RAW only: set by _raw_preview_and_sizes
     raw_thumb: bytes | None = None  # RAW only: set by _raw_preview_and_sizes
+    picture: Image.Image | None = None  # set only for a picture with transparency
     is_jpeg = False  # set by the non-RAW branch from PIL's format
 
     if file_type == "raw":
@@ -363,6 +370,9 @@ def _hashes_from_data(
                 turn_upright(pil_img)
                 img = pil_img.convert("RGB")
                 img.load()
+                # The thumbnail alone needs the transparency.
+                if pil_img.has_transparency_data:
+                    picture = with_transparency(pil_img)
         except (OSError, ValueError):
             img = None
 
@@ -392,7 +402,7 @@ def _hashes_from_data(
         # cascade into a fake resolution-zero penalty.
         return sha, None, None, None, raw_date, px_w, px_h, inmemory_signals, None, None, None, None
     # Last on purpose: the thumbnail may shrink ``img`` in place.
-    return (*hashes, _thumbnail_for_route(file_type, is_jpeg, img, data, raw_thumb))
+    return (*hashes, _thumbnail_for_route(file_type, is_jpeg, picture or img, data, raw_thumb))
 
 
 def compute_hashes(
@@ -770,7 +780,10 @@ def _raw_preview_and_sizes(
             img = full.reduce(factor) if factor > 1 else full
             # ``full`` is free to shrink in place once ``img`` is a reduced
             # copy; when it IS the working image the thumbnail takes a copy.
-            review = _thumbnail_or_none(thumbnail_from_image, full if factor > 1 else full.copy())
+            review = _thumbnail_or_none(
+                lambda image: thumbnail_from_image(image, comment=SCAN_ONLY),
+                full if factor > 1 else full.copy(),
+            )
             return img, px_w, px_h, grey, review
     except (OSError, ValueError, AttributeError, rawpy.LibRawError):
         return None, None, None, None, None
