@@ -12,13 +12,14 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 
 from scanner.thumbnail import (
     DRAFT_UNDERSHOOT,
     THUMBNAIL_SIDE,
     thumbnail_from_image,
     thumbnail_from_jpeg,
+    turn_upright,
 )
 
 
@@ -108,6 +109,48 @@ class TestThumbnailFromJpeg:
 
         assert out.format == "JPEG"
         assert out.size == (32, 32)  # the 32 px picture, not upscaled and not dropped
+
+
+# EXIF blocks a viewer ignores and Pillow's parser rejects, one per way it
+# reports the damage. Orientation 6 is readable in the third one: Pillow turns
+# the picture first and trips on the odd tag while writing the block back.
+_DAMAGED_EXIF = {
+    "cut short (struct.error)": (b"Exif\x00\x00II*\x00\x08", (32, 16)),
+    "no byte order (SyntaxError)": (b"Exif\x00\x00\x00\x00*\x00" + b"\x00" * 10, (32, 16)),
+    "odd tag type (AttributeError)": (
+        b"Exif\x00\x00MM\x00*\x00\x00\x00\x08\x00\x02"
+        b"\x01\x12\x00\x03\x00\x00\x00\x01\x00\x06\x00\x00"
+        b"\x01\x0f\x00\x0b\x00\x00\x00\x01\x00\x01\x00\x02\x00\x00\x00\x00",
+        (16, 32),
+    ),
+}
+
+
+class TestTurnUpright:
+    @pytest.mark.parametrize("name", _DAMAGED_EXIF)
+    def test_damaged_exif_keeps_the_picture(self, name):
+        """#1076: a photo every viewer opens was dropped from the scan because
+        the guard listed exception types and Pillow raised another one."""
+        block, size = _DAMAGED_EXIF[name]
+        buf = io.BytesIO()
+        Image.new("RGB", (32, 16), (9, 99, 200)).save(
+            buf, "JPEG", exif=block, dpi=(72, 72)
+        )
+        with Image.open(io.BytesIO(buf.getvalue())) as fresh, pytest.raises(Exception):  # noqa: B017
+            ImageOps.exif_transpose(fresh)  # the block really is damaged for this Pillow
+
+        with Image.open(io.BytesIO(buf.getvalue())) as image:
+            turn_upright(image)
+            assert image.size == size
+            assert image.convert("RGB").getpixel((5, 5))[2] > 150
+
+    def test_a_picture_that_does_not_decode_still_raises(self):
+        """Only metadata damage is forgiven: a half-copied file must stay a
+        decode failure and not enter the groups as a half-grey picture."""
+        whole = _jpeg_bytes(_scene(3, (400, 300)), quality=90)
+        with Image.open(io.BytesIO(whole[: len(whole) // 2])) as image:
+            with pytest.raises(OSError):
+                turn_upright(image)
 
 
 class TestThumbnailFromImage:

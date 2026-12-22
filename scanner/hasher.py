@@ -56,7 +56,7 @@ from scanner.dedup import HashResult
 from scanner.exif import extract_pil_scoring_signals, parse_exif_date
 from scanner.grey_store import GREY_SIDE, GreyBytes
 from scanner.thumb_store import ThumbBytes
-from scanner.thumbnail import thumbnail_from_image, thumbnail_from_jpeg
+from scanner.thumbnail import thumbnail_from_image, thumbnail_from_jpeg, turn_upright
 
 if TYPE_CHECKING:
     from scanner.walker import FileRecord
@@ -78,7 +78,7 @@ class ReadFailure:
     exc_msg: str
 
 try:
-    from PIL import Image, ImageOps, ImageStat
+    from PIL import Image, ImageStat
     import imagehash
     _HASH_AVAILABLE = True
 except ImportError:
@@ -198,20 +198,13 @@ def _grey_from_jpeg_bytes(data: bytes) -> Optional[bytes]:
     cleanly; measured ~19 ms median per 12-24 MP JPEG. EXIF orientation is
     applied as the RGB path applies it. ``None`` on decode failure.
 
-    This helper opens a fresh image, so PIL has no cached EXIF parse from an
-    earlier open: a corrupt EXIF block makes ``exif_transpose`` raise
-    ``SyntaxError``, which the RGB path never sees. Both paths then hash the
-    file un-rotated, so the two signatures stay consistent."""
+    A damaged EXIF block costs the rotation here exactly as it does on the RGB
+    path (:func:`scanner.thumbnail.turn_upright`), so the two signatures stay
+    consistent."""
     try:
         with Image.open(io.BytesIO(data)) as im:
             im.draft("L", im.size)
-            try:
-                ImageOps.exif_transpose(im, in_place=True)
-            except (OSError, ValueError, AttributeError, SyntaxError):
-                # A malformed Orientation or EXIF block costs the rotation, not
-                # the file: the RGB path hashes it un-rotated too.
-                pass
-            im.load()
+            turn_upright(im)
             return _grey_signature(im)
     except (OSError, ValueError, SyntaxError):
         return None
@@ -363,21 +356,10 @@ def _hashes_from_data(
                 # tier entirely — a false negative that reports nothing. 19.4 %
                 # of this library carries a non-identity Orientation tag.
                 # Runs AFTER the EXIF reads above, which need the original tags.
-                # ``in_place=True`` transposes the already-decoded buffer instead
-                # of returning a copy, so an Orientation-1 file (the common case)
-                # costs nothing extra against the #453 per-worker RAM ceiling.
-                try:
-                    ImageOps.exif_transpose(pil_img, in_place=True)
-                except (OSError, ValueError, AttributeError):
-                    # exif_transpose only raises on malformed EXIF — hash the
-                    # un-rotated pixels (exactly what recipe "3" produced for
-                    # this file) rather than letting a bad Orientation tag
-                    # escape to the outer handler, null the image, and turn a
-                    # perfectly readable file into
-                    # HashFailure("ImageDecodeError") — which drops it from the
-                    # manifest. Mirrors the identical guard on the identical
-                    # call at infrastructure/image_service.py:716-722.
-                    pass
+                # In place: an Orientation-1 file (the common case) costs
+                # nothing extra against the #453 per-worker RAM ceiling. A
+                # damaged EXIF block leaves the un-rotated pixels to hash.
+                turn_upright(pil_img)
                 img = pil_img.convert("RGB")
                 img.load()
         except (OSError, ValueError):
@@ -727,19 +709,14 @@ def _raw_preview_from_jpeg_bytes(thumb_data: bytes) -> Optional[Image.Image]:
     #822 — the preview carries the camera's Orientation in its own EXIF while
     its pixels are stored unrotated (measured across the sampled DNGs:
     ``raw.sizes.flip`` equals the preview's EXIF Orientation on every file), so
-    ``exif_transpose`` here is what applies ``sizes.flip``.
+    ``turn_upright`` here is what applies ``sizes.flip``.
     """
     try:
         with Image.open(io.BytesIO(thumb_data)) as preview:
             preview.draft("RGB", _DRAFT_TARGET)
-            try:
-                ImageOps.exif_transpose(preview, in_place=True)
-            except (OSError, ValueError, AttributeError):
-                # Same guard as the non-RAW path: a malformed Orientation tag in
-                # the embedded preview must cost us the rotation, not the file.
-                # Without it this returns None and the caller falls through to a
-                # 3.5-4.1 s full-sensor demosaic for no benefit.
-                pass
+            # A damaged EXIF block in the preview costs the rotation: failing
+            # here would send the caller to a 3.5-4.1 s full-sensor demosaic.
+            turn_upright(preview)
             img = preview.convert("RGB")
             img.load()
             return img

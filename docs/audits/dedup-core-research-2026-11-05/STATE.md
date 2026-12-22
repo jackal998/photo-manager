@@ -1169,3 +1169,21 @@ Next: wait for the owner merge word per PR; then similarity rule C into the engi
 - Final rescans (third pair): against the previous pair the only differences are the Ref rows, no number -> 100 (216 and 443, one per measured group); partition identical, no verdict cell changed; 0 measured groups whose shown Ref lacks 100; pass 5.6 s and 32.0 s; whole scans 62 s and 349 s.
 - Against the #1073 module on synthetic pairs (ten kinds, ten sizes): identical at 128 px and above; at 64 and 90 px only pairs whose smaller picture is under 64 px differ (the glance cap).
 - Issue #1076 filed: a JPEG with a truncated EXIF block raises struct.error in the hash pass and is dropped from the scan; confirmed on the grey path, which master has; not from this PR.
+
+## 2026-11-16 06:27: PR #1074 second review APPROVE; CI green at 09700aa; both PRs wait for the owner
+
+- Second fresh review of c2cd590..b7577eb: APPROVE. It walked seven states of the stored-100 rule and found none where a number is shown that was not measured against the bytes of the shown Ref; 128 px and up identical to the #1073 module. Its three low gaps are closed in 09700aa (a JPEG with a truncated EXIF block makes the thumbnail step raise and the wrapper answers None; a group where only the Ref carries a number shows dashes; two stale test docstrings).
+- Not changed, told to the owner: a failed thumbnail is silent (the row shows a dash, no log line counts it).
+- CI on 09700aa: 10 of 11 green at first; web-scenario-batch had 1 error of 80, s81_rule_toggles timed out after 5 s waiting for the scan dialog; s52, s07 and s65 passed. One re-run of the failed job: green. Treated as a flake of s81 (it passed on c2cd590 with the scan wiring already in); cause not investigated.
+- Open: owner merges #1073 then #1074 (stack #1075). After that: step C (grouped thumbnails into the image service cache, one recipe), then the UI questions for design (pixel-identical 99 in the exact pill, several identical Refs), then burst modes. Issue #1076 (truncated EXIF drops a file) is filed, not started.
+
+### 2026-12-23: #1073 and #1074 merged
+
+- Owner: "go merge #1073 go merge #1074". Master is `752742f`; its content is identical to the reviewed head `09700aa`.
+- Stacked PRs no longer merge with `gh pr merge`: use `PUT /repos/{owner}/{repo}/pulls/{N}/merge-async` with `sha` and `merge_method=squash`. It merges the PR and every open PR below it. GitHub then retargets and rebases the upper PR itself, so its head SHA changes; compare the tree before merging it.
+- Next: step C (hand the thumbnails of grouped rows to the image service cache) on `feat/reuse-scan-thumbnails`. Measure and report before coding.
+
+### 2026-12-23: #1076 fixed (damaged EXIF), branch fix/truncated-exif-kept
+
+- Owner order: #1076 first, then the step C measurement. PR #1080 (black, pylint) is open beside it.
+- One rule: `scanner.thumbnail.turn_upright` contains every exception of the metadata step; the pixels are decoded outside the guard. Fuzz on readable JPEG / PNG / WebP: 11 of 2,522 dropped from the scan and 72 not shown before, 0 of 2,739 after. 322 real photos: all outputs identical to master.

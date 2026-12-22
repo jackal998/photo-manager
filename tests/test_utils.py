@@ -43,6 +43,15 @@ class TestGetExifDatetimeOriginal:
         result = get_exif_datetime_original("/does/not/exist/photo.jpg")
         assert result is None
 
+    def test_damaged_exif_block_reads_as_no_date(self, tmp_path):
+        """The manifest loader calls this per row: an exception here stops the
+        whole scan result from opening because of one photo (#1076)."""
+        f = tmp_path / "cut.jpg"
+        Image.new("RGB", (10, 10)).save(
+            str(f), "JPEG", dpi=(72, 72), exif=b"Exif\x00\x00II*\x00\x08"
+        )
+        assert get_exif_datetime_original(str(f)) is None
+
     def test_returns_datetime_when_exif_present(self, tmp_path):
         """Write a JPEG with embedded EXIF tag 36867 (DateTimeOriginal) and verify extraction."""
         import struct
