@@ -32,6 +32,7 @@ if sys.platform == "win32":
 from loguru import logger
 
 from infrastructure.app_data import app_data_root
+from infrastructure.housekeeping import mark_used, trim_cache
 from scanner.thumbnail import (
     THUMBNAIL_SIDE,
     draft_target as _draft_target,
@@ -671,9 +672,14 @@ class ImageService:
         """
         disk_file = self.image_disk_cache_path(path, THUMBNAIL_SIDE, source_mtime_ns)
         if disk_file.exists():
+            mark_used(disk_file)
             return False
         _write_cache_file(disk_file, jpeg)
         return True
+
+    def trim_disk_cache(self) -> int:
+        """Remove old pictures from the disk cache; returns the bytes freed."""
+        return trim_cache(self._disk_path)
 
     # Internal helpers
     def _get_image(
@@ -706,6 +712,7 @@ class ImageService:
             try:
                 jpeg = disk_file.read_bytes()
                 if jpeg and not self._looks_like_placeholder(jpeg):
+                    mark_used(disk_file)
                     cache.put(key, jpeg)
                     return jpeg
                 else:

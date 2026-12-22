@@ -68,6 +68,7 @@ from typing import Optional
 from loguru import logger
 
 from infrastructure.app_data import app_data_root
+from infrastructure.housekeeping import mark_used, trim_cache
 
 # Bump to invalidate the on-disk cache namespace.
 TRANSCODE_RECIPE_VERSION = "1"
@@ -399,10 +400,18 @@ class TranscodeService:
             # Fast path: cache hit (checked inside the key-lock so a
             # concurrent first-call can't race past the rename).
             if out_path.exists():
+                mark_used(out_path)
                 return out_path
 
             self._transcode(source, out_path)
+            # One long video can be hundreds of MB, so the limit is applied
+            # here too and not only at the next start.
+            self.trim_disk_cache()
             return out_path
+
+    def trim_disk_cache(self) -> int:
+        """Remove old videos from the cache; returns the bytes freed."""
+        return trim_cache(self._base_dir.parent)
 
     # ------------------------------------------------------------------
     # Internal helpers
