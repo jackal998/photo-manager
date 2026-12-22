@@ -54,14 +54,18 @@ def turn_upright(image: Image.Image) -> None:
     EXIF parser reports damage with whatever it tripped on (``SyntaxError``,
     ``struct.error``, ``TypeError``, ...), and listing the types seen so far
     lost readable photos from the scan three times, so every exception of the
-    metadata step is contained here. The pixels are decoded first, outside
-    that guard: a picture that does not decode still raises to the caller.
+    metadata step is contained here.
+
+    The ``load()`` after the guard keeps a truncated picture a decode failure:
+    it raises again on every call. It must not come first. Pillow raises only
+    once for a damaged spot in the pixel data, or in a PNG chunk behind it,
+    and then holds what it decoded; that photo is kept, as it always was.
     """
-    image.load()
     try:
         ImageOps.exif_transpose(image, in_place=True)
     except Exception:  # pylint: disable=broad-exception-caught  # noqa: BLE001
-        return
+        pass
+    image.load()
 
 
 def thumbnail_from_image(image: Image.Image) -> bytes:

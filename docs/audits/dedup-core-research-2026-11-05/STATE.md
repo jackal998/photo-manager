@@ -1187,3 +1187,17 @@ Next: wait for the owner merge word per PR; then similarity rule C into the engi
 
 - Owner order: #1076 first, then the step C measurement. PR #1080 (black, pylint) is open beside it.
 - One rule: `scanner.thumbnail.turn_upright` contains every exception of the metadata step; the pixels are decoded outside the guard. Fuzz on readable JPEG / PNG / WebP: 11 of 2,522 dropped from the scan and 72 not shown before, 0 of 2,739 after. 322 real photos: all outputs identical to master.
+
+### 2026-12-23: step C measured, not built (branch feat/reuse-scan-thumbnails, on top of fix/truncated-exif-kept)
+
+- 180 test-set files (45 each JPEG / HEIC / PNG / DNG), NAS, 6 parallel requests like a browser, single run while another job used the machine: first look today 73.1 s in all (median 1.4 to 2.9 s a picture); same pictures from cache files 1.1 s in all (about 10 to 20 ms).
+- Same picture: the scan thumbnail against the review JPEG reads 99 (the cap) on all 165 compared; pixel size equal on 159, within 2 % on 6 (draft undershoot). Average 35.6 KB against 35.9 KB. Writing: 0.63 ms each, one thread.
+- The 15 DNG without a scan thumbnail are JPEG files named .dng (58 of 214 in the test set). My script passed them as raw; the walker reads the magic bytes and types them jpeg.
+- TRAP: the image route keys its cache on `Path.resolve()`, which turns a mapped drive (J:, H:) into its UNC form and fixes letter case. The scan stores the walked form. Keys must be made from the resolved path, by the same function the route uses, or nothing matches.
+- Invalidation is free: the key holds the source mtime, so an edited file misses and is decoded again. A deleted photo leaves its cache file behind; the disk cache has no pruning today (8,107 files, 336 MB on the dev machine).
+- Proposed: after the similarity pass, write the thumbnails of grouped rows into the image service disk cache (skip a key that exists; temp name then rename), and make the image service use the recipe of scanner/thumbnail.py. Waits for the owner.
+
+### 2026-12-23: review of #1081 found three regressions; fixed
+
+- NEEDS-FIX on cff399d: several-image HEIC not shown (pillow-heif re-decodes on every load), JPEG with a damaged spot in the pixels dropped, PNG with a damaged chunk behind the pixels dropped. Cause of the last two: load() ran before the guard. 922-file corpus, master against new: before the correction 224 results lost, after it 0 lost, 50 recovered, 2,716 identical.
+- Lesson: 322 healthy real photos could not show any of the three. Compare old and new on damaged and odd files too.

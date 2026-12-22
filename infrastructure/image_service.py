@@ -741,6 +741,10 @@ class ImageService:
             assert Image is not None
             with Image.open(path) as im:
                 turn_upright(im)
+                # Detach from the file: pillow-heif decodes a HEIC holding
+                # several images again on every load(), which would undo the
+                # resize below and then fail.
+                im = im.copy()
                 if requested_side and requested_side > 0:
                     resampling = getattr(Image, "Resampling", Image)
                     resample = getattr(resampling, "LANCZOS", getattr(resampling, "BICUBIC", 3))

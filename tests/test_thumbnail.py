@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import io
 from pathlib import Path
+import struct
+import zlib
 
 import numpy as np
 import pytest
@@ -143,6 +145,46 @@ class TestTurnUpright:
             turn_upright(image)
             assert image.size == size
             assert image.convert("RGB").getpixel((5, 5))[2] > 150
+
+    def test_a_damaged_spot_in_the_pixels_keeps_the_photo(self):
+        """Pillow raises once for a bad spot in JPEG data and then holds the
+        part it decoded. Such a photo is in the scan today; forgiving only
+        metadata must not push it out."""
+        whole = _jpeg_bytes(_scene(3, (400, 300)), quality=90, progressive=True)
+        start = whole.index(b"\xff\xda") + 20
+        tried = 0
+        for seed in range(400):
+            rng = np.random.default_rng(seed)
+            data = bytearray(whole)
+            for at in rng.integers(start, len(whole) - 2, 20):
+                data[at] = rng.integers(0, 256)
+            with Image.open(io.BytesIO(bytes(data))) as probe:
+                try:
+                    probe.load()
+                    continue  # this damage did not raise
+                except OSError as exc:
+                    if "broken data stream" not in str(exc):
+                        continue
+            tried += 1
+            with Image.open(io.BytesIO(bytes(data))) as image:
+                turn_upright(image)
+                assert image.convert("RGB").size == (400, 300)
+        assert tried, "no seed produced a broken data stream: the test proves nothing"
+
+    def test_a_damaged_png_chunk_behind_the_pixels_keeps_the_photo(self):
+        """PNG metadata may follow the pixel data; Pillow parses it inside
+        ``load()``. Damage there is metadata damage too."""
+        buf = io.BytesIO()
+        _scene(3, (64, 48)).save(buf, "PNG")
+        body = buf.getvalue()[:-12]  # drop IEND
+        text = b"zTXt" + b"k\x00\x00" + zlib.compress(b"x" * 70_000_000)
+        bomb = struct.pack(">I", len(text) - 4) + text + struct.pack(">I", zlib.crc32(text))
+        with Image.open(io.BytesIO(body + bomb)) as probe, pytest.raises(ValueError):
+            probe.load()  # the damage really surfaces while decoding
+
+        with Image.open(io.BytesIO(body + bomb)) as image:
+            turn_upright(image)
+            assert image.size == (64, 48)
 
     def test_a_picture_that_does_not_decode_still_raises(self):
         """Only metadata damage is forgiven: a half-copied file must stay a

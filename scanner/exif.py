@@ -780,7 +780,7 @@ def _xmp_has_local_name(xmp_bytes: Optional[bytes], local_name: str) -> bool:
         return False
     try:
         root = ET.fromstring(xmp_bytes)
-    except ET.ParseError:
+    except (ET.ParseError, ValueError, LookupError):  # the last two: odd encoding=
         return local_name.encode("ascii", "ignore") in xmp_bytes
     for elem in root.iter():
         if elem.tag.rsplit("}", 1)[-1] == local_name:
@@ -808,7 +808,7 @@ def _xmp_tag_value(xmp_bytes: Optional[bytes], local_name: str) -> Optional[str]
         return None
     try:
         root = ET.fromstring(xmp_bytes)
-    except ET.ParseError:
+    except (ET.ParseError, ValueError, LookupError):  # the last two: odd encoding=
         return None
     for elem in root.iter():
         if elem.tag.rsplit("}", 1)[-1] == local_name:

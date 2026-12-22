@@ -236,6 +236,19 @@ class TestBytesContract:
         with PILImage.open(io.BytesIO(shown)) as image:
             assert image.size == (32, 24)
 
+    def test_a_heic_holding_several_images_is_shown(self, tmp_path):
+        """pillow-heif decodes such a file again on every ``load()``: resizing
+        the opened image in place was undone and the loader returned nothing."""
+        pytest.importorskip("pillow_heif").register_heif_opener()
+        path = tmp_path / "burst.heic"
+        first, second = (PILImage.new("RGB", (1600, 1200), c) for c in ("red", "blue"))
+        first.save(path, "HEIF", save_all=True, append_images=[second])
+
+        shown = ImageService()._load_via_pillow_generic(str(path), 512)
+
+        with PILImage.open(io.BytesIO(shown)) as image:
+            assert image.size == (512, 384)
+
     def test_get_preview_bytes_returns_jpeg(self, tmp_path):
         """get_preview also returns JPEG bytes (same contract as get_thumbnail)."""
         svc = ImageService.__new__(ImageService)
