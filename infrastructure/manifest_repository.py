@@ -246,7 +246,7 @@ UPDATE migration_manifest SET outcome = 'deleted', executed = 1, is_locked = 0
 
 # A9 — Execute's pre-call re-check: a plain read of the lock and the outcome.
 _ROW_STATE_SQL = """
-SELECT is_locked, outcome FROM migration_manifest WHERE source_path = ?
+SELECT is_locked, outcome, user_decision FROM migration_manifest WHERE source_path = ?
 """
 
 # #821 — every in-review row, for the open-time skip-directory reconcile.
@@ -700,8 +700,9 @@ class DeleteSession:
         self._conn = conn
         self._verb = verb
 
-    def row_states(self, path: str) -> list[tuple[int, str]]:
-        """``(is_locked, outcome)`` for every row with this source path."""
+    def row_states(self, path: str) -> list[tuple[int, str, str]]:
+        """``(is_locked, outcome, user_decision)`` for every row with this
+        source path."""
         return self._conn.execute(_ROW_STATE_SQL, (path,)).fetchall()
 
     def record_deleted(self, path: str) -> None:

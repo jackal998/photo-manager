@@ -8,6 +8,7 @@ red tests for the stale-plan, SQL-guard and record_deleted acceptance items.
 from __future__ import annotations
 
 import os
+from contextlib import closing
 import sqlite3
 from pathlib import Path
 
@@ -422,6 +423,21 @@ def recycle_step(monkeypatch):
     return step
 
 
+def _set_decision(manifest: Path, path: str, decision: str) -> None:
+    with closing(sqlite3.connect(manifest)) as conn, conn:
+        conn.execute(
+            "UPDATE migration_manifest SET user_decision = ? WHERE source_path = ?",
+            (decision, path),
+        )
+
+
+def _read_decision(manifest: Path, path: str) -> str:
+    with closing(sqlite3.connect(manifest)) as conn:
+        return conn.execute(
+            "SELECT user_decision FROM migration_manifest WHERE source_path = ?", (path,)
+        ).fetchone()[0]
+
+
 def _set_outcome(manifest: Path, path: str, outcome: str) -> None:
     conn = sqlite3.connect(str(manifest))
     try:
@@ -524,6 +540,45 @@ class TestExecuteRowRecheck:
         assert os.path.exists(handled), "a row already handled is not re-deleted"
         assert _read_row(manifest, handled)[:3] == ("deleted", 0, 0)
         assert handled in [p for p, _reason in result["failed"]]
+
+    @pytest.mark.parametrize("decision", ["keep", "", "ignore"])
+    def test_row_no_longer_marked_delete_is_not_deleted(self, tmp_path, recycle_step, decision):
+        """#1028: the user took the delete back while the run was going."""
+        manifest, row_a, row_b = _two_deletes(tmp_path)
+
+        def _withdraw_others(path: str) -> None:
+            if len(recycle_step.calls) == 1:
+                for other in (row_a, row_b):
+                    if str(other) != path:
+                        _set_decision(manifest, str(other), decision)
+
+        recycle_step.before = _withdraw_others
+
+        result = execute_decisions(str(manifest), recycle=True)
+
+        assert len(recycle_step.calls) == 1
+        kept = str(row_b) if recycle_step.calls[0] == str(row_a) else str(row_a)
+        assert os.path.exists(kept), "a file whose delete was taken back is not deleted"
+        assert _read_row(manifest, kept)[:3] == ("", 0, 0), "it stays in review"
+        assert _read_decision(manifest, kept) == decision
+        assert kept in [p for p, _reason in result["failed"]]
+
+    def test_row_named_but_unlocked_at_the_gate_then_locked_is_not_deleted(
+        self, tmp_path, recycle_step
+    ):
+        """#1026: naming a row confirms the lock it had, not one set later."""
+        manifest, row_a, row_b = _two_deletes(tmp_path)
+        _lock_the_others_before_first_call(recycle_step, manifest, [row_a, row_b])
+
+        result = execute_decisions(
+            str(manifest), recycle=True, confirmed_locked=[str(row_a), str(row_b)]
+        )
+
+        assert len(recycle_step.calls) == 1
+        locked = str(row_b) if recycle_step.calls[0] == str(row_a) else str(row_a)
+        assert os.path.exists(locked)
+        assert _read_row(manifest, locked)[:3] == ("", 0, 1), "the new lock stays"
+        assert locked in [p for p, _reason in result["failed"]]
 
     def test_row_locked_before_and_named_is_still_deleted(self, tmp_path, recycle_step):
         manifest, row_a, row_b = _two_deletes(tmp_path)
