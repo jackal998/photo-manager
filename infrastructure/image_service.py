@@ -32,7 +32,7 @@ if sys.platform == "win32":
 from loguru import logger
 
 from infrastructure.app_data import app_data_root
-from infrastructure.housekeeping import mark_used, trim_cache
+from infrastructure.housekeeping import is_cache_file, mark_used, trim_cache
 from scanner.thumbnail import (
     THUMBNAIL_SIDE,
     draft_target as _draft_target,
@@ -530,7 +530,9 @@ class ImageService:
             legacy_jpgs = [
                 f
                 for f in self._disk_path.glob("*.jpg")
-                if f.is_file()
+                # Only names this app gave: the folder is a setting and can
+                # hold the user's own photos.
+                if is_cache_file(f) and f.is_file()
             ]
             if not legacy_jpgs:
                 return

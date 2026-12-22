@@ -8,11 +8,13 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+import zipfile
 
 from fastapi.testclient import TestClient
 from PIL import Image
 import pytest
 
+from infrastructure import housekeeping
 from infrastructure.housekeeping import clean_up, mark_used, trim_cache, trim_logs
 from infrastructure.image_service import ImageService
 
@@ -50,8 +52,8 @@ class TestCache:
 
     def test_files_left_half_written_by_a_killed_app_go(self, tmp_path):
         picture = _file(tmp_path / "v1" / f"{_key('a')}.{'0' * 32}.tmp", 2)
-        video = _file(tmp_path / "v1" / f"{_key('b')}.mp4.tmp", 2)
-        being_written = _file(tmp_path / "v1" / f"{_key('c')}.mp4.tmp", 0)
+        video = _file(tmp_path / "v1" / f"{_key('b')}_tmp.mp4", 2)
+        being_written = _file(tmp_path / "v1" / f"{_key('c')}_tmp.mp4", 0)
         trim_cache(tmp_path)
         assert not picture.exists() and not video.exists() and being_written.exists()
 
@@ -61,8 +63,22 @@ class TestCache:
             _file(tmp_path / name, 900)
             for name in ("IMG_0001.jpg", "v1/IMG_0002.jpg", "v1/clip.mp4", "v2 trip/a.jpg")
         ]
+        ImageService({"thumbnail_disk_cache_dir": str(tmp_path)})
         trim_cache(tmp_path, limit_bytes=0)
         assert all(p.exists() for p in photos)
+
+    def test_a_video_opened_while_the_clean_up_runs_stays(self, tmp_path, monkeypatch):
+        opened = _file(tmp_path / "v1" / f"{_key('old')}.mp4", 40)
+        _file(tmp_path / "v1" / f"{_key('new')}.mp4", 0)
+        remove = housekeeping._remove
+
+        def opened_just_before(path, seen):
+            mark_used(path)
+            return remove(path, seen)
+
+        monkeypatch.setattr(housekeeping, "_remove", opened_just_before)
+        trim_cache(tmp_path)
+        assert opened.exists()
 
     def test_looking_at_a_picture_keeps_it(self, tmp_path):
         photo = tmp_path / "photo.jpg"
@@ -99,7 +115,34 @@ class TestLogs:
         old = _file(tmp_path / "logs" / "app_20260101.log", 200, b"start\r\n" + record + b"end\r\n")
         trim_logs(tmp_path / "logs", tmp_path / "delete_logs")
         assert not old.exists()
-        assert (tmp_path / "delete_logs" / "from_app_20260101.txt").read_bytes() == record
+        assert (tmp_path / "delete_logs" / "from_app_20260101.log.txt").read_bytes() == record
+
+    def test_a_rotated_log_keeps_its_deletions_too(self, tmp_path):
+        """loguru zips a log that reaches the rotation size."""
+        old = tmp_path / "logs" / "app_20260101.2026-01-01_10-00-00_000000.log.zip"
+        old.parent.mkdir()
+        with zipfile.ZipFile(old, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("app_20260101.log", b"start\nDeleted file: a.jpg\n")
+        broken = _file(old.with_name("app_20260102.log.zip"), 20, b"not a zip")
+        _file(old, 20, old.read_bytes())
+        trim_logs(tmp_path / "logs", tmp_path / "delete_logs")
+        assert not old.exists() and broken.exists()
+        (saved,) = (tmp_path / "delete_logs").iterdir()
+        assert saved.read_bytes() == b"Deleted file: a.jpg\n"
+
+    def test_a_full_disk_never_empties_a_record_saved_earlier(self, tmp_path, monkeypatch):
+        _file(tmp_path / "logs" / "app_20260101.log", 20, b"Deleted file: a\n")
+        saved = _file(tmp_path / "delete_logs" / "from_app_20260101.log.txt", 0, b"Deleted file: a\n")
+        write = Path.write_bytes
+
+        def disk_full(path, data):
+            write(path, b"")
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(Path, "write_bytes", disk_full)
+        trim_logs(tmp_path / "logs", tmp_path / "delete_logs")
+        assert saved.read_bytes() == b"Deleted file: a\n"
+        assert list((tmp_path / "delete_logs").iterdir()) == [saved]
 
     def test_a_log_stays_when_its_deletions_cannot_be_saved(self, tmp_path):
         old = _file(tmp_path / "logs" / "app_20260101.log", 200, b"Deleted file: a\n")
@@ -112,7 +155,7 @@ def test_a_failing_step_does_not_stop_the_others():
     done = []
 
     def broken() -> int:
-        raise OSError("drive gone")
+        raise ValueError("anything")
 
     clean_up(broken, lambda: done.append(1) or 0)
     assert done == [1]

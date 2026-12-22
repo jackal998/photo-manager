@@ -878,8 +878,8 @@ class TestPreviewRecipeVersion:
         of the version namespace.
         """
         # Seed two legacy files directly in thumbs/ root
-        legacy_a = tmp_path / "aaa.jpg"
-        legacy_b = tmp_path / "bbb.jpg"
+        legacy_a = tmp_path / f"{'a' * 40}.jpg"
+        legacy_b = tmp_path / f"{'b' * 40}.jpg"
         legacy_a.write_bytes(b"old-thumb-a")
         legacy_b.write_bytes(b"old-thumb-b")
 
@@ -1198,7 +1198,7 @@ class TestStatusReporterWiring:
         for the migration notice would leave the user staring at a slower-than-
         normal first launch with no idea that the cache is rebuilding.
         """
-        legacy = tmp_path / "old.jpg"
+        legacy = tmp_path / f"{'c' * 40}.jpg"
         legacy.write_bytes(b"legacy-thumb")
 
         reporter = MagicMock()
@@ -1229,7 +1229,7 @@ class TestStatusReporterWiring:
         construction silently drops the notice — the user sees no status
         indication of the one-time rebuild.
         """
-        legacy = tmp_path / "old.jpg"
+        legacy = tmp_path / f"{'c' * 40}.jpg"
         legacy.write_bytes(b"legacy-thumb")
 
         svc = ImageService.__new__(ImageService)

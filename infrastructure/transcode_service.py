@@ -40,8 +40,8 @@ one that just failed.
 Cache design mirrors image_service.py:
 - Versioned sub-directory under the configured base dir.
 - Cache key = sha1(source_path | mtime_ns).hexdigest() + ".mp4".
-- Atomic write: transcode to <key>.mp4.tmp, os.replace → <key>.mp4 on
-  success; delete .tmp on failure so no half-written file survives.
+- Atomic write: transcode to <key>_tmp.mp4, os.replace → <key>.mp4 on
+  success; delete it on failure so no half-written file survives.
 - Two concurrency guards:
   (a) Per-cache-key Lock: serialises concurrent requests for the SAME
       source so the second caller finds the cache hit after the first
