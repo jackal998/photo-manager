@@ -337,7 +337,7 @@ class TestGuardedOutcomeSql:
         with ManifestRepository().write_txn(str(manifest), verb="skip_now") as tx:
             changed = tx.transition(
                 [str(f1)], from_outcome="", to_outcome="ignored",
-                confirmed=set(), lock_after=False,
+                confirmed=set(),
             )
 
         assert changed == 0
@@ -370,7 +370,7 @@ class TestTxnMarkerAndTransition:
         with ManifestRepository().write_txn(str(manifest), verb="skip_now") as tx:
             changed = tx.transition(
                 [str(f1)], from_outcome="ignored", to_outcome="",
-                confirmed=set(), lock_after=False,
+                confirmed=set(),
             )
 
         assert changed == 0

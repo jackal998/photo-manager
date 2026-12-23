@@ -142,6 +142,8 @@ export function LockConfirmDialog() {
     const original = lockConflict?.originalPaths ?? [];
     const pendingDecision = lockConflict?.pendingDecision ?? "";
     const groupNumber = lockConflict?.groupNumber;
+    const undoable = lockConflict?.undoable;
+    const relock = lockConflict?.relock;
     clearConflict();
     if (op === "execute") {
       // A8: name the rows this dialog showed. A row locked after it opened is
@@ -158,9 +160,10 @@ export function LockConfirmDialog() {
         void applyBestCopy(groupNumber, { confirmedLocked: lockedPaths });
       }
     } else if (op === "restore") {
-      void restoreToReview(original, { confirmedLocked: lockedPaths });
+      void restoreToReview(original, { confirmedLocked: lockedPaths, relock });
     } else {
-      void removeFromList(original, lockedPaths);
+      // #1007 — a forced Skip offers Undo like any other Skip.
+      void removeFromList(original, lockedPaths, { undoable });
     }
   }
 
@@ -182,6 +185,8 @@ export function LockConfirmDialog() {
     const original = lockConflict?.originalPaths ?? [];
     const pendingDecision = lockConflict?.pendingDecision ?? "";
     const groupNumber = lockConflict?.groupNumber;
+    const undoable = lockConflict?.undoable;
+    const relock = lockConflict?.relock;
     // Filter the original scope to exclude locked paths, then re-run.
     const unlockedPaths = original.filter((p) => !lockedSet.has(p));
     clearConflict();
@@ -202,10 +207,10 @@ export function LockConfirmDialog() {
       }
     } else if (op === "restore") {
       // Restore only the unlocked subset; the locked rows stay dismissed.
-      void restoreToReview(unlockedPaths);
+      void restoreToReview(unlockedPaths, { relock });
     } else {
       // Re-run remove with only the unlocked subset.
-      void removeFromList(unlockedPaths);
+      void removeFromList(unlockedPaths, [], { undoable });
     }
   }
 

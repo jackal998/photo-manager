@@ -986,6 +986,23 @@ class TestPostRestore:
         assert _read_outcome(manifest, str(f2)) == ""
         assert _read_is_locked(manifest, str(f2)) is False
 
+    def test_undo_of_a_forced_skip_relocks_the_row(self, client_with_roots, tmp_path):
+        """#1007 through HTTP: a confirmed skip clears the lock, relock restores it."""
+        client, root = client_with_roots
+        manifest, (f1, f2) = self._locked_skipped_manifest(tmp_path)
+        paths = [str(f1), str(f2)]
+        body = {"manifest_path": str(manifest), "file_paths": paths}
+        client.post("/api/restore", json={**body, "confirmed_locked": paths})
+        assert _read_is_locked(manifest, str(f1)) is False
+        client.post("/api/remove", json=body)
+
+        resp = client.post("/api/restore", json={**body, "relock": [str(f1)]})
+
+        assert resp.status_code == 200, resp.text
+        assert _read_outcome(manifest, str(f1)) == ""
+        assert _read_is_locked(manifest, str(f1)) is True
+        assert _read_is_locked(manifest, str(f2)) is False
+
     def test_missing_manifest_returns_404(self, client_with_roots, tmp_path):
         client, root = client_with_roots
         resp = client.post("/api/restore", json={

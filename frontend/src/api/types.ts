@@ -307,6 +307,8 @@ export interface RestoreRequest {
   manifest_path: string;
   file_paths: string[];
   confirmed_locked?: string[];
+  /** Rows that were locked before the skip: they come back locked (#1007). */
+  relock?: string[];
 }
 
 export interface RestoreResult {

@@ -31,6 +31,10 @@ Web slice (all assertions via Playwright testids + sqlite + GET /api/manifest):
          q88/q80 (decision='delete'), q72/q65 (decision='').
        - GET /api/manifest (serialization layer): same decisions + is_locked.
 
+  6. (#1009) The apply raises the undo toast: it says 2 files were set to
+     Delete and 1 locked file is unchanged. Undo puts every row back exactly
+     as it was before the apply, q95's lock included.
+
 Qt divergences:
   - Qt reads a FIXED manifest (qa/run-manifest.sqlite); the web app scans into a
     per-run tempdir, so this scenario sqlite-connects to the tempdir db_path it
@@ -64,6 +68,8 @@ from qa.web.testid_constants import (
     ACTION_LOCK_CONFIRM_BTN_CANCEL,
     EXECUTE_ALL_DELETE_CONFIRM,
     EXECUTE_ALL_DELETE_CONFIRM_YES,
+    MAIN_TOAST,
+    MAIN_TOAST_UNDO,
     MENU_ACTION,
     MENU_ACTION_SET,
 )
@@ -247,6 +253,11 @@ def run(*, base_url: str) -> None:
             # The dialog closes after a successful skip_locked re-POST.
             page.get_by_test_id(ACTION_DIALOG).wait_for(state="hidden", timeout=10_000)
 
+            # Step 6's toast: hover it now, which stops its ~6 s timer.
+            toast = page.get_by_test_id(MAIN_TOAST)
+            toast.wait_for(state="visible", timeout=5_000)
+            toast.hover()
+
             # ── Step 5: assert both layers ────────────────────────────────
             db_state = _read_db_state(db_path)
             api_state = _api_state(_get_manifest(base_url, db_path))
@@ -267,6 +278,22 @@ def run(*, base_url: str) -> None:
                     assert state[name][0] == "", (
                         f"[{label}] non-match {name} was modified: {state[name]}"
                     )
+
+            # ── Step 6 (#1009): the bulk apply can be undone ──────────────
+            toast_text = toast.inner_text()
+            print(f"probe_status: s32 undo toast={toast_text!r}")
+            assert "2 files set to Delete" in toast_text, toast_text
+            assert "1 locked file unchanged" in toast_text, toast_text
+            with page.expect_response(
+                lambda r: "/api/decision" in r.url and r.request.method == "PATCH",
+                timeout=15_000,
+            ):
+                page.get_by_test_id(MAIN_TOAST_UNDO).click()
+            toast.wait_for(state="detached", timeout=5_000)
+            undone = _read_db_state(db_path)
+            assert undone == after_lock, (
+                f"Undo must put every row back as it was: {undone} vs {after_lock}"
+            )
     finally:
         import shutil
 

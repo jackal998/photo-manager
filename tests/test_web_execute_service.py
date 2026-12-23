@@ -909,6 +909,35 @@ class TestRestoreToReview:
             str(f0), str(f1), str(f2)
         }
 
+    def test_undo_of_a_forced_skip_brings_the_lock_back(self, tmp_path):
+        """#1007: the skip cleared f0's lock, so the undo that names it locks it
+        again; f1 was never locked and stays unlocked."""
+        manifest, (f0, f1, _f2) = self._three_row_group(tmp_path)
+        ManifestRepository().batch_update_lock_state(
+            str(manifest), {str(f0): True}, verb="bulk_lock"
+        )
+        remove_from_review(
+            str(manifest), [str(f0), str(f1)], confirmed_locked=[str(f0)]
+        )
+        assert _read_col(manifest, str(f0), "is_locked") == 0
+
+        result = restore_to_review(
+            str(manifest), [str(f0), str(f1)], relock=[str(f0)]
+        )
+
+        assert result["restored"] == 2
+        assert _read_col(manifest, str(f0), "is_locked") == 1
+        assert _read_col(manifest, str(f1), "is_locked") == 0
+
+    def test_relock_never_touches_a_row_it_does_not_restore(self, tmp_path):
+        """A row still in review keeps its own lock state, whatever is named."""
+        manifest, (f0, f1, _f2) = self._three_row_group(tmp_path)
+        remove_from_review(str(manifest), [str(f0)])
+
+        restore_to_review(str(manifest), [str(f0), str(f1)], relock=[str(f1)])
+
+        assert _read_col(manifest, str(f1), "is_locked") == 0
+
     def test_never_returns_a_deleted_row_to_review(self, tmp_path):
         # A 'deleted' row's file is in the Recycle Bin; putting it back in
         # review would offer to delete a file that is no longer there.

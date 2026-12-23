@@ -149,6 +149,19 @@ describe("Toast", () => {
     expect(toast).toHaveTextContent("復原");
   });
 
+  // #1009 — a Set Action apply can write the lock instead of a decision.
+  it.each([
+    ["bulk-lock", "2 files locked"],
+    ["bulk-unlock", "2 files unlocked"],
+  ] as const)("a %s says so, and its Undo is the decision PATCH", (kind, text) => {
+    seedToast({ kind, groupNumber: null, affectedCount: 2, lockedCount: 0 });
+    render(<Toast />);
+    expect(screen.getByTestId(MAIN_TOAST)).toHaveTextContent(text);
+    fireEvent.click(screen.getByTestId(MAIN_TOAST_UNDO));
+    expect(undoMock).toHaveBeenCalledTimes(1);
+    expect(undoSkipMock).not.toHaveBeenCalled();
+  });
+
   it("Undo on an immediate Skip dispatches undoSkipNow, not undoKeepBest", () => {
     seedToast({ kind: "skip-now", groupNumber: null, affectedCount: 1 });
     render(<Toast />);

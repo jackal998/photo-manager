@@ -41,6 +41,10 @@ Web slice — main-tree multi-selection + #694 finalize:
      /api/restore) must put BOTH rows back in the tree, still undecided, with
      the other rows' staged decisions untouched.
 
+  E. UNDO OF A FORCED SKIP (#1007): lock q65, skip [q72, q65], and answer
+     "Unlock & Apply" in the lock dialog. That skip offers Undo too, and Undo
+     brings q65 back LOCKED, as it was.
+
   NO GROUP-HEADER SELECTION: the web GroupRow is collapse-only, so the desktop
   group→file expansion sub-branch has no web equivalent and is dropped.
 
@@ -75,9 +79,11 @@ from qa.web._invariants import (
     run_scan,
 )
 from qa.web.testid_constants import (
+    CTX_LOCK,
     CTX_SET_ACTION_DELETE,
     CTX_SET_ACTION_KEEP,
     CTX_SET_ACTION_REMOVE,
+    LOCK_CONFIRM_BTN_UNLOCK_APPLY,
     MAIN_FILTER_INPUT,
     MAIN_TOAST,
     MAIN_TOAST_UNDO,
@@ -110,6 +116,14 @@ def _decisions(manifest: dict) -> dict[str, str]:
         for it in group.get("items", []):
             out[Path(it["file_path"]).name] = it.get("user_decision", "") or ""
     return out
+
+
+def _locks(manifest: dict) -> dict[str, bool]:
+    return {
+        Path(it["file_path"]).name: bool(it["is_locked"])
+        for group in manifest.get("groups", [])
+        for it in group.get("items", [])
+    }
 
 
 def _await_decisions(
@@ -341,5 +355,39 @@ def run(*, base_url: str) -> None:
                     state="visible", timeout=5_000
                 )
             page.get_by_test_id(MAIN_TOAST).wait_for(state="detached", timeout=5_000)
+
+            # ── Branch E — Undo of a Skip forced past a lock (#1007) ──────────
+            right_click_row(page, row_file_testid(gid, _Q65))
+            with page.expect_response(
+                lambda r: "/api/lock" in r.url and r.request.method == "PATCH",
+                timeout=15_000,
+            ):
+                click_context_item(page, CTX_LOCK)
+            before = _get_manifest(base_url, db_path)
+            assert _locks(before)[_Q65] is True, "branch E: q65 was not locked"
+
+            click_row(page, row_file_testid(gid, _Q72))
+            ctrl_click_row(page, row_file_testid(gid, _Q65))
+            right_click_row(page, row_file_testid(gid, _Q72))
+            click_context_item(page, CTX_SET_ACTION_REMOVE)
+            page.get_by_test_id(LOCK_CONFIRM_BTN_UNLOCK_APPLY).click()
+            toast.wait_for(state="visible", timeout=5_000)
+            toast.hover()
+            post_e = _await_removed(base_url, db_path, (_Q72, _Q65))
+            assert _Q65 not in post_e and _Q72 not in post_e, (
+                f"branch E: the forced skip left rows behind: {sorted(post_e)}"
+            )
+            with page.expect_response(
+                lambda r: "/api/restore" in r.url and r.request.method == "POST",
+                timeout=15_000,
+            ):
+                page.get_by_test_id(MAIN_TOAST_UNDO).click()
+            toast.wait_for(state="detached", timeout=5_000)
+            after = _get_manifest(base_url, db_path)
+            print(f"probe_status: s20 branch_e locks={_locks(after)}")
+            assert _locks(after) == _locks(before), (
+                f"branch E: Undo must bring the lock back: {_locks(after)}"
+            )
+            assert _decisions(after) == _decisions(before)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)

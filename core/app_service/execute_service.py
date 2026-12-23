@@ -172,6 +172,7 @@ def _transition_outcome(
     to_outcome: str,
     verb: str,
     named: Collection[str] | None = None,
+    relock: Collection[str] = (),
 ) -> int:
     """Plan, refuse and write one outcome transition in one IMMEDIATE txn (A4).
 
@@ -187,6 +188,7 @@ def _transition_outcome(
             from_outcome=from_outcome,
             to_outcome=to_outcome,
             named=named,
+            relock=relock,
         )
 
 
@@ -475,6 +477,7 @@ def restore_to_review(
     file_paths: list[str],
     allowed_roots: list[str] | None = None,
     confirmed_locked: Collection[str] = (),
+    relock: Collection[str] = (),
 ) -> dict[str, Any]:
     """Undo an immediate Skip: put dismissed rows back in review (#909).
 
@@ -488,6 +491,9 @@ def restore_to_review(
     unless it is named in ``confirmed_locked`` — then it is unlocked and
     restored in one write.
 
+    A Skip the user forced through the lock dialog cleared the lock; ``relock``
+    names those rows and the same write locks them again (#1007).
+
     Args:
         manifest_path: Absolute path to the manifest sqlite.
         file_paths: Paths to return to review.
@@ -495,6 +501,8 @@ def restore_to_review(
             ``file_paths`` are skipped (not restored), as in remove.
         confirmed_locked: Locked dismissed rows the user confirmed by name.
             A locked dismissed row that is not named raises ValueError.
+        relock: Rows that were locked before the skip; each one that is
+            restored comes back locked.
 
     Returns:
         Dict with keys: restored (rows changed), groups.
@@ -523,6 +531,7 @@ def restore_to_review(
     restored = _transition_outcome(
         repo, manifest_path, safe_paths, verdict,
         from_outcome="ignored", to_outcome="", named=named, verb="restore",
+        relock=relock,
     )
 
     from core.app_service.review_service import load_review

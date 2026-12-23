@@ -210,7 +210,11 @@ export function ActionDialog() {
   // ---------------------------------------------------------------------------
 
   const doApply = useCallback(
-    async (opts: { confirmedLocked?: string[]; skipLocked?: boolean }) => {
+    async (opts: {
+      confirmedLocked?: string[];
+      skipLocked?: boolean;
+      lockedCount?: number;
+    }) => {
       try {
         await applyBulkDecide(opts);
         // Recent patterns (#741 sub-item B): record AFTER a successful apply
@@ -277,8 +281,8 @@ export function ActionDialog() {
   // rows stay locked + undecided (#674, mirrors Qt APPLY_UNLOCKED_ONLY).
   const handleLockConfirmUnlockedOnly = useCallback(async () => {
     setLockConfirmOpen(false);
-    await doApply({ skipLocked: true });
-  }, [doApply]);
+    await doApply({ skipLocked: true, lockedCount: lockConflictPaths.length });
+  }, [doApply, lockConflictPaths]);
 
   const handleLockConfirmCancel = useCallback(() => {
     setLockConfirmOpen(false);

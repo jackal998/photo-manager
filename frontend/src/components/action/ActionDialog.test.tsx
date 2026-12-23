@@ -608,7 +608,8 @@ describe("ActionDialog", () => {
     expect(unlockedOnlyBtn).not.toBeDisabled(); // 2 unlocked rows
     await user.click(unlockedOnlyBtn);
     await waitFor(() => {
-      expect(applyMock).toHaveBeenCalledWith({ skipLocked: true });
+      // lockedCount: the toast says how many locked rows were left out (#1009).
+      expect(applyMock).toHaveBeenCalledWith({ skipLocked: true, lockedCount: 1 });
     });
   });
 

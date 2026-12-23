@@ -53,6 +53,7 @@ import { isDecisionSortStale, snapshotDecisions } from "../lib/decisionSort";
 import { loadPanelWidths, savePanelWidths, clampPanelWidth } from "../lib/panelWidths";
 import { loadDensity, saveDensity, type Density } from "../lib/density";
 import { visibleSelection } from "../lib/rowFilter";
+import { bulkApplyToast } from "../lib/bulkApplyToast";
 import { normalizePrunePref } from "../lib/prune";
 import type { PrunePref } from "../lib/prune";
 import {
@@ -952,7 +953,9 @@ export const useAppStore = create<AppStore>()(
             snapshot.push({
               file_path: row.file_path,
               decision: row.user_decision,
-              locked: row.is_locked,
+              // A row the lock dialog named was locked, even when this
+              // screen had not read that lock yet.
+              locked: row.is_locked || confirmedLocked.includes(row.file_path),
             });
           }
         }
@@ -1012,6 +1015,7 @@ export const useAppStore = create<AppStore>()(
                 err.lockedPaths ?? []
               ),
               op: "remove",
+              undoable: opts.undoable === true,
               // Preserve the original path list so "Unlocked Only" can filter
               // out the locked paths and remove the rest.
               originalPaths: [...paths],
@@ -1160,6 +1164,10 @@ export const useAppStore = create<AppStore>()(
             state.toast.prunedPaths = [
               ...(state.toast.prunedPaths ?? []),
               ...result.pruned,
+            ];
+            state.toast.prunedLocked = [
+              ...(state.toast.prunedLocked ?? []),
+              ...confirmed.filter((p) => result.pruned.includes(p)),
             ];
           }
         });
@@ -1474,10 +1482,13 @@ export const useAppStore = create<AppStore>()(
     },
 
     async applyBulkDecide(opts = {}) {
-      const { confirmedLocked = [], skipLocked = false } = opts;
+      const { confirmedLocked = [], skipLocked = false, lockedCount = 0 } = opts;
       const manifestPath = get().manifest.path;
       if (manifestPath === null) return;
       const { field, pattern, action: actionValue } = get().action;
+      // #1009 — the rows as they are BEFORE the write; which of them it touches
+      // is only known from the response.
+      const groupsBefore = get().manifest.groups;
 
       // A real apply supersedes any in-flight preview (groups are about to
       // change), so bump the sequence to invalidate pending preview responses.
@@ -1511,6 +1522,18 @@ export const useAppStore = create<AppStore>()(
           // Bulk-decide may drop rows (ignore/remove) — clear the selection.
           state.selection.selectedPaths = [];
           state.selection.anchorPath = null;
+          // #1009 — the same Undo as the toolbar's bulk verbs.
+          const toast = bulkApplyToast(
+            groupsBefore,
+            result,
+            actionValue,
+            confirmedLocked,
+            lockedCount
+          );
+          if (toast !== null) {
+            _toastSeq += 1;
+            state.toast = { ...toast, id: _toastSeq };
+          }
         });
       } catch (err) {
         set((state) => {
@@ -1898,16 +1921,20 @@ export const useAppStore = create<AppStore>()(
         ...toast.snapshot.map((row) => row.file_path),
         ...(toast.prunedPaths ?? []),
       ];
+      // #1007 — a row the lock dialog forced lost its lock with the skip (or
+      // with the prune after it). Undo puts the lock back.
+      const relock = [
+        ...toast.snapshot.filter((row) => row.locked).map((row) => row.file_path),
+        ...(toast.prunedLocked ?? []),
+      ];
       try {
-        // A skip writes nothing but outcome='ignored' (no file I/O, no CSV,
-        // no decision or lock change — a locked row 409s before any write),
-        // and neither does POST /api/prune after it, so resetting outcome on
-        // the same rows is the whole reversal. (A LOCKED singleton only
-        // prunes after the lock dialog's own confirmed unlock PATCH; that
-        // unlock is not reversed here.)
+        // A skip writes outcome='ignored' and clears a confirmed lock (no
+        // file I/O, no CSV, no decision change), and so does POST /api/prune
+        // after it, so resetting both on the same rows is the whole reversal.
         const result = await postRestore({
           manifest_path: manifestPath,
           file_paths: restorePaths,
+          relock,
         });
         set((state) => {
           // An Undo already in flight when another manifest was opened still
@@ -1929,6 +1956,7 @@ export const useAppStore = create<AppStore>()(
               paths: err.lockedPaths ?? [],
               op: "restore",
               originalPaths: restorePaths,
+              relock,
             };
           });
           return;
@@ -1957,6 +1985,10 @@ export const useAppStore = create<AppStore>()(
           manifest_path: manifestPath,
           file_paths: paths,
           confirmed_locked: opts.confirmedLocked ?? [],
+          // The dialog said a row it named comes back unlocked.
+          relock: (opts.relock ?? []).filter(
+            (p) => !(opts.confirmedLocked ?? []).includes(p)
+          ),
         });
         set((state) => {
           // Same guard as undoSkipNow: a manifest opened meanwhile keeps its groups.
@@ -1977,6 +2009,7 @@ export const useAppStore = create<AppStore>()(
               ),
               op: "restore",
               originalPaths: [...paths],
+              relock: opts.relock ?? [],
             };
           });
         } else {
