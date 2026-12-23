@@ -1,0 +1,75 @@
+"""Hand the scan's thumbnails to the review screen's picture cache.
+
+The hash pass already made every review thumbnail (``scanner.thumbnail``) and
+the similarity pass has read it. Without this step the review would open and
+decode each of those files a second time. Only grouped rows are handed over:
+they are the ones the review is about, and each picture takes disk space.
+"""
+from __future__ import annotations
+
+import io
+from collections.abc import Callable, Iterable
+from pathlib import Path
+
+from PIL import Image
+
+from scanner.dedup import HashResult, ManifestRow
+from scanner.thumbnail import DRAFT_UNDERSHOOT, SCAN_ONLY, THUMBNAIL_SIDE
+
+#: ``(resolved path, source mtime in ns, JPEG bytes) -> stored?``
+KeepThumbnail = Callable[[str, int, bytes], bool]
+
+
+def _as_the_review_makes_it(jpeg: bytes, hashed: HashResult) -> bool:
+    """Whether the review would make this very picture from the file.
+
+    Two kinds of RAW differ. One with a small embedded preview: the scan
+    measures from the preview, the review develops the file in full, so the
+    small picture would blur the row. One without an embedded JPEG: the scan
+    develops it with other settings (:data:`~scanner.thumbnail.SCAN_ONLY`).
+    """
+    wanted = THUMBNAIL_SIDE * (1.0 - DRAFT_UNDERSHOOT)
+    source = max(hashed.pixel_width or 0, hashed.pixel_height or 0)
+    with Image.open(io.BytesIO(jpeg)) as thumbnail:
+        if thumbnail.info.get("comment") == SCAN_ONLY:
+            return False
+        return max(thumbnail.size) >= (min(source, wanted) if source else wanted)
+
+
+def hand_over_thumbnails(
+    rows: Iterable[ManifestRow],
+    hash_results: Iterable[HashResult],
+    keep: KeepThumbnail,
+    cancelled: Callable[[], bool] = lambda: False,
+) -> tuple[int, int]:
+    """Give ``keep`` the thumbnail of every grouped row; return how many it
+    stored and how many could not be stored.
+
+    The path is resolved first, because the image route keys its cache on the
+    resolved path: a mapped drive becomes its network form there, and an
+    unresolved key would never be found. The folder is resolved once for all
+    its files (a network round trip each); the walk skips links and returns
+    names as they are on disk, so the last part needs no resolving.
+    """
+    grouped = {row.source_path for row in rows if row.group_id}
+    # Keyed on text: two Windows paths that differ only in case compare equal,
+    # but a NAS can hold both folders (#170).
+    folders: dict[str, Path] = {}
+    stored = failed = 0
+    for hashed in hash_results:
+        if cancelled():
+            break
+        record = hashed.record
+        if hashed.thumb is None or record.mtime_ns is None or str(record.path) not in grouped:
+            continue
+        try:
+            jpeg = hashed.thumb.bytes()
+            if not _as_the_review_makes_it(jpeg, hashed):
+                continue
+            parent = str(record.path.parent)
+            if parent not in folders:
+                folders[parent] = record.path.parent.resolve()
+            stored += keep(str(folders[parent] / record.path.name), record.mtime_ns, jpeg)
+        except (OSError, ValueError, IndexError, RuntimeError):
+            failed += 1
+    return stored, failed

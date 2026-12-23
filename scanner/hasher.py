@@ -48,7 +48,8 @@ from __future__ import annotations
 
 import hashlib
 import io
-from dataclasses import dataclass
+import os
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional, Union
 
@@ -56,7 +57,13 @@ from scanner.dedup import HashResult
 from scanner.exif import extract_pil_scoring_signals, parse_exif_date
 from scanner.grey_store import GREY_SIDE, GreyBytes
 from scanner.thumb_store import ThumbBytes
-from scanner.thumbnail import thumbnail_from_image, thumbnail_from_jpeg, turn_upright
+from scanner.thumbnail import (
+    SCAN_ONLY,
+    thumbnail_from_image,
+    thumbnail_from_jpeg,
+    turn_upright,
+    with_transparency,
+)
 
 if TYPE_CHECKING:
     from scanner.walker import FileRecord
@@ -303,6 +310,7 @@ def _hashes_from_data(
     inmemory_signals: Optional[dict] = None
     raw_grey: Optional[bytes] = None  # RAW only: set by _raw_preview_and_sizes
     raw_thumb: bytes | None = None  # RAW only: set by _raw_preview_and_sizes
+    picture: Image.Image | None = None  # set only for a picture with transparency
     is_jpeg = False  # set by the non-RAW branch from PIL's format
 
     if file_type == "raw":
@@ -362,6 +370,9 @@ def _hashes_from_data(
                 turn_upright(pil_img)
                 img = pil_img.convert("RGB")
                 img.load()
+                # The thumbnail alone needs the transparency.
+                if pil_img.has_transparency_data:
+                    picture = with_transparency(pil_img)
         except (OSError, ValueError):
             img = None
 
@@ -391,7 +402,7 @@ def _hashes_from_data(
         # cascade into a fake resolution-zero penalty.
         return sha, None, None, None, raw_date, px_w, px_h, inmemory_signals, None, None, None, None
     # Last on purpose: the thumbnail may shrink ``img`` in place.
-    return (*hashes, _thumbnail_for_route(file_type, is_jpeg, img, data, raw_thumb))
+    return (*hashes, _thumbnail_for_route(file_type, is_jpeg, picture or img, data, raw_thumb))
 
 
 def compute_hashes(
@@ -407,6 +418,8 @@ def compute_hashes(
     ``None`` for video/gif/skip, on decode failure, or when it could not be made.
 
     All values are derived from one in-memory read — no extra file open.
+    For tests and probes: a scan goes through :func:`run_hash_for_record` or the
+    :func:`read_for_record` / :func:`compute_from_bytes` pair.
     ``dhash`` is a second, independent perceptual hash (gradient/brightness
     based, complementary to pHash's DCT) used by the dedup confidence vote
     (#517); ``None`` whenever ``phash`` is ``None``.
@@ -473,7 +486,7 @@ def run_hash_for_record(
     Returns ``(idx, outcome)`` where ``outcome`` is one of:
 
     * :class:`HashResult` — happy path, record was hashed successfully
-    * :class:`HashFailure` — ``compute_hashes`` raised OR returned
+    * :class:`HashFailure` — reading or hashing raised OR returned
       ``phash=None`` for a format where that means decode-failure
       (see :data:`_IMAGE_TYPES`)
     * ``None`` — currently unused; reserved for caller-driven skip
@@ -487,37 +500,10 @@ def run_hash_for_record(
     use) or a ``ProcessPoolExecutor`` (planned, see follow-up to #486).
     """
     try:
-        (
-            sha256, phash, dhash, mean_color, raw_date, px_w, px_h, inmemory_signals,
-            phash_quality, rgb32, grey128, thumb,
-        ) = compute_hashes(record.path, record.file_type)
+        return compute_from_bytes(*read_for_record(idx, record))
     except Exception as exc:  # pylint: disable=broad-exception-caught
         # One bad file must never abort the whole scan — caller logs + skips.
         return idx, HashFailure(type(exc).__name__, str(exc))
-    if record.file_type in _IMAGE_TYPES and phash is None:
-        # Silent decode failure: PIL couldn't produce a pHash for an
-        # image-typed file → truncated / corrupt. Caller routes this
-        # to its skipped[] log alongside real exceptions.
-        return idx, HashFailure(
-            "ImageDecodeError",
-            "image file could not be decoded (truncated or corrupt)",
-        )
-    pil_date = parse_exif_date(raw_date) if raw_date else None
-    return idx, HashResult(
-        record=record,
-        sha256=sha256,
-        phash=phash,
-        dhash=dhash,
-        mean_color=mean_color,
-        exif_date=pil_date,
-        pixel_width=px_w,
-        pixel_height=px_h,
-        inmemory_signals=inmemory_signals,
-        phash_quality=phash_quality,
-        rgb32=rgb32,
-        grey128=GreyBytes(grey128) if grey128 is not None else None,
-        thumb=ThumbBytes(thumb) if thumb is not None else None,
-    )
 
 
 def read_for_record(
@@ -525,7 +511,8 @@ def read_for_record(
 ) -> "tuple[int, FileRecord, bytes | None | ReadFailure]":
     """READ stage: load raw bytes for ``record`` without any decoding.
 
-    Returns ``(idx, record, data)`` where ``data`` is:
+    Returns ``(idx, record, data)``; for an image, ``record`` is a copy that
+    carries the file's ``mtime_ns``. ``data`` is:
 
     * ``None``              — video/gif/skip; no bytes to read (SHA will be
                              streamed from disk in :func:`compute_from_bytes`).
@@ -540,8 +527,11 @@ def read_for_record(
     if record.file_type in ("mp4", "mov", "gif", "skip"):
         return idx, record, None
     try:
-        data = record.path.read_bytes()
-        return idx, record, data
+        with record.path.open("rb") as handle:
+            # Taken from the open file, before the read: a file replaced
+            # during the scan can then never pass as the one hashed here.
+            stamped = replace(record, mtime_ns=os.fstat(handle.fileno()).st_mtime_ns)
+            return idx, stamped, handle.read()
     except OSError as exc:
         return idx, record, ReadFailure(type(exc).__name__, str(exc))
 
@@ -790,7 +780,10 @@ def _raw_preview_and_sizes(
             img = full.reduce(factor) if factor > 1 else full
             # ``full`` is free to shrink in place once ``img`` is a reduced
             # copy; when it IS the working image the thumbnail takes a copy.
-            review = _thumbnail_or_none(thumbnail_from_image, full if factor > 1 else full.copy())
+            review = _thumbnail_or_none(
+                lambda image: thumbnail_from_image(image, comment=SCAN_ONLY),
+                full if factor > 1 else full.copy(),
+            )
             return img, px_w, px_h, grey, review
     except (OSError, ValueError, AttributeError, rawpy.LibRawError):
         return None, None, None, None, None

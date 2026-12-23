@@ -1201,3 +1201,15 @@ Next: wait for the owner merge word per PR; then similarity rule C into the engi
 
 - NEEDS-FIX on cff399d: several-image HEIC not shown (pillow-heif re-decodes on every load), JPEG with a damaged spot in the pixels dropped, PNG with a damaged chunk behind the pixels dropped. Cause of the last two: load() ran before the guard. 922-file corpus, master against new: before the correction 224 results lost, after it 0 lost, 50 recovered, 2,716 identical.
 - Lesson: 322 healthy real photos could not show any of the three. Compare old and new on damaged and odd files too.
+
+### 2026-12-23: step C built (owner said yes); #1080 merged (a405cc4)
+
+- Grouped rows only; key = resolved path + mtime of the bytes read; a thumbnail smaller than the review would make is left out; one recipe in scanner/thumbnail.py for scan and review.
+- Real scan of 260 files through a mapped drive: 42 of 42 grouped stills served from the cache, 0 decoded again, all byte-identical to the review's own. 70 more real DNG / JPEG byte-identical. 922-file corpus: no loss.
+- fstat costs about 3 ms a call on the NAS, resolving a path 5 to 14 ms, so the folder is resolved once for all its files.
+- Not built, waits for the owner to name it: nothing removes old files from the thumbnail cache.
+
+### 2026-12-23: #1081 merged (600a3a8); review of #1082 fixed; owner product principles
+
+- Review NEEDS-FIX on 32ce0f6, all four fixed with tests: a picture whose shape is only in its transparency became a blank tile (alpha now kept until after the resize, scan and review); a RAW the scan develops itself has other highlights than the review (marked SCAN_ONLY, not handed over); two folders that differ only in case shared one cache name; the route wiring had no test.
+- Owner, same day: every operation must feel instant; the app never leaves garbage; the app never crashes. With that held, the work goes on with grouping and auto-select.

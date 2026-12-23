@@ -17,6 +17,7 @@ from app.web.registry import registry
 from core.app_service.cancel_token import _CancelToken
 from core.app_service.dtos import ScanConfig
 from core.app_service.scan_runner import run_pipeline
+from core.app_service.thumbnail_handover import KeepThumbnail
 from infrastructure.settings import load_settings
 
 router = APIRouter()
@@ -187,7 +188,12 @@ class SseScanBus:
                 pass
 
 
-def _run_scan(config: ScanConfig, cancel_token: _CancelToken, bus: SseScanBus) -> None:
+def _run_scan(
+    config: ScanConfig,
+    cancel_token: _CancelToken,
+    bus: SseScanBus,
+    keep_thumbnail: KeepThumbnail | None = None,
+) -> None:
     """Scan-thread body: run the pipeline; an escaping exception becomes a
     ``failed`` event instead of a silently dead thread.
 
@@ -196,7 +202,7 @@ def _run_scan(config: ScanConfig, cancel_token: _CancelToken, bus: SseScanBus) -
     desktop ScanWorker.run did the same).
     """
     try:
-        run_pipeline(config, cancel_token, bus)
+        run_pipeline(config, cancel_token, bus, keep_thumbnail)
     except Exception as exc:  # pylint: disable=broad-exception-caught
         logger.exception("Scan pipeline failed: {}", exc)
         bus.failed(str(exc))
@@ -207,7 +213,7 @@ def _run_scan(config: ScanConfig, cancel_token: _CancelToken, bus: SseScanBus) -
 # ---------------------------------------------------------------------------
 
 @router.post("/api/scan", status_code=201)
-async def start_scan(req: WebScanRequest) -> JSONResponse:
+async def start_scan(req: WebScanRequest, request: Request) -> JSONResponse:
     """Start a scan pipeline in a background threading.Thread.
 
     Returns 201 {task_id} on success.
@@ -249,10 +255,13 @@ async def start_scan(req: WebScanRequest) -> JSONResponse:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     bus = SseScanBus(task, loop)
+    # The scan's thumbnails go into the cache /api/image reads.
+    image_service = getattr(request.app.state, "image_service", None)
+    keep_thumbnail = image_service.keep_thumbnail if image_service is not None else None
 
     thread = threading.Thread(
         target=_run_scan,
-        args=(config, cancel_token, bus),
+        args=(config, cancel_token, bus, keep_thumbnail),
         name=f"scan-{task_id[:8]}",
         daemon=True,
     )
