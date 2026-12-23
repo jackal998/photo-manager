@@ -318,7 +318,7 @@ describe("FileRow why and how sure (#1047)", () => {
     const chip = rowEl.querySelector<HTMLElement>("[data-verdict-chip]");
     expect(chip?.dataset.verdictChip).toBe("burst_joined");
     expect(chip?.textContent).toBe("Joined by burst");
-    expect(chip?.title).toMatch(/only when the group has another copy of it/);
+    expect(chip?.title).toMatch(/can still suggest it for delete/);
   });
 
   it("renders the low-confidence chip", () => {

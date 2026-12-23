@@ -46,7 +46,7 @@ export function verdictChipTooltip(
   if (chip !== "burst_joined") return verdictChipLabel(chip, t);
   return t(
     "web.reason.burst_joined_tooltip",
-    "A burst brought this picture into the group. The app does not see it as the same picture as the Ref, and can suggest it for delete only when the group has another copy of it."
+    "A burst brought this picture into the group. The app does not see it as the same picture as the Ref, but can still suggest it for delete if the group has an identical copy of it, or a photo the app judges to be nearly the same, such as the next frame of the burst."
   );
 }
 

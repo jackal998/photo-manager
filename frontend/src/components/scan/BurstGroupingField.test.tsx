@@ -54,13 +54,43 @@ describe("BurstGroupingField", () => {
 });
 
 describe("useBurstGrouping", () => {
-  beforeEach(() => mockPatch.mockReset());
+  beforeEach(() => {
+    mockPatch.mockReset();
+  });
 
   it("keeps a pick made before the stored value arrives", () => {
     mockPatch.mockResolvedValue({} as never);
     const { result } = renderHook(() => useBurstGrouping());
     act(() => result.current.change("content"));
     act(() => result.current.load("camera_run"));
+    expect(result.current.value).toBe("content");
+  });
+
+  it("shows the stored value when it arrives after a failed save", async () => {
+    mockPatch.mockRejectedValue(new Error("offline"));
+    const { result } = renderHook(() => useBurstGrouping());
+    await act(async () => result.current.change("camera_run"));
+    act(() => result.current.load("content"));
+    expect(result.current.value).toBe("content");
+  });
+
+  it("goes back to the last saved pick, not to an older loaded value", async () => {
+    mockPatch.mockResolvedValueOnce({} as never).mockRejectedValue(new Error("offline"));
+    const { result } = renderHook(() => useBurstGrouping());
+    await act(async () => result.current.change("content"));
+    act(() => result.current.load("camera_run"));
+    await act(async () => result.current.change("camera_run"));
+    expect(result.current.value).toBe("content");
+  });
+
+  it("a save that finishes after the dialog was reopened shows its value", async () => {
+    let finish: (value: never) => void = () => {};
+    mockPatch.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    const { result } = renderHook(() => useBurstGrouping());
+    act(() => result.current.change("content"));
+    act(() => result.current.reset());
+    act(() => result.current.load("camera_run"));
+    await act(async () => finish({} as never));
     expect(result.current.value).toBe("content");
   });
 

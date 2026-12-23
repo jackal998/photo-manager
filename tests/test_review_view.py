@@ -440,6 +440,19 @@ class TestReasonAndConfidenceSerialisation:
         assert [r["similarity"]["kind"] for r in rows] == ["ref", "percent", "passenger", "passenger"]
         assert rows[3]["action"] == "EXACT"  # the verdict itself is untouched
 
+    def test_no_row_is_marked_once_the_ref_is_gone(self):
+        """The Ref and the burst picture were deleted; two copies of the Ref are
+        left. "A burst brought this in" would be false for both."""
+        class _Group:
+            group_number = 1
+            items = [
+                _FakeRecord(f"/photos/{n}", action="EXACT", score=0.5, content_group_id="p1")
+                for n in ("a1.jpg", "a2.jpg")
+            ]
+
+        rows = rv.serialize_groups([_Group()])[0]["items"]
+        assert [r["burst_joined"] for r in rows] == [False, False]
+
     def test_group_without_a_burst_marks_no_row(self):
         assert self._row(_FakeRecord("/photos/solo.jpg"))["burst_joined"] is False
 

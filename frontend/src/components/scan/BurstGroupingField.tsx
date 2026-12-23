@@ -21,7 +21,7 @@ interface BurstGroupingState {
   /** Show the user's pick and save it; a failed save goes back to the saved value. */
   change: (next: BurstGrouping) => void;
   /** Take the stored value; a pick made before the settings arrived wins. */
-  load: (stored: unknown) => void;
+  load: (loaded: unknown) => void;
   /** Back to the default, for a freshly opened dialog. */
   reset: () => void;
 }
@@ -30,35 +30,46 @@ export function useBurstGrouping(): BurstGroupingState {
   const [value, setValue] = useState<BurstGrouping>(DEFAULT_BURST_GROUPING);
   const [saveFailed, setSaveFailed] = useState(false);
   const saved = useRef<BurstGrouping>(DEFAULT_BURST_GROUPING);
-  // Number of the newest pick. An older save that settles late changes nothing
-  // on screen, and 0 means the user has not picked since the dialog opened.
+  // Number of the newest pick: an older save that settles late changes nothing
+  // on screen.
   const pick = useRef(0);
+  // The radio shows a pick that has not failed, so a loaded value must not replace it.
+  const picked = useRef(false);
+  // A pick was saved since the dialog opened, so a loaded value is out of date.
+  const stored = useRef(false);
 
   const change = useCallback((next: BurstGrouping) => {
     const mine = ++pick.current;
+    picked.current = true;
     setValue(next);
     setSaveFailed(false);
     patchSettings({ "scan.burst_grouping": next }).then(
       () => {
         saved.current = next;
+        stored.current = true;
+        if (!picked.current) setValue(next);
       },
       (err) => {
         console.warn("Failed to persist burst grouping:", err);
         if (pick.current !== mine) return;
+        picked.current = false;
         setValue(saved.current);
         setSaveFailed(true);
       }
     );
   }, []);
 
-  const load = useCallback((stored: unknown) => {
-    if (stored !== "camera_run" && stored !== "content") return;
-    saved.current = stored;
-    if (pick.current === 0) setValue(stored);
+  const load = useCallback((loaded: unknown) => {
+    if (loaded !== "camera_run" && loaded !== "content") return;
+    if (stored.current) return;
+    saved.current = loaded;
+    if (!picked.current) setValue(loaded);
   }, []);
 
   const reset = useCallback(() => {
-    pick.current = 0;
+    pick.current += 1; // a save from before the reopening must not touch this one
+    picked.current = false;
+    stored.current = false;
     saved.current = DEFAULT_BURST_GROUPING;
     setValue(DEFAULT_BURST_GROUPING);
     setSaveFailed(false);

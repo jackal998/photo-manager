@@ -165,17 +165,17 @@ def _build_file_row(
     ref_phash: str | None,
     measured: bool = False,
     ref_gone: bool = False,
-    burst_joined: bool = False,
+    other_picture: bool = False,
 ) -> dict[str, Any]:
     """Build a FileRow dict for one PhotoRecord."""
     action = getattr(record, "action", "") or ""
     raw_decision = getattr(record, "user_decision", "") or ""
     file_path = str(getattr(record, "file_path", ""))
     reason: str = getattr(record, "reason", "") or ""
-    # A burst-joined row's verdict is about another copy of its own picture. Its
-    # relation to the Ref is only the group, so it must not read as a copy of it
-    # (badge, delete confirmation).
-    ref_action = "" if burst_joined else action
+    # The verdict of a row that a burst put next to another picture's Ref is about a
+    # copy of its own picture. Its relation to the Ref is only the group, so it must
+    # not read as a copy of it (badge, delete confirmation).
+    ref_action = "" if other_picture else action
 
     return {
         "file_path": file_path,
@@ -223,20 +223,21 @@ def _build_file_row(
         # adds the classifier-action medium tier that match_confidence lacks.
         "confidence_level": row_confidence_level(record),
         "keep_all": reason.startswith(BURST_PREFIX),
-        "burst_joined": burst_joined,
+        # GROUPING 20. A video is never a burst frame: a Live clip came with its still.
+        "burst_joined": other_picture and not _is_video(file_path),
     }
 
 
-def _burst_joined(record: Any, ref: Any | None) -> bool:
-    """True for a still that is another picture than the Ref, in a group a burst
-    joined (GROUPING 20). ``content_group_id`` is set only in such a group. Copies
-    of one picture share it, so they are marked together. A video is never a burst
-    frame: a Live clip came with its still."""
+def _other_picture(record: Any, ref: Any | None) -> bool:
+    """True for a row that is another picture than the Ref, in a group a burst
+    joined (GROUPING 20). ``content_group_id`` is set only in such a group, and
+    copies of one picture share it. Without a Ref there is nothing to differ
+    from, so no row is marked."""
     picture = getattr(record, "content_group_id", None)
     return (
-        picture is not None
+        ref is not None
+        and picture is not None
         and picture != getattr(ref, "content_group_id", None)
-        and not _is_video(getattr(record, "file_path", "") or "")
     )
 
 
@@ -262,7 +263,7 @@ def serialize_groups(groups: list[Any]) -> list[dict[str, Any]]:
 
         file_rows = [
             _build_file_row(
-                record, record is ref, ref_phash, measured, ref_gone, _burst_joined(record, ref)
+                record, record is ref, ref_phash, measured, ref_gone, _other_picture(record, ref)
             )
             for record in items_list
         ]
