@@ -30,12 +30,17 @@ def receipt(balance: str = "1,300") -> Image.Image:
     return image
 
 
+def camera_exif() -> Image.Exif:
+    exif = Image.Exif()
+    exif[0x010F], exif[0x0110] = "Maker", "Model"
+    exif.get_ifd(0x8769).update({0x9003: _DATE, 0x829A: 0.01})
+    return exif
+
+
 def write_small_copy(folder: Path, *, changed: bool = False) -> tuple[Path, Path]:
     """Write the pair and return ``(photo, copy)``."""
     photo, copy = folder / "a_photo.jpg", folder / "b_sent.jpg"
-    exif = Image.Exif()
-    exif.get_ifd(0x8769)[0x9003] = _DATE
-    receipt().save(photo, "JPEG", quality=94, exif=exif.tobytes())
+    receipt().save(photo, "JPEG", quality=94, exif=camera_exif().tobytes())
     sent = receipt("1,800" if changed else "1,300").resize((960, 1280), Image.Resampling.LANCZOS)
     sent.save(copy, "JPEG", quality=78)
     return photo, copy

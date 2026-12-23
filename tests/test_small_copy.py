@@ -9,12 +9,13 @@ import numpy as np
 import pytest
 from PIL import Image, ImageCms, ImageDraw, ImageEnhance
 
-from qa.web._small_copy import receipt, write_small_copy
+from qa.web._small_copy import camera_exif, receipt, write_small_copy
 from scanner.small_copy import copy_difference, is_reduced_copy
 
 
 def _saved(picture: Image.Image, path: Path, **save) -> Path:
-    picture.save(path, **save)
+    """Every file looks like one from a camera, so the pictures alone decide."""
+    picture.save(path, **{"exif": camera_exif().tobytes(), **save})
     return path
 
 
@@ -54,7 +55,7 @@ class TestRealCopiesPass:
         assert is_reduced_copy(photo, _saved(moved, tmp_path / "c.jpg", quality=85))
 
     def test_a_photo_that_carries_its_rotation_and_a_copy_turned_for_good(self, tmp_path):
-        exif = Image.Exif()
+        exif = camera_exif()
         exif[0x0112] = 6
         lying = _saved(receipt().rotate(90, expand=True), tmp_path / "p.jpg", quality=94, exif=exif.tobytes())
         assert is_reduced_copy(lying, _saved(_reduced(receipt()), tmp_path / "c.jpg", quality=80))
@@ -128,6 +129,19 @@ class TestAnotherPictureStays:
 
 
 class TestCannotTell:
+    @pytest.mark.parametrize("missing", ["make", "model", "exposure time", "everything"])
+    def test_a_screenshot_or_a_scan_is_not_judged(self, photo, tmp_path, missing):
+        """Two of them may differ in one character and line up exactly."""
+        copy = _saved(_reduced(receipt()), tmp_path / "c.jpg", quality=85)
+        assert is_reduced_copy(photo, copy)
+        exif = Image.Exif() if missing == "everything" else camera_exif()
+        if missing in ("make", "model"):
+            del exif[{"make": 0x010F, "model": 0x0110}[missing]]
+        elif missing == "exposure time":
+            del exif.get_ifd(0x8769)[0x829A]
+        kept = _saved(receipt(), tmp_path / "k.jpg", quality=94, exif=exif.tobytes())
+        assert copy_difference(kept, copy) is None
+
     def test_a_copy_that_also_carries_a_clip_or_a_second_picture(self, photo, tmp_path):
         copy = _saved(_reduced(receipt()), tmp_path / "c.jpg", quality=85)
         assert is_reduced_copy(photo, copy)

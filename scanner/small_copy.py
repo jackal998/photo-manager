@@ -11,6 +11,11 @@ Two things make a small change in pale text as visible as one in black text:
   spot needs a tolerance of its own, which could hide a thin stroke.
 * A difference is judged against the contrast around it, not as a level.
 
+Only a photo taken with a camera is judged. Two screenshots, receipts or forms may
+line up exactly and differ in one character, and beside a dark line or on a pattern
+no measure tried here tells that from compression. Two shots of a camera never line
+up like that: they start more than ten times above the limit.
+
 Both files are decoded, so the scan asks this only for the few files that a delete
 rule could mark (:mod:`core.app_service.small_copy_pass`).
 """
@@ -58,6 +63,7 @@ _MODES = frozenset({"1", "L", "LA", "P", "PA", "RGB", "RGBA", "RGBX", "CMYK", "Y
 # How a video inside a picture file starts. The first one of a HEIC is its own header.
 _CLIP_MARKS = (b"ftyp", b"mpvd")
 _FILE_HEADER = 12
+_MAKE, _MODEL, _EXIF_IFD, _EXPOSURE_TIME = 0x010F, 0x0110, 0x8769, 0x829A
 _SRGB = ImageCms.createProfile("sRGB")
 
 
@@ -93,6 +99,15 @@ def _decoded(path: Path, long_side: int | None) -> list[Image.Image]:
         if source.profile.xcolor_space.strip() == "RGB":
             versions.insert(0, ImageCms.profileToProfile(picture, source, _SRGB, outputMode="RGB"))
     return versions
+
+
+def _check_kept(path: Path) -> None:
+    """Refuse a kept file that no camera took. Some phones write their make and model
+    into screenshots too; an exposure time only comes from a camera."""
+    with Image.open(path) as image:
+        exif = image.getexif()
+        if not (exif.get(_MAKE) and exif.get(_MODEL) and exif.get_ifd(_EXIF_IFD).get(_EXPOSURE_TIME)):
+            raise ValueError("not a camera photo")
 
 
 def _check_copy(path: Path) -> None:
@@ -202,10 +217,11 @@ def _worst_spot(kept: np.ndarray, copy: np.ndarray, spot: int, noise: float) -> 
 def copy_difference(kept: Path, copy: Path) -> float | None:
     """How far the worst spot of ``copy`` is from ``kept`` reduced to its size.
 
-    ``None`` when that cannot be told: a file does not decode completely, is
+    ``None`` when that cannot be told: no camera took ``kept``, a file does not decode completely, is
     transparent or animated, has another shape, or the copy is not the size of a
     messenger copy, is the larger one or holds more than a picture."""
     try:
+        _check_kept(kept)
         _check_copy(copy)
         small = _decoded(copy, None)[0]
         larges = _decoded(kept, 2 * max(small.size))
