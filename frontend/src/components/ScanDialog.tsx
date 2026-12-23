@@ -27,6 +27,7 @@ import { formatEta, isEtaReady } from "@/lib/scanProgress";
 import { getSettings, patchSettings } from "@/api/client";
 import type { ConfirmBelow, RuleToggles, WebScanRequest } from "@/api/types";
 import { DEFAULT_RULES, rulesFromSettings } from "@/lib/ruleToggles";
+import { BurstGroupingField, useBurstGrouping } from "./scan/BurstGroupingField";
 import { ScanRulesBlock } from "./scan/ScanRulesBlock";
 import {
   SCAN_ADD_SOURCE,
@@ -259,6 +260,8 @@ export function ScanDialog({ open, onOpenChange }: ScanDialogProps) {
       console.warn("Failed to persist scan rules:", err);
     });
   }, []);
+  const burstGrouping = useBurstGrouping();
+  const { load: loadBurstGrouping, reset: resetBurstGrouping } = burstGrouping;
   const [autotuneReadKnee, setAutotuneReadKnee] = useState(true);
   // Cloud-analysis opt-in (privacy policy) — default OFF. Persisted on change
   // and loaded on open; nothing reads it yet (no cloud call exists).
@@ -327,6 +330,7 @@ export function ScanDialog({ open, onOpenChange }: ScanDialogProps) {
     confirmBelowTouched.current = false;
     setRules(DEFAULT_RULES);
     rulesTouched.current = false;
+    resetBurstGrouping();
     setAutotuneReadKnee(true);
     setCloudAnalysisOptIn(false);
     cloudOptInTouched.current = false;
@@ -372,6 +376,7 @@ export function ScanDialog({ open, onOpenChange }: ScanDialogProps) {
         if (!rulesTouched.current) {
           setRules(rulesFromSettings(settings["scan.auto_select.rules"]));
         }
+        loadBurstGrouping(settings["scan.burst_grouping"]);
       })
       .catch(() => {
         // Settings unreadable → keep the blank-row fallback (no trace needed;
@@ -380,7 +385,7 @@ export function ScanDialog({ open, onOpenChange }: ScanDialogProps) {
     return () => {
       cancelled = true;
     };
-  }, [open, scan.status]);
+  }, [open, scan.status, loadBurstGrouping, resetBurstGrouping]);
 
   // ---------------------------------------------------------------------------
   // Transition: scan finished → load manifest (if output path present) + close dialog
@@ -553,6 +558,7 @@ export function ScanDialog({ open, onOpenChange }: ScanDialogProps) {
       auto_select_aggressive_delete: autoSelect && aggressiveDelete,
       auto_select_confirm_below: confirmBelow,
       auto_select_rules: rules,
+      burst_grouping: burstGrouping.value,
       autotune_read_knee: autotuneReadKnee,
       // Grouping-sensitivity thresholds (#736) — per-scan only, see the
       // useState declarations above. NEVER added to the patchSettings call
@@ -590,6 +596,7 @@ export function ScanDialog({ open, onOpenChange }: ScanDialogProps) {
     aggressiveDelete,
     confirmBelow,
     rules,
+    burstGrouping.value,
     autotuneReadKnee,
     phashThresholdInput,
     dhashThresholdInput,
@@ -890,6 +897,8 @@ export function ScanDialog({ open, onOpenChange }: ScanDialogProps) {
                 )}
               </p>
             </div>
+
+            <BurstGroupingField state={burstGrouping} disabled={isRunning} />
 
             <ScanRulesBlock
               rules={rules}

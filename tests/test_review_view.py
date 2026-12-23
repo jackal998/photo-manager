@@ -17,6 +17,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 
+import pytest
+
 import core.app_service.review_view as rv
 from scanner.dedup import BURST_PREFIX
 
@@ -50,6 +52,8 @@ class _FakeRecord:
     match_confidence: str | None = None
     # The number the scan stored (manifest ``similarity``); None = not measured.
     similarity: int | None = None
+    # GROUPING 20 — which picture of a burst-joined group this is.
+    content_group_id: str | None = None
 
 
 # Phashes for deterministic hamming-distance tests
@@ -252,7 +256,7 @@ class TestSerializeGroups:
             "shot_date", "creation_date", "phash", "hamming_distance",
             "thumbnail_url", "confidence_level",
             "exif_tag_count", "gps_present", "xmp_derived",
-            "reason", "match_confidence", "keep_all",
+            "reason", "match_confidence", "keep_all", "burst_joined",
         }
         items = [_FakeRecord("/x.jpg", action="")]
         group = self._make_group(items)
@@ -395,6 +399,49 @@ class TestReasonAndConfidenceSerialisation:
             reason="exact duplicate of a.jpg",
         ))
         assert row["keep_all"] is False
+
+    def test_burst_joined_marks_every_picture_but_the_refs(self):
+        """003 and 004 are copies of one picture the burst brought in: marking only
+        rows without a copy would leave a 35 % row unexplained. The Ref's own copy
+        and a Live clip that came with its still are not burst pictures."""
+        def rec(name, picture, score):
+            return _FakeRecord(f"/photos/{name}", score=score, content_group_id=picture)
+
+        class _Group:
+            group_number = 1
+            items = [
+                rec("001.jpg", "p1", 0.9), rec("002.jpg", "p1", 0.5), rec("003.jpg", "p2", 0.8),
+                rec("004.jpg", "p2", 0.4), rec("005.jpg", "p3", 0.7), rec("001.mov", "p4", None),
+            ]
+
+        rows = rv.serialize_groups([_Group()])[0]["items"]
+        assert [r["basename"] for r in rows if r["is_ref_winner"]] == ["001.jpg"]
+        assert [r["basename"] for r in rows if r["burst_joined"]] == ["003.jpg", "004.jpg", "005.jpg"]
+
+    @pytest.mark.parametrize("measured", [True, False])
+    def test_a_copy_of_a_burst_picture_is_not_shown_as_a_copy_of_the_ref(self, measured):
+        """004 is byte-identical to 003, not to the Ref. As "percent" with action
+        EXACT the delete confirmation would say "Exact duplicate of 001.jpg"."""
+        def rec(name, picture, score, similarity, action=""):
+            return _FakeRecord(
+                f"/photos/{name}", action=action, score=score, content_group_id=picture,
+                phash=_PHASH_A if picture == "p1" else _PHASH_NEAR,
+                similarity=similarity if measured else None,
+            )
+
+        class _Group:
+            group_number = 1
+            items = [
+                rec("001.jpg", "p1", 0.9, 100), rec("002.jpg", "p1", 0.5, 96, "EXACT"),
+                rec("003.jpg", "p2", 0.8, 35), rec("004.jpg", "p2", 0.4, 35, "EXACT"),
+            ]
+
+        rows = rv.serialize_groups([_Group()])[0]["items"]
+        assert [r["similarity"]["kind"] for r in rows] == ["ref", "percent", "passenger", "passenger"]
+        assert rows[3]["action"] == "EXACT"  # the verdict itself is untouched
+
+    def test_group_without_a_burst_marks_no_row(self):
+        assert self._row(_FakeRecord("/photos/solo.jpg"))["burst_joined"] is False
 
     def test_null_reason_serialises_empty_and_confidence_none(self):
         row = self._row(_FakeRecord("/photos/solo.jpg", action="", reason=None, match_confidence=None))

@@ -355,6 +355,10 @@ ALL_SCENARIOS = [
     # a second scan with B3 and B8 off changes the manifest, and reopening the
     # dialog reads the saved toggles back.
     "s81_rule_toggles",
+    # WEB-ONLY (GROUPING 20) — the burst grouping setting: one camera burst is one
+    # group with "Joined by burst" chips by default, and no group after the other choice
+    # is saved, read back over a reload, and used by a second scan.
+    "s82_burst_grouping",
 ]
 
 # Scenario ids that exist ONLY as qa/web/ Playwright drivers — the removed
@@ -377,4 +381,5 @@ WEB_ONLY_SCENARIOS: frozenset[str] = frozenset({
     "s79_decision_sort",
     "s80_needs_your_look",
     "s81_rule_toggles",
+    "s82_burst_grouping",
 })

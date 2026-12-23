@@ -38,6 +38,7 @@ import {
   SCAN_ADD_SOURCE,
   SCAN_AUTO_SELECT,
   SCAN_AUTOTUNE,
+  SCAN_BURST_GROUPING_CONTENT,
   SCAN_AGGRESSIVE_DELETE,
   SCAN_CONFIRM_BELOW,
   SCAN_CLOUD_ANALYSIS_OPT_IN,
@@ -535,6 +536,28 @@ describe("ScanDialog", () => {
 
     const [req] = startScanMock.mock.calls[0] as [{ auto_select_confirm_below: string }];
     expect(req.auto_select_confirm_below).toBe("medium");
+  });
+
+  it("burst grouping loads the saved value and sends it on Start", async () => {
+    const user = userEvent.setup();
+    mockGetSettings.mockResolvedValueOnce({
+      "sources.list": [],
+      "sources.output": "",
+      "scan.burst_grouping": "content",
+    } as never);
+    const startScanMock = vi.fn().mockResolvedValue(undefined);
+    useAppStore.setState({ startScan: startScanMock } as never);
+
+    renderDialog();
+    const radio = await screen.findByTestId(SCAN_BURST_GROUPING_CONTENT);
+    await waitFor(() => expect(radio).toBeChecked());
+    await user.type(screen.getByRole("textbox", { name: /source label/i }), "MyPhotos");
+    await user.type(screen.getByRole("textbox", { name: /source path/i }), "D:/pics");
+    await user.type(screen.getByTestId(SCAN_OUTPUT_PATH), "D:/out.db");
+    await user.click(screen.getByTestId(SCAN_START_BUTTON));
+
+    const [req] = startScanMock.mock.calls[0] as [{ burst_grouping: string }];
+    expect(req.burst_grouping).toBe("content");
   });
 
   it("confirm-below change is persisted", async () => {

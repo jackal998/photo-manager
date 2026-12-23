@@ -10,19 +10,22 @@ export type TranslateFn = (key: string, fallback: string) => string;
 
 const IDENTITY_T: TranslateFn = (_key, fallback) => fallback;
 
-/** The decision chip a row wears, or none. `keep_all` wins over `low`: a burst
- *  stack is an instruction to keep the whole stack, which changes the decision
- *  more than a low-confidence hint does. */
-export type VerdictChip = "keep_all" | "low_confidence";
+/** The chip a row wears, or none. `keep_all` wins over the others: a burst stack
+ *  is an instruction to keep the whole stack. `burst_joined` wins over `low`: it
+ *  explains a low number against the Ref, while a low-confidence match there is
+ *  with another copy of the row's own picture (still named in rowTooltip). */
+export type VerdictChip = "keep_all" | "burst_joined" | "low_confidence";
 
 export function verdictChip(row: FileRow): VerdictChip | null {
   if (row.keep_all === true) return "keep_all";
+  if (row.burst_joined === true) return "burst_joined";
   if (row.match_confidence === "low") return "low_confidence";
   return null;
 }
 
 const CHIP_TEXT: Record<VerdictChip, [key: string, fallback: string]> = {
   keep_all: ["web.reason.keep_all_chip", "Keep all · burst"],
+  burst_joined: ["web.reason.burst_joined_chip", "Joined by burst"],
   low_confidence: ["web.reason.low_confidence_chip", "Low confidence"],
 };
 
@@ -32,6 +35,19 @@ export function verdictChipLabel(
 ): string {
   const [key, fallback] = CHIP_TEXT[chip];
   return t(key, fallback);
+}
+
+/** The chip's own tooltip. Two chips repeat their label, because the name line
+ *  may cut it off; the burst chip says what it means. */
+export function verdictChipTooltip(
+  chip: VerdictChip,
+  t: TranslateFn = IDENTITY_T
+): string {
+  if (chip !== "burst_joined") return verdictChipLabel(chip, t);
+  return t(
+    "web.reason.burst_joined_tooltip",
+    "A burst brought this picture into the group. The app does not see it as the same picture as the Ref, and can suggest it for delete only when the group has another copy of it."
+  );
 }
 
 const CONFIDENCE_TEXT: Record<string, [key: string, fallback: string]> = {

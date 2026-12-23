@@ -529,6 +529,7 @@ def reset_scan_persistence(base_url: str) -> None:
                 "B7": False,
                 "B8": True,
             },
+            "scan.burst_grouping": "camera_run",
         },
     )
 
