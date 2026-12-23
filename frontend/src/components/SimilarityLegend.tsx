@@ -1,43 +1,26 @@
-// SimilarityLegend — the five similarity states, named, pinned to the bottom
-// of the preview pane (layout slice E; audit row P8).
+// SimilarityLegend — the similarity states, named, pinned to the bottom of the
+// preview pane (layout slice E; audit row P8).
 //
-// The badge is a five-way code (★ Ref / 100% / 96% / ★ 95% / —) whose meaning
-// lived only in a hover tooltip on the cell. A legend that scrolls away with
-// the metadata is a legend nobody finds at the moment they need it, so this
-// sits OUTSIDE the pane's scroller (PreviewPane mounts it as the flex row's
-// last, non-shrinking child) and is visible whether or not a file is selected.
+// The badge is a code whose meaning lived only in a hover tooltip on the cell. A
+// legend that scrolls away with the metadata is a legend nobody finds at the
+// moment they need it, so this sits OUTSIDE the pane's scroller (PreviewPane
+// mounts it as the flex row's last, non-shrinking child) and is visible whether
+// or not a file is selected.
 //
-// Every row is built from the SAME two functions the row cell and the pane's
-// own badge call — `similarityBadgeState()` for the (colour, border, weight)
-// triple and `similarityLabel()` for the text. Hardcoding five pills here
-// would let the legend keep describing a vocabulary the table no longer uses;
-// deriving them means a change to either function shows up in the legend on
-// the next render.
+// Every row draws the SAME component as the row cell and the pane's own badge,
+// so the legend cannot keep describing a vocabulary the table no longer uses.
 
 import { useT } from "@/i18n/useT";
-import { cn } from "@/lib/utils";
-import { similarityLabel } from "@/lib/format";
-import {
-  SIMILARITY_BADGE,
-  similarityBadgeBorderClass,
-  similarityBadgeState,
-} from "@/lib/similarityBadge";
-import type { Similarity } from "@/api/types";
+import { SimilarityBadge } from "@/components/SimilarityBadge";
+import { similarityBadgeState, type BadgeRow } from "@/lib/similarityBadge";
 import { PREVIEW_LEGEND } from "@/testids";
 
 /**
- * One representative `Similarity` per visual state, plus the phrase that says
- * what the state MEANS. The percentages are examples (96 / 95), exactly as the
- * prototype's legend prints them — the legend explains the shape of the cell,
+ * One representative row per visual state, plus the phrase that says
+ * what the state MEANS. The percentages are examples — the legend explains the shape of the cell,
  * not any particular row's number.
  */
-const LEGEND_ROWS: {
-  similarity: Similarity;
-  /** The row action the badge keys on (#1047): only "EXACT" is the exact pill. */
-  action: string;
-  key: string;
-  fallback: string;
-}[] = [
+const LEGEND_ROWS: (BadgeRow & { key: string; fallback: string })[] = [
   {
     similarity: { kind: "ref", percent: null },
     action: "",
@@ -47,14 +30,21 @@ const LEGEND_ROWS: {
   {
     similarity: { kind: "percent", percent: 100 },
     action: "EXACT",
-    key: "web.preview.legend_exact",
-    fallback: "exact duplicate",
+    same_file_as_ref: true,
+    key: "web.preview.legend_identical",
+    fallback: "Identical to the Ref",
   },
   {
-    similarity: { kind: "percent", percent: 96 },
+    similarity: { kind: "percent", percent: 99 },
+    action: "EXACT",
+    key: "web.preview.legend_version",
+    fallback: "Another version, different file",
+  },
+  {
+    similarity: { kind: "percent", percent: 95 },
     action: "REVIEW_DUPLICATE",
     key: "web.preview.legend_near",
-    fallback: "near match",
+    fallback: "Near match",
   },
   {
     similarity: { kind: "passenger", percent: 95 },
@@ -82,29 +72,17 @@ export function SimilarityLegend() {
       </div>
       <div className="flex flex-col gap-[7px] text-[11.5px] text-ink-muted">
         {LEGEND_ROWS.map((row) => {
-          const state = similarityBadgeState(row.similarity, row.action);
-          const badge = SIMILARITY_BADGE[state];
+          const state = similarityBadgeState(row);
           return (
             <div key={state} className="flex items-center gap-[9px]">
-              {/* The one place the badge takes a min-width: five pills in a
-                  column read as a key only when their left and right edges
-                  line up. In a ROW the badge still sizes to its content. */}
-              <span
+              {/* The one place the badge takes a min-width: pills in a column
+                  read as a key only when their left and right edges line up.
+                  In a ROW the badge still sizes to its content. */}
+              <SimilarityBadge
+                row={row}
                 data-legend-state={state}
-                className={cn(
-                  "inline-flex min-w-[74px] flex-shrink-0 items-center justify-center gap-[5px] rounded-[5px] border px-2 py-[2px] text-[11px]",
-                  similarityBadgeBorderClass(badge.border),
-                  badge.weight,
-                  badge.colors
-                )}
-              >
-                {badge.prefixGlyph && (
-                  <span aria-hidden="true" className="text-[12px] leading-none">
-                    {badge.glyph}
-                  </span>
-                )}
-                <span>{similarityLabel(row.similarity, t)}</span>
-              </span>
+                className="min-w-[74px] flex-shrink-0 justify-center"
+              />
               <span>{t(row.key, row.fallback)}</span>
             </div>
           );

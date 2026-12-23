@@ -527,7 +527,7 @@ folder, so drivers use ``all()``/``nth()``."""
 
 EXECUTE_DELETE_CONFIRM_REASON = "execute-delete-confirm-reason"
 """The per-file reason line under one row of the confirmation sheet (#917),
-e.g. 'Exact duplicate of beach-01.jpg'.  Repeated once per delete row."""
+e.g. 'Identical to beach-01.jpg, which stays on disk'.  Repeated once per delete row."""
 
 EXECUTE_REMOVE_CONFIRM = "execute-remove-confirm"
 """Confirmation sheet shown before the execute-dialog row menu's 'Remove from

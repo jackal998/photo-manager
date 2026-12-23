@@ -54,6 +54,7 @@ class _FakeRecord:
     similarity: int | None = None
     # GROUPING 20 — which picture of a burst-joined group this is.
     content_group_id: str | None = None
+    source_hash: str | None = None
 
 
 # Phashes for deterministic hamming-distance tests
@@ -257,12 +258,31 @@ class TestSerializeGroups:
             "thumbnail_url", "confidence_level",
             "exif_tag_count", "gps_present", "xmp_derived",
             "reason", "match_confidence", "keep_all", "burst_joined",
+            "same_file_as_ref",
         }
         items = [_FakeRecord("/x.jpg", action="")]
         group = self._make_group(items)
         result = rv.serialize_groups([group])
         row = result[0]["items"][0]
         assert required_keys <= set(row.keys())
+
+    def test_same_file_as_ref_is_read_from_the_file_hash(self):
+        """The delete confirmation promises "identical" from this flag. EXACT and a
+        stored or computed 100 % are not enough: both also cover another file with
+        the same picture, and two unread files have no hash to compare."""
+        rows = rv.serialize_groups([self._make_group([
+            _FakeRecord("/ref.jpg", score=0.9, source_hash="aa"),
+            _FakeRecord("/copy.jpg", action="EXACT", source_hash="aa"),
+            _FakeRecord("/saved-again.jpg", action="EXACT", source_hash="bb"),
+            _FakeRecord("/live-copy.mov", score=0.1, source_hash="aa"),
+            _FakeRecord("/unread.jpg", action="EXACT"),
+        ])])[0]["items"]
+        assert [r["basename"] for r in rows if r["same_file_as_ref"]] == ["copy.jpg", "live-copy.mov"]
+
+        no_hashes = rv.serialize_groups([self._make_group([
+            _FakeRecord("/ref.jpg", score=0.9), _FakeRecord("/b.jpg", action="EXACT"),
+        ])])[0]["items"]
+        assert not any(r["same_file_as_ref"] for r in no_hashes)
 
     def test_thumbnail_url_format(self):
         items = [_FakeRecord("/photos/a.jpg", action="")]

@@ -138,8 +138,9 @@ describe("formatBytes / formatScore / formatDate / formatDims (smoke)", () => {
 // blank because nobody added a catalog key for it.
 describe("classificationLabel", () => {
   it("never returns a raw enum value for a value the scanner emits today", () => {
-    // scanner/dedup.py + core/app_service/review_view.py's _ACTION_SORT.
-    for (const raw of ["EXACT", "REVIEW_DUPLICATE", "KEEP", "UNDATED"]) {
+    // EXACT and REVIEW_DUPLICATE rows are described against the Ref instead
+    // (lib/reason.ts::rowTooltip).
+    for (const raw of ["KEEP", "UNDATED"]) {
       expect(classificationLabel(raw)).not.toBe(raw);
       expect(classificationLabel(raw)).not.toBe("");
     }
@@ -147,12 +148,12 @@ describe("classificationLabel", () => {
 
   it("asks the catalog for each value's own key, and renders what it gets", () => {
     const t = vi.fn((_key: string, fallback: string) => fallback);
-    expect(classificationLabel("REVIEW_DUPLICATE", t)).toBe("Near-duplicate");
+    expect(classificationLabel("KEEP", t)).toBe("Best in group");
     expect(t).toHaveBeenCalledWith(
-      "web.classification.review_duplicate",
-      "Near-duplicate"
+      "web.classification.keep",
+      "Best in group"
     );
-    expect(classificationLabel("EXACT", () => "完全相同")).toBe("完全相同");
+    expect(classificationLabel("UNDATED", () => "無日期")).toBe("無日期");
   });
 
   it("renders the em dash for a row with no classification", () => {

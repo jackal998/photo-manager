@@ -9,7 +9,7 @@
 import { describe, it, expect } from "vitest";
 
 import type { FileRow, Group, Similarity } from "@/api/types";
-import { deleteFolderBuckets, deleteReasonText } from "./deleteConfirmRows";
+import { deleteFolderBuckets, deleteReason } from "./deleteConfirmRows";
 
 // The real catalog is asserted by tests/test_web_i18n*.py; here the English
 // fallback IS the string under test, so t() is the identity-with-params form
@@ -185,15 +185,15 @@ describe("deleteFolderBuckets", () => {
   });
 });
 
-describe("deleteReasonText", () => {
+describe("deleteReason", () => {
   // [name, similarity, action, refBasename, expected]
   const cases: Array<[string, Similarity, string, string | null, string]> = [
     [
-      "exact",
-      { kind: "percent", percent: 100 },
+      "another version",
+      { kind: "percent", percent: 99 },
       "EXACT",
       "beach-01.jpg",
-      "Exact duplicate of beach-01.jpg",
+      "Different file: another version of beach-01.jpg, 99% match",
     ],
     [
       "near",
@@ -202,8 +202,7 @@ describe("deleteReasonText", () => {
       "beach-01.jpg",
       "92% match — same group",
     ],
-    // #1047 — a REVIEW row at distance 0 reads 100% but is not byte-identical,
-    // so it must not be called "Exact duplicate" at the destructive moment.
+    // #1047 — a REVIEW row at distance 0 reads 100% but is another photo.
     [
       "review at 100",
       { kind: "percent", percent: 100 },
@@ -243,55 +242,85 @@ describe("deleteReasonText", () => {
 
   for (const [name, similarity, action, refBasename, expected] of cases) {
     it(`renders the ${name} phrase`, () => {
-      expect(deleteReasonText({ similarity, refBasename, action }, t)).toBe(
-        expected
-      );
+      expect(
+        deleteReason({ similarity, refBasename, action, refStays: true }, t)
+      ).toEqual({ text: expected });
     });
   }
 
+  it("promises a remaining copy only while the Ref is not deleted too", () => {
+    // The last text before the files go: "identical to X" alone would let a user
+    // delete X as well and believe a copy is left.
+    const rowsOf = (scope: string[] | null, refDecision: "" | "delete") => {
+      const ref = mkRow("ref.jpg", "/p", refDecision, 1);
+      ref.similarity = { kind: "ref", percent: null };
+      const copy = mkRow("copy.jpg", "/p", "delete", 1);
+      copy.action = "EXACT";
+      copy.similarity = { kind: "percent", percent: 100 };
+      copy.same_file_as_ref = true;
+      const buckets = deleteFolderBuckets([mkGroup(1, [ref, copy])], scope);
+      const row = buckets[0].rows.find((r) => r.basename === "copy.jpg");
+      if (row === undefined) throw new Error("copy.jpg is not listed");
+      return { path: row.path, reason: deleteReason(row, t) };
+    };
+    const stays = { text: "Identical to ref.jpg, which stays on disk" };
+    const kept = rowsOf(null, "");
+    expect(kept.reason).toEqual(stays);
+    expect(rowsOf(null, "delete").reason).toEqual({
+      lead: "The Ref does not stay either. ",
+      text: "Identical to ref.jpg",
+    });
+    // Marked for delete, but this run does not delete it.
+    expect(rowsOf([kept.path], "delete").reason).toEqual(stays);
+  });
+
   it("never prints 'of null' when the group has no Ref row", () => {
     expect(
-      deleteReasonText(
+      deleteReason(
         {
           similarity: { kind: "percent", percent: 100 },
           refBasename: null,
+          refStays: true,
           action: "EXACT",
         },
         t
       )
-    ).toBe("Exact duplicate — same group");
+    ).toEqual({ text: "100% match — same group" });
     expect(
-      deleteReasonText(
+      deleteReason(
         {
           similarity: { kind: "near_dup", percent: null },
           refBasename: null,
+          refStays: true,
           action: "REVIEW_DUPLICATE",
         },
         t
       )
-    ).toBe("Near match — same group");
+    ).toEqual({ text: "Near match — same group" });
   });
 
   it("never prints 'null%' when the percentage is missing", () => {
     expect(
-      deleteReasonText(
+      deleteReason(
         {
           similarity: { kind: "percent", percent: null },
           refBasename: "a.jpg",
+          refStays: true,
           action: "REVIEW_DUPLICATE",
         },
         t
       )
-    ).toBe("Near match — same group");
+    ).toEqual({ text: "Near match — same group" });
     expect(
-      deleteReasonText(
+      deleteReason(
         {
           similarity: { kind: "passenger", percent: null },
           refBasename: "a.jpg",
+          refStays: true,
           action: "",
         },
         t
       )
-    ).toBe("Linked match");
+    ).toEqual({ text: "Linked match" });
   });
 });

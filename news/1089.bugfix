@@ -1,0 +1,1 @@
+Call a file identical to the Ref only when it is the same file: identical copies now read "= Ref", the same picture in another file reads "Another version", and the delete confirmation says whether the Ref stays. (#1089)

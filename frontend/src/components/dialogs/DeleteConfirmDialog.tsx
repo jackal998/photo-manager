@@ -51,7 +51,7 @@ import type { Group } from "@/api/types";
 import { formatBytes } from "@/lib/format";
 import {
   deleteFolderBuckets,
-  deleteReasonText,
+  deleteReason,
 } from "@/lib/deleteConfirmRows";
 import {
   ACTION_DELETE_CONFIRM_SUMMARY,
@@ -221,7 +221,9 @@ export function DeleteConfirmDialog({
                     </span>
                   </header>
                   <ul className="bg-panel">
-                    {bucket.rows.map((row) => (
+                    {bucket.rows.map((row) => {
+                      const reason = deleteReason(row, t);
+                      return (
                       <li
                         key={row.path}
                         className="border-b border-hairline-soft px-3 py-1.5 last:border-b-0"
@@ -238,12 +240,16 @@ export function DeleteConfirmDialog({
                             row says WHY it is on this list. Sans, 12px, dim. */}
                         <p
                           data-testid={EXECUTE_DELETE_CONFIRM_REASON}
-                          className="text-[12px] text-ink-muted"
+                          className="break-words text-[12px] text-ink-muted"
                         >
-                          {deleteReasonText(row, t)}
+                          {reason.lead !== undefined && (
+                            <strong className="font-semibold text-ink">{reason.lead}</strong>
+                          )}
+                          {reason.text}
                         </p>
                       </li>
-                    ))}
+                      );
+                    })}
                   </ul>
                 </section>
               ))}

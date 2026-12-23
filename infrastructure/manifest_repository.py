@@ -88,7 +88,9 @@ SELECT id, source_path, source_label, group_id, hamming_distance, reason,
        -- end of the scan; NULL in older manifests and for unmeasured rows.
        similarity,
        -- GROUPING 20: which rows of a burst-joined group are one picture's copies.
-       content_group_id
+       content_group_id,
+       -- SHA-256 of the file: which rows are the same file as the group's Ref.
+       source_hash
 FROM   migration_manifest
 WHERE  outcome = ''
 ORDER  BY
@@ -452,6 +454,7 @@ def _photo_record(
     db_reason: "str | None" = None,
     db_similarity: int | None = None,
     db_content_group_id: str | None = None,
+    db_source_hash: str | None = None,
 ) -> PhotoRecord:
     """Build a PhotoRecord, preferring cached DB metadata over filesystem reads.
 
@@ -527,6 +530,7 @@ def _photo_record(
         reason=db_reason or "",
         similarity=db_similarity,
         content_group_id=db_content_group_id,
+        source_hash=db_source_hash,
     )
 
 
@@ -1107,6 +1111,7 @@ class ManifestRepository:
                         db_reason=row["reason"],
                         db_similarity=row["similarity"],
                         db_content_group_id=row["content_group_id"],
+                        db_source_hash=row["source_hash"],
                     )
                 except Exception as exc:  # pylint: disable=broad-exception-caught
                     logger.warning("Skipping {}: {}", source_path, exc)

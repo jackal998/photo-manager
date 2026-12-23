@@ -440,6 +440,8 @@ _TRANSLATION_EXEMPT_KEYS: frozenset[str] = frozenset({
     # in its own name in every locale (standard i18n practice), so "English"
     # stays "English" in zh_TW. The zh entry "中文 (繁體)" passes via the CJK check.
     "web.menu.lang_en",
+    # The name of the kept file; every Chinese text calls it Ref too (ruling F6).
+    "web.format.similarity_ref",
 })
 
 _CJK_RE = re.compile(r"[一-鿿]")

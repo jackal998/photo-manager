@@ -3,12 +3,19 @@
 // decision chip. No React: the same strings feed FileRow and PreviewPane.
 
 import type { FileRow } from "@/api/types";
+import { interpolate } from "@/i18n/useT";
 import { classificationLabel } from "@/lib/format";
+import { similarityBadgeState, type BadgeRow } from "@/lib/similarityBadge";
 
-/** `t(key, fallback)` as `useT()` returns it; the fallback is the English default. */
-export type TranslateFn = (key: string, fallback: string) => string;
+/** `t()` as `useT()` returns it; the fallback is the English default. */
+export type TranslateFn = (
+  key: string,
+  fallback: string,
+  params?: Record<string, string | number>
+) => string;
 
-const IDENTITY_T: TranslateFn = (_key, fallback) => fallback;
+const IDENTITY_T: TranslateFn = (_key, fallback, params) =>
+  interpolate(fallback, params);
 
 /** The chip a row wears, or none. `keep_all` wins over the others: a burst stack
  *  is an instruction to keep the whole stack. `burst_joined` wins over `low`: it
@@ -70,12 +77,72 @@ export function confidenceLabel(
   return t(key, fallback);
 }
 
-/** The badge tooltip: classification, reason, confidence — one per line. The
- *  reason is omitted when empty or "unique" (an ungrouped row says nothing
- *  new), and the confidence line when the manifest carries none. */
+/** What the badge says in words, as its accessible name; null when the label
+ *  already says it. */
+export function similarityBadgeName(
+  row: BadgeRow,
+  t: TranslateFn = IDENTITY_T
+): string | null {
+  const n = row.similarity.percent;
+  switch (similarityBadgeState(row)) {
+    case "identical":
+      return t("web.similarity_badge.identical_name", "Identical to the Ref, 100%");
+    case "version":
+      return n === null
+        ? null
+        : t("web.similarity_badge.version_name", "Another version, different file, {n}%", { n });
+    case "near":
+      return n === null
+        ? null
+        : t("web.similarity_badge.near_name", "Near match, {n}%", { n });
+    default:
+      return null;
+  }
+}
+
+/** The tooltip's first line: how the row relates to the Ref. The three
+ *  duplicate states have their own sentence, any other row its classification.
+ *  Null for a duplicate whose relation to the Ref shown now is not known (the
+ *  Ref it was measured against is gone, or a burst joined the pictures). */
+function relationText(row: FileRow, t: TranslateFn): string | null {
+  const n = row.similarity.percent;
+  switch (similarityBadgeState(row)) {
+    case "identical":
+      return t(
+        "web.similarity_badge.identical_tooltip",
+        "An identical copy of the Ref, byte for byte (100%)."
+      );
+    case "version":
+      return t(
+        "web.similarity_badge.version_tooltip",
+        "Another version of the Ref ({n}% similar). The app judges it to be the same picture, but the file is different: for example saved again, converted, resized, or with different metadata. This version may exist nowhere else.",
+        { n: n ?? "—" }
+      );
+    case "near":
+      if (n === null) return t("web.preview.legend_near", "Near match");
+      return t(
+        "web.similarity_badge.near_tooltip",
+        "Near match ({n}% similar). The app sees the same scene, but with a real difference. This photo may exist nowhere else.",
+        { n }
+      );
+    default:
+      if (row.action === "EXACT" || row.action === "REVIEW_DUPLICATE") return null;
+      return classificationLabel(row.action, t);
+  }
+}
+
+/** The badge tooltip: relation to the Ref, reason, confidence — one per line.
+ *  The reason is omitted when empty or "unique" (an ungrouped row says nothing
+ *  new), and on an EXACT row: the scanner's words ("exact duplicate of X",
+ *  "pixel-identical copy of X") are about X, which need not be the Ref and may
+ *  be gone. The confidence line is omitted when the manifest
+ *  carries none. */
 export function rowTooltip(row: FileRow, t: TranslateFn = IDENTITY_T): string {
-  const lines: string[] = [classificationLabel(row.action, t)];
-  if (row.reason && row.reason !== "unique") lines.push(row.reason);
+  const relation = relationText(row, t);
+  const lines: string[] = relation !== null ? [relation] : [];
+  if (row.action !== "EXACT" && row.reason && row.reason !== "unique") {
+    lines.push(row.reason);
+  }
   // PR-3 — prefer the server's threshold level (it has the medium tier that
   // match_confidence lacks); fall back to match_confidence on an older backend.
   const level = row.confidence_level ?? row.match_confidence;

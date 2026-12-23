@@ -33,7 +33,7 @@ describe("SimilarityLegend", () => {
     render(<SimilarityLegend />);
     expect(
       legendRows().map((el) => el.getAttribute("data-legend-state"))
-    ).toEqual(["ref", "exact", "near", "indirect", "none"]);
+    ).toEqual(["ref", "identical", "version", "near", "indirect", "none"]);
   });
 
   it("labels each badge with what the row cell would print for that state", () => {
@@ -42,7 +42,7 @@ describe("SimilarityLegend", () => {
     // keep explaining a vocabulary the table had already stopped using.
     render(<SimilarityLegend />);
     const texts = legendRows().map((el) => el.textContent?.trim());
-    expect(texts).toEqual(["★Ref", "100%", "96%", "★ 95%", "—"]);
+    expect(texts).toEqual(["★Ref", "Ref", "99%", "95%", "★ 95%", "—"]);
   });
 
   it("gives every state a meaning phrase beside its badge", () => {
@@ -51,8 +51,9 @@ describe("SimilarityLegend", () => {
     expect(legend).toHaveTextContent("Similarity legend");
     for (const phrase of [
       "chosen keeper",
-      "exact duplicate",
-      "near match",
+      "Identical to the Ref",
+      "Another version, different file",
+      "Near match",
       "linked indirectly",
       "video / no image",
     ]) {
@@ -62,14 +63,14 @@ describe("SimilarityLegend", () => {
 
   it("keeps the grayscale cue distinct for every pair of states", () => {
     // The same invariant `similarityBadge.test.ts` pins on the spec table,
-    // asserted on what the legend actually MOUNTS: five pills whose border
-    // style and weight repeat would be five rows of colour-only difference,
+    // asserted on what the legend actually MOUNTS: pills whose border
+    // style and weight repeat would be rows of colour-only difference,
     // which is the defect the badge exists to fix — shown in the one place
     // that claims to explain it.
     render(<SimilarityLegend />);
     const cues = legendRows().map((el) => {
       const cls = el.className;
-      const border = ["border-solid", "border-dashed", "border-dotted"].find(
+      const border = ["border-solid", "border-dashed", "border-dotted", "border-transparent"].find(
         (c) => cls.includes(c)
       );
       const weight = ["font-normal", "font-medium", "font-semibold", "font-bold"].find(
@@ -77,7 +78,7 @@ describe("SimilarityLegend", () => {
       );
       return `${border}/${weight}`;
     });
-    expect(new Set(cues).size).toBe(5);
+    expect(new Set(cues).size).toBe(6);
   });
 
   it("gives every badge the legend's 74px min-width", () => {
@@ -97,7 +98,8 @@ describe("SimilarityLegend", () => {
         catalog: {
           "web.preview.legend_title": "相似度圖例",
           "web.preview.legend_ref": "選定保留的檔案",
-          "web.preview.legend_exact": "完全相同",
+          "web.preview.legend_identical": "與 Ref 完全相同",
+          "web.preview.legend_version": "另一版本，檔案不同",
           "web.preview.legend_near": "外觀相近",
           "web.preview.legend_indirect": "間接關聯",
           "web.preview.legend_none": "影片／無影像",
@@ -112,7 +114,7 @@ describe("SimilarityLegend", () => {
     expect(legend).toHaveTextContent("影片／無影像");
     // The Ref badge's own word is translated too — it is the one natural
     // -language label among the badge's symbol outputs.
-    expect(within(legend).getByText("參考")).toBeInTheDocument();
+    expect(within(legend).getAllByText("參考")).toHaveLength(2); // Ref and = Ref
     expect(legend.textContent).not.toContain("chosen keeper");
   });
 });

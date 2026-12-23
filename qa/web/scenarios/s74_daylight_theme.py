@@ -107,7 +107,7 @@ What this pins, and why a unit test cannot:
 
 Fixture: qa/sandbox/near-duplicates/ (5 JPEGs, one group), plain scan — the
 same fixture s72/s73 use. It yields the Ref winner plus near-match rows, i.e.
-two of the five badge states; the five-way mapping itself is pure logic and is
+two of the six badge states; the mapping itself is pure logic and is
 pinned by frontend/src/lib/similarityBadge.test.ts.
 """
 from __future__ import annotations
@@ -186,11 +186,10 @@ _TOOLBAR_BG = "rgb(250, 246, 238)"  # --color-toolbar   #faf6ee
 _GROUP_LINE = "rgb(228, 214, 189)"  # --color-group-line #e4d6bd
 _ROW_LINE = "rgb(244, 238, 227)"  # --color-row-line  #f4eee3
 _HEADER_HEIGHT = "28px"  # REPLY L1: 28px INCLUDING the bottom rule
-# The zh-agnostic English defaults `classificationLabel()` falls back to, so the
-# badge tooltip can be checked against the row's own manifest `action`.
-_CLASSIFICATION_EN = {
-    "EXACT": "Exact copy",
-    "REVIEW_DUPLICATE": "Near-duplicate",
+# The start of the badge tooltip per manifest `action` (lib/reason.ts).
+_TOOLTIP_EN = {
+    "EXACT": "Another version of the Ref (",
+    "REVIEW_DUPLICATE": "Near match (",
     "KEEP": "Best in group",
     "UNDATED": "No date",
 }
@@ -1203,8 +1202,10 @@ def run(*, base_url: str) -> None:
             assert action_cell["classificationCells"] == 0, (
                 "slice C — a classification cell is still rendered on the row."
             )
-            expected_title = _CLASSIFICATION_EN.get(first["action"], "—")
-            assert action_cell["badgeTitle"] == expected_title, (
+            expected_title = _TOOLTIP_EN.get(first["action"], "—")
+            if first.get("same_file_as_ref"):
+                expected_title = "An identical copy of the Ref"
+            assert (action_cell["badgeTitle"] or "").startswith(expected_title), (
                 "slice C — the similarity badge's tooltip is "
                 f"{action_cell['badgeTitle']!r}, expected {expected_title!r} "
                 f"for action={first['action']!r}. The tooltip is the ONLY place "
@@ -1285,15 +1286,17 @@ def run(*, base_url: str) -> None:
             print(f"probe_status: s74 similarity legend = {legend}")
             assert legend is not None, (
                 "slice E — the preview pane has no [data-testid=preview-legend]. "
-                "The badge is a five-way code whose meanings otherwise live only "
+                "The badge is a code whose meanings otherwise live only "
                 "in a hover tooltip on a 92px cell."
             )
-            assert legend["count"] == 5, (
+            assert legend["count"] == 6, (
                 f"slice E — the legend lists {legend['count']} states, expected "
-                "5. A legend missing one state is worse than none: the reader "
+                "6. A legend missing one state is worse than none: the reader "
                 "concludes the missing pill means something else."
             )
-            assert legend["states"] == ["ref", "exact", "near", "indirect", "none"], (
+            assert legend["states"] == [
+                "ref", "identical", "version", "near", "indirect", "none",
+            ], (
                 f"slice E — the legend's states are {legend['states']}."
             )
             assert legend["inScroller"] is False, (
@@ -1305,14 +1308,14 @@ def run(*, base_url: str) -> None:
                 "above the pane's after scrolling the pane to its end; it is "
                 "riding with the content instead of being pinned."
             )
-            assert legend["minWidths"] == ["74px"] * 5, (
+            assert legend["minWidths"] == ["74px"] * 6, (
                 f"slice E — the legend's badges report {legend['minWidths']}, "
-                "expected 74px each (REPLY P8). Five pills read as a key only "
+                "expected 74px each (REPLY P8). Pills read as a key only "
                 "when their edges line up; in a ROW the badge still sizes to "
                 "its content, so this class must not migrate into the shared "
                 "badge spec."
             )
-            assert len(set(legend["cues"])) == 5, (
+            assert len(set(legend["cues"])) == 6, (
                 f"slice E — the legend's (border-style, font-weight) pairs are "
                 f"{legend['cues']}: two states render with the same grayscale "
                 "cue in the one place that claims to explain them."

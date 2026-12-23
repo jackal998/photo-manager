@@ -166,6 +166,7 @@ def _build_file_row(
     measured: bool = False,
     ref_gone: bool = False,
     other_picture: bool = False,
+    same_file: bool = False,
 ) -> dict[str, Any]:
     """Build a FileRow dict for one PhotoRecord."""
     action = getattr(record, "action", "") or ""
@@ -225,7 +226,20 @@ def _build_file_row(
         "keep_all": reason.startswith(BURST_PREFIX),
         # GROUPING 20. A video is never a burst frame: a Live clip came with its still.
         "burst_joined": other_picture and not _is_video(file_path),
+        "same_file_as_ref": same_file,
     }
+
+
+def _same_file(record: Any, ref: Any | None) -> bool:
+    """True for a row whose file has the same bytes as the Ref shown now.
+
+    Read from the file hash. The EXACT action does not say it (the app also gives it
+    to another file with the same picture), and neither does 100 % in a manifest from
+    before the measured similarity."""
+    if ref is None or record is ref:
+        return False
+    file_hash = getattr(record, "source_hash", None)
+    return bool(file_hash) and file_hash == getattr(ref, "source_hash", None)
 
 
 def _other_picture(record: Any, ref: Any | None) -> bool:
@@ -263,7 +277,8 @@ def serialize_groups(groups: list[Any]) -> list[dict[str, Any]]:
 
         file_rows = [
             _build_file_row(
-                record, record is ref, ref_phash, measured, ref_gone, _other_picture(record, ref)
+                record, record is ref, ref_phash, measured, ref_gone,
+                _other_picture(record, ref), _same_file(record, ref),
             )
             for record in items_list
         ]

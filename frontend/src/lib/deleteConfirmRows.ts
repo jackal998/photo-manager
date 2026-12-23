@@ -12,9 +12,11 @@
 //
 // Pure data + a pure string builder: the dialog renders, this module decides.
 // Keeping the reason text here (rather than inline in the JSX) is what lets a
-// unit test walk all five `SimilarityKind`s without mounting a modal.
+// unit test walk every `SimilarityKind` without mounting a modal.
 
 import type { Group, Similarity } from "@/api/types";
+import type { TranslateFn } from "@/lib/reason";
+import { similarityBadgeState } from "@/lib/similarityBadge";
 
 /** One delete-marked row as the confirm dialog needs it. */
 export interface DeleteConfirmRow {
@@ -22,12 +24,16 @@ export interface DeleteConfirmRow {
   basename: string;
   bytes: number;
   similarity: Similarity;
-  /** The row's action (#1047). "EXACT" is the only byte-identical duplicate;
-   *  a REVIEW row at distance 0 reads 100% but must not be called exact. */
+  /** "EXACT" is the same picture (#1047: a REVIEW row at distance 0 is not);
+   *  only `same_file_as_ref` says the same file. */
   action: string;
+  same_file_as_ref?: boolean;
+  /** False when this confirmation deletes the Ref too: then no copy of the
+   *  file is promised to remain. */
+  refStays: boolean;
   /**
    * Basename of this row's group keeper (`similarity.kind === "ref"`), which
-   * the "Exact duplicate of X" / "Near-duplicate of X" phrasings name.
+   * the "Identical to X" / "another version of X" phrasings name.
    * `null` when the group has no Ref row — the reason line then falls back to
    * a keeper-free phrasing rather than printing "of null".
    */
@@ -76,6 +82,10 @@ export function deleteFolderBuckets(
     // basename out of every reason line.
     const ref = group.items.find((row) => row.similarity.kind === "ref");
     const refBasename = ref !== undefined ? ref.basename : null;
+    // Read from the actual list of files, the same two checks as below.
+    const refStays =
+      ref !== undefined &&
+      !(ref.user_decision === "delete" && (scope === null || scope.has(ref.file_path)));
     for (const row of group.items) {
       if (row.user_decision !== "delete") continue;
       if (scope !== null && !scope.has(row.file_path)) continue;
@@ -92,6 +102,8 @@ export function deleteFolderBuckets(
         bytes: safeBytes(row.file_size_bytes),
         similarity: row.similarity,
         action: row.action,
+        same_file_as_ref: row.same_file_as_ref,
+        refStays,
         // A Ref row that is itself marked delete does not describe itself as a
         // duplicate "of" anything — it gets the `reason_ref` phrasing below.
         refBasename: row.similarity.kind === "ref" ? null : refBasename,
@@ -103,22 +115,48 @@ export function deleteFolderBuckets(
   );
 }
 
+/** A reason line. `lead`, when set, is a sentence the reader must not miss. */
+export interface DeleteReason {
+  lead?: string;
+  text: string;
+}
+
 /**
  * The reason line for one row: why this file is on the delete list.
  *
- * The vocabulary is REPLY Q6's, verbatim ("Exact duplicate of X" / "N% match —
- * same group" / "Linked match, N%*"), extended to the two kinds Q6 did not
- * spell out (`near_dup`, `none`) and to the Ref row, which reaches this list
- * only inside an all-delete group.
- *
- * The mapping onto `SimilarityKind` is the badge's
- * (`lib/similarityBadge.ts::similarityBadgeState`): action `EXACT` is the exact
- * duplicate (#1047 — a REVIEW row at 100% is not), `percent` the direct
- * near-match, `passenger` the indirect one.
+ * It says what the row's badge says (`lib/similarityBadge.ts`). An identical copy
+ * also says whether the Ref stays, so that nobody deletes the last copy believing
+ * that another one remains; another version is never called a duplicate.
  */
-export function deleteReasonText(
+export function deleteReason(
+  row: Pick<
+    DeleteConfirmRow,
+    "similarity" | "refBasename" | "action" | "same_file_as_ref" | "refStays"
+  >,
+  t: TranslateFn
+): DeleteReason {
+  const ref = row.refBasename;
+  if (similarityBadgeState(row) === "identical" && ref !== null) {
+    if (row.refStays) {
+      return {
+        text: t(
+          "web.delete_confirm.reason_identical_stays",
+          "Identical to {ref}, which stays on disk",
+          { ref }
+        ),
+      };
+    }
+    return {
+      lead: t("web.delete_confirm.reason_ref_goes", "The Ref does not stay either. "),
+      text: t("web.delete_confirm.reason_identical", "Identical to {ref}", { ref }),
+    };
+  }
+  return { text: otherReasonText(row, t) };
+}
+
+function otherReasonText(
   row: Pick<DeleteConfirmRow, "similarity" | "refBasename" | "action">,
-  t: (key: string, fallback: string, params?: Record<string, string | number>) => string
+  t: TranslateFn
 ): string {
   const { kind, percent } = row.similarity;
   const ref = row.refBasename;
@@ -129,15 +167,12 @@ export function deleteReasonText(
         "Group reference copy — the whole group is marked delete"
       );
     case "percent":
-      if (row.action === "EXACT") {
-        return ref !== null
-          ? t("web.delete_confirm.reason_exact", "Exact duplicate of {ref}", {
-              ref,
-            })
-          : t(
-              "web.delete_confirm.reason_exact_generic",
-              "Exact duplicate — same group"
-            );
+      if (row.action === "EXACT" && ref !== null && percent !== null) {
+        return t(
+          "web.delete_confirm.reason_version",
+          "Different file: another version of {ref}, {percent}% match",
+          { ref, percent: Math.round(percent) }
+        );
       }
       if (percent !== null) {
         return t("web.delete_confirm.reason_near", "{percent}% match — same group", {

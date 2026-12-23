@@ -165,6 +165,13 @@ The repo copy is authoritative for WHAT WAS DECIDED.
 - **Status:** implemented
 - **Implemented by:** `frontend/src/components/dialogs/LockConfirmDialog.tsx::LockConfirmDialog`
 
+### F6 — An identical copy reads = Ref; the same picture in another file is Another version
+- **Decision:** Purple means the same bytes as the Ref and blue means another file. An identical copy shows an equals sign and Ref; only the one Ref has the star. The same picture in another file shows two squares and its number, and no text calls it exact or identical. The delete confirmation of an identical copy always says whether the Ref stays. This replaces the reason wording of Q6 for these rows.
+- **Date:** 2026-12-23
+- **Source:** REPLY - exact copies in the review list 2026-12-23.md (local design record)
+- **Status:** implemented
+- **Implemented by:** `frontend/src/lib/similarityBadge.ts`, `frontend/src/lib/reason.ts`, `frontend/src/lib/deleteConfirmRows.ts`
+
 ## Implementation deviations and owner rulings
 
 ### DEV-1 — F3 deviations recorded by engineering

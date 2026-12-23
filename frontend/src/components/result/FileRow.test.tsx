@@ -11,6 +11,7 @@ import type { FileRow as FileRowData, Similarity } from "@/api/types";
 import { DEFAULT_COLUMN_WIDTHS, type ColumnId } from "@/lib/resultColumns";
 import {
   SIMILARITY_BADGE,
+  similarityBadgeBorderClass,
   similarityBadgeState,
   type SimilarityBadgeState,
 } from "@/lib/similarityBadge";
@@ -68,10 +69,9 @@ function badgeOf(rowEl: HTMLElement): HTMLElement {
 }
 
 describe("FileRow similarity badge", () => {
-  // The action is part of the case (#1047): only "EXACT" wears the exact pill.
   const cases: [string, Similarity, string, SimilarityBadgeState][] = [
     ["ref winner", { kind: "ref", percent: null }, "", "ref"],
-    ["byte-identical", { kind: "percent", percent: 100 }, "EXACT", "exact"],
+    ["another version", { kind: "percent", percent: 99 }, "EXACT", "version"],
     ["near match", { kind: "percent", percent: 95 }, "REVIEW_DUPLICATE", "near"],
     ["distance-less near match", { kind: "near_dup", percent: null }, "REVIEW_DUPLICATE", "near"],
     ["indirect member", { kind: "passenger", percent: 92 }, "", "indirect"],
@@ -86,9 +86,9 @@ describe("FileRow similarity badge", () => {
       const spec = SIMILARITY_BADGE[expectedState];
 
       expect(badge.dataset.simState).toBe(expectedState);
-      expect(similarityBadgeState(similarity, action)).toBe(expectedState);
+      expect(similarityBadgeState({ similarity, action })).toBe(expectedState);
       // The two colour-free cues have to reach the DOM, not just the spec.
-      expect(badge.className).toContain(`border-${spec.border}`);
+      expect(badge.className).toContain(similarityBadgeBorderClass(spec.border));
       expect(badge.className).toContain(spec.weight);
     }
   );
@@ -98,6 +98,34 @@ describe("FileRow similarity badge", () => {
       makeRow({ similarity: { kind: "ref", percent: null }, is_ref_winner: true })
     );
     expect(badgeOf(rowEl).textContent).toContain("★");
+  });
+
+  // Design REPLY 2026-12-23: a row with the Ref's own bytes says so instead of
+  // showing 100%, but only the one real Ref is marked as the file to keep.
+  it("shows an identical copy as = Ref, without the keeper's marks", () => {
+    const rowEl = renderRow(
+      makeRow({
+        action: "EXACT",
+        similarity: { kind: "percent", percent: 100 },
+        same_file_as_ref: true,
+      })
+    );
+    const badge = badgeOf(rowEl);
+    expect(badge.dataset.simState).toBe("identical");
+    expect(badge.textContent).toBe("Ref");
+    expect(badge.querySelector("svg")).not.toBeNull();
+    expect(badge).toHaveAccessibleName("Identical to the Ref, 100%");
+    expect(rowEl.className).not.toContain("border-l-warm");
+  });
+
+  it("names another version as a different file, with its number", () => {
+    const rowEl = renderRow(
+      makeRow({ action: "EXACT", similarity: { kind: "percent", percent: 74 } })
+    );
+    expect(badgeOf(rowEl).textContent).toBe("74%");
+    expect(badgeOf(rowEl)).toHaveAccessibleName(
+      "Another version, different file, 74%"
+    );
   });
 
   // Copy audit R7 / design Q2 (2026-09-18): the keeper row used to say "Ref"
@@ -269,23 +297,25 @@ describe("FileRow Action column = the decision (Q1)", () => {
   });
 
   it("keeps the classification reachable on the similarity badge's tooltip", () => {
-    const row = renderRow(makeRow({ action: "EXACT" }));
-    expect(badgeOf(row)).toHaveAttribute("title", "Exact copy");
+    const row = renderRow(
+      makeRow({ action: "UNDATED", similarity: { kind: "passenger", percent: 92 } })
+    );
+    expect(badgeOf(row)).toHaveAttribute("title", "No date");
   });
 
   it("says nothing in the tooltip for a row with no classification", () => {
     // The ref-tier keeper carries action='' — an em dash tooltip, not a stray
     // enum. (`classificationLabel('')` is the em dash.)
-    const row = renderRow(makeRow({ action: "" }));
+    const row = renderRow(
+      makeRow({ action: "", similarity: { kind: "ref", percent: null } })
+    );
     expect(badgeOf(row)).toHaveAttribute("title", "—");
   });
 });
 
 describe("FileRow why and how sure (#1047)", () => {
   it("review row at hamming 0", () => {
-    // The blue near pill, not the purple exact one (#1047).
-    // The flipped case: the default action is REVIEW_DUPLICATE, and a row at
-    // distance 0 is 100% without being byte-identical.
+    // #1047 — a row at distance 0 is 100% without being the same picture.
     const rowEl = renderRow(
       makeRow({
         action: "REVIEW_DUPLICATE",
@@ -349,7 +379,7 @@ describe("FileRow why and how sure (#1047)", () => {
     );
     expect(badgeOf(rowEl)).toHaveAttribute(
       "title",
-      "Near-duplicate\nnear-duplicate (hamming=3)\nConfidence: high"
+      "Near match (95% similar). The app sees the same scene, but with a real difference. This photo may exist nowhere else.\nnear-duplicate (hamming=3)\nConfidence: high"
     );
   });
 });

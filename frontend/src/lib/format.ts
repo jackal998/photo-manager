@@ -61,20 +61,16 @@ export function similarityLabel(
  *
  * Copy audit R1 (values half): the Action column rendered this enum verbatim,
  * so a zh_TW user read "REVIEW_DUPLICATE" exactly like an en user did.
- * INTERIM — whether this column keeps carrying the classification at all is a
- * separate layout decision; this only stops the raw enum reaching the user.
+ * EXACT and REVIEW_DUPLICATE are not here: what those rows are is said against
+ * the Ref (lib/reason.ts::rowTooltip), and "exact" is not true of every EXACT row.
  */
 const CLASSIFICATION_KEYS: Record<string, string> = {
-  EXACT: "exact",
-  REVIEW_DUPLICATE: "review_duplicate",
   KEEP: "keep",
   UNDATED: "undated",
 };
 
 /** English defaults, used when no catalog is loaded (same shape as above). */
 const CLASSIFICATION_DEFAULTS: Record<string, string> = {
-  exact: "Exact copy",
-  review_duplicate: "Near-duplicate",
   keep: "Best in group",
   undated: "No date",
 };
