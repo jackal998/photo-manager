@@ -75,6 +75,7 @@ def test_a_preview_sends_the_matches_and_no_list(manifest):
 
 def test_the_list_is_built_once_per_action(manifest, monkeypatch):
     """Also when the list holds a file whose partner is gone, as most lists do."""
+    load_review(manifest)  # brings the file to the current schema
     _change(manifest, "UPDATE migration_manifest SET outcome = 'deleted' WHERE source_path LIKE '%b2.jpg'")
     loads = []
     real = action_service._load_vm
