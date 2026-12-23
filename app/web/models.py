@@ -20,6 +20,7 @@ from core.app_service.dtos import (
 )
 from core.app_service.scan_runner import hash_pool_fingerprint
 from core.services.auto_select import DEFAULT_CONFIRM_BELOW, resolve_confirm_below
+from core.services.burst_grouping import DEFAULT_BURST_GROUPING, resolve_burst_grouping
 from core.services.auto_select_rules import DEFAULT_RULES, RuleToggles, resolve_rule_toggles
 
 
@@ -289,6 +290,8 @@ class WebScanRequest(BaseModel):
     # partial object is merged over the defaults. Unknown ids and non-bool
     # values are refused with 422 by the Literal keys and StrictBool values.
     auto_select_rules: dict[Literal["B3", "B4", "B5", "B6", "B7", "B8"], StrictBool] | None = None
+    # GROUPING 20. None = resolve from settings.json (scan.burst_grouping).
+    burst_grouping: Literal["camera_run", "content"] | None = None
     autotune_read_knee: bool = False
     autotune_knees: dict = {}
 
@@ -336,6 +339,10 @@ class WebScanRequest(BaseModel):
                 settings.get("scan.auto_select.confirm_below")
             )
 
+        burst_grouping = self.burst_grouping
+        if burst_grouping is None:
+            burst_grouping = resolve_burst_grouping(settings.get("scan.burst_grouping"))
+
         if self.auto_select_rules is None:
             rules = resolve_rule_toggles(settings.get("scan.auto_select.rules")).to_dict()
         else:
@@ -349,6 +356,7 @@ class WebScanRequest(BaseModel):
                 "exif_workers": exif_workers,
                 "auto_select_confirm_below": confirm_below,
                 "auto_select_rules": rules,
+                "burst_grouping": burst_grouping,
             }
         )
 
@@ -382,6 +390,7 @@ class WebScanRequest(BaseModel):
             auto_select_rules=RuleToggles.from_mapping(
                 self.auto_select_rules or {}, DEFAULT_RULES
             ),
+            burst_grouping=self.burst_grouping or DEFAULT_BURST_GROUPING,
             autotune_read_knee=self.autotune_read_knee,
             autotune_knees=dict(self.autotune_knees),
         )

@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException
 from app.web.models import SettingsUpdate
 from core.services.auto_select import DEFAULT_CONFIRM_BELOW
 from core.services.auto_select_rules import DEFAULT_RULES, validate_rule_toggles
+from core.services.burst_grouping import DEFAULT_BURST_GROUPING, validate_burst_grouping
 from infrastructure.settings import load_settings
 
 router = APIRouter()
@@ -45,6 +46,8 @@ _WEB_SETTINGS_KEYS: tuple[str, ...] = (
     # the scan request resolver and written by the ScanDialog Rules block. A
     # partial object is stored and resolved per id; see _WEB_SETTINGS_VALIDATORS.
     "scan.auto_select.rules",
+    # GROUPING 20: "camera_run" | "content". Read by the scan request resolver.
+    "scan.burst_grouping",
     # Cloud-analysis opt-in (privacy policy, 2026-11-06). Boolean, default
     # false. Setting only: NOTHING reads this flag yet — no cloud call exists.
     # Any future cloud tier must check it and send media only when true. Only
@@ -69,12 +72,14 @@ _WEB_SETTINGS_DEFAULTS: dict[str, object] = {
     "scan.cloud_analysis_opt_in": False,
     "scan.auto_select.confirm_below": DEFAULT_CONFIRM_BELOW,
     "scan.auto_select.rules": DEFAULT_RULES.to_dict(),
+    "scan.burst_grouping": DEFAULT_BURST_GROUPING,
 }
 
 # Keys whose value is checked before anything is written. A ValueError from
 # the validator is a 422, and the whole PATCH is refused (validate-all-then-apply).
 _WEB_SETTINGS_VALIDATORS: dict[str, Callable[[object], None]] = {
     "scan.auto_select.rules": validate_rule_toggles,
+    "scan.burst_grouping": validate_burst_grouping,
 }
 
 

@@ -86,7 +86,9 @@ SELECT id, source_path, source_label, group_id, hamming_distance, reason,
        match_confidence,
        -- How alike the row and its group's Ref look (0-100), measured at the
        -- end of the scan; NULL in older manifests and for unmeasured rows.
-       similarity
+       similarity,
+       -- GROUPING 20: which rows of a burst-joined group are one picture's copies.
+       content_group_id
 FROM   migration_manifest
 WHERE  outcome = ''
 ORDER  BY
@@ -159,6 +161,10 @@ _MIGRATIONS = [
     # older manifest read NULL, which the review view takes as "not measured"
     # and shows the pHash-derived number for, as before.
     ("similarity", "INTEGER"),
+    # GROUPING 20: set only on rows of a group that a burst joined. Nullable, no
+    # DEFAULT: NULL means the group was formed by content alone, which is true of
+    # every older manifest. Keep best reads it to protect each picture's best copy.
+    ("content_group_id", "TEXT"),
 ]
 
 # #433 — drop the legacy ``dest_path`` column and migrate ``action='MOVE'``
@@ -204,6 +210,8 @@ _POST_DROP_COLUMNS = (
     # Same trap as #820: an ALTER-added column missing here is silently
     # dropped by the copy-table rebuild. Keep in step with _MIGRATIONS.
     "similarity",
+    # Same trap as #820. Keep in step with _MIGRATIONS.
+    "content_group_id",
 )
 
 _UPDATE_LOCK_SQL = """
@@ -355,6 +363,7 @@ def _drop_move_dest_path(conn: sqlite3.Connection) -> None:
             phash_quality   REAL,
             content_identifier TEXT,
             similarity       INTEGER,
+            content_group_id TEXT,
             is_locked        INTEGER NOT NULL DEFAULT 0,
             outcome          TEXT    NOT NULL DEFAULT ''
         );
@@ -442,6 +451,7 @@ def _photo_record(
     db_match_confidence: "str | None" = None,
     db_reason: "str | None" = None,
     db_similarity: int | None = None,
+    db_content_group_id: str | None = None,
 ) -> PhotoRecord:
     """Build a PhotoRecord, preferring cached DB metadata over filesystem reads.
 
@@ -516,6 +526,7 @@ def _photo_record(
         match_confidence=db_match_confidence,
         reason=db_reason or "",
         similarity=db_similarity,
+        content_group_id=db_content_group_id,
     )
 
 
@@ -1095,6 +1106,7 @@ class ManifestRepository:
                         db_match_confidence=row["match_confidence"],
                         db_reason=row["reason"],
                         db_similarity=row["similarity"],
+                        db_content_group_id=row["content_group_id"],
                     )
                 except Exception as exc:  # pylint: disable=broad-exception-caught
                     logger.warning("Skipping {}: {}", source_path, exc)

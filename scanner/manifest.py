@@ -44,7 +44,8 @@ CREATE TABLE IF NOT EXISTS migration_manifest (
     match_confidence TEXT,
     phash_quality    REAL,
     content_identifier TEXT,
-    similarity       INTEGER
+    similarity       INTEGER,
+    content_group_id TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_source_hash ON migration_manifest(source_hash);
 CREATE INDEX IF NOT EXISTS idx_phash       ON migration_manifest(phash);
@@ -60,8 +61,8 @@ INSERT INTO migration_manifest
      pixel_width, pixel_height,
      exif_tag_count, gps_present, xmp_derived, score,
      subsec_time_original, offset_time_original, match_confidence, phash_quality,
-     content_identifier, similarity)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?,  ?, ?, ?, ?, ?, ?,  ?, ?, ?, ?,  ?, ?, ?, ?,  ?, ?)
+     content_identifier, similarity, content_group_id)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?,  ?, ?, ?, ?, ?, ?,  ?, ?, ?, ?,  ?, ?, ?, ?,  ?, ?, ?)
 """
 
 
@@ -175,6 +176,7 @@ def write_manifest(
                     r.phash_quality,
                     r.content_identifier,
                     r.similarity,
+                    r.content_group_id,
                 )
                 for r in rows
             ],

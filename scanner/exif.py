@@ -593,6 +593,20 @@ _SUBSEC_TAG = "EXIF:SubSecTimeOriginal"
 _OFFSET_TAG = "EXIF:OffsetTimeOriginal"
 
 
+def camera_text(make, model) -> Optional[str]:
+    """One comparable name for the camera that took a picture, or None.
+
+    A file without a model names no camera: a make alone covers every body of
+    that brand. Case and padding are dropped, so the exiftool and the PIL
+    reading of one body compare equal. ``str`` because exiftool's JSON types a
+    model such as ``2000`` as an int."""
+    name, maker = (
+        " ".join(str(v if v is not None else "").replace("\x00", " ").split()).casefold()
+        for v in (model, make)
+    )
+    return f"{maker}|{name}" if name else None
+
+
 def _subsec_text(raw) -> Optional[str]:
     """Normalise a sub-second / offset tag value to its stored TEXT form.
 
@@ -937,6 +951,10 @@ def extract_pil_scoring_signals(img: "Image.Image") -> dict:
         "content_identifier": apple_maker_note_content_id(
             exif_ifd.get(_EXIF_MAKER_NOTE_TAG)
         ),
+        "camera": camera_text(
+            _pil_tag_value(exif, exif_ifd, _PIL_CENSUS_TAG_IDS["EXIF:Make"]),
+            _pil_tag_value(exif, exif_ifd, _PIL_CENSUS_TAG_IDS["EXIF:Model"]),
+        ),
     }
 
 
@@ -1113,6 +1131,7 @@ def _record_to_extract(path: Path, rec: dict) -> "MediaExtract":
         subsec_time_original=_subsec_text(rec.get(_SUBSEC_TAG)),
         offset_time_original=_subsec_text(rec.get(_OFFSET_TAG)),
         content_identifier=content_identifier,
+        camera=camera_text(rec.get("EXIF:Make"), rec.get("EXIF:Model")),
         extracted_by={"exiftool"},
     )
 

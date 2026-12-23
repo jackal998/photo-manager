@@ -62,8 +62,9 @@ LOSSY_TYPES = {"jpeg", "heic", "png", "gif", "webp"}
 
 # Same-moment burst gap (dedup-core research 2026-11-06, T2): every gap between
 # consecutive frames of a burst must sit within it (``_is_burst``). GROUPING 14:
-# this is a relabel threshold only. No grouping decision reads shot time; the
-# content gates (SHA, pHash, dHash, mean colour, pixel identity) decide alone.
+# no content decision reads shot time; the content gates (SHA, pHash, dHash,
+# mean colour, pixel identity) decide alone. GROUPING 20: with burst grouping on
+# it is also the gap that joins two shots of one camera (``_burst_edges``).
 BURST_MAX_GAP_S = 2
 
 # A union-find edge: (path_a, path_b, confidence), confidence "high" or "pair".
@@ -124,6 +125,9 @@ class HashResult:
     # the exiftool extract in scan_runner. Persisted (``content_identifier``
     # column). None for stills without an Apple MakerNote and for non-Apple files.
     content_identifier: Optional[str] = None
+    # GROUPING 20: make and model (``scanner.exif.camera_text``), backfilled from
+    # the extract in scan_runner. Scan-time only. None = never part of a burst.
+    camera: Optional[str] = None
 
     def to_media_extract(self) -> "MediaExtract":  # noqa: F821 — runtime import
         """Convert this HashResult into a MediaExtract (#187 — PR 2).
@@ -166,6 +170,7 @@ class HashResult:
         subsec_time_original = None
         offset_time_original = None
         content_identifier = self.content_identifier
+        camera = self.camera
         if self.inmemory_signals is not None:
             extracted.add("pil_exif_inmemory")
             exif_date = self.inmemory_signals["exif_date"]
@@ -184,6 +189,7 @@ class HashResult:
             content_identifier = (
                 self.inmemory_signals.get("content_identifier") or content_identifier
             )
+            camera = self.inmemory_signals.get("camera") or camera
 
         return MediaExtract(
             path=self.record.path,
@@ -201,6 +207,7 @@ class HashResult:
             subsec_time_original=subsec_time_original,
             offset_time_original=offset_time_original,
             content_identifier=content_identifier,
+            camera=camera,
             extracted_by=extracted,
         )
 
@@ -258,6 +265,11 @@ class ManifestRow:
     # and groups whose Ref has none. Persisted
     # (``similarity`` column).
     similarity: int | None = None
+    # GROUPING 20: set only on the rows of a group that a burst joined. Rows
+    # with the same value are the ones the pictures alone would have grouped (a
+    # lone frame carries its own path). Persisted, so ``Keep best`` can protect
+    # the best copy of every picture in a burst, not only the group's keeper.
+    content_group_id: Optional[str] = None
 
 
 # ---------------------------------------------------------------------------
@@ -340,11 +352,15 @@ def classify(
     min_phash_quality: float = 16.0,
     burst_stacks: bool = True,
     screenshot_demotion: bool = True,
+    group_bursts: bool = True,
 ) -> list[ManifestRow]:
     """Assign an action to every record and return ManifestRows.
 
     ``burst_stacks`` (PR-4a B5) and ``screenshot_demotion`` (PR-4a B7) default
     to the grouping-9 behaviour; the scan passes the user's rule toggles.
+    ``group_bursts`` (GROUPING 20) is the user's burst grouping mode: on, a run of
+    shots from one camera with gaps of at most ``BURST_MAX_GAP_S`` is one group;
+    off, content alone groups.
 
     Args:
         records: All hashed file records to classify.
@@ -441,11 +457,17 @@ def classify(
     # Pass 5: assign group_id via union-find over duplicate_of + pair edges +
     # pHash transitive edges (#538 near-dup, #824 complementary). A pair
     # cluster that would bridge two groups is skipped and says so in its reason.
-    skipped_pairs = _assign_group_ids(rows, pair_edges + phash_edges)
-    for path in skipped_pairs:
-        rows[path].reason += _PAIR_SKIPPED_SUFFIX
+    content_edges = pair_edges + phash_edges
+    skipped_pairs = _assign_group_ids(rows, content_edges)
     if burst_stacks:
         _mark_burst_stacks(rows)
+    burst_edges = _burst_edges(records) if group_bursts else []
+    if burst_edges:
+        skipped_pairs = _join_bursts(rows, content_edges, burst_edges)
+        if burst_stacks:
+            _mark_burst_stacks(rows, spare_exact=True)
+    for path in skipped_pairs:
+        rows[path].reason += _PAIR_SKIPPED_SUFFIX
     # GROUPING 10: hints run last, so a burst reason stays first in the text.
     _mark_hints(rows, phash_hints)
 
@@ -1176,7 +1198,12 @@ def _mean_color_passes(a: HashResult, b: HashResult, threshold: int) -> bool:
 # other member, before the format order is read (owner decision 2026-11-14: the
 # keeper is the true original where it can be found). Measured on two test sets:
 # 4 groups where a larger dated PNG was the duplicate of a smaller undated JPEG.
-GROUPING_STRATEGY_VERSION = "19"
+# "20": burst grouping (owner decision 2026-12-23). In the default mode a run of
+# shots from one camera (make and model) with gaps of at most BURST_MAX_GAP_S is
+# one group, whatever the pictures show (``_burst_edges``, ``_join_bursts``). It
+# joins groups and never makes a row a duplicate. The other mode is GROUPING 19.
+# Measured on a 20,761-shot library: 0 unrelated in about 70 judged pairs.
+GROUPING_STRATEGY_VERSION = "20"
 
 # Candidate count below which we keep the legacy O(N²) brute-force pairwise
 # scan instead of building a BK-tree.
@@ -1464,6 +1491,10 @@ def _row_edges(rows: dict[str, ManifestRow]) -> list[Edge]:
 
 HINT_ONLY_PREFIX = "hint only (not grouped): "
 BURST_PREFIX = "burst stack (keep all): "
+# The reason of a frame that only burst grouping brought into its group.
+BURST_JOIN_REASON = (
+    f"same burst (one camera, shots at most {BURST_MAX_GAP_S} s apart)"
+)
 # GROUPING 10 (G7) — appended to an unjoined pair member whose cluster would
 # have bridged two groups that content kept apart.
 _PAIR_SKIPPED_SUFFIX = "; pair link skipped: its stills are in different groups"
@@ -1522,11 +1553,63 @@ def _is_burst(times: list[datetime]) -> bool:
     return span > BURST_MAX_GAP_S and all(g <= BURST_MAX_GAP_S for g in gaps)
 
 
-def _relabel_burst(frames: list[ManifestRow], rows: dict[str, ManifestRow]) -> None:
+def _burst_edges(records: list[HashResult]) -> list[Edge]:
+    """GROUPING 20: an edge between each two neighbouring stills of one camera
+    taken at most ``BURST_MAX_GAP_S`` apart.
+
+    A still without a date or a camera model is never a frame: without the
+    camera, 17 of 48 judged neighbours were unrelated pictures (chat images,
+    screenshots). Videos are left out, a clip follows its still's pair edge."""
+    by_camera: dict[str, list[tuple[datetime, str]]] = {}
+    for hr in records:
+        path = str(hr.record.path)
+        if hr.camera and hr.exif_date is not None and not is_video(path):
+            by_camera.setdefault(hr.camera, []).append((hr.exif_date, path))
+    edges: list[Edge] = []
+    for frames in by_camera.values():
+        frames.sort()
+        edges.extend(
+            (path_a, path_b, "high")
+            for (a, path_a), (b, path_b) in zip(frames, frames[1:])
+            if (b - a).total_seconds() <= BURST_MAX_GAP_S
+        )
+    return edges
+
+
+def _join_bursts(
+    rows: dict[str, ManifestRow], content_edges: list[Edge], burst_edges: list[Edge]
+) -> list[str]:
+    """GROUPING 20: regroup with the burst edges added to the content edges.
+
+    ``rows`` already carry their content groups. In every group the burst edges
+    changed, each row remembers that group in ``content_group_id``. No action or
+    confidence moves: a frame that only the burst brought in stays undecided.
+    Returns the skipped pair members, as ``_assign_group_ids`` does."""
+    content_group = {path: row.group_id or path for path, row in rows.items()}
+    skipped = _assign_group_ids(rows, content_edges + burst_edges)
+    parts: dict[str, set[str]] = {}
+    for path, row in rows.items():
+        if row.group_id is not None:
+            parts.setdefault(row.group_id, set()).add(content_group[path])
+    frames = {path for a, b, _ in burst_edges for path in (a, b)}
+    for path, row in rows.items():
+        if row.group_id is None or len(parts[row.group_id]) < 2:
+            continue
+        row.content_group_id = content_group[path]
+        if path in frames and row.reason == "unique":
+            row.reason = BURST_JOIN_REASON
+    return skipped
+
+
+def _relabel_burst(
+    frames: list[ManifestRow], rows: dict[str, ManifestRow], *, spare_exact: bool = False
+) -> None:
     """Every frame that is not a byte copy becomes undecided ("") at high
     confidence, so no frame is a delete candidate. A byte copy (same sha256 as
     its ``duplicate_of``) keeps its EXACT/high verdict and reason. ``duplicate_of``
-    and the group are untouched."""
+    and the group are untouched. ``spare_exact`` leaves every EXACT row alone: a
+    burst the camera joined must not turn a pixel-identical copy into a frame.
+    A frame already in a smaller stack is restated with this run's numbers."""
     span = (
         datetime.fromisoformat(frames[-1].shot_date)
         - datetime.fromisoformat(frames[0].shot_date)
@@ -1536,15 +1619,19 @@ def _relabel_burst(frames: list[ManifestRow], rows: dict[str, ManifestRow]) -> N
         keeper = rows.get(row.duplicate_of) if row.duplicate_of else None
         if keeper is not None and keeper.source_hash == row.source_hash:
             continue
+        if spare_exact and row.action == "EXACT":
+            continue
         old = row.reason
+        if old.startswith(BURST_PREFIX):
+            old = old.partition("; ")[2]
         row.action = ""
         row.match_confidence = "high"
         row.reason = BURST_PREFIX + f"{n} frames over {span:.0f} s"
-        if old not in ("", "unique"):
+        if old not in ("", "unique", BURST_JOIN_REASON):
             row.reason += f"; {old}"
 
 
-def _mark_burst_stacks(rows: dict[str, ManifestRow]) -> None:
+def _mark_burst_stacks(rows: dict[str, ManifestRow], *, spare_exact: bool = False) -> None:
     """GROUPING 7 — a same-moment burst inside an already-formed group becomes
     a keep-all stack. Groups are visited in sorted group_id order. Only the
     verdicts of the burst's frames change; no edge is added or merged.
@@ -1560,7 +1647,7 @@ def _mark_burst_stacks(rows: dict[str, ManifestRow]) -> None:
     for group_id in sorted(by_group):
         for run in _burst_runs(_burst_frames(by_group[group_id])):
             if _is_burst([datetime.fromisoformat(r.shot_date) for r in run]):
-                _relabel_burst(run, rows)
+                _relabel_burst(run, rows, spare_exact=spare_exact)
 
 
 def _burst_runs(frames: list[ManifestRow]) -> list[list[ManifestRow]]:

@@ -1952,6 +1952,37 @@ class TestSimilarityMigration:
         assert row[0] == 87
 
 
+class TestContentGroupMigration:
+    """``content_group_id`` (GROUPING 20) says which rows of a burst are one
+    picture's copies. A manifest that predates it reads NULL (no burst was joined),
+    and a stored value survives the #433 copy-table rebuild and reaches ``load``."""
+
+    def test_old_manifest_reads_null_and_a_stored_value_survives(self, tmp_path):
+        ddl = _DDL_PRE_820.replace(
+            "outcome          TEXT    NOT NULL DEFAULT ''",
+            "outcome          TEXT    NOT NULL DEFAULT '',\n    dest_path        TEXT,"
+            "\n    content_group_id TEXT",
+        )
+        assert "content_group_id" in ddl
+        rows = [_row({"source_path": "/a.jpg"}), _ref_row({"source_path": "/b.jpg"})]
+        rows[0]["content_group_id"] = "/b.jpg"
+        db = _make_manifest(tmp_path, rows, ddl=ddl)
+        ManifestRepository().ensure_schema(str(db))
+        records = {r.file_path: r for r in ManifestRepository().load(str(db))}
+        assert records["/a.jpg"].content_group_id == "/b.jpg"
+        assert records["/b.jpg"].content_group_id is None
+        with sqlite3.connect(str(db)) as conn:
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(migration_manifest)")}
+        assert "dest_path" not in cols  # the rebuild really ran
+
+    def test_column_is_added_to_an_old_manifest(self, tmp_path):
+        db = _make_manifest(tmp_path, [_row({"source_path": "/a.jpg"})], ddl=_DDL_PRE_820)
+        ManifestRepository().ensure_schema(str(db))
+        with sqlite3.connect(str(db)) as conn:
+            got = conn.execute("SELECT content_group_id FROM migration_manifest").fetchall()
+        assert got == [(None,)]
+
+
 _DDL_WITH_OUTCOME = """
 CREATE TABLE migration_manifest (
     id               INTEGER PRIMARY KEY,

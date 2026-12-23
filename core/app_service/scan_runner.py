@@ -51,6 +51,15 @@ _GROUP_FLOOR_MAX = 256
 _RATE_KEYS = ("thread_per_file", "process_per_file", "spawn")
 
 
+def _backfill_camera(results, extracts) -> None:
+    """GROUPING 20: copy each extract's camera onto its result, for the burst
+    edges. The scan already read the tags; no file is opened again."""
+    for r in results:
+        extract = extracts.get(r.record.path)
+        if extract is not None and r.camera is None:
+            r.camera = extract.camera
+
+
 def _backfill_content_identifier(results, extracts) -> None:
     """GROUPING 10 (G3): copy each extract's Apple ContentIdentifier onto its
     result. An existing value is kept, and a result with no extract is skipped.
@@ -1447,6 +1456,7 @@ def _run_pipeline(
         if extract is not None and r.exif_date is None:
             r.exif_date = extract.exif_date
     _backfill_content_identifier(et_records, extracts)
+    _backfill_camera(et_records, extracts)
 
     # --- 4. Classify ---
     if cancel_token():
@@ -1456,6 +1466,7 @@ def _run_pipeline(
     from core.services.auto_select_rules import describe_rules
 
     bus.log(describe_rules(config.auto_select_rules))
+    bus.log(f"Burst grouping: {config.burst_grouping}.")
     bus.log("Classifying…")
     classify_tracker = _StageTracker(STAGE_CLASSIFY)
     _emit_stage(bus, classify_tracker, 0, 0, force=True)
@@ -1470,6 +1481,7 @@ def _run_pipeline(
         # PR-4a — B5 (burst) and B7 (screenshot) act at classify, in every mode.
         burst_stacks=config.auto_select_rules.b5,
         screenshot_demotion=config.auto_select_rules.b7,
+        group_bursts=config.burst_grouping == "camera_run",
     )
     _emit_stage(bus, classify_tracker, 1, 1, force=True)
     _report_grey_failures(

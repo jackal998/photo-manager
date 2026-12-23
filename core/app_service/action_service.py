@@ -307,6 +307,7 @@ def apply_best_copy(
             score=rec.score,
             action=getattr(rec, "action", ""),
             match_confidence=getattr(rec, "match_confidence", None),
+            content_group_id=getattr(rec, "content_group_id", None),
         )
         for rec in items
     ]
