@@ -77,14 +77,26 @@ def _after_write(vm, manifest_path: str) -> list[PhotoGroup]:
 
     Loading a list of 25,000 files takes most of a second, and such a write
     changes two columns. So only these are read again. When anything else is
-    not as it was (a row left the review, or came back), the list is loaded.
+    not as it was (a row left the review or came back, or a new scan put the
+    files together in another way), the list is loaded.
+
+    A load first dismisses files in a recycle bin, except beside a locked one. An
+    unlock ends that exception, so it is done here too: a file in the bin must
+    never be shown as the copy that stays.
     """
-    rows = ManifestRepository().review_state(manifest_path)
+    repo = ManifestRepository()
+    repo.reconcile_skip_directory_rows(manifest_path)
+    rows = repo.review_state(manifest_path)
     sizes = Counter(group_id for _, group_id, _, _ in rows)
     fresh = {path: (decision, locked) for path, group_id, decision, locked in rows if sizes[group_id] > 1}
     records = [record for group in vm.groups for record in group.items]
     shown = sum(size for size in sizes.values() if size > 1)
-    if not len(fresh) == shown == len(records) or any(r.file_path not in fresh for r in records):
+    group_of = {path: group_id for path, group_id, _, _ in rows}
+    together = {frozenset(record.file_path for record in group.items) for group in vm.groups}
+    now: dict[str, set[str]] = {}
+    for path in fresh:
+        now.setdefault(group_of[path], set()).add(path)
+    if not len(fresh) == shown == len(records) or together != {frozenset(paths) for paths in now.values()}:
         return _load_vm(manifest_path).groups
 
     def updated(record):
