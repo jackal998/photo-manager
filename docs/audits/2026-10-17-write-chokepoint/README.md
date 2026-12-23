@@ -28,5 +28,9 @@ Owner decisions of 2026-10-17:
 - D6: a row locked mid-Execute is left alone, keeps its lock, and is reported.
 - D10: Undo of a forced Keep best asks again when the keeper is locked.
 
-Still open: D1, D2, D3, D4, D5, D8, D9 and D11. Track B items B2, B7, B8, B9
-and B12 wait on them.
+Owner decisions of 2026-12-23:
+- D4 (a): the Set Action bulk apply gets an undo toast (#1009).
+- D5 (a): Undo of a forced Skip brings the rows back locked, as they were (#1007).
+- D11 follows from D5: a Skip sent again from the lock dialog offers Undo at once.
+
+Still open: D1, D2, D3, D8 and D9. Track B items B2, B8 and B12 wait on them.

@@ -36,6 +36,17 @@ import {
 // Helpers
 // ---------------------------------------------------------------------------
 
+/** What a refused Skip or its Undo adds to the conflict for the re-send (#1007). */
+function seedConflictExtras(extras: { undoable?: boolean; relock?: string[] }) {
+  useAppStore.setState((s) => ({
+    ...s,
+    execute: {
+      ...s.execute,
+      lockConflict: { ...s.execute.lockConflict!, ...extras },
+    },
+  }));
+}
+
 function seedLockConflict(
   op: "execute" | "remove" | "decision" | "apply-best-copy" | "prune" | "restore" | "undo",
   paths: string[] = ["/photos/a.jpg"],
@@ -150,11 +161,15 @@ describe("LockConfirmDialog", () => {
     const lockedPaths = ["/photos/locked.jpg"];
     const originalPaths = ["/photos/ok.jpg", "/photos/locked.jpg"];
     seedLockConflict("remove", lockedPaths, originalPaths);
+    seedConflictExtras({ undoable: true });
     render(<LockConfirmDialog />);
     await user.click(screen.getByTestId(LOCK_CONFIRM_BTN_UNLOCK_APPLY));
     // Removes the FULL original list (force-unlocking the locked one), so the
     // user's unlocked files are not silently dropped from the operation.
-    expect(removeFromListMock).toHaveBeenCalledWith(originalPaths, lockedPaths);
+    // And it offers Undo, as the refused Skip would have (#1007).
+    expect(removeFromListMock).toHaveBeenCalledWith(originalPaths, lockedPaths, {
+      undoable: true,
+    });
     expect(executeDecisionsMock).not.toHaveBeenCalled();
   });
 
@@ -177,10 +192,13 @@ describe("LockConfirmDialog", () => {
     const lockedPaths = ["/photos/locked.jpg"];
     const originalPaths = ["/photos/ok.jpg", "/photos/locked.jpg"];
     seedLockConflict("remove", lockedPaths, originalPaths);
+    seedConflictExtras({ undoable: true });
     render(<LockConfirmDialog />);
     await user.click(screen.getByTestId(LOCK_CONFIRM_BTN_UNLOCKED_ONLY));
     // Must pass only the non-locked paths so removeFromList removes them.
-    expect(removeFromListMock).toHaveBeenCalledWith(["/photos/ok.jpg"]);
+    expect(removeFromListMock).toHaveBeenCalledWith(["/photos/ok.jpg"], [], {
+      undoable: true,
+    });
     expect(executeDecisionsMock).not.toHaveBeenCalled();
   });
 
@@ -566,9 +584,13 @@ describe("LockConfirmDialog — op restore (#981)", () => {
     const lockedPaths = ["/photos/locked.jpg"];
     const originalPaths = ["/photos/ok.jpg", "/photos/locked.jpg"];
     seedLockConflict("restore", lockedPaths, originalPaths);
+    seedConflictExtras({ relock: ["/photos/ok.jpg"] });
     render(<LockConfirmDialog />);
     await user.click(screen.getByTestId(LOCK_CONFIRM_BTN_UNLOCK_APPLY));
-    expect(restoreMock).toHaveBeenCalledWith(originalPaths, { confirmedLocked: lockedPaths });
+    expect(restoreMock).toHaveBeenCalledWith(originalPaths, {
+      confirmedLocked: lockedPaths,
+      relock: ["/photos/ok.jpg"],
+    });
     expect(executeDecisionsMock).not.toHaveBeenCalled();
     expect(removeFromListMock).not.toHaveBeenCalled();
     expect(useAppStore.getState().execute.lockConflict).toBeNull();
@@ -579,9 +601,13 @@ describe("LockConfirmDialog — op restore (#981)", () => {
     const lockedPaths = ["/photos/locked.jpg"];
     const originalPaths = ["/photos/ok.jpg", "/photos/locked.jpg", "/photos/also-ok.jpg"];
     seedLockConflict("restore", lockedPaths, originalPaths);
+    seedConflictExtras({ relock: ["/photos/ok.jpg"] });
     render(<LockConfirmDialog />);
     await user.click(screen.getByTestId(LOCK_CONFIRM_BTN_UNLOCKED_ONLY));
-    expect(restoreMock).toHaveBeenCalledWith(["/photos/ok.jpg", "/photos/also-ok.jpg"]);
+    expect(restoreMock).toHaveBeenCalledWith(
+      ["/photos/ok.jpg", "/photos/also-ok.jpg"],
+      { relock: ["/photos/ok.jpg"] }
+    );
     expect(executeDecisionsMock).not.toHaveBeenCalled();
   });
 

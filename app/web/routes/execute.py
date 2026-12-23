@@ -267,6 +267,7 @@ def post_restore(body: RestoreRequest, request: Request) -> RestoreResult:
             file_paths=body.file_paths,
             allowed_roots=[str(r) for r in roots],
             confirmed_locked=body.confirmed_locked,
+            relock=body.relock,
         )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

@@ -434,6 +434,9 @@ web:
     # 為說出「動作」；{verb} 由 web.decision.* 帶入，與列控制項、右鍵選單同一套
     # 用語。
     bulk_decision: "已將 {count} 個{fileWord}設為{verb}"
+    # #1009 — 「設定動作」寫入的是鎖定狀態，不是決策。
+    bulk_lock: "已鎖定 {count} 個{fileWord}"
+    bulk_unlock: "已解除 {count} 個{fileWord}的鎖定"
     # #909 — 立即略過(右鍵「立即略過」、清單 → 立即略過選取項目)是直接定案而非
     # 暫存決策，所以句子說的是這些列「已移除」。
     skip_now: "已從本次檢閱中移除 {count} 個{fileWord}"

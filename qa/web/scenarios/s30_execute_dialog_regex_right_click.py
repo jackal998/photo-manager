@@ -61,6 +61,9 @@ from qa.web.testid_constants import (
     CTX_SET_ACTION_DELETE,
     EXECUTE_ALL_DELETE_CONFIRM,
     EXECUTE_ALL_DELETE_CONFIRM_YES,
+    EXECUTE_DIALOG,
+    MAIN_TOAST,
+    MAIN_TOAST_UNDO,
     execute_row_testid,
     row_file_testid,
 )
@@ -168,6 +171,10 @@ def run(*, base_url: str) -> None:
             page.get_by_test_id(EXECUTE_ALL_DELETE_CONFIRM_YES).click()
 
             page.get_by_test_id(ACTION_DIALOG).wait_for(state="hidden", timeout=10_000)
+            # The undo toast (#1009): hover stops its ~6 s timer. It must sit above
+            # the Execute dialog's scrim, or this hover times out.
+            toast = page.get_by_test_id(MAIN_TOAST)
+            toast.hover(timeout=5_000)
 
             # ── Assert the manifest split: 3 delete, 2 unchanged ───────────────
             post = _decisions(_get_manifest(base_url, db_path))
@@ -180,6 +187,21 @@ def run(*, base_url: str) -> None:
                 assert post[name] == "", (
                     f"{name} (no regex match) expected unchanged (''), got {post[name]!r}"
                 )
+
+            # ── Undo from here puts the rows back; the dialog stays open ───────
+            with page.expect_response(
+                lambda r: "/api/decision" in r.url and r.request.method == "PATCH",
+                timeout=15_000,
+            ):
+                page.get_by_test_id(MAIN_TOAST_UNDO).click()
+            toast.wait_for(state="detached", timeout=5_000)
+            undone = _decisions(_get_manifest(base_url, db_path))
+            assert undone == {**pre, _SEED: "delete"}, (
+                f"Undo must leave only the seeded decision: {undone}"
+            )
+            assert page.get_by_test_id(EXECUTE_DIALOG).is_visible(), (
+                "Undo closed the Execute dialog"
+            )
     finally:
         import shutil
 

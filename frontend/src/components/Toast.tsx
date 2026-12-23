@@ -103,6 +103,16 @@ export function Toast() {
       "{count} {fileWord} dropped from this review",
       { count: toast.affectedCount, fileWord }
     );
+  } else if (toast.kind === "bulk-lock") {
+    message = t("web.toast.bulk_lock", "{count} {fileWord} locked", {
+      count: toast.affectedCount,
+      fileWord,
+    });
+  } else if (toast.kind === "bulk-unlock") {
+    message = t("web.toast.bulk_unlock", "{count} {fileWord} unlocked", {
+      count: toast.affectedCount,
+      fileWord,
+    });
   } else if (toast.kind === "bulk-decision") {
     message = t("web.toast.bulk_decision", "{count} {fileWord} set to {verb}", {
       count: toast.affectedCount,
@@ -119,8 +129,8 @@ export function Toast() {
       { n: toast.groupNumber ?? 0, count: toast.affectedCount, fileWord }
     );
   }
-  // A skip finalized `outcome`, so it is undone by /api/restore; the other two
-  // staged decisions, undone by a decision PATCH.
+  // A skip finalized `outcome`, so it is undone by /api/restore; the others
+  // wrote decisions or locks, undone by a decision PATCH.
   const undo = toast.kind === "skip-now" ? undoSkipNow : undoKeepBest;
   const lockedNote =
     toast.lockedCount > 0
@@ -145,7 +155,9 @@ export function Toast() {
     // keeps the shield from existing — a pair that must move together, and
     // whose breakage is silent (nothing throws; clicks just stop landing).
     // s75 hit-tests both halves.
-    <div className="pointer-events-none fixed inset-x-0 bottom-12 z-50 flex justify-center px-4">
+    // z-[60]: above a dialog's z-50 scrim. Set Action opened from the Execute
+    // dialog raises this toast while that dialog is still open (#1009, s30).
+    <div className="pointer-events-none fixed inset-x-0 bottom-12 z-[60] flex justify-center px-4">
       <div
         data-testid={MAIN_TOAST}
         role="status"

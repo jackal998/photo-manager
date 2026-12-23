@@ -168,7 +168,7 @@ def apply_gated_transition(
     *,
     from_outcome: str,
     to_outcome: str,
-    lock_after: bool = False,
+    relock: Collection[str] = (),
     named: Collection[str] | None = None,
 ) -> int:
     """Plan inside the open transaction, then transition. Returns rows changed.
@@ -176,7 +176,7 @@ def apply_gated_transition(
     Outcome writes have no SKIP here: a verb that skips locked rows narrows
     its scope before calling this. ``transition`` refuses what the verdict
     does not confirm (A4, design 2.2); under FORCE only the ``named`` rows
-    are confirmed (A8).
+    are confirmed (A8). A moved row named in ``relock`` ends locked (#1007).
     """
     scope = list(paths)
     confirmed = _confirmed_for(tx, scope, verdict, from_outcome, named)
@@ -185,5 +185,5 @@ def apply_gated_transition(
         from_outcome=from_outcome,
         to_outcome=to_outcome,
         confirmed=confirmed,
-        lock_after=lock_after,
+        relock=relock,
     )

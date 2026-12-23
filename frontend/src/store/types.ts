@@ -230,10 +230,19 @@ export interface UndoToast {
    * "skip-now" (#909) is the immediate Skip — the context menu's "Skip now"
    * and List → Skip Selected now — which FINALIZES `outcome='ignored'` rather
    * than staging a decision, so its Undo goes through `undoSkipNow` (POST
-   * /api/restore) instead of a decision PATCH. Its snapshot rows carry the
-   * decision and lock only as a record: the skip changes neither.
+   * /api/restore) instead of a decision PATCH. A skip forced through the lock
+   * dialog clears the lock, so Undo sends the rows its snapshot holds as
+   * locked to be locked again (#1007).
+   *
+   * "bulk-lock" / "bulk-unlock" (#1009) is a Set Action apply that wrote the
+   * lock; its decisions go through "bulk-decision" like the toolbar's.
    */
-  kind: "keep-best" | "bulk-decision" | "skip-now";
+  kind:
+    | "keep-best"
+    | "bulk-decision"
+    | "bulk-lock"
+    | "bulk-unlock"
+    | "skip-now";
   /** The group keep-best acted on; null for a toolbar verb (see `kind`). */
   groupNumber: number | null;
   /**
@@ -260,10 +269,12 @@ export interface UndoToast {
    * skipped row alone brings back a one-member group the tree never shows.
    */
   prunedPaths?: string[];
+  /** skip-now only: those of `prunedPaths` whose lock that prune cleared (#1007). */
+  prunedLocked?: string[];
   /** True while an Undo is in flight, so the button cannot fire twice. */
   undoing: boolean;
   /**
-   * keep-best only (A7, #999): the rows whose lock THIS action created, i.e.
+   * keep-best and bulk-lock (A7, #999): the rows whose lock THIS action created, i.e.
    * `snapshot.locked === false` and `is_locked === true` after the write. Undo
    * confirms exactly these by name. A keeper that was already locked before the
    * action is not here, so its Undo asks again (D10 ruling (a)). Absent on the
@@ -323,6 +334,10 @@ export interface LockConflict {
    * for every other op.
    */
   groupNumber?: number;
+  /** `op === "remove"`: the refused skip offers Undo, so its re-send must too (#1007). */
+  undoable?: boolean;
+  /** `op === "restore"`: the rows the re-send locks again (#1007). */
+  relock?: string[];
 }
 
 /** Prune prompt state — the unlocked buckets shown in the confirmation dialog. */
@@ -811,7 +826,12 @@ export interface AppActions {
    * - confirmedLocked: the locked rows the dialog showed, named (Unlock & Apply).
    * - skipLocked: apply to the unlocked subset only (Apply to Unlocked Only).
    */
-  applyBulkDecide(opts?: { confirmedLocked?: string[]; skipLocked?: boolean }): Promise<void>;
+  applyBulkDecide(opts?: {
+    confirmedLocked?: string[];
+    skipLocked?: boolean;
+    /** With skipLocked: how many locked rows it leaves out, for the toast. */
+    lockedCount?: number;
+  }): Promise<void>;
 
   /** Clear the actionError field. */
   clearActionError(): void;
@@ -885,7 +905,7 @@ export interface AppActions {
    */
   restoreToReview(
     paths: string[],
-    opts?: { confirmedLocked?: string[] }
+    opts?: { confirmedLocked?: string[]; relock?: string[] }
   ): Promise<void>;
 
   /** Clear the toast (its timer expired, or Undo finished). */

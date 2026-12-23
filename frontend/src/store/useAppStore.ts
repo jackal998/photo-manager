@@ -53,6 +53,7 @@ import { isDecisionSortStale, snapshotDecisions } from "../lib/decisionSort";
 import { loadPanelWidths, savePanelWidths, clampPanelWidth } from "../lib/panelWidths";
 import { loadDensity, saveDensity, type Density } from "../lib/density";
 import { visibleSelection } from "../lib/rowFilter";
+import { bulkApplyToast } from "../lib/bulkApplyToast";
 import { normalizePrunePref } from "../lib/prune";
 import type { PrunePref } from "../lib/prune";
 import {
@@ -899,6 +900,11 @@ export const useAppStore = create<AppStore>()(
           // Executed/removed rows leave the manifest — drop the stale selection.
           state.selection.selectedPaths = [];
           state.selection.anchorPath = null;
+          // The decisions were carried out: their Undo would look like it
+          // worked and bring no file back. A Skip's Undo is still good.
+          if (state.toast !== null && state.toast.kind !== "skip-now") {
+            state.toast = null;
+          }
         });
         // Offer / auto-run a singleton prune now the groups reflect the execute
         // (the Qt `_maybe_offer_singleton_prune` tail).
@@ -952,7 +958,9 @@ export const useAppStore = create<AppStore>()(
             snapshot.push({
               file_path: row.file_path,
               decision: row.user_decision,
-              locked: row.is_locked,
+              // A row the lock dialog named was locked, even when this
+              // screen had not read that lock yet.
+              locked: row.is_locked || confirmedLocked.includes(row.file_path),
             });
           }
         }
@@ -1012,6 +1020,7 @@ export const useAppStore = create<AppStore>()(
                 err.lockedPaths ?? []
               ),
               op: "remove",
+              undoable: opts.undoable === true,
               // Preserve the original path list so "Unlocked Only" can filter
               // out the locked paths and remove the rest.
               originalPaths: [...paths],
@@ -1160,6 +1169,10 @@ export const useAppStore = create<AppStore>()(
             state.toast.prunedPaths = [
               ...(state.toast.prunedPaths ?? []),
               ...result.pruned,
+            ];
+            state.toast.prunedLocked = [
+              ...(state.toast.prunedLocked ?? []),
+              ...confirmed.filter((p) => result.pruned.includes(p)),
             ];
           }
         });
@@ -1474,10 +1487,13 @@ export const useAppStore = create<AppStore>()(
     },
 
     async applyBulkDecide(opts = {}) {
-      const { confirmedLocked = [], skipLocked = false } = opts;
+      const { confirmedLocked = [], skipLocked = false, lockedCount = 0 } = opts;
       const manifestPath = get().manifest.path;
       if (manifestPath === null) return;
       const { field, pattern, action: actionValue } = get().action;
+      // #1009 — the rows as they are BEFORE the write; which of them it touches
+      // is only known from the response.
+      const groupsBefore = get().manifest.groups;
 
       // A real apply supersedes any in-flight preview (groups are about to
       // change), so bump the sequence to invalidate pending preview responses.
@@ -1511,6 +1527,18 @@ export const useAppStore = create<AppStore>()(
           // Bulk-decide may drop rows (ignore/remove) — clear the selection.
           state.selection.selectedPaths = [];
           state.selection.anchorPath = null;
+          // #1009 — the same Undo as the toolbar's bulk verbs.
+          const toast = bulkApplyToast(
+            groupsBefore,
+            result,
+            actionValue,
+            confirmedLocked,
+            lockedCount
+          );
+          if (toast !== null) {
+            _toastSeq += 1;
+            state.toast = { ...toast, id: _toastSeq };
+          }
         });
       } catch (err) {
         set((state) => {
@@ -1793,7 +1821,22 @@ export const useAppStore = create<AppStore>()(
       // nothing is left to write, an empty PATCH body would be a 422, so the
       // toast is simply dismissed.
       const excluded = new Set(opts.excludePaths ?? []);
-      const rows = toast.snapshot.filter((row) => !excluded.has(row.file_path));
+      // A lock verb wrote no decision, so its Undo keeps the one each row has now:
+      // the user may have changed it since (#1009).
+      const lockOnly = toast.kind === "bulk-lock" || toast.kind === "bulk-unlock";
+      const decisionNow = new Map(
+        lockOnly
+          ? get().manifest.groups.flatMap((g) =>
+              g.items.map((row) => [row.file_path, row.user_decision] as const)
+            )
+          : []
+      );
+      const rows = toast.snapshot
+        .filter((row) => !excluded.has(row.file_path))
+        .map((row) => ({
+          ...row,
+          decision: decisionNow.get(row.file_path) ?? row.decision,
+        }));
       if (rows.length === 0) {
         set((state) => {
           state.toast = null;
@@ -1898,16 +1941,20 @@ export const useAppStore = create<AppStore>()(
         ...toast.snapshot.map((row) => row.file_path),
         ...(toast.prunedPaths ?? []),
       ];
+      // #1007 — a row the lock dialog forced lost its lock with the skip (or
+      // with the prune after it). Undo puts the lock back.
+      const relock = [
+        ...toast.snapshot.filter((row) => row.locked).map((row) => row.file_path),
+        ...(toast.prunedLocked ?? []),
+      ];
       try {
-        // A skip writes nothing but outcome='ignored' (no file I/O, no CSV,
-        // no decision or lock change — a locked row 409s before any write),
-        // and neither does POST /api/prune after it, so resetting outcome on
-        // the same rows is the whole reversal. (A LOCKED singleton only
-        // prunes after the lock dialog's own confirmed unlock PATCH; that
-        // unlock is not reversed here.)
+        // A skip writes outcome='ignored' and clears a confirmed lock (no
+        // file I/O, no CSV, no decision change), and so does POST /api/prune
+        // after it, so resetting both on the same rows is the whole reversal.
         const result = await postRestore({
           manifest_path: manifestPath,
           file_paths: restorePaths,
+          relock,
         });
         set((state) => {
           // An Undo already in flight when another manifest was opened still
@@ -1929,6 +1976,7 @@ export const useAppStore = create<AppStore>()(
               paths: err.lockedPaths ?? [],
               op: "restore",
               originalPaths: restorePaths,
+              relock,
             };
           });
           return;
@@ -1957,6 +2005,10 @@ export const useAppStore = create<AppStore>()(
           manifest_path: manifestPath,
           file_paths: paths,
           confirmed_locked: opts.confirmedLocked ?? [],
+          // The dialog said a row it named comes back unlocked.
+          relock: (opts.relock ?? []).filter(
+            (p) => !(opts.confirmedLocked ?? []).includes(p)
+          ),
         });
         set((state) => {
           // Same guard as undoSkipNow: a manifest opened meanwhile keeps its groups.
@@ -1977,6 +2029,7 @@ export const useAppStore = create<AppStore>()(
               ),
               op: "restore",
               originalPaths: [...paths],
+              relock: opts.relock ?? [],
             };
           });
         } else {

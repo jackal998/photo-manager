@@ -662,7 +662,7 @@ class ManifestTxn:
         from_outcome: str,
         to_outcome: str,
         confirmed: Collection[str],
-        lock_after: bool = False,
+        relock: Collection[str] = (),
     ) -> int:
         """Move rows from ``from_outcome`` to ``to_outcome``. Returns rows changed.
 
@@ -670,6 +670,7 @@ class ManifestTxn:
         raises ``LockedRowsError``, and the transaction rolls back (BE-7: only
         locks in ``from_outcome`` count). Then the guarded UPDATE runs, one
         statement per row, with ``executed`` derived from the target outcome.
+        A moved row ends unlocked unless ``relock`` names it (#1007).
         """
         batch = list(paths)
         confirmed_set = frozenset(confirmed)
@@ -677,11 +678,12 @@ class ManifestTxn:
         if not batch:
             return 0
         executed = int(to_outcome == "deleted")
+        relock_set = frozenset(relock)
         params = [
             {
                 "to_outcome": to_outcome,
                 "executed": executed,
-                "lock_after": int(lock_after),
+                "lock_after": int(path in relock_set),
                 "from_outcome": from_outcome,
                 "confirmed": int(path in confirmed_set),
                 "path": path,

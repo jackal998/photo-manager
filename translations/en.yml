@@ -536,6 +536,9 @@ web:
     # group — {verb} is interpolated from web.decision.*, the one decision
     # vocabulary the row control and the right-click menu also read.
     bulk_decision: "{count} {fileWord} set to {verb}"
+    # #1009 — a Set Action apply that wrote the lock, not a decision.
+    bulk_lock: "{count} {fileWord} locked"
+    bulk_unlock: "{count} {fileWord} unlocked"
     # #909 — the immediate Skip (context menu "Skip now", List → Skip Selected
     # now) finalizes rather than stages, so the sentence says the rows LEFT.
     skip_now: "{count} {fileWord} dropped from this review"
