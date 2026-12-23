@@ -1,0 +1,1 @@
+Keep bulk edits off photos the filter hides, and clear a numeric condition when the Set Action field changes, so it cannot silently match every file. (#1086)
