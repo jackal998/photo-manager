@@ -8,6 +8,7 @@ import { useState, useCallback, useEffect, useRef } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 
 import { cn } from "./lib/utils";
+import { visibleSelection } from "./lib/rowFilter";
 import { stageLabel } from "./lib/scanProgress";
 import { useAppStore } from "./store/useAppStore";
 import { useScanSSE } from "./hooks/useScanSSE";
@@ -105,8 +106,9 @@ export default function App() {
     // whole selection; otherwise they act on just that row, and the selection
     // resets to it so the highlight matches what will be touched. This keeps
     // single-row scenarios (s15/s25/s35/s53/s60) single-target.
+    // Selected rows the toolbar filter hides are left out (R-SELECT-1).
     const store = useAppStore.getState();
-    const selected = store.selection.selectedPaths;
+    const selected = visibleSelection(store);
     const inSelection = selected.includes(target.filePath);
     const targetPaths = inSelection ? selected : [target.filePath];
     if (!inSelection) {
@@ -157,7 +159,7 @@ export default function App() {
   const openExecuteDialog = useAppStore((s) => s.openExecuteDialog);
   const openActionDialog = useAppStore((s) => s.openActionDialog);
   const manifestPath = useAppStore((s) => s.manifest.path);
-  const hasSelection = useAppStore((s) => s.selection.selectedPaths.length > 0);
+  const hasSelection = useAppStore((s) => visibleSelection(s).length > 0);
 
   // ---------------------------------------------------------------------------
   // Preview-panel resize (#739) — mirrors the #685 column-resize recipe
@@ -239,7 +241,7 @@ export default function App() {
   // Reads the live selection via getState (the gating subscription above keeps
   // the menu item enabled/disabled; the click itself needs the latest set).
   const handleExecuteSelectedOnly = useCallback(() => {
-    const selected = useAppStore.getState().selection.selectedPaths;
+    const selected = visibleSelection(useAppStore.getState());
     if (selected.length === 0) return;
     openExecuteDialog(selected);
   }, [openExecuteDialog]);
@@ -250,7 +252,7 @@ export default function App() {
   // undo toast included (#909).
   const handleRemoveFromListSelected = useCallback(() => {
     const store = useAppStore.getState();
-    const selected = store.selection.selectedPaths;
+    const selected = visibleSelection(store);
     if (selected.length === 0) return;
     void store.removeFromList(selected, [], { undoable: true });
   }, []);

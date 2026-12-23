@@ -29,6 +29,9 @@ Web slice — main-tree multi-selection + #694 finalize:
      (OUTSIDE the selection) → Keep.  Only q95 clears — the menu resolves to the
      single right-clicked row, not the stale selection (the rule that keeps the
      single-row scenarios s15/s25/s35/s53 valid under the selection-aware menu).
+  B2. FILTERED SELECTION (#1008): with [q72, q65] selected, filter down to q72
+     and Delete from its menu. Only q72 is written: q65 is selected but hidden,
+     and the user cannot see it. Keep then clears q72 for the later branches.
   C. MULTI-REMOVE FINALIZE (#694 headline): the [q72, q65] selection → Remove
      from list.  One click finalizes BOTH (fan-out + finalize): the rows vanish
      from GET /api/manifest (WHERE outcome='' excludes outcome='ignored') AND
@@ -75,6 +78,7 @@ from qa.web.testid_constants import (
     CTX_SET_ACTION_DELETE,
     CTX_SET_ACTION_KEEP,
     CTX_SET_ACTION_REMOVE,
+    MAIN_FILTER_INPUT,
     MAIN_TOAST,
     MAIN_TOAST_UNDO,
     row_file_testid,
@@ -238,6 +242,37 @@ def run(*, base_url: str) -> None:
                 assert post_b.get(name) == "", (
                     f"branch B disturbed {name}: {post_b.get(name)!r}"
                 )
+
+            # ── Branch B2 — a selected row the filter hides is left alone ─────
+            click_row(page, row_file_testid(gid, _Q72))
+            ctrl_click_row(page, row_file_testid(gid, _Q65))
+            filter_box = page.get_by_test_id(MAIN_FILTER_INPUT)
+            filter_box.fill("q72")
+            page.get_by_test_id(row_file_testid(gid, _Q65)).wait_for(
+                state="detached", timeout=5_000
+            )
+            right_click_row(page, row_file_testid(gid, _Q72))
+            click_context_item(page, CTX_SET_ACTION_DELETE)
+            post_b2 = _await_decisions(base_url, db_path, {_Q72: "delete"})
+            print(f"probe_status: s20 branch_b2 post={ {k: post_b2[k] for k in sorted(post_b2)} }")
+            assert post_b2.get(_Q72) == "delete", (
+                f"branch B2: the visible selected row was not written: "
+                f"{post_b2.get(_Q72)!r}"
+            )
+            assert post_b2.get(_Q65) == "", (
+                f"branch B2: q65 is selected but the filter hides it, and it was "
+                f"written anyway: {post_b2.get(_Q65)!r} (#1008)"
+            )
+            right_click_row(page, row_file_testid(gid, _Q72))
+            click_context_item(page, CTX_SET_ACTION_KEEP)
+            post_b2 = _await_decisions(base_url, db_path, {_Q72: ""})
+            assert post_b2.get(_Q72) == "", (
+                f"branch B2 clean-up: q72 is still {post_b2.get(_Q72)!r}"
+            )
+            filter_box.fill("")
+            page.get_by_test_id(row_file_testid(gid, _Q65)).wait_for(
+                state="visible", timeout=5_000
+            )
 
             # ── Branch C — multi-REMOVE finalizes (the #694 headline) ─────────
             # Re-establish the [q72, q65] selection explicitly, then Remove.  One

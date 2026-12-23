@@ -52,11 +52,12 @@ import { MIN_COLUMN_WIDTH, type ColumnId, type SortDirection } from "../lib/resu
 import { isDecisionSortStale, snapshotDecisions } from "../lib/decisionSort";
 import { loadPanelWidths, savePanelWidths, clampPanelWidth } from "../lib/panelWidths";
 import { loadDensity, saveDensity, type Density } from "../lib/density";
-import { visibleSelectedPaths } from "../lib/rowFilter";
+import { visibleSelection } from "../lib/rowFilter";
 import { normalizePrunePref } from "../lib/prune";
 import type { PrunePref } from "../lib/prune";
 import {
   ACTION_DIALOG_FIELD_OPTIONS,
+  NUMERIC_FIELDS,
   rowValuesForSeed,
   seedPatternFor,
 } from "../lib/actionDialogFields";
@@ -1375,8 +1376,20 @@ export const useAppStore = create<AppStore>()(
         // empty. When the previous field had no seed, `prevSeed` is "" and
         // this collapses to the empty-box case — same as Qt, where
         // `re.escape(row_values.get(prev, ""))` is also "".
-        const prevSeed = seedPatternFor(state.action.rowValues, state.action.field);
-        if (state.action.pattern === prevSeed || state.action.pattern === "") {
+        //
+        // #963 — a numeric field on either side always re-seeds. Its panel
+        // opens blank, so a kept pattern would be a condition nobody can see:
+        // Score >= 5 carried to Size (Bytes) matches every file.
+        const prevField = state.action.field;
+        const prevSeed = seedPatternFor(state.action.rowValues, prevField);
+        const crossesNumeric =
+          field !== prevField &&
+          (NUMERIC_FIELDS.has(prevField) || NUMERIC_FIELDS.has(field));
+        if (
+          crossesNumeric ||
+          state.action.pattern === prevSeed ||
+          state.action.pattern === ""
+        ) {
           state.action.pattern = seedPatternFor(state.action.rowValues, field);
         }
         state.action.field = field;
@@ -1680,16 +1693,7 @@ export const useAppStore = create<AppStore>()(
       // bulk write whose extent the user cannot see, and it would disagree with
       // the count the verb's own label just showed them. Same selector the
       // label uses (lib/rowFilter.ts) so the two cannot drift.
-      // PR-3 — the needs-look toggle narrows the same visible set.
-      const needsLookBelow = get().resultView.needsLookOnly
-        ? (get().manifest.confirmBelow ?? "high")
-        : null;
-      const selected = visibleSelectedPaths(
-        get().manifest.groups,
-        get().resultView.filterText,
-        get().selection.selectedPaths,
-        needsLookBelow
-      );
+      const selected = visibleSelection(get());
       if (selected.length === 0) return;
 
       // Index the manifest ONCE. The selection is a path list with no row data

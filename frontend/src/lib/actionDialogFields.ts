@@ -43,6 +43,16 @@ export const ACTION_DIALOG_FIELD_OPTIONS: ReadonlySet<string> = new Set([
   "Lock",
 ]);
 
+/** Numeric fields: the dialog shows NumericPanel instead of RegexPanel. */
+export const NUMERIC_FIELDS: ReadonlySet<string> = new Set([
+  "Size (Bytes)",
+  "Group Count",
+  "Similarity",
+  "Score",
+  "Creation Date",
+  "Shot Date",
+]);
+
 /**
  * Resolve the ActionDialog initial-field value for a right-clicked column.
  * Mirrors Qt's `resolve_initial_field` (dialog_handler_helpers.py:104-115).
@@ -72,7 +82,7 @@ export type RowValues = Readonly<Record<string, string>>;
  * Qt collected CHILD_ROW_FIELDS (Action / File Name / Folder / Size (Bytes) /
  * Creation Date / Shot Date) plus the group-level Similarity / Group Count.
  * Only the three NON-numeric ones are seedable on the web: the other five are
- * in `ActionDialog.NUMERIC_FIELDS` and render NumericPanel, whose pattern is a
+ * in `NUMERIC_FIELDS` and render NumericPanel, whose pattern is a
  * `__cmp__:` / `__top_n__:` pseudo-pattern that an escaped-literal seed would
  * corrupt. (Qt had the same split — it stamped the regex line-edit, which is
  * hidden in numeric mode — so nothing is lost.)

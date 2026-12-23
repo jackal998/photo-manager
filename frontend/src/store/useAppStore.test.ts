@@ -3244,3 +3244,45 @@ describe("a second 409 accumulates the confirmed rows (A8, M1)", () => {
     expect(pending?.actioned).toEqual([]);
   });
 });
+
+describe("setActionField – a condition never moves to a field it was not built for (#963)", () => {
+  const ROW = { "File Name": "IMG_1.jpg", Folder: "/photos", Action: "" };
+
+  function seedField(field: string, pattern: string) {
+    useAppStore.setState((s) => {
+      s.action.field = field;
+      s.action.pattern = pattern;
+      s.action.rowValues = ROW;
+    });
+  }
+
+  it("numeric → numeric clears the threshold, so Score >= 5 never becomes Size >= 5", () => {
+    seedField("Score", "__cmp__:>=:5");
+    useAppStore.getState().setActionField("Size (Bytes)");
+    expect(useAppStore.getState().action.pattern).toBe("");
+  });
+
+  it("numeric → text drops the threshold for the new field's row seed", () => {
+    seedField("Score", "__top_n__:3:desc");
+    useAppStore.getState().setActionField("File Name");
+    expect(useAppStore.getState().action.pattern).toBe("IMG_1\\.jpg");
+  });
+
+  it("text → numeric clears a typed regex the numeric panel cannot show", () => {
+    seedField("File Name", "1");
+    useAppStore.getState().setActionField("Size (Bytes)");
+    expect(useAppStore.getState().action.pattern).toBe("");
+  });
+
+  it("text → text still keeps what the user typed", () => {
+    seedField("File Name", "holiday");
+    useAppStore.getState().setActionField("Folder");
+    expect(useAppStore.getState().action.pattern).toBe("holiday");
+  });
+
+  it("picking the same field again keeps its condition", () => {
+    seedField("Score", "__cmp__:>=:5");
+    useAppStore.getState().setActionField("Score");
+    expect(useAppStore.getState().action.pattern).toBe("__cmp__:>=:5");
+  });
+});
