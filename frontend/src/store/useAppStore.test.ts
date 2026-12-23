@@ -3347,6 +3347,48 @@ describe("a preview still in flight never lands under another condition (#963)",
     expect(useAppStore.getState().action.actionError).toBeNull();
   });
 
+  it("drops a preview that only started after the dialog was closed", async () => {
+    // The dialog's debounce outlives a quick Cancel, so the request can start
+    // after the close and answer after the next open.
+    useAppStore.getState().closeActionDialog();
+    const { done, resolve } = startPreview();
+    useAppStore.getState().openActionDialog("Size (Bytes)", null);
+    resolve(answer);
+    await done;
+    const { previewMatched, previewSample } = useAppStore.getState().action;
+    expect({ previewMatched, previewSample }).toEqual({
+      previewMatched: -1,
+      previewSample: [],
+    });
+  });
+
+  it.each([
+    ["is dropped", () => useAppStore.getState().setActionPattern(""), () => {}],
+    ["is answered", () => {}, (resolve: (v: unknown) => void) => resolve(answer)],
+  ])(
+    "keeps a running Apply marked as running when a preview started during it %s",
+    async (_name, edit, respond) => {
+      startPreview();
+      let finish!: (v: unknown) => void;
+      let resolvePreview!: (v: unknown) => void;
+      vi.mocked(client.bulkDecide)
+        .mockReturnValueOnce(new Promise((res) => (finish = res)) as never)
+        .mockReturnValueOnce(new Promise((res) => (resolvePreview = res)) as never);
+      const applying = useAppStore.getState().applyBulkDecide();
+      const previewing = useAppStore.getState().previewBulkDecide();
+      edit();
+      respond(resolvePreview);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(useAppStore.getState().action.actionRunning).toBe(true);
+      finish(answer);
+      await applying;
+      expect(useAppStore.getState().action.actionRunning).toBe(false);
+      resolvePreview(answer);
+      await previewing;
+    }
+  );
+
   it("does not mark a running Apply as finished", async () => {
     startPreview();
     let finish!: (v: unknown) => void;
