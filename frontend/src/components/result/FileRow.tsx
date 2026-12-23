@@ -6,7 +6,6 @@ import { cn } from "@/lib/utils";
 import { useT } from "@/i18n/useT";
 import { useDateLocale } from "@/i18n/useDateLocale";
 import {
-  similarityLabel,
   formatBytes,
   formatScore,
   formatDate,
@@ -27,11 +26,8 @@ import {
   type ColumnId,
 } from "@/lib/resultColumns";
 import { scoreBarWidth } from "@/lib/scoreBar";
-import {
-  SIMILARITY_BADGE,
-  similarityBadgeBorderClass,
-  similarityBadgeState,
-} from "@/lib/similarityBadge";
+import { SimilarityBadge } from "@/components/SimilarityBadge";
+import { similarityBadgeState } from "@/lib/similarityBadge";
 import { DEFAULT_DENSITY, type Density } from "@/lib/density";
 import { ROW_METRICS } from "@/lib/rowMetrics";
 import { DecisionControl } from "./DecisionControl";
@@ -114,13 +110,7 @@ export function FileRow({ row, groupId, groupNumber, columnWidths, visibleCols, 
   // The APP's locale, not the browser's — see useDateLocale.
   const dateLocale = useDateLocale();
   const metrics = ROW_METRICS[density];
-  const simLabel = similarityLabel(row.similarity, t);
   const shows = (id: ColumnId) => visibleCols === undefined || visibleCols.has(id);
-  // The badge's tooltip carries the classification, the grouping reason and
-  // the classifier's confidence (#1047) — see lib/reason.ts::rowTooltip.
-  // Daylight 5-state similarity badge (#878) — colour + border style + weight,
-  // so the state survives a grayscale render. See lib/similarityBadge.ts.
-  const badge = SIMILARITY_BADGE[similarityBadgeState(row.similarity, row.action)];
   // #1047 — the decision chip, shown only where it changes what the user does:
   // a burst stack (keep whole) or a low-confidence duplicate.
   const chip = verdictChip(row);
@@ -293,31 +283,13 @@ export function FileRow({ row, groupId, groupNumber, columnWidths, visibleCols, 
 
       {/* Similarity */}
       <div data-col="similarity" className="flex-shrink-0 text-sm overflow-hidden" style={{ width: columnWidths.similarity }}>
-        <span
-          data-sim-state={similarityBadgeState(row.similarity, row.action)}
+        <SimilarityBadge
+          row={row}
+          data-sim-state={similarityBadgeState(row)}
           // Q1 — the classification's home now that its column is gone; #1047
           // adds the reason and the confidence to the same tooltip.
           title={rowTooltip(row, t)}
-          className={cn(
-            // REPLY §"Similarity badge (R13)": padding 2px 8px, radius 5px,
-            // 11px text, gap 5px, 1px border. The shipped 6/2 pad + r4 + 12px
-            // + gap 4 drifted from the settled badge vocabulary; the weight and
-            // border STYLE stay per-state (they are the grayscale cue).
-            "inline-flex items-center gap-[5px] rounded-[5px] border px-2 py-[2px] text-[11px]",
-            similarityBadgeBorderClass(badge.border),
-            badge.weight,
-            badge.colors
-          )}
-        >
-          {badge.prefixGlyph && (
-            // Decorative: the state is already carried by the label text plus
-            // the border style, and a screen reader reading "star Ref" would
-            // be noise. Kept OUT of the label span so the cell's queryable
-            // text stays exactly `similarityLabel()`'s output.
-            <span aria-hidden="true" className="text-[12px] leading-none">{badge.glyph}</span>
-          )}
-          <span>{simLabel}</span>
-        </span>
+        />
       </div>
 
       {/* Action — the DECISION (open questions Q1). This column used to print

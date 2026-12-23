@@ -43,14 +43,10 @@ import {
   formatScore,
   formatDims,
   formatDate,
-  similarityLabel,
 } from "@/lib/format";
 import { scoreBarWidth } from "@/lib/scoreBar";
-import {
-  SIMILARITY_BADGE,
-  similarityBadgeBorderClass,
-  similarityBadgeState,
-} from "@/lib/similarityBadge";
+import { SimilarityBadge } from "@/components/SimilarityBadge";
+import { similarityBadgeState } from "@/lib/similarityBadge";
 import { rowTooltip } from "@/lib/reason";
 import {
   DECISION_ACTIVE_CHIP,
@@ -142,12 +138,6 @@ export function PreviewPane() {
   const dateLocale = useDateLocale();
 
   const row = selectedFilePath !== null ? findRow(groups, selectedFilePath) : null;
-  // The same 5-state badge spec the row cell reads — colour + border STYLE +
-  // weight, so the state survives a grayscale render (lib/similarityBadge.ts).
-  const badge =
-    row !== null
-      ? SIMILARITY_BADGE[similarityBadgeState(row.similarity, row.action)]
-      : null;
 
   // Transcode fallback state — reset when the selected file changes.
   //
@@ -279,8 +269,7 @@ export function PreviewPane() {
         <GroupGrid key={selectedGroupId} groupId={selectedGroupId} />
       ) : previewMode === "single" &&
         selectedFilePath !== null &&
-        row !== null &&
-        badge !== null ? (
+        row !== null ? (
         // The whole content column scrolls, and its overflow-y is ALWAYS
         // `scroll`, never `auto` — the #535 invariant, moved out one level by
         // slice PV because the metadata table lost its own `max-h-56` cap
@@ -295,26 +284,15 @@ export function PreviewPane() {
               that feedback is the other half of the #535 loop, and the frame
               is what removes it rather than merely damping it. */}
           <div className={cn(FRAME, "bg-image-surround")}>
-            {/* Similarity badge over the surround (P3) — the same 5-state
+            {/* Similarity badge over the surround (P3) — the same
                 badge the row wears, at full opacity, plus a white hairline so
                 it detaches from the photo rather than floating on it. */}
-            <span
-              data-sim-state={similarityBadgeState(row.similarity, row.action)}
+            <SimilarityBadge
+              row={row}
+              data-sim-state={similarityBadgeState(row)}
               title={rowTooltip(row, t)}
-              className={cn(
-                "absolute left-[11px] top-[11px] z-10 inline-flex items-center gap-[5px] rounded-[5px] border px-2 py-[2px] text-[11px] ring-1 ring-white/15",
-                similarityBadgeBorderClass(badge.border),
-                badge.weight,
-                badge.colors
-              )}
-            >
-              {badge.prefixGlyph && (
-                <span aria-hidden="true" className="text-[12px] leading-none">
-                  {badge.glyph}
-                </span>
-              )}
-              <span>{similarityLabel(row.similarity, t)}</span>
-            </span>
+              className="absolute left-[11px] top-[11px] z-10 ring-1 ring-white/15"
+            />
             {row.media_type === "video" ? (
               videoFailed ? (
                 <div className="flex items-center justify-center h-full text-neutral-400 text-sm select-none">

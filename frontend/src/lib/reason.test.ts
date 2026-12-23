@@ -65,21 +65,42 @@ describe("verdictChipLabel", () => {
 });
 
 describe("rowTooltip", () => {
-  it("rowTooltip puts classification, reason and confidence on separate lines", () => {
+  it("rowTooltip puts the relation to the Ref, reason and confidence on separate lines", () => {
     const row = makeRow({
       action: "REVIEW_DUPLICATE",
+      similarity: { kind: "percent", percent: 95 },
       reason: "near-duplicate (hamming=3)",
       match_confidence: "high",
     });
     expect(rowTooltip(row)).toBe(
-      "Near-duplicate\nnear-duplicate (hamming=3)\nConfidence: high"
+      "Near match (95% similar). The app sees the same scene, but with a real difference. This photo may exist nowhere else.\nnear-duplicate (hamming=3)\nConfidence: high"
     );
   });
 
+  it("rowTooltip calls only a file with the Ref's own bytes identical", () => {
+    // The scanner's reason is about the member it matched, not about the Ref.
+    const copy = { action: "EXACT", reason: "pixel-identical copy of b.jpg" };
+    const identical = makeRow({
+      ...copy,
+      similarity: { kind: "percent", percent: 100 },
+      same_file_as_ref: true,
+    });
+    expect(rowTooltip(identical)).toBe("An identical copy of the Ref, byte for byte (100%).");
+    const version = makeRow({ ...copy, similarity: { kind: "percent", percent: 99 } });
+    expect(rowTooltip(version)).toContain("Another version of the Ref (99% similar)");
+    expect(rowTooltip(version)).not.toMatch(/identical|exact/i);
+  });
+
+  it("rowTooltip says nothing about a Ref it cannot compare with", () => {
+    const row = makeRow({ action: "EXACT", similarity: { kind: "none", percent: null }, match_confidence: "high" });
+    expect(rowTooltip(row)).toBe("Confidence: high");
+  });
+
   it("rowTooltip omits 'unique' and empty reasons", () => {
-    const unique = makeRow({ action: "", reason: "unique" });
+    const similarity = { kind: "ref", percent: null } as const;
+    const unique = makeRow({ action: "", reason: "unique", similarity });
     expect(rowTooltip(unique)).toBe("—");
-    const empty = makeRow({ action: "", reason: "" });
+    const empty = makeRow({ action: "", reason: "", similarity });
     expect(rowTooltip(empty)).toBe("—");
   });
 });

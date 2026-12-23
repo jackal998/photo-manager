@@ -646,9 +646,15 @@ web:
   # the user verbatim and was identical in both locales. INTERIM: the column
   # header and whether the column survives at all are a separate layout
   # round.
+  # The Similarity badge in words: its tooltip and its accessible name.
+  similarity_badge:
+    identical_name: "Identical to the Ref, 100%"
+    version_name: "Another version, different file, {n}%"
+    near_name: "Near match, {n}%"
+    identical_tooltip: "An identical copy of the Ref, byte for byte (100%)."
+    version_tooltip: "Another version of the Ref ({n}% similar). The app judges it to be the same picture, but the file is different: for example saved again, converted, resized, or with different metadata. This version may exist nowhere else."
+    near_tooltip: "Near match ({n}% similar). The app sees the same scene, but with a real difference. This photo may exist nowhere else."
   classification:
-    exact: "Exact copy"
-    review_duplicate: "Near-duplicate"
     keep: "Best in group"
     undated: "No date"
   # #1047 — why a row is grouped and how sure the classifier is: the decision
@@ -1086,8 +1092,9 @@ web:
     # as the continuation of the badge beside it, not as its own heading.
     legend_title: "Similarity legend"
     legend_ref: "chosen keeper"
-    legend_exact: "exact duplicate"
-    legend_near: "near match"
+    legend_identical: "Identical to the Ref"
+    legend_version: "Another version, different file"
+    legend_near: "Near match"
     legend_indirect: "linked indirectly"
     legend_none: "video / no image"
     # #869 — the once-per-session notice shown when this browser cannot
@@ -1153,7 +1160,11 @@ web:
     # Per-file reason lines. The vocabulary is Q6's, verbatim, and matches the
     # Similarity badge the same row wears in the review table — {ref} is the
     # group's Ref (keeper) basename.
-    reason_exact: "Exact duplicate of {ref}"
+    reason_identical_stays: "Identical to {ref}, which stays on disk"
+    # Shown in bold before reason_identical, hence the space at the end.
+    reason_ref_goes: "The Ref does not stay either. "
+    reason_identical: "Identical to {ref}"
+    reason_version: "Different file: another version of {ref}, {percent}% match"
     reason_near: "{percent}% match — same group"
     reason_linked: "Linked match, {percent}%*"
     reason_near_dup: "Near-duplicate of {ref}"
@@ -1162,6 +1173,5 @@ web:
     reason_ref: "Group reference copy — the whole group is marked delete"
     # Fallbacks for a row whose percentage or whose group's Ref is missing:
     # naming a file we do not have would be worse than a vaguer sentence.
-    reason_exact_generic: "Exact duplicate — same group"
     reason_near_generic: "Near match — same group"
     reason_linked_generic: "Linked match"

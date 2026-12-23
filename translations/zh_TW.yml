@@ -519,9 +519,15 @@ web:
   # scanner/dedup.py classification values rendered in the Action column
   # (copy audit R1, values half) — the raw enum used to reach the user
   # verbatim, identical in both locales.
+  # 相似度徽章的文字說明：提示與無障礙名稱。
+  similarity_badge:
+    identical_name: "與 Ref 完全相同，100%"
+    version_name: "另一版本，檔案不同，{n}%"
+    near_name: "外觀相近，{n}%"
+    identical_tooltip: "與 Ref 完全相同的副本，每個位元組都一樣（100%）。"
+    version_tooltip: "Ref 的另一版本（相似度 {n}%）。程式判定是同一個畫面，但檔案不同，例如重新儲存、轉檔、改變尺寸，或中繼資料不同。這個版本可能沒有其他副本。"
+    near_tooltip: "外觀相近（相似度 {n}%）。程式判定是同一個場景，但畫面確實有差異。這張照片可能沒有其他副本。"
   classification:
-    exact: "完全相同"
-    review_duplicate: "相似重複"
     keep: "群組首選"
     undated: "無日期"
   # #1047 — 為何分到這個群組、分類器多有把握：連拍或低信心列的決策標籤，
@@ -889,7 +895,8 @@ web:
     # 說明 —— 這些意義原本只存在於欄位的 hover 提示裡。
     legend_title: "相似度圖例"
     legend_ref: "選定保留的檔案"
-    legend_exact: "完全相同"
+    legend_identical: "與 Ref 完全相同"
+    legend_version: "另一版本，檔案不同"
     legend_near: "外觀相近"
     legend_indirect: "間接關聯"
     legend_none: "影片／無影像"
@@ -901,7 +908,7 @@ web:
     hevc_hint_dismiss: "關閉"
     hevc_hint_never: "不再顯示"
   format:
-    similarity_ref: "參考"
+    similarity_ref: "Ref"
     # 對應桌面版 tree.similarity_near_dup（R6）— 原本是寫死的半形「~」。
     similarity_near_dup: "~近似"
   # 結果樹的群組標題列（R8）— 原本整列寫死英文。
@@ -938,15 +945,17 @@ web:
     recycle_note: "檔案將移至資源回收筒，可還原。"
     # 每個檔案的理由行。用語與 Q6 一字不差，也與同一列在檢視表格中的相似度
     # 標籤一致；{ref} 是該群組 Ref（保留版本）的檔名。
-    reason_exact: "與 {ref} 完全重複"
-    reason_near: "{percent}% 相似 — 同一群組"
+    reason_identical_stays: "與 {ref} 完全相同，該檔案會留在磁碟上"
+    reason_ref_goes: "Ref 也不會留下。"
+    reason_identical: "與 {ref} 完全相同"
+    reason_version: "不同檔案：{ref} 的另一版本，相似度 {percent}%"
+    reason_near: "相似度 {percent}% — 同一群組"
     reason_linked: "間接比對，{percent}%*"
     reason_near_dup: "與 {ref} 近似重複"
     reason_none: "無可比對影像 — 同一群組"
     # Ref 列本身只有在整個群組都標記刪除時才會出現在這份清單裡。
-    reason_ref: "此群組的參考版本 —— 整個群組都標記為刪除"
+    reason_ref: "此群組的 Ref —— 整個群組都標記為刪除"
     # 缺少百分比或群組沒有 Ref 時的退路：指名一個我們手上沒有的檔案，
     # 比講得模糊一點更糟。
-    reason_exact_generic: "完全重複 — 同一群組"
     reason_near_generic: "近似 — 同一群組"
     reason_linked_generic: "間接比對"

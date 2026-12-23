@@ -61,6 +61,9 @@ export interface FileRow {
   /** GROUPING 20 — true for a picture that only a burst brought into the group:
    *  not the same picture as the Ref. All its copies carry it. Server-derived. */
   burst_joined?: boolean;
+  /** True when this file has the same bytes as the group's Ref. The `EXACT`
+   *  action does not say it: it also covers another file with the same picture. */
+  same_file_as_ref?: boolean;
   /** PR-3 — the threshold level: "high" (EXACT / high match), "medium"
    *  (REVIEW_DUPLICATE: pixels differ), "low", or null (unrated, ignored). The
    *  server computes it; the client never derives it from an English prefix. */

@@ -49,9 +49,9 @@ function mkRow(
     file_path: `${folder}/${basename}`,
     basename,
     folder,
-    // A percent-100 fixture stands for a byte-identical copy, the only row the
-    // "Exact duplicate" wording is for (#1047: the action decides, not 100).
+    // A percent-100 fixture stands for a file with the Ref's own bytes.
     action: similarity.kind === "percent" && similarity.percent === 100 ? "EXACT" : "",
+    same_file_as_ref: similarity.kind === "percent" && similarity.percent === 100,
     user_decision: decision,
     is_locked: false,
     is_ref_winner: similarity.kind === "ref",
@@ -281,7 +281,7 @@ describe("DeleteConfirmDialog — folder buckets and reason lines (#917)", () =>
       .map((el) => el.textContent);
     expect(reasons).toEqual([
       "92% match — same group",
-      "Exact duplicate of beach-01.jpg",
+      "Identical to beach-01.jpg, which stays on disk",
     ]);
   });
 
@@ -322,7 +322,7 @@ describe("DeleteConfirmDialog — folder buckets and reason lines (#917)", () =>
       // The Ref row is itself marked delete — it is not a duplicate "of"
       // anything, so it gets its own phrase rather than naming itself.
       "Group reference copy — the whole group is marked delete",
-      "Exact duplicate of ref.jpg",
+      "The Ref does not stay either. Identical to ref.jpg",
       "91% match — same group",
       "Linked match, 88%*",
       "Near-duplicate of ref.jpg",
@@ -369,8 +369,8 @@ describe("DeleteConfirmDialog — folder buckets and reason lines (#917)", () =>
         "web.delete_confirm.count_size": "{n} 個{fileWord} · {size}",
         "web.delete_confirm.file_singular": "檔案",
         "web.delete_confirm.file_plural": "檔案",
-        "web.delete_confirm.reason_exact": "與 {ref} 完全重複",
-        "web.delete_confirm.reason_near": "{percent}% 相似 — 同一群組",
+        "web.delete_confirm.reason_identical_stays": "與 {ref} 完全相同，該檔案會留在磁碟上",
+        "web.delete_confirm.reason_near": "相似度 {percent}% — 同一群組",
         "web.delete_confirm.recycle_note": "檔案將移至資源回收筒，可還原。",
       },
     });
@@ -384,7 +384,10 @@ describe("DeleteConfirmDialog — folder buckets and reason lines (#917)", () =>
     const reasons = screen
       .getAllByTestId(EXECUTE_DELETE_CONFIRM_REASON)
       .map((el) => el.textContent);
-    expect(reasons).toEqual(["92% 相似 — 同一群組", "與 beach-01.jpg 完全重複"]);
+    expect(reasons).toEqual([
+      "相似度 92% — 同一群組",
+      "與 beach-01.jpg 完全相同，該檔案會留在磁碟上",
+    ]);
     expect(screen.getByTestId(EXECUTE_ALL_DELETE_CONFIRM)).toHaveTextContent(
       "檔案將移至資源回收筒，可還原。"
     );
@@ -414,7 +417,7 @@ describe("DeleteConfirmDialog — folder buckets and reason lines (#917)", () =>
     // The out-of-scope row is gone from the list…
     expect(screen.queryByText("beach-01-web.jpg")).toBeNull();
     // …while the Ref it duplicates is still named, though it is not in scope.
-    expect(reasons[0]).toHaveTextContent("Exact duplicate of beach-01.jpg");
+    expect(reasons[0]).toHaveTextContent("Identical to beach-01.jpg");
   });
 
   it("lists every delete row when scopePaths is null (unscoped Execute)", () => {

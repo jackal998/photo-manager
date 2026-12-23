@@ -18,14 +18,15 @@ import {
 
 const STATES: SimilarityBadgeState[] = [
   "ref",
-  "exact",
+  "identical",
+  "version",
   "near",
   "indirect",
   "none",
 ];
 
 describe("similarity badge spec", () => {
-  it("gives each of the five states a UNIQUE (glyph, border, weight) triple", () => {
+  it("gives each state a UNIQUE (glyph, border, weight) triple", () => {
     // Grayscale / colour-blind safety: hue must never be the only carrier of
     // the state. Two states sharing this triple are indistinguishable to a
     // user who cannot separate the hues.
@@ -64,7 +65,9 @@ describe("similarity badge spec", () => {
 describe("similarityBadgeState", () => {
   const cases: [Similarity, string, SimilarityBadgeState][] = [
     [{ kind: "ref", percent: null }, "", "ref"],
-    [{ kind: "percent", percent: 100 }, "EXACT", "exact"],
+    // EXACT without the same bytes: another file, at 99 % and at 74 % alike.
+    [{ kind: "percent", percent: 99 }, "EXACT", "version"],
+    [{ kind: "percent", percent: 74 }, "EXACT", "version"],
     [{ kind: "percent", percent: 95 }, "REVIEW_DUPLICATE", "near"],
     [{ kind: "near_dup", percent: null }, "REVIEW_DUPLICATE", "near"],
     [{ kind: "passenger", percent: 92 }, "", "indirect"],
@@ -74,15 +77,41 @@ describe("similarityBadgeState", () => {
   it.each(cases)(
     "maps %o (action %s) to its badge state",
     (similarity, action, expected) => {
-      expect(similarityBadgeState(similarity, action)).toBe(expected);
+      expect(similarityBadgeState({ similarity, action })).toBe(expected);
     }
   );
 
-  it("maps a REVIEW row at Hamming 0 to near, not exact (#1047)", () => {
-    // A near-duplicate at distance 0 reads 100% but is not byte-identical; the
-    // purple exact pill is reserved for the EXACT action, not the percentage.
+  it("maps a file with the Ref's own bytes to identical, whatever its kind", () => {
+    // A Live Photo clip or a second scored copy is a passenger, not EXACT.
+    for (const kind of ["percent", "passenger", "none"] as const) {
+      expect(
+        similarityBadgeState({
+          similarity: { kind, percent: null },
+          action: "",
+          same_file_as_ref: true,
+        })
+      ).toBe("identical");
+    }
+  });
+
+  it("never calls a file identical because its number is 100", () => {
+    // An older manifest gives every EXACT row 100 %.
     expect(
-      similarityBadgeState({ kind: "percent", percent: 100 }, "REVIEW_DUPLICATE")
+      similarityBadgeState({
+        similarity: { kind: "percent", percent: 100 },
+        action: "EXACT",
+        same_file_as_ref: false,
+      })
+    ).toBe("version");
+  });
+
+  it("maps a REVIEW row at Hamming 0 to near (#1047)", () => {
+    // A near-duplicate at distance 0 reads 100% but is another photo.
+    expect(
+      similarityBadgeState({
+        similarity: { kind: "percent", percent: 100 },
+        action: "REVIEW_DUPLICATE",
+      })
     ).toBe("near");
   });
 
@@ -99,7 +128,7 @@ describe("similarityBadgeState", () => {
     ];
     for (const kind of kinds) {
       expect(() =>
-        similarityBadgeState({ kind, percent: 50 }, "")
+        similarityBadgeState({ similarity: { kind, percent: 50 }, action: "" })
       ).not.toThrow();
     }
   });

@@ -236,12 +236,12 @@ _CONFIRM_COPY = {
     "en": {
         "safety": "Files are moved to the Recycle Bin and can be restored.",
         "count_size": r"\d+ files? · [\d.]+ (?:B|KB|MB|GB)",
-        "exact_reason": r"Exact duplicate of (\S+)",
+        "exact_reason": r"^The Ref does not stay either\. Identical to (\S+)$",
     },
     "zh_TW": {
         "safety": "檔案將移至資源回收筒，可還原。",
         "count_size": r"\d+ 個檔案 · [\d.]+ (?:B|KB|MB|GB)",
-        "exact_reason": r"與 (\S+) 完全重複",
+        "exact_reason": r"^Ref 也不會留下。與 (\S+) 完全相同$",
     },
 }
 
@@ -721,9 +721,9 @@ def _run_mixed_manifest_phase(base_url: str) -> None:
             print(f"probe_status: s13 mixed confirm_text={confirm_text!r}")
 
             # ── Step 4b (#917): the auditable body, in English ────────────────
-            # Group A is an EXACT pair whose BOTH rows are marked delete, so
-            # the sheet shows one folder bucket, two reason lines, and the Ref
-            # row's sibling names the keeper ("Exact duplicate of <ref>").
+            # Group A is a byte-identical pair whose BOTH rows are marked delete,
+            # so the sheet shows one folder bucket, two reason lines, and the Ref
+            # row's sibling says that the Ref does not stay either.
             _probe_confirm_body(
                 page,
                 confirm_sheet,
@@ -841,7 +841,7 @@ def _run_mixed_manifest_phase(base_url: str) -> None:
             scoped_sheet_text = confirm_sheet.inner_text()
             # The ROW list with the reason lines subtracted. The out-of-scope
             # row's basename legitimately appears INSIDE a reason line — it is
-            # group A's Ref, and "Exact duplicate of <ref>" must keep naming it
+            # group A's Ref, and "Identical to <ref>" must keep naming it
             # whether or not the Ref itself was selected. What must not appear
             # is a ROW for it.
             listed_rows_text = scoped_sheet_text
