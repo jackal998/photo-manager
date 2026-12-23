@@ -154,7 +154,7 @@ code decides it, and which test or scenario pins it.
 
 ### R-SCAN-6 — With the exact-copies rule off, aggressive auto-select marks no EXACT row for delete
 
-- **Rule:** The exact-copies rule (B3, default on) covers byte copies and pixel-identical format duplicates. Off leaves them undecided; the keeper stamp is unchanged.
+- **Rule:** The exact-copies rule (B3, default on) covers byte copies, pixel-identical format duplicates and confirmed smaller copies (`R-SCAN-15`). Off leaves them undecided; the keeper stamp is unchanged.
 - **Owning code:** `core/services/auto_select.py::non_keepers_for_aggressive_delete`, `core/services/auto_select_rules.py::RuleToggles`
 - **Pins:** `tests/test_auto_select.py::TestRuleToggles::test_b3_off_spares_exact_rows`, `tests/test_scan_runner.py::TestAutoSelectPipeline::test_rules_b3_off_writes_no_delete_for_byte_copies`, `qa/web/scenarios/s81_rule_toggles.py`
 - **Status:** pinned
@@ -213,6 +213,13 @@ code decides it, and which test or scenario pins it.
 - **Rule:** The scan names one file of a picture its original (no duplicate action), and the score may keep a copy of it. The original is marked for delete only when a kept file of its group has the same bytes, or differs in nothing but known metadata (edits stored as metadata count as a difference), has the same known capture time, and the original is at most 4 KB larger. Anything unknown keeps it. It is judged as an `EXACT` row, so B3 off spares it. A group that needs a look keeps its original, and a Live video beside its photo is left to B6.
 - **Owning code:** `core/services/auto_select.py::identical_to_keeper`, `scanner/picture_digest.py::picture_digest`
 - **Pins:** `tests/test_auto_select.py::TestIdenticalToKeeper::test_any_doubt_keeps_it`, `tests/test_auto_select.py::TestIdenticalToKeeper::test_it_must_match_the_file_that_stays`, `tests/test_picture_digest.py::TestPngAndWebp::test_one_changed_pixel_is_another_picture`, `tests/test_picture_digest.py::TestRaw::test_everything_else_counts`, `tests/test_scan_runner.py::TestAutoSelectPipeline::test_the_original_goes_only_for_a_kept_copy_with_its_very_pixels`, `qa/web/scenarios/s57_scan_auto_select_aggressive.py`
+- **Status:** pinned
+
+### R-SCAN-15 — Aggressive auto-select marks a smaller copy only when the kept file shows everything it shows
+
+- **Rule:** A near-duplicate without a capture date is compared with the kept file of its group when that file is dated and has more pixels and more bytes. The kept picture is reduced to the copy's size and the block that differs most decides. A copy that passes becomes an `EXACT` row, so B3 off spares it. Anything unknown keeps it: a damaged, transparent or animated file, a copy that also carries a motion clip or a second picture, a very small copy, videos, RAW files, and a photo with its own Live video.
+- **Owning code:** `core/services/auto_select.py::reduced_copy_candidates`, `scanner/small_copy.py::is_reduced_copy`, `core/app_service/small_copy_pass.py::confirm_reduced_copies`
+- **Pins:** `tests/test_auto_select.py::TestReducedCopyCandidates::test_not_worth_a_look`, `tests/test_small_copy.py::TestAnotherPictureStays::test_one_changed_digit`, `tests/test_small_copy.py::TestAnotherPictureStays::test_an_edit_the_user_made`, `tests/test_scan_runner.py::TestAutoSelectPipeline::test_a_smaller_undated_copy_goes_only_when_it_shows_the_same`, `qa/web/scenarios/s57_scan_auto_select_aggressive.py`
 - **Status:** pinned
 
 ## SORT

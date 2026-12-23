@@ -20,6 +20,7 @@ Tests:
 """
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 import sys
 from pathlib import Path
@@ -551,6 +552,31 @@ class TestAutoSelectPipeline:
         assert rows[str(kept)]["user_decision"] == ""
         assert rows[str(original)]["user_decision"] == ("" if edited else "delete")
 
+    @pytest.mark.parametrize("changed", [False, True])
+    def test_a_smaller_undated_copy_goes_only_when_it_shows_the_same(self, tmp_path, changed):
+        """What a messenger sends back of a photo. A copy that shows another amount
+        looks 99 % alike and must stay."""
+        from core.app_service.cancel_token import _CancelToken
+        from core.app_service.scan_runner import run_pipeline
+        from core.services.auto_select_rules import DEFAULT_RULES
+        from qa.web._small_copy import write_small_copy
+
+        src = tmp_path / "src"
+        src.mkdir()
+        photo, copy = write_small_copy(src, changed=changed)
+        out = tmp_path / "manifest.sqlite"
+
+        run_pipeline(self._aggressive_config(src, out, DEFAULT_RULES), _CancelToken(), _SpyBus())
+
+        with contextlib.closing(sqlite3.connect(out)) as db:
+            db.row_factory = sqlite3.Row
+            rows = {r["source_path"]: r for r in db.execute("SELECT * FROM migration_manifest")}
+        assert rows[str(copy)]["group_id"] == rows[str(photo)]["group_id"] is not None, rows
+        assert rows[str(photo)]["user_decision"] == ""
+        assert rows[str(copy)]["action"] == ("REVIEW_DUPLICATE" if changed else "EXACT"), rows
+        assert rows[str(copy)]["user_decision"] == ("" if changed else "delete")
+        assert rows[str(copy)]["similarity"] <= 99
+
     def test_default_config_rules_are_prd_defaults(self, tmp_path):
         from core.app_service.dtos import ScanConfig
         from core.services.auto_select_rules import DEFAULT_RULES
@@ -603,7 +629,7 @@ class TestAutoSelectPipeline:
             bus,
         )
 
-        assert any(msg.startswith("Rules v4: ") for msg in bus.logs), bus.logs
+        assert any(msg.startswith("Rules v5: ") for msg in bus.logs), bus.logs
 
 
 # ── #793 acceptance — exiftool-missing mode + malformed EXIF ───────────────

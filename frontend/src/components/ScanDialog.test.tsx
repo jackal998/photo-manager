@@ -673,7 +673,7 @@ describe("ScanDialog", () => {
     } as never);
     renderDialog();
     await screen.findByTestId(SCAN_RULES);
-    const b3Label = screen.getByText("Exact copies: mark the extra copies for delete");
+    const b3Label = screen.getByText("Copies of the same picture: mark the extra copies for delete");
     expect(b3Label).toHaveClass("text-ink-muted");
 
     await user.click(screen.getByTestId(SCAN_AUTO_SELECT));

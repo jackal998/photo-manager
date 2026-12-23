@@ -720,6 +720,7 @@ def _run_pipeline(
     from scanner.manifest import write_manifest, print_summary
     from scanner.scoring import apply_scoring_to_rows
     from core.app_service.similarity_pass import apply_similarity_to_rows
+    from core.app_service.small_copy_pass import confirm_reduced_copies
     from scanner.workers import device_key, hash_workers_for_root
     from scanner.autotune import (
         ReadKneeRamp,
@@ -1574,6 +1575,17 @@ def _run_pipeline(
             rule_trace,
         )
         confirm_below = config.auto_select_confirm_below
+        looked_at, confirmed = confirm_reduced_copies(
+            rows,
+            cancel_token,
+            lambda count: bus.log(f"Comparing {count:,} smaller copies without a date in full detail…"),
+        )
+        if looked_at:
+            bus.log(f"  {confirmed:,} of {looked_at:,} show the same picture as the kept file.")
+        if cancel_token():
+            logger.warning("Scan cancelled by user during auto-select pass")
+            bus.failed("Scan cancelled.")
+            return
         look_groups = groups_needing_look(rows, confirm_below)
         stamped, deletes = plan_auto_select(
             rows,

@@ -406,6 +406,54 @@ def identical_to_keeper(
     }
 
 
+def _area(row: object) -> int:
+    return (getattr(row, "pixel_width", None) or 0) * (getattr(row, "pixel_height", None) or 0)
+
+
+def reduced_copy_candidates(rows: list) -> list[tuple]:
+    """Return ``(copy, kept)`` for every row that may be a reduced copy of a file
+    that stays: an undated near duplicate beside a dated file with more pixels and
+    more bytes. Only a look at both pictures can confirm it.
+
+    Left out are videos, RAW files, and a photo with its own Live video, whose
+    motion the kept file may lack."""
+    keepers, _ = _protected_rows(rows, top_score_path_per_group(rows))
+    live_photos = {photo for photos in live_photo_stills(rows).values() for photo in photos}
+    kept_by_group: dict[str, list] = defaultdict(list)
+    for row in rows:
+        if (
+            row.group_id is not None
+            and row.source_path in keepers
+            and row.shot_date
+            and not is_video(row.source_path)
+            and not _is_raw_path(row.source_path)
+        ):
+            kept_by_group[row.group_id].append(row)
+    pairs = []
+    for row in rows:
+        if (
+            row.action != "REVIEW_DUPLICATE"
+            or row.shot_date
+            or row.source_path in keepers
+            or row.source_path in live_photos
+            or is_video(row.source_path)
+            or _is_raw_path(row.source_path)
+        ):
+            continue
+        larger = [
+            kept
+            for kept in kept_by_group.get(row.group_id, ())
+            if _area(kept) > _area(row) > 0
+            and (kept.file_size_bytes or 0) > (row.file_size_bytes or 0) > 0
+        ]
+        # In a burst the content group names the picture the copy belongs to.
+        content = getattr(row, "content_group_id", None)
+        same_picture = [kept for kept in larger if content and kept.content_group_id == content]
+        if same_picture or larger:
+            pairs.append((row, (same_picture or larger)[0]))
+    return pairs
+
+
 def _delete_blocker(
     row: object,
     keepers: set[str],

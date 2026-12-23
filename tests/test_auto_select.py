@@ -930,6 +930,55 @@ class _File(_Row):
     picture_digest: bytes | None = None
     shot_date: str | None = "2024-01-01T10:00:00"
     file_size_bytes: int | None = 1_000_000
+    pixel_width: int | None = None
+    pixel_height: int | None = None
+
+
+class TestReducedCopyCandidates:
+    """Which files are worth decoding. Every "not" case is a file whose loss the
+    comparison of the two pictures could not see."""
+
+    LARGE = {"pixel_width": 4000, "pixel_height": 3000, "file_size_bytes": 3_000_000}
+    SMALL = {"pixel_width": 1280, "pixel_height": 960, "file_size_bytes": 200_000}
+
+    def _pairs(self, copy: dict, kept: dict, *more: _File, names=("/copy.jpg", "/kept.jpg")) -> list[tuple[str, str]]:
+        from core.services.auto_select import reduced_copy_candidates
+
+        rows = [
+            _File(names[0], "g1", 0.2, **{**self.SMALL, "action": "REVIEW_DUPLICATE", "shot_date": None, **copy}),
+            _File(names[1], "g1", 0.9, **{**self.LARGE, "action": "", **kept}),
+            *more,
+        ]
+        return [(a.source_path, b.source_path) for a, b in reduced_copy_candidates(rows[::-1])]
+
+    def test_an_undated_smaller_file_beside_a_dated_larger_one(self):
+        assert self._pairs({}, {}) == [("/copy.jpg", "/kept.jpg")]
+
+    @pytest.mark.parametrize(("copy", "kept"), [
+        ({"shot_date": "2024-01-01T10:00:00"}, {}),
+        ({}, {"shot_date": None}),
+        ({"pixel_width": 4000, "pixel_height": 3000}, {}),
+        ({"file_size_bytes": 3_000_001}, {}),
+        ({"pixel_width": None}, {}),
+        ({"file_size_bytes": None}, {}),
+        ({"action": ""}, {}),
+        ({"action": "EXACT"}, {}),
+    ], ids=["copy dated", "kept undated", "as many pixels", "more bytes", "unknown size", "unknown bytes",
+            "an original", "already exact"])
+    def test_not_worth_a_look(self, copy, kept):
+        assert self._pairs(copy, kept) == []
+
+    @pytest.mark.parametrize("names", [("/copy.mp4", "/kept.jpg"), ("/copy.dng", "/kept.jpg"), ("/copy.jpg", "/kept.dng")])
+    def test_videos_and_raw_files_are_left_alone(self, names):
+        assert self._pairs({}, {}, names=names) == []
+
+    def test_a_photo_with_its_own_live_video_is_left_alone(self):
+        clip = _File("/copy.mov", "g1", None, action="", content_identifier="live")
+        assert self._pairs({"content_identifier": "live"}, {}, clip) == []
+
+    def test_in_a_burst_the_copy_is_compared_with_its_own_frame(self):
+        other = _File("/a-other-frame.jpg", "g1", 0.95, action="", content_group_id="c2", **self.LARGE)
+        assert self._pairs({"content_group_id": "c1"}, {"content_group_id": "c1"}, other) == [("/copy.jpg", "/kept.jpg")]
 
 
 class TestIdenticalToKeeper:
