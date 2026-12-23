@@ -10,14 +10,13 @@ no display.  ``tests/test_scan_pipeline.py`` pins its behaviour.
 """
 from __future__ import annotations
 
-import multiprocessing
 import queue
 import time
 from collections import deque
 
 from loguru import logger
 
-from core.app_service.cancel_token import _CancelToken
+from core.app_service.cancel_token import _CancelToken, _SharedCancelFlag
 from core.app_service.dtos import ScanConfig
 from core.app_service.events import ScanProgressBus
 from core.app_service.thumbnail_handover import KeepThumbnail, hand_over_thumbnails
@@ -110,9 +109,6 @@ def _hash_batch(pool, batch: list, cancelled) -> float:
     futures = [pool.submit(run_hash_for_record, i, r) for i, r in enumerate(batch)]
     for fut in _done_until_cancelled(futures, cancelled):
         fut.result()
-    if cancelled():
-        for fut in futures:
-            fut.cancel()
     return time.perf_counter() - start
 
 
@@ -129,10 +125,11 @@ def _time_hash_executor(
 
     cancel = cancel_token or _CancelToken()
     start = time.perf_counter()
-    with executor_cls(
-        max_workers=max_workers, initializer=init_hash_worker, initargs=(cancel,)
-    ) as pool:
+    pool = executor_cls(max_workers=max_workers, initializer=init_hash_worker, initargs=(cancel,))
+    try:
         _hash_batch(pool, sample, cancel)
+    finally:  # after a cancel, do not wait for the photos being read
+        pool.shutdown(wait=not cancel(), cancel_futures=True)
     return time.perf_counter() - start
 
 
@@ -152,17 +149,19 @@ def _profile_process_pool(
     from scanner.hasher import init_hash_worker
 
     cancel = cancel_token or _CancelToken()
-    stop_reads = multiprocessing.Event()  # the token does not reach another process
+    stop_reads = _SharedCancelFlag()  # the token does not reach another process
     half = max(1, len(sample) // 2)
     cold, warm = sample[:half], sample[half:] or sample[:half]
 
-    with executor_cls(
+    pool = executor_cls(
         max_workers=max_workers, initializer=init_hash_worker, initargs=(stop_reads,)
-    ) as pool:
+    )
+    try:
         cold_s = _hash_batch(pool, cold, cancel)  # cold: pays pool spawn + module imports
         warm_s = _hash_batch(pool, warm, cancel)  # warm: steady-state, workers already up
-        if cancel():
-            stop_reads.set()
+    finally:
+        stop_reads.set()
+        pool.shutdown(wait=not cancel(), cancel_futures=True)
 
     per_file = warm_s / len(warm)
     # Clamp at 0: on a fast warm pass the cold pass can measure marginally
@@ -539,13 +538,16 @@ def _calibrate_hash_pool(
             )
             return "thread", calibrated_floor
         bus.log(f"  Calibrating hash pool on {len(sample)} files…")
-        thread_s = _time_hash_executor(thread_cls, sample, config.workers, cancel_token)
+        # Times of a cut-short run are wrong and must not be saved, and the next
+        # step must not start. The caller's hash loop ends the scan.
+        cancelled = cancel_token or _CancelToken()
+        thread_s = _time_hash_executor(thread_cls, sample, config.workers, cancelled)
+        if cancelled():
+            return "thread", calibrated_floor
         spawn_s, process_per_file = _profile_process_pool(
-            process_cls, sample, config.workers, cancel_token
+            process_cls, sample, config.workers, cancelled
         )
-        if cancel_token is not None and cancel_token():
-            # Times of a cut-short run are wrong and must not be saved. The
-            # caller's hash loop ends the scan.
+        if cancelled():
             return "thread", calibrated_floor
         # #526 — measure the grouping micro-rates in the same calibration
         # pass and cache them alongside the hash rates under one fingerprint.
@@ -1162,7 +1164,7 @@ def _run_pipeline(
                 for dev, items in proc_device_records.items()
             )
         )
-        stop_reads = multiprocessing.Event()  # the token does not reach another process
+        stop_reads = _SharedCancelFlag()  # the token does not reach another process
         process_pools = {
             dev: ProcessPoolExecutor(
                 max_workers=proc_device_workers[dev],

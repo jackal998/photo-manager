@@ -167,8 +167,8 @@ class ReadCancelled(Exception):
 
 
 def init_hash_worker(cancel) -> None:
-    """Pool initializer: ``cancel`` (anything with ``is_set()``; a
-    ``multiprocessing.Event`` for a process pool) stops a long read."""
+    """Pool initializer: ``cancel`` (anything with ``is_set()``)
+    stops a long read."""
     _worker.cancel = cancel
 
 

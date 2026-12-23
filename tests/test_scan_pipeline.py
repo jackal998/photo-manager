@@ -2497,7 +2497,13 @@ class TestCancelStopsTheReadInProgress:
         video = _EndlessVideo()
         monkeypatch.setattr(_hasher, "open", lambda *_a: video, raising=False)
         # In-thread stand-in, so that the endless read is visible from here.
-        monkeypatch.setattr(_cf, "ProcessPoolExecutor", _cf.ThreadPoolExecutor)
+        self.process_pools = 0
+
+        def process_pool(*args, **kw):
+            self.process_pools += 1
+            return _cf.ThreadPoolExecutor(*args, **kw)
+
+        monkeypatch.setattr(_cf, "ProcessPoolExecutor", process_pool)
         run = _PipelineRun(
             sources={"s": str(tmp_path)}, output_path=str(tmp_path / "m.sqlite"),
             recursive_map={"s": False}, **kwargs,
@@ -2525,15 +2531,22 @@ class TestCancelStopsTheReadInProgress:
         assert ended, "the scan waited for the file to finish"
         assert failed == ["Scan cancelled."]
 
-    def test_cancel_during_the_speed_test(self, tmp_path, monkeypatch):
-        """Pool "auto" times up to 96 files before the scan. That ignored a cancel,
-        and times of a cut-short run must never be saved for later scans."""
+    @pytest.mark.parametrize("step", ["threads", "processes"])
+    def test_cancel_during_the_speed_test(self, tmp_path, monkeypatch, step):
+        """Pool "auto" times up to 96 files, first on threads, then on processes.
+        That ignored a cancel. Times of a cut-short run must never be saved for
+        later scans, and the second step must not start after a cancel."""
+        import core.app_service.scan_runner as scan_runner_mod
+
+        if step == "processes":
+            monkeypatch.setattr(scan_runner_mod, "_time_hash_executor", lambda *a: 1.0)
         stopped, ended, failed, measured = self._run_until_reading(
             tmp_path, monkeypatch, 24, hash_pool="auto"
         )
         assert stopped and ended
         assert failed == ["Scan cancelled."]
         assert measured == []
+        assert self.process_pools == (1 if step == "processes" else 0)
 
     def test_real_worker_processes_hash_photos_and_videos(self, tmp_path):
         """The cancel signal has to survive the trip to a spawned process; the
