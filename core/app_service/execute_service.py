@@ -43,6 +43,7 @@ from infrastructure.manifest_repository import DeleteSession, ManifestRepository
 # rows that were not deleted (e.g. outside_allowed_roots).
 ROW_LOCKED_AFTER_GATE = "locked after the gate: not deleted, lock kept"
 ROW_OUTCOME_CHANGED = "dismissed or handled after the gate: not deleted"
+ROW_DECISION_CHANGED = "no longer marked delete: not deleted"
 
 
 def _require_manifest(manifest_path: str) -> None:
@@ -194,10 +195,14 @@ def _recheck_reason(
 ) -> str | None:
     """Why ``path`` must not be deleted now, or None when it may be (A9, D6).
 
-    A row locked after the gate is kept unless the user named it at the gate.
-    A row whose outcome is no longer '' (dismissed or handled) is never deleted.
+    A row locked after the gate is kept unless ``confirmed`` holds it. A row
+    whose outcome is no longer '' (dismissed or handled) is never deleted, nor
+    is one the user has since given another decision (#1028).
     """
-    for is_locked, outcome in session.row_states(path):
+    states = session.row_states(path)
+    if all(decision != "delete" for _, _, decision in states):
+        return ROW_DECISION_CHANGED
+    for is_locked, outcome, _ in states:
         if outcome != "":
             return ROW_OUTCOME_CHANGED
         if is_locked and path not in confirmed:
@@ -211,12 +216,18 @@ def _gate_execute(
     paths: list[str],
     verdict: LockVerdict,
     named: Collection[str] | None,
-) -> None:
-    """Execute's up-front gate: refuse locked rows before any file is touched (A4)."""
+) -> frozenset[str]:
+    """Execute's up-front gate: refuse locked rows before any file is touched (A4).
+
+    Returns the rows whose lock the user confirmed: named, and locked now. A
+    row that was named but is unlocked now is not among them, so a lock set on
+    it later still protects it (#1026).
+    """
     if not paths:
-        return
+        return frozenset()
     with repo.write_txn(manifest_path, verb="execute_gate") as tx:
         refuse_gated_outcome(tx, paths, verdict, outcome="", named=named)
+        return frozenset(named or ()) & tx.locked_paths(outcome="")
 
 
 def execute_decisions(
@@ -296,7 +307,9 @@ def execute_decisions(
     # transaction, so a row locked after the plan is refused (409) before any
     # file is touched.
     verdict, named = _verdict(confirmed_locked)
-    _gate_execute(repo, manifest_path, safe_delete_paths + safe_ignore_paths, verdict, named)
+    confirmed = _gate_execute(
+        repo, manifest_path, safe_delete_paths + safe_ignore_paths, verdict, named
+    )
 
     # --- Per-file delete with D7 consistency ----------------------------
     svc = DeleteService()
@@ -305,7 +318,6 @@ def execute_decisions(
     missing: list[str] = []
     db_write_failed: list[str] = []
 
-    confirmed = frozenset(named or ())
     with repo.delete_session(manifest_path, verb="execute_delete") as session:
         for path in safe_delete_paths:
             if not os.path.exists(path):
@@ -315,7 +327,7 @@ def execute_decisions(
                 # never appeared in the manifest as deleted from disk.
                 continue
 
-            # A9 (D6): re-check the row's lock and outcome right before its
+            # A9 (D6): re-check the row's lock, outcome and decision right before its
             # file call. A row changed after the gate is left alone and reported.
             skip_reason = _recheck_reason(session, path, confirmed)
             if skip_reason is not None:
