@@ -15,6 +15,11 @@ unchanged; only the plumbing that reaches them moved.
 
 from __future__ import annotations
 
+import hashlib
+import shutil
+import sqlite3
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -1047,12 +1052,12 @@ class TestHashPoolCalibration:
         monkeypatch.setattr(
             scan_runner_mod,
             "_time_hash_executor",
-            lambda cls, sample, w: thread_per_file * len(sample),
+            lambda cls, sample, w, *_: thread_per_file * len(sample),
         )
         monkeypatch.setattr(
             scan_runner_mod,
             "_profile_process_pool",
-            lambda cls, sample, w: (spawn, process_per_file),
+            lambda cls, sample, w, *_: (spawn, process_per_file),
         )
 
     def test_calibration_picks_process_when_projection_favors_it(
@@ -1258,11 +1263,11 @@ class TestHashPoolCalibration:
 
         monkeypatch.setattr(
             scan_runner_mod, "_time_hash_executor",
-            lambda cls, sample, w: 2.0 * len(sample)
+            lambda cls, sample, w, *_: 2.0 * len(sample)
         )
         monkeypatch.setattr(
             scan_runner_mod, "_profile_process_pool",
-            lambda cls, sample, w: (100.0, 1.0)
+            lambda cls, sample, w, *_: (100.0, 1.0)
         )
         # #526 — stub the grouping micro-benchmark so the emitted schema is
         # deterministic (the real one times a synthetic hash set).
@@ -1318,11 +1323,11 @@ class TestHashPoolCalibration:
 
         monkeypatch.setattr(
             scan_runner_mod, "_time_hash_executor",
-            lambda cls, sample, w: 2.0 * len(sample)
+            lambda cls, sample, w, *_: 2.0 * len(sample)
         )
         monkeypatch.setattr(
             scan_runner_mod, "_profile_process_pool",
-            lambda cls, sample, w: (100.0, 1.0)
+            lambda cls, sample, w, *_: (100.0, 1.0)
         )
         bus = self._SpyBus()
         config = self._make_config(
@@ -1366,11 +1371,11 @@ class TestHashPoolCalibration:
 
         monkeypatch.setattr(
             scan_runner_mod, "_time_hash_executor",
-            lambda cls, sample, w: 2.0 * len(sample)
+            lambda cls, sample, w, *_: 2.0 * len(sample)
         )
         monkeypatch.setattr(
             scan_runner_mod, "_profile_process_pool",
-            lambda cls, sample, w: (100.0, 1.0)
+            lambda cls, sample, w, *_: (100.0, 1.0)
         )
         monkeypatch.setattr(scan_runner_mod, "_profile_grouping", lambda: (1e-7, 1e-5))
 
@@ -2452,6 +2457,161 @@ class TestStratifiedSample:
         sample = _stratified_sample(recs, 10)
         assert len(sample) == 3
         assert {str(r.path) for r in sample} == {str(r.path) for r in recs}
+
+
+class _EndlessVideo:
+    """A video read that never ends, like many GB over a slow network."""
+
+    def __init__(self):
+        self.reading = threading.Event()
+        self.closed = threading.Event()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.closed.set()
+
+    def read(self, _size):
+        self.reading.set()
+        time.sleep(0.001)
+        if self.closed.wait(0):
+            return b""
+        return b"x"
+
+
+class TestCancelStopsTheReadInProgress:
+    """#1036 — a cancel must be answered at once and must stop the reading.
+
+    A worker used to read a 9 GB video to its end, minutes after the scan said it
+    was cancelled. With worker processes the scan did not even say so before the
+    next file was finished.
+    """
+
+    def _run_until_reading(self, tmp_path, monkeypatch, files, **kwargs):
+        import concurrent.futures as _cf
+
+        import scanner.hasher as _hasher
+
+        for i in range(files):
+            (tmp_path / f"clip_{i:02}.mov").write_bytes(b"\x00" * 32)
+        video = _EndlessVideo()
+        monkeypatch.setattr(_hasher, "open", lambda *_a: video, raising=False)
+        # In-thread stand-in, so that the endless read is visible from here.
+        self.process_pools = 0
+
+        def process_pool(*args, **kw):
+            self.process_pools += 1
+            return _cf.ThreadPoolExecutor(*args, **kw)
+
+        monkeypatch.setattr(_cf, "ProcessPoolExecutor", process_pool)
+        run = _PipelineRun(
+            sources={"s": str(tmp_path)}, output_path=str(tmp_path / "m.sqlite"),
+            recursive_map={"s": False}, **kwargs,
+        )
+        failed: list[str] = []
+        run.failed.connect(failed.append)
+        measured: list = []
+        run.hash_pool_measured.connect(measured.append)
+        thread = threading.Thread(target=run.run, daemon=True)
+        thread.start()
+        try:
+            assert video.reading.wait(10), "the scan never started to read"
+            run._cancel_token.request()
+            stopped = video.closed.wait(3)
+            thread.join(5)
+            return stopped, not thread.is_alive(), failed, measured
+        finally:
+            video.closed.set()  # never leave a reader behind
+            thread.join(10)
+
+    @pytest.mark.parametrize("pool", ["thread", "process"])
+    def test_cancel_during_a_long_video(self, tmp_path, monkeypatch, pool):
+        stopped, ended, failed, _ = self._run_until_reading(tmp_path, monkeypatch, 1, hash_pool=pool)
+        assert stopped, "the worker went on reading after the cancel"
+        assert ended, "the scan waited for the file to finish"
+        assert failed == ["Scan cancelled."]
+
+    @pytest.mark.parametrize("step", ["threads", "processes"])
+    def test_cancel_during_the_speed_test(self, tmp_path, monkeypatch, step):
+        """Pool "auto" times up to 96 files, first on threads, then on processes.
+        That ignored a cancel. Times of a cut-short run must never be saved for
+        later scans, and the second step must not start after a cancel."""
+        import core.app_service.scan_runner as scan_runner_mod
+
+        if step == "processes":
+            monkeypatch.setattr(scan_runner_mod, "_time_hash_executor", lambda *a: 1.0)
+        stopped, ended, failed, measured = self._run_until_reading(
+            tmp_path, monkeypatch, 24, hash_pool="auto"
+        )
+        assert stopped and ended
+        assert failed == ["Scan cancelled."]
+        assert measured == []
+        assert self.process_pools == (1 if step == "processes" else 0)
+
+    def test_cancelled_speed_test_leaves_no_work_behind(self, tmp_path):
+        """Real worker processes went on through the whole sample after a cancel,
+        and the app could not close before that. Thread stand-ins cannot tell."""
+        import concurrent.futures as _cf
+
+        from core.app_service.scan_runner import _profile_process_pool
+        from scanner.hasher import HashResult
+        from scanner.walker import scan_sources
+
+        noise = Image.effect_noise((2400, 1800), 60).convert("RGB")
+        noise.save(tmp_path / "p00.jpg", quality=95)
+        for i in range(1, 24):
+            shutil.copyfile(tmp_path / "p00.jpg", tmp_path / f"p{i:02}.jpg")
+        records = scan_sources({"s": tmp_path}, recursive_map={"s": False})
+        token = _CancelToken()
+        futures: list = []
+
+        class Pool(_cf.ProcessPoolExecutor):
+            def submit(self, *args, **kw):
+                futures.append(super().submit(*args, **kw))
+                futures[-1].add_done_callback(lambda _f: token.request())
+                return futures[-1]
+
+        _profile_process_pool(Pool, records, 1, token)
+        # wait() may never count a cancelled future as done.
+        _cf.wait([f for f in futures if not f.cancelled()], timeout=60)
+        hashed = [f for f in futures if not f.cancelled() and isinstance(f.result()[1], HashResult)]
+        assert len(records) == 24
+        assert 1 <= len(hashed) <= 4, f"{len(hashed)} photos were hashed after the cancel"
+
+    def test_the_next_scan_does_not_clear_this_cancel(self):
+        """A worker can still read its flag when the scan has ended. The next flag
+        got the same memory and set it back to "not cancelled"."""
+        import ctypes
+
+        from core.app_service.cancel_token import _SharedCancelFlag
+
+        flag = _SharedCancelFlag()
+        flag.set()
+        place = ctypes.addressof(flag._value)
+        del flag
+        later = [_SharedCancelFlag() for _ in range(8)]
+        assert place not in {ctypes.addressof(f._value) for f in later}
+
+    def test_real_worker_processes_hash_photos_and_videos(self, tmp_path):
+        """The cancel signal has to survive the trip to a spawned process; the
+        stand-ins above cannot tell. If it does not, every such scan fails."""
+        _write_jpeg(tmp_path / "a.jpg")
+        (tmp_path / "b.mov").write_bytes(b"\x01" * 3_000_000)
+        out = tmp_path / "m.sqlite"
+        run = _PipelineRun(
+            sources={"s": str(tmp_path)}, output_path=str(out),
+            recursive_map={"s": False}, workers=1, hash_pool="process",
+        )
+        failed: list[str] = []
+        run.failed.connect(failed.append)
+        run.run()
+        assert failed == []
+        with sqlite3.connect(out) as conn:
+            hashes = {r[0] for r in conn.execute("SELECT source_hash FROM migration_manifest")}
+        conn.close()
+        assert hashlib.sha256(b"\x01" * 3_000_000).hexdigest() in hashes
+        assert len(hashes) == 2
 
 
 class TestScanTeardownGaps:

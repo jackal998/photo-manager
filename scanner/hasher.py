@@ -49,6 +49,7 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import threading
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional, Union
@@ -152,11 +153,42 @@ HASH_RECIPE_VERSION = "6"
 _DRAFT_TARGET = (256, 256)
 
 
+# The cancel signal of the scan this worker belongs to. Per thread, because a
+# thread pool and a process pool set it the same way (their initializer runs in
+# the thread that does the work), and one scan's signal must not reach another's.
+_worker = threading.local()
+
+# 16 chunks = 1 MB: about 0.1 s on a slow NAS, and too rare to cost speed.
+_CANCEL_CHECK_CHUNKS = 16
+
+
+class ReadCancelled(Exception):
+    """The scan was cancelled while this file was being read."""
+
+
+def init_hash_worker(cancel) -> None:
+    """Pool initializer: ``cancel`` (anything with ``is_set()``)
+    stops a long read."""
+    _worker.cancel = cancel
+
+
+def _stop_if_cancelled() -> None:
+    """Raise :class:`ReadCancelled` when the scan of this worker is cancelled."""
+    cancel = getattr(_worker, "cancel", None)
+    if cancel is not None and cancel.is_set():
+        raise ReadCancelled("scan cancelled")
+
+
 def compute_sha256(path: Path) -> str:
-    """Stream-compute SHA-256 of a file in 64 KB chunks."""
+    """Stream-compute SHA-256 of a file in 64 KB chunks.
+
+    Raises :class:`ReadCancelled` when the worker's scan is cancelled: a video
+    of many GB must not be read to its end for a result nobody wants (#1036)."""
     h = hashlib.sha256()
     with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(65536), b""):
+        for n, chunk in enumerate(iter(lambda: fh.read(65536), b"")):
+            if n % _CANCEL_CHECK_CHUNKS == 0:
+                _stop_if_cancelled()
             h.update(chunk)
     return h.hexdigest()
 
@@ -500,6 +532,7 @@ def run_hash_for_record(
     use) or a ``ProcessPoolExecutor`` (planned, see follow-up to #486).
     """
     try:
+        _stop_if_cancelled()  # a file handed over before the cancel is not read
         return compute_from_bytes(*read_for_record(idx, record))
     except Exception as exc:  # pylint: disable=broad-exception-caught
         # One bad file must never abort the whole scan — caller logs + skips.
