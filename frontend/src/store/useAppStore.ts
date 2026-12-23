@@ -900,6 +900,11 @@ export const useAppStore = create<AppStore>()(
           // Executed/removed rows leave the manifest — drop the stale selection.
           state.selection.selectedPaths = [];
           state.selection.anchorPath = null;
+          // The decisions were carried out: their Undo would look like it
+          // worked and bring no file back. A Skip's Undo is still good.
+          if (state.toast !== null && state.toast.kind !== "skip-now") {
+            state.toast = null;
+          }
         });
         // Offer / auto-run a singleton prune now the groups reflect the execute
         // (the Qt `_maybe_offer_singleton_prune` tail).
@@ -1816,7 +1821,22 @@ export const useAppStore = create<AppStore>()(
       // nothing is left to write, an empty PATCH body would be a 422, so the
       // toast is simply dismissed.
       const excluded = new Set(opts.excludePaths ?? []);
-      const rows = toast.snapshot.filter((row) => !excluded.has(row.file_path));
+      // A lock verb wrote no decision, so its Undo keeps the one each row has now:
+      // the user may have changed it since (#1009).
+      const lockOnly = toast.kind === "bulk-lock" || toast.kind === "bulk-unlock";
+      const decisionNow = new Map(
+        lockOnly
+          ? get().manifest.groups.flatMap((g) =>
+              g.items.map((row) => [row.file_path, row.user_decision] as const)
+            )
+          : []
+      );
+      const rows = toast.snapshot
+        .filter((row) => !excluded.has(row.file_path))
+        .map((row) => ({
+          ...row,
+          decision: decisionNow.get(row.file_path) ?? row.decision,
+        }));
       if (rows.length === 0) {
         set((state) => {
           state.toast = null;

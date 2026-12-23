@@ -40,11 +40,16 @@ export function bulkApplyToast(
 
   const base = { groupNumber: null, lockedCount, undoing: false };
   if (result.action_applied === "decision") {
+    const decision = DECISION_BY_ACTION[action] ?? "";
+    // A row that already had this decision did not change, unless the write
+    // cleared its lock. Counting it would also let the same apply, run twice,
+    // replace the first one's Undo with one that restores nothing.
+    snapshot = snapshot.filter((row) => row.decision !== decision || row.locked);
     if (snapshot.length === 0) return null;
     return {
       ...base,
       kind: "bulk-decision",
-      decision: DECISION_BY_ACTION[action] ?? "",
+      decision,
       affectedCount: snapshot.length,
       snapshot,
     };

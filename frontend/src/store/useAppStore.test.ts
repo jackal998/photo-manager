@@ -594,6 +594,40 @@ describe("executeDecisions – success replaces manifest groups and clears runni
     // No conflict surfaced.
     expect(execute.lockConflict).toBeNull();
   });
+
+  it.each([
+    ["bulk-decision", false],
+    ["skip-now", true],
+  ] as const)("a standing %s toast survives the execute: %s", async (kind, survives) => {
+    seedManifest([makeGroup(1, ["/p/a.jpg", "/p/b.jpg"])]);
+    useAppStore.setState({
+      toast: {
+        id: 3,
+        kind,
+        groupNumber: null,
+        decision: null,
+        affectedCount: 1,
+        lockedCount: 0,
+        snapshot: [{ file_path: "/p/a.jpg", decision: "", locked: false }],
+        undoing: false,
+      },
+    });
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      ok200({
+        success_paths: ["/p/a.jpg"],
+        failed: [],
+        ignored: [],
+        missing: [],
+        db_write_failed: [],
+        log_path: null,
+        groups: [],
+      })
+    );
+
+    await useAppStore.getState().executeDecisions({ scopePaths: ["/p/a.jpg"] });
+
+    expect(useAppStore.getState().toast !== null).toBe(survives);
+  });
 });
 
 describe("executeDecisions – the default request recycles, it never unlinks", () => {
@@ -2507,6 +2541,44 @@ describe("useAppStore action slice (bulk-decide)", () => {
         affectedCount: 1,
         snapshot: [{ file_path: "/p/a.jpg", decision: "", locked: true }],
       });
+    });
+
+    it("Undo of an unlock keeps a decision made since, so nothing goes back to Delete", async () => {
+      await apply("__unlock__", {
+        affected_paths: ["/p/a.jpg"],
+        action_applied: "unlock",
+      });
+      useAppStore.setState((s) => {
+        s.manifest.groups[0].items[0].user_decision = "ignore"; // was ""
+      });
+      vi.mocked(client.patchDecisions).mockReset().mockResolvedValueOnce({ updated: 1 });
+      await useAppStore.getState().undoKeepBest();
+
+      expect(client.patchDecisions).toHaveBeenCalledWith(
+        "/m/test.db",
+        [{ file_path: "/p/a.jpg", decision: "ignore", locked: true }],
+        { confirmedLocked: [] }
+      );
+    });
+
+    it("only rows whose decision changed count", async () => {
+      await apply("__ignore__", {
+        affected_paths: ["/p/b.jpg", "/p/c.jpg"], // b is Skip already
+        action_applied: "decision",
+      });
+      expect(useAppStore.getState().toast).toMatchObject({
+        affectedCount: 1,
+        snapshot: [{ file_path: "/p/c.jpg", decision: "", locked: false }],
+      });
+    });
+
+    it("an apply that changes nothing leaves the earlier Undo standing", async () => {
+      const done = apply("__ignore__", { affected_paths: ["/p/b.jpg"], action_applied: "decision" });
+      const earlier = { id: 77, kind: "bulk-decision" as const, groupNumber: null, decision: "delete" as const,
+        affectedCount: 1, lockedCount: 0, snapshot: [], undoing: false };
+      useAppStore.setState({ toast: earlier });
+      await done;
+      expect(useAppStore.getState().toast).toEqual(earlier);
     });
 
     it("a pattern that matches nothing offers no Undo", async () => {
