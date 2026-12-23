@@ -247,9 +247,12 @@ def _phase_alphabetized_display_order(page) -> None:
 
         # Each row's testid stays bound to its ORIGINAL index — idx 0 is still
         # "Zebra" even though it renders last (BUILD RISK #3).
-        assert page.get_by_test_id(scan_source_label_testid(0)).input_value() == "Zebra"
-        assert page.get_by_test_id(scan_source_label_testid(1)).input_value() == "Alpha"
-        assert page.get_by_test_id(scan_source_label_testid(2)).input_value() == "Mango"
+        labels = [
+            page.get_by_test_id(scan_source_label_testid(i)).input_value() for i in range(3)
+        ]
+        assert labels == ["Zebra", "Alpha", "Mango"], (
+            f"a row's testid is no longer bound to its original index: {labels!r}"
+        )
 
         with page.expect_request("**/api/scan") as req_info:
             page.get_by_test_id(SCAN_START_BUTTON).click()
@@ -279,6 +282,42 @@ def _phase_cloud_analysis_opt_in_default(page) -> None:
     assert opt_in.count() == 1, "cloud analysis opt-in checkbox missing from Advanced settings"
     opt_in.wait_for(state="visible", timeout=5_000)
     assert not opt_in.is_checked(), "cloud analysis opt-in must render unchecked by default"
+    page.keyboard.press("Escape")
+    page.get_by_test_id(SCAN_DIALOG).wait_for(state="hidden", timeout=5_000)
+
+
+# Closes the dialog, waits until its backdrop is gone, reopens it at once, and says
+# what lies on top of the "Advanced settings" line. A closing dialog fades for only
+# 200 ms, so the steps run inside the page.
+_REOPEN_JS = """async ({dialog, line}) => {
+  const get = (id) => document.querySelector(`[data-testid="${id}"]`);
+  const frame = () => new Promise((done) => requestAnimationFrame(done));
+  const backdrop = () => document.querySelector('div.fixed.inset-0[data-state]');
+  if (!backdrop()) return 'no backdrop found';
+  document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+  const start = performance.now();
+  while (backdrop() && performance.now() - start < 3000) await frame();
+  if (backdrop()) return 'the dialog did not close';
+  get('main-scan-button').click();
+  while (!get(line) && performance.now() - start < 3000) await frame();
+  await new Promise((done) => setTimeout(done, 400));
+  if (get(dialog)?.dataset.state !== 'open') return 'the dialog did not reopen';
+  const box = get(line).getBoundingClientRect();
+  const top = document.elementFromPoint(box.x + 5, box.y + box.height / 2);
+  return get(dialog).contains(top) ? 'free' : `covered by ${top?.className}`;
+}"""
+
+
+def _phase_reopen_while_closing(page) -> None:
+    """The dialog can be used when it is reopened as soon as its backdrop is gone.
+
+    The backdrop used to be gone 50 ms before the dialog. Reopened in that gap, the
+    new backdrop was mounted on top of the dialog and swallowed every click.
+    """
+    open_scan_dialog(page)
+    page.wait_for_timeout(400)
+    state = page.evaluate(_REOPEN_JS, {"dialog": SCAN_DIALOG, "line": SCAN_ADVANCED})
+    assert state == "free", f"the reopened scan dialog cannot be used: {state}"
     page.keyboard.press("Escape")
     page.get_by_test_id(SCAN_DIALOG).wait_for(state="hidden", timeout=5_000)
 
@@ -332,6 +371,8 @@ def run(*, base_url: str) -> None:
         # Clean up: close the dialog.
         page.keyboard.press("Escape")
         page.get_by_test_id(SCAN_DIALOG).wait_for(state="hidden", timeout=5_000)
+
+        _phase_reopen_while_closing(page)
 
         # --- #736: grouping-sensitivity threshold wiring -----------------------
         _phase_threshold_wiring(page)
