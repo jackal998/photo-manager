@@ -700,7 +700,7 @@ def _run_pipeline(
         as_completed,
     )
     from collections import OrderedDict
-    from scanner.walker import scan_sources
+    from scanner.walker import scan_sources, without_repeats
     from scanner.hasher import (
         HashFailure,
         init_hash_worker,
@@ -809,6 +809,14 @@ def _run_pipeline(
     # Force a final emit so the stage bar reflects the true count
     # when scan_sources finishes faster than the 1Hz throttle.
     _emit_stage(bus, walk_tracker, walk_files_seen, 0, force=True)
+    if len(config.sources) > 1:
+        found = len(records)
+        records = without_repeats(records, config.sources)
+        if found > len(records):
+            bus.log(
+                f"  {found - len(records):,} files were found twice, because two sources"
+                " name the same folder. Each counts once."
+            )
     bus.log(f"  Total: {len(records):,} media files")
 
     # #491 — gate-out after WALK if the user cancelled.

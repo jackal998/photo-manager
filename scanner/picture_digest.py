@@ -49,6 +49,13 @@ _XMP_METADATA = frozenset({
     "http://www.digikam.org/ns/1.0/",
     "http://www.metadataworkinggroup.com/schemas/regions/",
 })
+# Of these, the place and the day in ``DateCreated`` count all the same. The scan
+# does not read them, so a file with one of them only here would look as if it had
+# none, and could go although the other file does not hold it. The scan does read
+# ``DateTimeOriginal``: the rule compares it as the capture time.
+_XMP_COUNTED = re.compile(
+    r"\{http://ns\.adobe\.com/(exif/1\.0/\}GPS|photoshop/1\.0/\}DateCreated)"
+)
 _RDF = "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}"
 _XMP_ROOTS = ((b"<x:xmpmeta", b"</x:xmpmeta>"), (b"<rdf:RDF", b"</rdf:RDF>"))
 # Real packets have some kilobytes. Reading a damaged one must not cost gigabytes.
@@ -158,7 +165,7 @@ def _xmp_part(packet: bytes) -> Iterator[Part]:
         raise ValueError("unknown XMP packet")
     kept, room = [], 4 * _XMP_BYTES_MAX
     for path, value in _xmp_values(rdf[0], ()):
-        if path and path[0].partition("}")[0][1:] in _XMP_METADATA:
+        if path and path[0].partition("}")[0][1:] in _XMP_METADATA and not _XMP_COUNTED.match(path[0]):
             continue
         room -= sum(map(len, path)) + len(value)
         if room < 0:

@@ -63,7 +63,7 @@ def _xmp(*properties: str) -> bytes:
     return (
         '<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/">'
         '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" '
-        'xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" '
+        'xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:exif="http://ns.adobe.com/exif/1.0/" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" '
         'xmlns:GCamera="http://ns.google.com/photos/1.0/camera/" ' + " ".join(properties)
         + '/></rdf:RDF></x:xmpmeta>   <?xpacket end="w"?>'
     ).encode()
@@ -95,9 +95,10 @@ class TestJpeg:
     @pytest.mark.parametrize("segments", [
         [_segment(0xE1, _exif("another tool"))],
         [CAMERA, _segment(0xE1, XMP_HEAD + RATED)],
+        [CAMERA, _segment(0xE1, XMP_HEAD + _xmp('exif:DateTimeOriginal="2020-05-01T02:00:00+00:00"'))],
         [CAMERA, _segment(0xED, PHOTOSHOP + _resource(0x0404, b"keywords") + _resource(0x0425, b"check"))],
         [CAMERA, _segment(0xFE, b"a caption")],
-    ], ids=["exif", "xmp", "iptc", "comment"])
+    ], ids=["exif", "xmp", "a date the scan reads", "iptc", "comment"])
     def test_rewritten_metadata_keeps_the_fingerprint(self, scanned, segments):
         """A Takeout or tagging tool rewrites these and leaves the picture alone."""
         plain = scanned(self._with(self.CAMERA), "jpeg")
@@ -116,11 +117,13 @@ class TestJpeg:
         [CAMERA, _segment(0xE1, b"http://ns.adobe.com/xmp/extension/\0" + b"a depth map" * 20)],
         [CAMERA, _segment(0xE7, b"a maker's own data")],
         [CAMERA, _segment(0xE1, XMP_HEAD + EDITED)],
+        [CAMERA, _segment(0xE1, XMP_HEAD + _xmp('exif:GPSLatitude="25,2.1N"'))],
+        [CAMERA, _segment(0xE1, XMP_HEAD + _xmp('photoshop:DateCreated="2020-05-01T10:00:00"'))],
         [CAMERA, _segment(0xE1, XMP_HEAD + _xmp('GCamera:MotionPhoto="1"'))],
         [CAMERA, _segment(0xED, PHOTOSHOP + _resource(0x07D0, b"a clipping path"))],
         [_segment(0xE1, _exif(adobe_rgb=True))],
         [_segment(0xE1, _exif(note=b"how the HDR layer is applied"))],
-    ], ids=["orientation", "colour space", "profile", "extended xmp", "unknown", "lightroom edit", "motion photo",
+    ], ids=["orientation", "colour space", "profile", "extended xmp", "unknown", "lightroom edit", "a place only in xmp", "a date only in xmp", "motion photo",
             "clipping path", "adobe rgb", "maker note"])
     def test_what_is_not_plain_metadata_counts(self, scanned, segments):
         plain = scanned(self._with(self.CAMERA), "jpeg")

@@ -151,6 +151,29 @@ def scan_sources(
     return records
 
 
+def without_repeats(records: list[FileRecord], sources: dict[str, Path]) -> list[FileRecord]:
+    """Drop every record that names a file already named, first one wins.
+
+    Two sources can be one folder: written in other letter case, as a mapped drive
+    and as its network path, or one inside the other. Such a file would stand in the
+    list twice, as its own exact copy, and one of the two would be marked for delete.
+    Links below a source are not followed, so resolving each source once is enough.
+    """
+    roots = {label: (str(root), os.path.realpath(root)) for label, root in sources.items()}
+    seen: set[str] = set()
+    kept = []
+    for record in records:
+        path = str(record.path)
+        written, real = roots.get(record.source_label, ("", ""))
+        if written and path.startswith(written):
+            path = os.path.join(real, path[len(written):].lstrip("\\/"))
+        key = os.path.normcase(os.path.normpath(path))
+        if key not in seen:
+            seen.add(key)
+            kept.append(record)
+    return kept
+
+
 def _traverses_symlink(path: Path, root: Path) -> bool:
     """Return True if path or any directory between path and root is a symlink/junction.
 

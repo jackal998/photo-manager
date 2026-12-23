@@ -361,8 +361,10 @@ def _same_picture(row: object, keeper: object) -> bool:
     """True when ``row`` holds nothing that ``keeper`` does not hold too.
 
     Either the two files have the same bytes, or everything in them except their
-    metadata is the same (``picture_digest``), ``row`` has no date or place that
-    ``keeper`` lacks, and ``row`` is not notably larger. Two videos may name their
+    metadata is the same (``picture_digest``), the metadata of ``row`` was read, it
+    has no date or place that ``keeper`` lacks, and ``row`` is not notably larger.
+    Without an ``exif_tag_count`` nothing was read (no exiftool, or it failed on
+    this file), so "no date, no place" would be a guess. Two videos may name their
     time differently: one in local time, one in UTC, or by its end. A row without
     these fields never matches."""
     source_hash = getattr(row, "source_hash", None)
@@ -370,6 +372,8 @@ def _same_picture(row: object, keeper: object) -> bool:
         return True
     digest = getattr(row, "picture_digest", None)
     if digest is None or digest != getattr(keeper, "picture_digest", None):
+        return False
+    if getattr(row, "exif_tag_count", None) is None:
         return False
     if row.shot_date and row.shot_date != keeper.shot_date:
         if not (keeper.shot_date and is_video(row.source_path)):

@@ -23,8 +23,8 @@ def _long_box(kind: bytes, body: bytes) -> bytes:
     return struct.pack(">I4sQ", 1, kind, len(body) + 16) + body
 
 
-def _index(*, date: int = 1, offset: int = 40, matrix: bytes = UPRIGHT, starts_at: int = 0,
-           description: bytes = b"hvc1", place: bytes = b"") -> bytes:
+def _index(*, date: int = 1, offset: int = 28, matrix: bytes = UPRIGHT, starts_at: int = 0,
+           description: bytes = b"hvc1", place: bytes = b"", more: bytes = b"") -> bytes:
     track = _box(
         b"trak",
         _box(b"tkhd", struct.pack(">4x5I", date, date, 1, 0, 600), bytes(16), matrix, struct.pack(">II", 1920 << 16, 1080 << 16)),
@@ -39,9 +39,15 @@ def _index(*, date: int = 1, offset: int = 40, matrix: bytes = UPRIGHT, starts_a
                 _box(b"stco", struct.pack(">III", 0, 1, offset)),
             )),
         ),
+        more,
     )
     header = _box(b"mvhd", struct.pack(">4x4II", date, date, 600, 600, 0x10000), bytes(12), UPRIGHT, bytes(24), struct.pack(">I", 2))
     return _box(b"moov", header, track, *([_box(b"udta", place)] if place else []))
+
+
+NESTED = b""
+for _ in range(1500):
+    NESTED = _box(b"trak", NESTED)
 
 
 def _movie(media: bytes = MEDIA, **index) -> bytes:
@@ -56,9 +62,9 @@ def _digest(data: bytes, step: int = 1 << 16) -> bytes | None:
 
 
 @pytest.mark.parametrize("other", [
-    _movie(date=99, offset=77, place=b"+25+121/"),
-    _box(b"ftyp", b"mp42") + _box(b"free", bytes(50)) + _box(b"mdat", MEDIA) + _index(),
-], ids=["dates, place and position rewritten", "another header and padding"])
+    _movie(date=99, place=b"+25+121/", more=_box(b"free", bytes(9))),
+    _box(b"ftyp", b"mp42") + _box(b"free", bytes(20)) + _box(b"free", bytes(22)) + _box(b"mdat", MEDIA) + _index(offset=78),
+], ids=["dates and place rewritten", "the data moved, the positions too"])
 def test_a_copy_with_other_metadata_is_the_same_movie(other):
     assert _digest(other) == _digest(_movie()) is not None
 
@@ -69,10 +75,20 @@ def test_a_copy_with_other_metadata_is_the_same_movie(other):
     _movie(starts_at=300),
     _movie(description=b"avc1"),
     _movie() + _box(b"uuid", b"edit"),
-    _box(b"mdat", MEDIA[:9]) + _box(b"mdat", MEDIA[9:]) + _index(),
-], ids=["one byte of the picture", "turned", "trimmed", "another codec", "an unknown part", "another layout of the data"])
+    _movie(more=_box(b"uuid", b"a view of 360 degrees")),
+    _movie(offset=528),
+    _box(b"mdat", MEDIA[:9]) + _box(b"mdat", MEDIA[9:]) + _index(offset=8),
+], ids=["one byte of the picture", "turned", "trimmed", "another codec", "an unknown part", "an unknown part of the track",
+        "plays from another place", "another layout of the data"])
 def test_what_changes_the_movie_counts(other):
-    assert _digest(other) != _digest(_movie())
+    assert None is not _digest(other) != _digest(_movie())
+
+
+def test_a_movie_whose_positions_were_not_moved_with_the_data_is_no_copy():
+    """A tool that puts data in front and forgets the positions leaves a file that
+    does not play. It must never count as the twin of the good one."""
+    broken = _box(b"ftyp", b"qt  ") + _box(b"free", bytes(500)) + _box(b"mdat", MEDIA) + _index(offset=28)
+    assert _digest(broken) is None
 
 
 @pytest.mark.parametrize("data", [
@@ -82,7 +98,13 @@ def test_what_changes_the_movie_counts(other):
     _box(b"ftyp", b"qt  ") + _box(b"mdat", MEDIA),
     _movie() + _box(b"moof", bytes(8)),
     _box(b"ftyp", b"qt  ") + _box(b"mdat", MEDIA) + _box(b"moov", struct.pack(">I4s", 5000, b"trak")),
-], ids=["empty", "no movie", "cut off", "no index", "fragmented", "damaged index"])
+    _movie(more=_box(b"tkhd")),
+    _movie(more=NESTED),
+    _movie(more=_box(b"saio", bytes(12))),
+    _index(offset=len(_index()) + 8) + struct.pack(">I4s", 7, b"mdat") + MEDIA,
+    _box(b"mdat", MEDIA[:9]) + _box(b"free", bytes(99)) + _box(b"mdat", MEDIA[9:]) + _index(offset=30),
+], ids=["empty", "no movie", "cut off", "no index", "fragmented", "damaged index", "empty header", "nested without end",
+        "encrypted", "impossible size", "plays from between the data"])
 def test_a_file_it_cannot_read_has_no_fingerprint(data):
     """No fingerprint matches nothing, so such a file always stays."""
     assert _digest(data) is None
@@ -90,7 +112,7 @@ def test_a_file_it_cannot_read_has_no_fingerprint(data):
 
 def test_the_size_of_the_pieces_does_not_matter():
     """The scan reads 64 KB at a time; a box may begin anywhere in a piece."""
-    data = _box(b"ftyp", b"qt  ") + _long_box(b"mdat", MEDIA) + _index()
+    data = _box(b"ftyp", b"qt  ") + _long_box(b"mdat", MEDIA) + _index()  # 28: 12 + 16
     assert {_digest(data, step) for step in (1, 7, 4096, len(data))} == {_digest(data)}
     assert _digest(data) is not None
 
@@ -104,3 +126,13 @@ def test_the_scan_takes_the_fingerprint_of_a_video(tmp_path, kind):
     record = FileRecord(path=path, source_label="", file_type=kind)
     _, result = compute_from_bytes(0, record, None)
     assert result.picture_digest == compute_hashes(path, kind)[-1] == _digest(_movie()) is not None
+
+
+@pytest.mark.parametrize("damage", [_box(b"mvhd"), NESTED], ids=["empty header", "nested without end"])
+def test_a_damaged_video_stays_in_the_scan(tmp_path, damage):
+    """Catches: the fingerprint fails, and the file is skipped as unreadable."""
+    path = tmp_path / "clip.mov"
+    path.write_bytes(_movie(more=damage))
+    _, result = compute_from_bytes(0, FileRecord(path=path, source_label="", file_type="mov"), None)
+    assert len(result.sha256) == 64
+    assert result.picture_digest is None

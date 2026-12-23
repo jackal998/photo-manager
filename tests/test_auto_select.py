@@ -951,6 +951,7 @@ class _File(_Row):
     pixel_width: int | None = None
     pixel_height: int | None = None
     gps_present: int = 0
+    exif_tag_count: int | None = 3
     duplicate_of: str | None = None
 
 
@@ -980,7 +981,7 @@ class TestUnprovenCopies:
     @pytest.mark.parametrize("copy", [
         {},
         {"shot_date": None},
-        {"source_hash": "k", "picture_digest": None, "shot_date": "2020-01-01T00:00:00"},
+        {"source_hash": "k", "picture_digest": None, "shot_date": "2020-01-01T00:00:00", "exif_tag_count": None},
     ], ids=["only metadata differs", "without a date", "same bytes"])
     def test_a_proven_copy_goes(self, copy):
         assert self._plan(*self._pair(**copy)) == (0, {"/copy.jpg"}, set())
@@ -991,7 +992,8 @@ class TestUnprovenCopies:
         {"shot_date": "2024-01-01T18:00:00"},
         {"gps_present": 1},
         {"file_size_bytes": 9_000_000},
-    ], ids=["other colours or quality", "damaged", "another time", "the only place", "holds more"])
+        {"exif_tag_count": None},
+    ], ids=["other colours or quality", "damaged", "another time", "the only place", "holds more", "metadata not read"])
     def test_anything_else_stays_and_asks_for_a_look(self, copy):
         assert self._plan(*self._pair(**copy)) == (1, set(), {"g1"})
 
