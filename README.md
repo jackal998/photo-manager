@@ -332,9 +332,10 @@ listing every row that carries a decision, with a preview pane beside it.
   those. **Execute selected** stays disabled until something is selected.
 - Anything that would empty a whole group raises a confirm dialog first. It
   lists the files about to go, bucketed by folder with a count and size
-  subtotal per folder and a one-line reason per file ("Exact duplicate of
-  `<ref>`", "94% match — same group", …), keeps the grand total pinned while
-  the list scrolls, and always carries the line *"Files are moved to the
+  subtotal per folder and a one-line reason per file ("Identical to `<ref>`,
+  which stays on disk", "94% match — same group", …), keeps the grand total
+  pinned while the list scrolls, and always carries the line *"Files are
+  moved to the
   Recycle Bin and can be restored."*
 - The chosen rows are then carried out:
   - **Delete** → file sent to the recycle bin (`send2trash`)

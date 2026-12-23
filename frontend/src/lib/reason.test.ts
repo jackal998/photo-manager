@@ -92,8 +92,16 @@ describe("rowTooltip", () => {
   });
 
   it("rowTooltip says nothing about a Ref it cannot compare with", () => {
-    const row = makeRow({ action: "EXACT", similarity: { kind: "none", percent: null }, match_confidence: "high" });
-    expect(rowTooltip(row)).toBe("Confidence: high");
+    // The Ref is gone, or a burst joined another picture's copy to the group.
+    for (const kind of ["none", "passenger"] as const) {
+      const row = makeRow({
+        action: "EXACT",
+        similarity: { kind, percent: null },
+        reason: "pixel-identical copy of gone.jpg",
+        match_confidence: "high",
+      });
+      expect(rowTooltip(row)).toBe("Confidence: high");
+    }
   });
 
   it("rowTooltip omits 'unique' and empty reasons", () => {

@@ -134,15 +134,15 @@ function relationText(row: FileRow, t: TranslateFn): string | null {
 /** The badge tooltip: relation to the Ref, reason, confidence — one per line.
  *  The reason is omitted when empty or "unique" (an ungrouped row says nothing
  *  new), and on an EXACT row: the scanner's words ("exact duplicate of X",
- *  "pixel-identical copy of X") are about X, not about the Ref, and would
- *  contradict the line above. The confidence line is omitted when the manifest
+ *  "pixel-identical copy of X") are about X, which need not be the Ref and may
+ *  be gone. The confidence line is omitted when the manifest
  *  carries none. */
 export function rowTooltip(row: FileRow, t: TranslateFn = IDENTITY_T): string {
   const relation = relationText(row, t);
   const lines: string[] = relation !== null ? [relation] : [];
-  const state = similarityBadgeState(row);
-  const saysReason = state !== "identical" && state !== "version";
-  if (saysReason && row.reason && row.reason !== "unique") lines.push(row.reason);
+  if (row.action !== "EXACT" && row.reason && row.reason !== "unique") {
+    lines.push(row.reason);
+  }
   // PR-3 — prefer the server's threshold level (it has the medium tier that
   // match_confidence lacks); fall back to match_confidence on an older backend.
   const level = row.confidence_level ?? row.match_confidence;
