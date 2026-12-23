@@ -55,6 +55,7 @@ import {
   ACTION_RECENT_SELECT,
   ACTION_RECENT_CLEAR,
 } from "@/testids";
+import { NUMERIC_FIELDS } from "@/lib/actionDialogFields";
 
 import { RegexPanel } from "./RegexPanel";
 import { NumericPanel } from "./NumericPanel";
@@ -84,16 +85,6 @@ const FIELDS: { key: string; label: string }[] = [
   { key: "action", label: "Action" },
   { key: "lock", label: "Lock" },
 ];
-
-/** Numeric fields: show NumericPanel instead of RegexPanel. */
-export const NUMERIC_FIELDS = new Set([
-  "Size (Bytes)",
-  "Group Count",
-  "Similarity",
-  "Score",
-  "Creation Date",
-  "Shot Date",
-]);
 
 /** Action options: display key → wire value. */
 const ACTION_OPTIONS: { key: string; wireValue: string }[] = [

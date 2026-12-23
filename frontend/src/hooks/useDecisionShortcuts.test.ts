@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useDecisionShortcuts } from "./useDecisionShortcuts";
 import { useAppStore } from "../store/useAppStore";
+import type { Group } from "../api/types";
 
 type SetDecisions = ReturnType<typeof useAppStore.getState>["setDecisions"];
 
@@ -52,7 +53,29 @@ beforeEach(() => {
   seedSelection([]);
 });
 
+/** Two rows on screen; `filterText` decides which of them stays visible. */
+function seedRows(filterText: string): void {
+  useAppStore.setState((s) => {
+    s.manifest.groups = [
+      {
+        group_number: 1,
+        member_count: 2,
+        items: ["a.jpg", "b.jpg"].map((basename) => ({
+          file_path: `/photos/${basename}`,
+          basename,
+          folder: "/photos",
+        })),
+      },
+    ] as unknown as Group[];
+    s.resultView.filterText = filterText;
+  });
+}
+
 afterEach(() => {
+  useAppStore.setState((s) => {
+    s.manifest.groups = [];
+    s.resultView.filterText = "";
+  });
   useAppStore.setState({ setDecisions: originalSetDecisions });
   seedSelection([]);
   document.body.innerHTML = "";
@@ -73,6 +96,23 @@ describe("useDecisionShortcuts — d/k decision shortcuts (#615)", () => {
     expect(decideSpy).toHaveBeenCalledTimes(1);
     expect(decideSpy).toHaveBeenCalledWith(["/photos/a.jpg", "/photos/b.jpg"], "delete");
     expect(prevented).toBe(true);
+  });
+
+  it("leaves a selected row the filter hides alone (#1008)", () => {
+    renderHook(() => useDecisionShortcuts());
+    seedRows("a.jpg");
+    seedSelection(["/photos/a.jpg", "/photos/b.jpg"]);
+    pressKey("d");
+    expect(decideSpy).toHaveBeenCalledTimes(1);
+    expect(decideSpy).toHaveBeenCalledWith(["/photos/a.jpg"], "delete");
+  });
+
+  it("is inert when the filter hides every selected row (#1008)", () => {
+    renderHook(() => useDecisionShortcuts());
+    seedRows("a.jpg");
+    seedSelection(["/photos/b.jpg"]);
+    expect(pressKey("d")).toBe(false);
+    expect(decideSpy).not.toHaveBeenCalled();
   });
 
   it("clears the decision ('') on the selection when 'k' is pressed", () => {
