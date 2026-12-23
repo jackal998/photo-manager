@@ -49,6 +49,7 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import threading
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional, Union
@@ -152,11 +153,36 @@ HASH_RECIPE_VERSION = "6"
 _DRAFT_TARGET = (256, 256)
 
 
+# The cancel signal of the scan this worker belongs to. Per thread, because a
+# thread pool and a process pool set it the same way (their initializer runs in
+# the thread that does the work), and one scan's signal must not reach another's.
+_worker = threading.local()
+
+# 16 chunks = 1 MB: about 0.1 s on a slow NAS, and too rare to cost speed.
+_CANCEL_CHECK_CHUNKS = 16
+
+
+class ReadCancelled(Exception):
+    """The scan was cancelled while this file was being read."""
+
+
+def init_hash_worker(cancel) -> None:
+    """Pool initializer: ``cancel`` (anything with ``is_set()``; a
+    ``multiprocessing.Event`` for a process pool) stops a long read."""
+    _worker.cancel = cancel
+
+
 def compute_sha256(path: Path) -> str:
-    """Stream-compute SHA-256 of a file in 64 KB chunks."""
+    """Stream-compute SHA-256 of a file in 64 KB chunks.
+
+    Raises :class:`ReadCancelled` when the worker's scan is cancelled: a video
+    of many GB must not be read to its end for a result nobody wants (#1036)."""
+    cancel = getattr(_worker, "cancel", None)
     h = hashlib.sha256()
     with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(65536), b""):
+        for n, chunk in enumerate(iter(lambda: fh.read(65536), b"")):
+            if cancel is not None and n % _CANCEL_CHECK_CHUNKS == 0 and cancel.is_set():
+                raise ReadCancelled("scan cancelled")
             h.update(chunk)
     return h.hexdigest()
 

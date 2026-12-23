@@ -10,6 +10,8 @@ no display.  ``tests/test_scan_pipeline.py`` pins its behaviour.
 """
 from __future__ import annotations
 
+import multiprocessing
+import queue
 import time
 from collections import deque
 
@@ -77,28 +79,65 @@ def _backfill_content_identifier(results, extracts) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _time_hash_executor(executor_cls, sample: list, max_workers: int) -> float:
+# How long a cancel can wait for the loop that collects hash results.
+_CANCEL_POLL_S = 0.1
+
+
+def _done_until_cancelled(futures, cancelled):
+    """Yield each future once it is done; stop within ``_CANCEL_POLL_S`` of a
+    cancel. ``as_completed`` would wait for the next file to finish first, which
+    is minutes when every worker reads a large video (#1036)."""
+    done: queue.SimpleQueue = queue.SimpleQueue()
+    for fut in futures:
+        fut.add_done_callback(done.put)
+    for _ in range(len(futures)):
+        while True:
+            if cancelled():
+                return
+            try:
+                fut = done.get(timeout=_CANCEL_POLL_S)
+                break
+            except queue.Empty:
+                continue
+        yield fut
+
+
+def _hash_batch(pool, batch: list, cancelled) -> float:
+    """Hash ``batch`` on ``pool`` and return the seconds it took."""
+    from scanner.hasher import run_hash_for_record
+
+    start = time.perf_counter()
+    futures = [pool.submit(run_hash_for_record, i, r) for i, r in enumerate(batch)]
+    for fut in _done_until_cancelled(futures, cancelled):
+        fut.result()
+    if cancelled():
+        for fut in futures:
+            fut.cancel()
+    return time.perf_counter() - start
+
+
+def _time_hash_executor(
+    executor_cls, sample: list, max_workers: int, cancel_token: _CancelToken | None = None
+) -> float:
     """Hash ``sample`` through one executor and return the elapsed seconds.
 
     Results are discarded — this measures only wall-clock for the
     ``hash_pool="auto"`` calibration. Kept module-level (not a closure over
     pipeline state) so it stays trivially unit-testable and picklable-safe.
     """
-    from concurrent.futures import as_completed
-    from scanner.hasher import run_hash_for_record
+    from scanner.hasher import init_hash_worker
 
+    cancel = cancel_token or _CancelToken()
     start = time.perf_counter()
-    with executor_cls(max_workers=max_workers) as pool:
-        futures = [
-            pool.submit(run_hash_for_record, i, r) for i, r in enumerate(sample)
-        ]
-        for fut in as_completed(futures):
-            fut.result()
+    with executor_cls(
+        max_workers=max_workers, initializer=init_hash_worker, initargs=(cancel,)
+    ) as pool:
+        _hash_batch(pool, sample, cancel)
     return time.perf_counter() - start
 
 
 def _profile_process_pool(
-    executor_cls, sample: list, max_workers: int
+    executor_cls, sample: list, max_workers: int, cancel_token: _CancelToken | None = None
 ) -> tuple[float, float]:
     """Return ``(spawn_seconds, per_file_seconds)`` for the process executor.
 
@@ -110,24 +149,20 @@ def _profile_process_pool(
     one-time startup against a tiny sample (which under-credits it on large
     scans — the bias #498's flat timing had).
     """
-    from concurrent.futures import as_completed
-    from scanner.hasher import run_hash_for_record
+    from scanner.hasher import init_hash_worker
 
+    cancel = cancel_token or _CancelToken()
+    stop_reads = multiprocessing.Event()  # the token does not reach another process
     half = max(1, len(sample) // 2)
     cold, warm = sample[:half], sample[half:] or sample[:half]
 
-    def _drain(pool, batch) -> float:
-        start = time.perf_counter()
-        futures = [
-            pool.submit(run_hash_for_record, i, r) for i, r in enumerate(batch)
-        ]
-        for fut in as_completed(futures):
-            fut.result()
-        return time.perf_counter() - start
-
-    with executor_cls(max_workers=max_workers) as pool:
-        cold_s = _drain(pool, cold)  # cold: pays pool spawn + module imports
-        warm_s = _drain(pool, warm)  # warm: steady-state, workers already up
+    with executor_cls(
+        max_workers=max_workers, initializer=init_hash_worker, initargs=(stop_reads,)
+    ) as pool:
+        cold_s = _hash_batch(pool, cold, cancel)  # cold: pays pool spawn + module imports
+        warm_s = _hash_batch(pool, warm, cancel)  # warm: steady-state, workers already up
+        if cancel():
+            stop_reads.set()
 
     per_file = warm_s / len(warm)
     # Clamp at 0: on a fast warm pass the cold pass can measure marginally
@@ -458,6 +493,7 @@ def _calibrate_hash_pool(
     records: list,
     thread_cls,
     process_cls,
+    cancel_token: _CancelToken | None = None,
 ) -> "tuple[str, int | None]":
     """Resolve ``hash_pool='auto'`` to 'thread' or 'process'.
 
@@ -503,10 +539,14 @@ def _calibrate_hash_pool(
             )
             return "thread", calibrated_floor
         bus.log(f"  Calibrating hash pool on {len(sample)} files…")
-        thread_s = _time_hash_executor(thread_cls, sample, config.workers)
+        thread_s = _time_hash_executor(thread_cls, sample, config.workers, cancel_token)
         spawn_s, process_per_file = _profile_process_pool(
-            process_cls, sample, config.workers
+            process_cls, sample, config.workers, cancel_token
         )
+        if cancel_token is not None and cancel_token():
+            # Times of a cut-short run are wrong and must not be saved. The
+            # caller's hash loop ends the scan.
+            return "thread", calibrated_floor
         # #526 — measure the grouping micro-rates in the same calibration
         # pass and cache them alongside the hash rates under one fingerprint.
         group_per_pair, group_bk_per_candidate = _profile_grouping()
@@ -654,6 +694,7 @@ def _run_pipeline(
     from scanner.walker import scan_sources
     from scanner.hasher import (
         HashFailure,
+        init_hash_worker,
         run_hash_for_record,
         read_for_record,
         compute_from_bytes,
@@ -1072,7 +1113,7 @@ def _run_pipeline(
     calibrated_bktree_floor: "int | None" = None
     if resolved_pool == "auto":
         resolved_pool, calibrated_bktree_floor = _calibrate_hash_pool(
-            bus, config, records, ThreadPoolExecutor, ProcessPoolExecutor
+            bus, config, records, ThreadPoolExecutor, ProcessPoolExecutor, cancel_token
         )
     bus.log(
         f"Hashing {len(records):,} files (workers={config.workers},"
@@ -1121,8 +1162,13 @@ def _run_pipeline(
                 for dev, items in proc_device_records.items()
             )
         )
+        stop_reads = multiprocessing.Event()  # the token does not reach another process
         process_pools = {
-            dev: ProcessPoolExecutor(max_workers=proc_device_workers[dev])
+            dev: ProcessPoolExecutor(
+                max_workers=proc_device_workers[dev],
+                initializer=init_hash_worker,
+                initargs=(stop_reads,),
+            )
             for dev in proc_device_records
         }
         try:
@@ -1137,23 +1183,7 @@ def _run_pipeline(
                     futures[fut] = _idx
                 # #549(a) — assign to KILL_ON_JOB_CLOSE job.
                 _assign_process_pool_to_kill_job(pool)
-            for future in as_completed(futures):
-                if cancel_token():
-                    # cancel_token already set; no separate flag needed.
-                    for _p in process_pools.values():
-                        _p.shutdown(wait=False, cancel_futures=True)
-                    # #561 — kill exiftool first so a consumer wedged in a
-                    # batch unblocks immediately.
-                    _kill_exif_procs()
-                    # #564 — drain the bounded exif_queue.
-                    _drain_queue_nowait(exif_queue)
-                    for _ in consumer_threads:
-                        exif_queue.put(None)
-                    for t in consumer_threads:
-                        t.join(timeout=5)
-                    logger.warning("Scan cancelled by user during hashing pass")
-                    bus.failed("Scan cancelled.")
-                    return
+            for future in _done_until_cancelled(futures, cancel_token):
                 idx, outcome = future.result()
                 result = _route_outcome(records[idx], outcome)
                 if result is not None:
@@ -1162,7 +1192,24 @@ def _run_pipeline(
                 if done % 100 == 0 or done == len(records):
                     bus.log(f"  Hashed {done:,}/{len(records):,}")
                 _emit_stage(bus, hash_tracker, done, len(records))
+            if cancel_token():
+                stop_reads.set()
+                for _p in process_pools.values():
+                    _p.shutdown(wait=False, cancel_futures=True)
+                # #561 — kill exiftool first so a consumer wedged in a
+                # batch unblocks immediately.
+                _kill_exif_procs()
+                # #564 — drain the bounded exif_queue.
+                _drain_queue_nowait(exif_queue)
+                for _ in consumer_threads:
+                    exif_queue.put(None)
+                for t in consumer_threads:
+                    t.join(timeout=5)
+                logger.warning("Scan cancelled by user during hashing pass")
+                bus.failed("Scan cancelled.")
+                return
         finally:
+            stop_reads.set()  # also when the scan dies on an error
             for _p in process_pools.values():
                 _p.shutdown(wait=False)
     else:
@@ -1214,7 +1261,9 @@ def _run_pipeline(
             for dev in device_records
         }
         compute_pool = ThreadPoolExecutor(
-            max_workers=os.cpu_count() or 4
+            max_workers=os.cpu_count() or 4,
+            initializer=init_hash_worker,
+            initargs=(cancel_token,),
         )
         # #587/#596 — per-device byte-budget gate.
         byte_budgets = per_device_budgets(
@@ -1370,7 +1419,7 @@ def _run_pipeline(
                         cancelled = True
                         return
                     try:
-                        idx, outcome = out_q.get(timeout=0.5)
+                        idx, outcome = out_q.get(timeout=_CANCEL_POLL_S)
                         break
                     except _queue.Empty:
                         continue
