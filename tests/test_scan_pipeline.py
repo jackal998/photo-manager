@@ -2573,7 +2573,8 @@ class TestCancelStopsTheReadInProgress:
                 return futures[-1]
 
         _profile_process_pool(Pool, records, 1, token)
-        _cf.wait(futures, timeout=60)
+        # wait() may never count a cancelled future as done.
+        _cf.wait([f for f in futures if not f.cancelled()], timeout=60)
         hashed = [f for f in futures if not f.cancelled() and isinstance(f.result()[1], HashResult)]
         assert len(records) == 24
         assert 1 <= len(hashed) <= 4, f"{len(hashed)} photos were hashed after the cancel"
