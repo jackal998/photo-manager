@@ -1136,7 +1136,8 @@ class ManifestRepository:
         Reads every grouped row's scoring-relevant columns
         (``pixel_width/height``, ``file_size_bytes``, ``shot_date``,
         ``mtime``, ``exif_tag_count``, ``gps_present``, ``xmp_derived``,
-        ``content_identifier``, plus ``source_path`` and ``group_id``), runs
+        ``content_identifier``, ``content_group_id``, plus ``source_path`` and
+        ``group_id``), runs
         the scorer in
         memory, and writes the new ``score`` values back with a single
         batched UPDATE.
@@ -1171,7 +1172,7 @@ class ManifestRepository:
                        pixel_width, pixel_height, file_size_bytes,
                        shot_date, mtime,
                        exif_tag_count, gps_present, xmp_derived,
-                       content_identifier
+                       content_identifier, content_group_id
                 FROM   migration_manifest
                 WHERE  group_id IS NOT NULL
                 """
@@ -1199,6 +1200,7 @@ class ManifestRepository:
                 gps_present=bool(r[9]),
                 xmp_derived=bool(r[10]),
                 content_identifier=r[11],  # the Live passenger rule reads it
+                content_group_id=r[12],  # sizes are compared per picture
             )
             for r in rows_data
         ]

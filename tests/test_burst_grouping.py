@@ -30,6 +30,7 @@ from core.services.auto_select import (
 from core.services.auto_select_rules import DEFAULT_RULES, LEGACY_RULES
 from scanner.dedup import BURST_JOIN_REASON, BURST_PREFIX, HashResult, classify
 from scanner.exif import _record_to_extract, camera_text, extract_pil_scoring_signals
+from scanner.scoring import apply_scoring_to_rows
 from tests.test_dedup_hint_edges import _hr
 
 LEFT = "00000000ffffffff"
@@ -93,6 +94,24 @@ class TestWhichShotsJoin:
         )
         rows = _classified([still, clip])
         assert [r.group_id for r in rows.values()] == [None, None]
+
+    def test_a_burst_never_splits_a_content_group(self):
+        """a and its near-duplicate a2 are one picture; the clip and the edit b
+        belong to a's capture and join it. b also sits in a later burst with n. The
+        burst must bring n in, not pull b and the clip out."""
+        records = [
+            replace(_shot("a.heic", LEFT, 0, file_type="heic"), content_identifier="CID"),
+            _shot("a2.jpg", LEFT_NEAR, 0),
+            replace(_shot("a.mov", LEFT, 0, file_type="mov"), phash=None, dhash=None,
+                    content_identifier="CID"),
+            replace(_shot("b.heic", RIGHT, 100, file_type="heic"), content_identifier="CID"),
+            _shot("n.jpg", THIRD, 101),
+        ]
+        content = _classified(records, group_bursts=False)
+        assert content["n.jpg"].group_id is None
+        assert len({content[n].group_id for n in ("a.heic", "a2.jpg", "a.mov", "b.heic")}) == 1
+        assert len({r.group_id for r in _classified(records).values()} - {None}) == 1
+        assert None not in {r.group_id for r in _classified(records).values()}
 
     def test_result_does_not_depend_on_record_order(self):
         records = [
@@ -204,7 +223,8 @@ class TestDeletesInsideABurst:
         assert non_keepers_for_aggressive_delete(scored, keepers, rules=LEGACY_RULES) == set()
 
     def test_the_mode_adds_no_delete(self):
-        """Random libraries: whatever content mode would keep, the burst mode keeps."""
+        """Random libraries, scored as the scan scores them: whatever content mode
+        would keep, the burst mode keeps."""
         near = [LEFT, LEFT_NEAR, "00000003fffffffc"]
         joined = deleted = 0
         for seed in range(60):
@@ -224,11 +244,20 @@ class TestDeletesInsideABurst:
                         camera=first[r.sha256].camera)
                 for r in records
             ]
-            scores = {f"{i:02d}.jpg": rng.random() for i in range(12)}
+            facts = {
+                f"{i:02d}.jpg": {
+                    "pixel_width": rng.choice([1000, 2000, 4000]), "pixel_height": 1000,
+                    "file_size_bytes": rng.randrange(1, 9) * 1000,
+                    "gps_present": rng.random() < 0.5, "exif_tag_count": rng.randrange(16),
+                }
+                for i in range(12)
+            }
             for rules, level in ((LEGACY_RULES, "medium"), (DEFAULT_RULES, "high")):
                 deletes = {}
                 for grouped in (True, False):
-                    rows = _scored(_classified(records, group_bursts=grouped), scores)
+                    named = _classified(records, group_bursts=grouped)
+                    rows = [replace(row, **facts[name]) for name, row in named.items()]
+                    apply_scoring_to_rows(rows, {})
                     joined += any(r.content_group_id for r in rows)
                     deletes[grouped] = plan_auto_select(
                         rows, aggressive=True, confirm_below=level, rules=rules
@@ -256,7 +285,9 @@ class TestCameraName:
         assert camera_text(None, 2000) == "|2000"
 
 
-def _photo(path: Path, seed: int, second: int, software: str = "one") -> None:
+def _photo(
+    path: Path, seed: int, second: int, software: str = "one", scale: int = 1, gps: bool = False
+) -> None:
     """A picture with its own block pattern, taken by one camera at ``second``."""
     rng = random.Random(seed)
     image = Image.new("RGB", (256, 192))
@@ -269,6 +300,9 @@ def _photo(path: Path, seed: int, second: int, software: str = "one") -> None:
     exif = Image.Exif()
     exif[271], exif[272], exif[305] = "Maker", "Phone 1", software
     exif.get_ifd(0x8769)[36867] = f"2024:06:15 10:30:{second:02d}"
+    if gps:
+        exif.get_ifd(0x8825).update({1: "N", 2: (25.0, 2.0, 0.0), 3: "E", 4: (121.0, 30.0, 0.0)})
+    image = image.resize((256 * scale, 192 * scale), Image.Resampling.NEAREST)
     image.save(path, "JPEG", quality=95, exif=exif.tobytes())
 
 
@@ -332,6 +366,40 @@ class TestThroughTheScan:
         with sqlite3.connect(manifest) as conn:
             actions = [a for (a,) in conn.execute("SELECT action FROM migration_manifest")]
         assert sorted(actions) == ["", "", "", "EXACT"]
+
+    @pytest.mark.parametrize("rescored", [False, True])
+    @pytest.mark.parametrize("mode", ["camera_run", "content"])
+    def test_keep_best_never_trades_the_full_size_photo_for_a_small_copy(
+        self, tmp_path, mode, rescored
+    ):
+        """The small copy has GPS, the full-size photo does not. A bigger picture in
+        the same burst must not shrink the size difference between the two until GPS
+        decides. A rescore must not either."""
+        from core.app_service.action_service import apply_best_copy
+        from core.app_service.cancel_token import _CancelToken
+        from core.app_service.dtos import ScanConfig
+        from core.app_service.scan_runner import run_pipeline
+        from infrastructure.manifest_repository import ManifestRepository
+        from tests.test_scan_runner import _SpyBus
+
+        for label in ("a", "b"):
+            (tmp_path / label).mkdir()
+        _photo(tmp_path / "a/small.jpg", seed=0, second=0, gps=True)
+        _photo(tmp_path / "b/full.jpg", seed=0, second=0, scale=2)
+        _photo(tmp_path / "a/other.jpg", seed=1, second=1, scale=8)
+        out = tmp_path / "manifest.sqlite"
+        run_pipeline(
+            ScanConfig(
+                sources={"a": tmp_path / "a", "b": tmp_path / "b"}, output_path=out,
+                source_priority={"a": 0, "b": 1}, burst_grouping=mode,
+            ),
+            _CancelToken(), _SpyBus(),
+        )
+        assert self._rows(out)["small.jpg"][0] == self._rows(out)["full.jpg"][0] is not None
+        if rescored:
+            assert ManifestRepository().rescore(str(out)) > 0
+        apply_best_copy(str(out), 1)
+        assert self._rows(out)["full.jpg"][3] != "delete"
 
     def test_keep_best_spares_the_best_copy_of_the_other_picture(self, tmp_path):
         """Keep best reads the pictures of a burst from the manifest. Picture 0 has a

@@ -457,13 +457,12 @@ def classify(
     # Pass 5: assign group_id via union-find over duplicate_of + pair edges +
     # pHash transitive edges (#538 near-dup, #824 complementary). A pair
     # cluster that would bridge two groups is skipped and says so in its reason.
-    content_edges = pair_edges + phash_edges
-    skipped_pairs = _assign_group_ids(rows, content_edges)
+    skipped_pairs = _assign_group_ids(rows, pair_edges + phash_edges)
     if burst_stacks:
         _mark_burst_stacks(rows)
     burst_edges = _burst_edges(records) if group_bursts else []
     if burst_edges:
-        skipped_pairs = _join_bursts(rows, content_edges, burst_edges)
+        skipped_pairs = _join_bursts(rows, pair_edges, burst_edges)
         if burst_stacks:
             _mark_burst_stacks(rows, spare_exact=True)
     for path in skipped_pairs:
@@ -1577,16 +1576,24 @@ def _burst_edges(records: list[HashResult]) -> list[Edge]:
 
 
 def _join_bursts(
-    rows: dict[str, ManifestRow], content_edges: list[Edge], burst_edges: list[Edge]
+    rows: dict[str, ManifestRow], pair_edges: list[Edge], burst_edges: list[Edge]
 ) -> list[str]:
-    """GROUPING 20: regroup with the burst edges added to the content edges.
+    """GROUPING 20: merge the content groups that the burst edges link.
 
-    ``rows`` already carry their content groups. In every group the burst edges
-    changed, each row remembers that group in ``content_group_id``. No action or
-    confidence moves: a frame that only the burst brought in stays undecided.
+    ``rows`` already carry their content groups. Each one goes in whole (every
+    member linked to its group's first path), so a burst can merge groups but
+    never split one. ``pair_edges`` are read again because a Live clip may now
+    follow a still that had no group before. In every merged group each row
+    remembers its content group in ``content_group_id``. No action or confidence
+    moves: a frame that only the burst brought in stays undecided.
     Returns the skipped pair members, as ``_assign_group_ids`` does."""
     content_group = {path: row.group_id or path for path, row in rows.items()}
-    skipped = _assign_group_ids(rows, content_edges + burst_edges)
+    whole: list[Edge] = [
+        (row.group_id, path, "high")
+        for path, row in rows.items()
+        if row.group_id is not None and row.group_id != path
+    ]
+    skipped = _assign_group_ids(rows, whole + pair_edges + burst_edges)
     parts: dict[str, set[str]] = {}
     for path, row in rows.items():
         if row.group_id is not None:
