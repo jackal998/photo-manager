@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 
-import { filterGroups, visibleSelectedPaths } from "./rowFilter";
+import { filterGroups, visibleSelectedPaths, visibleSelection } from "./rowFilter";
 import type { FileRow, Group } from "@/api/types";
 
 function mkRow(folder: string, basename: string): FileRow {
@@ -184,5 +184,75 @@ describe("visibleSelectedPaths", () => {
     expect(visibleSelectedPaths(levelled, "", picked, "high")).toEqual([
       "/a/x.jpg",
     ]);
+  });
+});
+
+describe("visibleSelection – what every bulk verb acts on (#1008)", () => {
+  const ALL = GROUPS.flatMap((g) => g.items.map((row) => row.file_path));
+  const stateWith = (
+    filterText: string,
+    selectedPaths: string[] = ALL,
+    groups: readonly Group[] = GROUPS
+  ) => ({
+    manifest: { groups },
+    resultView: { filterText },
+    selection: { selectedPaths },
+  });
+
+  it("follows every change of filter, selection and rows", () => {
+    expect(visibleSelection(stateWith(""))).toEqual(ALL);
+    expect(visibleSelection(stateWith("japan"))).toHaveLength(2);
+    expect(visibleSelection(stateWith("japan", ALL.slice(0, 1)))).toEqual([]);
+    expect(visibleSelection(stateWith("japan"))).toHaveLength(2);
+    expect(visibleSelection(stateWith("japan", ALL, []))).toEqual([]);
+    expect(visibleSelection(stateWith(""))).toEqual(ALL);
+  });
+
+  it("applies the needs-look toggle with the saved threshold", () => {
+    const groups: Group[] = [
+      {
+        group_number: 1,
+        member_count: 1,
+        items: [{ ...mkRow("/a", "x.jpg"), confidence_level: "medium" }],
+      },
+      {
+        group_number: 2,
+        member_count: 1,
+        items: [{ ...mkRow("/b", "z.jpg"), confidence_level: "high" }],
+      },
+    ];
+    const state = {
+      manifest: { groups, confirmBelow: "high" as const },
+      resultView: { filterText: "", needsLookOnly: true },
+      selection: { selectedPaths: ["/a/x.jpg", "/b/z.jpg"] },
+    };
+    expect(visibleSelection(state)).toEqual(["/a/x.jpg"]);
+  });
+
+  it("does not walk the rows again while nothing it reads changed", () => {
+    const state = stateWith("japan");
+    visibleSelection(state);
+    let reads = 0;
+    const watched = {
+      ...state,
+      manifest: {
+        groups: new Proxy(GROUPS as Group[], {
+          get(target, key, receiver) {
+            reads += 1;
+            return Reflect.get(target, key, receiver);
+          },
+        }),
+      },
+    };
+    visibleSelection(watched);
+    const firstPass = reads;
+    visibleSelection(watched);
+    expect(firstPass).toBeGreaterThan(0);
+    expect(reads).toBe(firstPass);
+  });
+
+  it("hands out a copy, so a caller cannot corrupt the next answer", () => {
+    visibleSelection(stateWith("japan")).length = 0;
+    expect(visibleSelection(stateWith("japan"))).toHaveLength(2);
   });
 });

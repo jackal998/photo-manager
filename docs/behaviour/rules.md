@@ -19,7 +19,7 @@ code decides it, and which test or scenario pins it.
 - Area codes: LOCK (lock gate), DIALOG (dialog dismissal), EXEC (Execute scope),
   SKIP (Skip now), DELETE (delete mechanics), SCAN (scan dialog), SORT (result
   sorting), LANG (language switch), LAYOUT (persisted widths and drags), LOG
-  (decision log).
+  (decision log), SELECT (what a selection covers).
 
 ## LOCK
 
@@ -249,4 +249,13 @@ code decides it, and which test or scenario pins it.
 - **Rule:** Dragging the preview-pane divider writes the final width to localStorage once, when the drag ends, and writes nothing on each intermediate move.
 - **Owning code:** `frontend/src/App.tsx::endDrag`, `frontend/src/store/useAppStore.ts::setPreviewWidth`
 - **Pins:** `frontend/src/App.previewResize.test.tsx::"widens the pane live during the drag and persists the width once on mouseup"`
+- **Status:** pinned
+
+## SELECT
+
+### R-SELECT-1 — A bulk verb acts only on the selected rows the filter still shows
+
+- **Rule:** On the review screen, a verb that acts on the selection acts only on the selected rows that the toolbar filter and the **Needs your look** toggle still show (owner decision D1, 2026-12-23). This covers the toolbar's counted verbs, the file-row menu (Keep, Delete, Skip now, Lock, Unlock, Execute Action (only selected)), the `d` / `k` shortcuts, **List → Skip Selected now** and **Action → Execute Action (only selected)…**. When the filter hides every selected row, the two menu-bar entries are disabled and the shortcuts do nothing. The selection itself survives the filter: clearing the filter gives the hidden picks back. Execute Action (only selected) still opens with the whole groups of those rows, hidden members included, because its dialog lists them. The Execute dialog has its own selection and filter (`R-EXEC-1`).
+- **Owning code:** `frontend/src/lib/rowFilter.ts::visibleSelection`, `frontend/src/App.tsx::handleContextMenu`, `frontend/src/hooks/useDecisionShortcuts.ts::useDecisionShortcuts`, `frontend/src/store/useAppStore.ts::applyBulkDecision`
+- **Pins:** `frontend/src/App.test.tsx::"right-click Delete and Keep"`, `frontend/src/App.test.tsx::"right-click Lock"`, `frontend/src/App.test.tsx::"right-click Skip now"`, `frontend/src/App.test.tsx::"right-click Execute (only selected)"`, `frontend/src/App.test.tsx::"List → Skip Selected now"`, `frontend/src/App.test.tsx::"the menu-bar entries are disabled when the filter hides every selected row"`, `frontend/src/hooks/useDecisionShortcuts.test.ts::"leaves a selected row the filter hides alone (#1008)"`, `qa/web/scenarios/s20_multi_remove_from_list.py`, `qa/web/scenarios/s76_toolbar_status_density.py`
 - **Status:** pinned

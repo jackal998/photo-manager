@@ -90,9 +90,10 @@ export function filterGroups(
  * the verb writes to two rows the user cannot point at — a bulk write with no
  * visible extent, which is precisely what L5's counted label exists to prevent.
  *
- * One function, two callers — `Toolbar`'s label and `applyBulkDecision` — so
- * the number in the label and the number the write touches cannot drift apart.
- * Order follows the SELECTION, not the tree, matching the unfiltered case.
+ * One function behind `Toolbar`'s label and every verb (`visibleSelection`
+ * below), so the number in the label and the number the write touches cannot
+ * drift apart. Order follows the SELECTION, not the tree, matching the
+ * unfiltered case.
  *
  * Returns `selectedPaths` by identity when both filters are off: the common
  * case pays nothing, and the array stays reference-stable for React.
@@ -109,4 +110,38 @@ export function visibleSelectedPaths(
     for (const row of group.items) visible.add(row.file_path);
   }
   return selectedPaths.filter((path) => visible.has(path));
+}
+
+/** The parts of the store that decide which selected rows are on screen. */
+export interface VisibleSelectionState {
+  manifest: { groups: readonly Group[]; confirmBelow?: ConfirmBelow };
+  resultView: { filterText: string; needsLookOnly?: boolean };
+  selection: { selectedPaths: readonly string[] };
+}
+
+type VisibleArgs = Parameters<typeof visibleSelectedPaths>;
+let lastArgs: VisibleArgs | null = null;
+let lastResult: readonly string[] = [];
+
+/**
+ * What a bulk verb acts on right now (R-SELECT-1). Every verb over the main
+ * tree's selection reads this, never `selection.selectedPaths` (#1008).
+ *
+ * The last answer is kept: App reads this inside a store selector, which runs
+ * on every store change, and a filtered pass walks every row of the manifest.
+ * The store never mutates in place, so identity decides whether it is current.
+ */
+export function visibleSelection(state: VisibleSelectionState): string[] {
+  const { manifest, resultView, selection } = state;
+  const args: VisibleArgs = [
+    manifest.groups,
+    resultView.filterText,
+    selection.selectedPaths,
+    resultView.needsLookOnly ? (manifest.confirmBelow ?? "high") : null,
+  ];
+  if (lastArgs === null || args.some((arg, i) => arg !== lastArgs?.[i])) {
+    lastResult = visibleSelectedPaths(...args);
+    lastArgs = args;
+  }
+  return [...lastResult];
 }

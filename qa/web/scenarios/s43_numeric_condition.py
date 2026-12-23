@@ -20,8 +20,9 @@ Score):
      2nd-smallest, so the expected match is the 3 largest. Robust to fixture
      regeneration (only the relative ordering matters), matching Qt s43's design.
   3. ACTION_MAIN_BUTTON opens ActionDialog (toolbar entry point).
-  4. ACTION_FIELD_COMBO -> "Size (Bytes)" reveals ACTION_NUMERIC_ROW (the
-     numeric panel mounts on field change).
+  4. ACTION_FIELD_COMBO -> "Score" with ">= 0" (matches every row), then
+     -> "Size (Bytes)": the blank panel must mean no condition, so the counter
+     shows no match count (#963).
   5. ACTION_NUMERIC_CMP -> ">" ; ACTION_NUMERIC_VALUE -> str(boundary).
   6. ACTION_MATCH_COUNTER waits for a non-zero hit count (asserted BEFORE Apply —
      the post-Apply counter cannot be read because the dialog auto-closes; the
@@ -163,7 +164,25 @@ def run(*, base_url: str) -> None:
             # ── Step 3: field = Size (Bytes) -> numeric panel mounts ────────
             field_combo = page.get_by_test_id(ACTION_FIELD_COMBO)
             field_combo.wait_for(state="visible", timeout=5_000)
+            # #963 — a condition built for Score must not follow to Size: the
+            # Size panel opens blank, so the user could not see it.
+            has_count = """() => {
+                const el = document.querySelector(
+                    '[data-testid="action-match-counter"]'
+                );
+                return el && /[1-9]/.test(el.innerText || '');
+            }"""
+            field_combo.select_option("Score")
+            page.get_by_test_id(ACTION_NUMERIC_VALUE).fill("0")
+            page.wait_for_function(has_count, timeout=10_000)
             field_combo.select_option(_SIZE_FIELD_LABEL)
+            time.sleep(0.6)  # past the 300ms debounce + preview round-trip
+            carried = page.get_by_test_id(ACTION_MATCH_COUNTER).inner_text()
+            print(f"probe_status: s43 counter after Score -> Size = {carried!r}")
+            assert not re.search(r"[1-9]", carried), (
+                f"The Size panel is blank but the counter reads {carried!r}: the "
+                "Score condition is still active on the new field (#963)."
+            )
             page.get_by_test_id(ACTION_NUMERIC_ROW).wait_for(
                 state="visible", timeout=5_000
             )

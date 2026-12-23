@@ -37,6 +37,7 @@
 
 import { useEffect } from "react";
 
+import { visibleSelection } from "../lib/rowFilter";
 import { useAppStore } from "../store/useAppStore";
 
 export function useDecisionShortcuts(): void {
@@ -69,7 +70,7 @@ export function useDecisionShortcuts(): void {
         return;
       }
 
-      const { selectedPaths } = useAppStore.getState().selection;
+      const selectedPaths = visibleSelection(useAppStore.getState());
       if (selectedPaths.length === 0) return;
 
       e.preventDefault();

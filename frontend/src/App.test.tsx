@@ -2,7 +2,7 @@
 // the toolbar, dialogs, and status bar. Uses jsdom + @testing-library/react.
 
 import { type ReactElement } from "react";
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from "vitest";
@@ -31,6 +31,16 @@ import {
   PREVIEW_PANE,
   PREVIEW_INFO,
   LOCK_CONFIRM_DIALOG,
+  CTX_EXECUTE_SELECTED,
+  CTX_LOCK,
+  CTX_SET_ACTION_DELETE,
+  CTX_SET_ACTION_KEEP,
+  CTX_SET_ACTION_REMOVE,
+  MENU_ACTION,
+  MENU_ACTION_EXECUTE_SELECTED,
+  MENU_LIST,
+  MENU_LIST_REMOVE_FROM_LIST,
+  rowFileTestid,
 } from "./testids";
 import type { Group } from "./api/types";
 
@@ -783,5 +793,130 @@ describe("App lang toggle", () => {
     });
     renderWithProviders(<App />);
     expect(screen.getByTestId(MAIN_SCAN_BUTTON)).toHaveTextContent("Scan");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// #1008 — a selection survives the toolbar filter, so it can name rows nobody
+// can see. Every verb that acts on it must leave those rows alone.
+// ---------------------------------------------------------------------------
+
+describe("bulk verbs act only on the selected rows the filter still shows (#1008)", () => {
+  const SHOWN = "/photos/shown.jpg";
+  const HIDDEN = "/photos/hidden.jpg";
+  const setDecisions = vi.fn();
+  const setLocks = vi.fn();
+  const removeFromList = vi.fn();
+  const openExecuteDialog = vi.fn();
+  const before = useAppStore.getState();
+  const sizes = ["offsetHeight", "offsetWidth"] as const;
+  const originals = sizes.map((name) =>
+    Object.getOwnPropertyDescriptor(HTMLElement.prototype, name)
+  );
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // jsdom reports 0, and a zero-height tree mounts no rows.
+    for (const name of sizes) {
+      Object.defineProperty(HTMLElement.prototype, name, {
+        configurable: true,
+        get: () => 1000,
+      });
+    }
+    useAppStore.setState({
+      setDecisions: setDecisions as unknown as typeof before.setDecisions,
+      setLocks: setLocks as unknown as typeof before.setLocks,
+      removeFromList: removeFromList as unknown as typeof before.removeFromList,
+      openExecuteDialog:
+        openExecuteDialog as unknown as typeof before.openExecuteDialog,
+    });
+    useAppStore.setState((s) => {
+      s.manifest.path = "/data/scan.db";
+      s.manifest.groups = [
+        {
+          group_number: 1,
+          member_count: 2,
+          items: [makeFile("shown.jpg", SHOWN), makeFile("hidden.jpg", HIDDEN)],
+        },
+      ] as unknown as Group[];
+      s.selection.selectedPaths = [HIDDEN, SHOWN];
+      s.resultView.filterText = "shown";
+    });
+  });
+
+  afterAll(() => {
+    sizes.forEach((name, i) => {
+      const original = originals[i];
+      if (original) Object.defineProperty(HTMLElement.prototype, name, original);
+    });
+    useAppStore.setState({
+      setDecisions: before.setDecisions,
+      setLocks: before.setLocks,
+      removeFromList: before.removeFromList,
+      openExecuteDialog: before.openExecuteDialog,
+    });
+    useAppStore.setState((s) => {
+      s.manifest.path = null;
+      s.manifest.groups = [];
+      s.selection.selectedPaths = [];
+      s.resultView.filterText = "";
+    });
+  });
+
+  function pickFromRowMenu(item: string) {
+    renderWithProviders(<App />);
+    fireEvent.contextMenu(screen.getByTestId(rowFileTestid("1", "shown.jpg")));
+    fireEvent.click(screen.getByTestId(item));
+  }
+
+  it("right-click Delete and Keep", () => {
+    pickFromRowMenu(CTX_SET_ACTION_DELETE);
+    expect(setDecisions).toHaveBeenLastCalledWith([SHOWN], "delete");
+    fireEvent.contextMenu(screen.getByTestId(rowFileTestid("1", "shown.jpg")));
+    fireEvent.click(screen.getByTestId(CTX_SET_ACTION_KEEP));
+    expect(setDecisions).toHaveBeenLastCalledWith([SHOWN], "");
+  });
+
+  it("right-click Lock", () => {
+    pickFromRowMenu(CTX_LOCK);
+    expect(setLocks).toHaveBeenCalledWith([SHOWN], true);
+  });
+
+  it("right-click Skip now", () => {
+    pickFromRowMenu(CTX_SET_ACTION_REMOVE);
+    expect(removeFromList).toHaveBeenCalledWith([SHOWN], [], { undoable: true });
+  });
+
+  it("right-click Execute (only selected)", () => {
+    pickFromRowMenu(CTX_EXECUTE_SELECTED);
+    expect(openExecuteDialog).toHaveBeenCalledWith([SHOWN]);
+  });
+
+  it("List → Skip Selected now", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<App />);
+    await user.click(screen.getByTestId(MENU_LIST));
+    await user.click(await screen.findByTestId(MENU_LIST_REMOVE_FROM_LIST));
+    expect(removeFromList).toHaveBeenCalledWith([SHOWN], [], { undoable: true });
+  });
+
+  it("the menu-bar entries are disabled when the filter hides every selected row", async () => {
+    const user = userEvent.setup();
+    useAppStore.setState((s) => {
+      s.selection.selectedPaths = [HIDDEN];
+    });
+    renderWithProviders(<App />);
+    await user.click(screen.getByTestId(MENU_ACTION));
+    expect(
+      await screen.findByTestId(MENU_ACTION_EXECUTE_SELECTED)
+    ).toHaveAttribute("data-disabled");
+  });
+
+  it("with no filter the whole selection is still written", () => {
+    useAppStore.setState((s) => {
+      s.resultView.filterText = "";
+    });
+    pickFromRowMenu(CTX_SET_ACTION_DELETE);
+    expect(setDecisions).toHaveBeenCalledWith([HIDDEN, SHOWN], "delete");
   });
 });
