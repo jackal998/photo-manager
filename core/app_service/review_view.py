@@ -11,9 +11,9 @@ no display.
 from __future__ import annotations
 
 import math
+import os
 import urllib.parse
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
 from core.services.auto_select import row_confidence_level
@@ -180,7 +180,7 @@ def _build_file_row(
 
     return {
         "file_path": file_path,
-        "basename": Path(file_path).name,
+        "basename": os.path.basename(file_path),
         "folder": getattr(record, "folder_path", ""),
         "action": action,
         "user_decision": _normalize_decision(raw_decision),

@@ -430,6 +430,24 @@ def migrate_manifest_schema(conn: sqlite3.Connection) -> None:
     ensure_decision_log(conn)
 
 
+_FOLDER_STRINGS: dict[str, str] = {}
+
+
+def _folder_of(source_path: str) -> str:
+    """Return ``str(Path(source_path).parent) + os.sep``, computed once per folder.
+
+    The parent string is a pure function of the directory part of the path, so
+    every row in the same folder shares one memoised value. Path-normalisation
+    cache only; it never holds decisions.
+    """
+    key = os.path.dirname(source_path)
+    folder = _FOLDER_STRINGS.get(key)
+    if folder is None:
+        folder = str(Path(source_path).parent) + os.sep
+        _FOLDER_STRINGS[key] = folder
+    return folder
+
+
 def _photo_record(
     source_path: str,
     group_number: int,
@@ -468,7 +486,7 @@ def _photo_record(
     """
     from datetime import datetime
 
-    folder = str(Path(source_path).parent) + os.sep
+    folder = _folder_of(source_path)
 
     # file_size_bytes — DB first, filesystem fallback
     if db_file_size is not None:
@@ -1087,7 +1105,15 @@ class ManifestRepository:
                 action: str = row["action"]
                 source_path: str = row["source_path"]
                 user_decision: str = row["user_decision"] or ""
-                read_exif = action == "REVIEW_DUPLICATE"
+                # A row that carries any scan metadata was already scanned;
+                # NULL shot_date then means "no EXIF date found". Only old
+                # pre-metadata rows (all three NULL) still need the EXIF read.
+                has_scan_meta = (
+                    row["file_size_bytes"] is not None
+                    or row["creation_date"] is not None
+                    or row["mtime"] is not None
+                )
+                read_exif = action == "REVIEW_DUPLICATE" and not has_scan_meta
                 try:
                     yield _photo_record(
                         source_path=source_path,
