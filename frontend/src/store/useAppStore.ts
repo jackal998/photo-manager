@@ -77,6 +77,23 @@ type ImmerSetFn = (
 // preview/apply is allowed to commit its result — out-of-order responses from
 // superseded requests are dropped (see previewBulkDecide / applyBulkDecide).
 let _bulkDecideSeq = 0;
+// Sequence number of the preview still waiting for its response, if any.
+let _pendingPreviewSeq: number | null = null;
+
+/**
+ * Drop the preview still in flight, because the condition it was asked for is
+ * gone; its answer must not land under the new one. Returns whether there was
+ * one: the caller then clears `actionRunning`, since the dropped response no
+ * longer does. A running Apply is never dropped.
+ */
+function dropPendingPreview(): boolean {
+  if (_pendingPreviewSeq === null || _pendingPreviewSeq !== _bulkDecideSeq) {
+    return false;
+  }
+  _bulkDecideSeq++;
+  _pendingPreviewSeq = null;
+  return true;
+}
 
 // Monotonic id for the single-slot undo toast (#878 slice G). The Toast
 // component keys its 6-second timer on this, so a keep-best on a SECOND group
@@ -443,18 +460,12 @@ export const useAppStore = create<AppStore>()(
       });
 
       // Snapshot prior values per path so a failed PATCH reverts every row.
-      const previous = new Map<string, DecisionValue>();
-      for (const p of paths) {
-        const prev = readFileRowField(
-          get().manifest,
-          p,
-          (row) => row.user_decision
-        );
-        if (prev !== null) previous.set(p, prev);
-        applyFileRowPatch(set as ImmerSetFn, p, (row) => {
-          row.user_decision = decision;
-        });
-      }
+      const previous = patchFileRows(
+        get().manifest,
+        set as ImmerSetFn,
+        "user_decision",
+        new Map(paths.map((p) => [p, decision]))
+      );
 
       try {
         await patchDecisions(
@@ -465,11 +476,7 @@ export const useAppStore = create<AppStore>()(
       } catch (err) {
         // Revert the optimistic apply on EVERY failure (conflict or not) —
         // mirrors removeFromList's 409 flow.
-        for (const [p, prev] of previous) {
-          applyFileRowPatch(set as ImmerSetFn, p, (row) => {
-            row.user_decision = prev;
-          });
-        }
+        patchFileRows(get().manifest, set as ImmerSetFn, "user_decision", previous);
         if (err instanceof ApiConflictError && err.code === "locked_paths") {
           // H1: rows the user already confirmed stay in the reopened dialog, so
           // the next Unlock & Apply re-sends them with the new ones. The server
@@ -513,18 +520,12 @@ export const useAppStore = create<AppStore>()(
         state.manifest.error = null;
       });
 
-      const previous = new Map<string, boolean>();
-      for (const p of paths) {
-        const prev = readFileRowField(
-          get().manifest,
-          p,
-          (row) => row.is_locked
-        );
-        if (prev !== null) previous.set(p, prev);
-        applyFileRowPatch(set as ImmerSetFn, p, (row) => {
-          row.is_locked = locked;
-        });
-      }
+      const previous = patchFileRows(
+        get().manifest,
+        set as ImmerSetFn,
+        "is_locked",
+        new Map(paths.map((p) => [p, locked]))
+      );
 
       try {
         await patchLocks(
@@ -533,11 +534,7 @@ export const useAppStore = create<AppStore>()(
         );
         return true;
       } catch (err) {
-        for (const [p, prev] of previous) {
-          applyFileRowPatch(set as ImmerSetFn, p, (row) => {
-            row.is_locked = prev;
-          });
-        }
+        patchFileRows(get().manifest, set as ImmerSetFn, "is_locked", previous);
         set((state) => {
           state.manifest.error =
             err instanceof Error ? err.message : String(err);
@@ -1361,6 +1358,7 @@ export const useAppStore = create<AppStore>()(
     },
 
     closeActionDialog() {
+      dropPendingPreview();
       set((state) => {
         state.action.actionDialogOpen = false;
         state.action.actionError = null;
@@ -1369,7 +1367,9 @@ export const useAppStore = create<AppStore>()(
     },
 
     setActionField(field) {
+      const dropped = dropPendingPreview();
       set((state) => {
+        if (dropped) state.action.actionRunning = false;
         // #893 — re-seed from the highlighted row, but never over the user's
         // own work. Qt's A1 (#347, select_dialog.py:2094-2116): replace only
         // when the box still holds the PREVIOUS field's auto-seed, or is
@@ -1402,7 +1402,9 @@ export const useAppStore = create<AppStore>()(
     },
 
     setActionPattern(pattern) {
+      const dropped = dropPendingPreview();
       set((state) => {
+        if (dropped) state.action.actionRunning = false;
         state.action.pattern = pattern;
         // Clear stale preview on every pattern keystroke.
         state.action.previewMatched = -1;
@@ -1429,6 +1431,7 @@ export const useAppStore = create<AppStore>()(
       // touches (adversarial-review ship-blocker: the old component-side
       // seqRef guarded an already-committed store write, i.e. did nothing).
       const seq = ++_bulkDecideSeq;
+      _pendingPreviewSeq = seq;
 
       set((state) => {
         state.action.actionRunning = true;
@@ -1445,6 +1448,7 @@ export const useAppStore = create<AppStore>()(
         });
 
         if (seq !== _bulkDecideSeq) return; // superseded by a newer request
+        _pendingPreviewSeq = null;
         set((state) => {
           state.action.actionRunning = false;
           state.action.previewMatched = result.matched;
@@ -1456,6 +1460,7 @@ export const useAppStore = create<AppStore>()(
         });
       } catch (err) {
         if (seq !== _bulkDecideSeq) return; // stale error — drop
+        _pendingPreviewSeq = null;
         set((state) => {
           state.action.actionRunning = false;
           state.action.actionError =
@@ -2031,6 +2036,36 @@ function readFileRowField<T>(
     if (row !== undefined) return read(row);
   }
   return null;
+}
+
+/**
+ * Write one field of many rows in a single store update, and return the values
+ * it replaced (rows that are not in the manifest are left out). One update per
+ * row would make every subscriber run once per row: marking 200 rows of a large
+ * manifest took seconds.
+ */
+function patchFileRows<K extends "user_decision" | "is_locked">(
+  manifest: ManifestState,
+  set: ImmerSetFn,
+  field: K,
+  values: ReadonlyMap<string, FileRow[K]>
+): Map<string, FileRow[K]> {
+  const previous = new Map<string, FileRow[K]>();
+  const spots: [group: number, item: number, value: FileRow[K]][] = [];
+  manifest.groups.forEach((group, g) => {
+    group.items.forEach((row, i) => {
+      const value = values.get(row.file_path);
+      if (value === undefined || previous.has(row.file_path)) return;
+      previous.set(row.file_path, row[field]);
+      spots.push([g, i, value]);
+    });
+  });
+  set((state) => {
+    for (const [g, i, value] of spots) {
+      (state.manifest.groups[g].items[i] as FileRow)[field] = value;
+    }
+  });
+  return previous;
 }
 
 /**

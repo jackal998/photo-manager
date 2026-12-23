@@ -3286,3 +3286,102 @@ describe("setActionField – a condition never moves to a field it was not built
     expect(useAppStore.getState().action.pattern).toBe("__cmp__:>=:5");
   });
 });
+
+describe("a preview still in flight never lands under another condition (#963)", () => {
+  const answer = {
+    matched: 3,
+    affected_paths: ["a", "b", "c"],
+    action_applied: "decision",
+    groups: [],
+  };
+
+  /** Start a preview that has not been answered yet. */
+  function startPreview() {
+    useAppStore.setState((s) => ({
+      manifest: { ...s.manifest, path: "/m/test.db" },
+      action: { ...s.action, field: "Score", pattern: "__cmp__:>=:5", action: "delete" },
+    }));
+    let resolve!: (v: unknown) => void;
+    let reject!: (e: Error) => void;
+    vi.mocked(client.bulkDecide)
+      .mockReset()
+      .mockReturnValueOnce(
+        new Promise((res, rej) => {
+          resolve = res;
+          reject = rej;
+        }) as never
+      );
+    const done = useAppStore.getState().previewBulkDecide();
+    return { done, resolve, reject };
+  }
+
+  it.each([
+    ["the field changes", () => useAppStore.getState().setActionField("Size (Bytes)")],
+    ["the threshold is cleared", () => useAppStore.getState().setActionPattern("")],
+    [
+      "the dialog is closed and opened again",
+      () => {
+        useAppStore.getState().closeActionDialog();
+        useAppStore.getState().openActionDialog();
+      },
+    ],
+  ])("drops the answer when %s, and Apply is usable again", async (_name, change) => {
+    const { done, resolve } = startPreview();
+    change();
+    expect(useAppStore.getState().action.actionRunning).toBe(false);
+    resolve(answer);
+    await done;
+    const { previewMatched, previewSample, actionRunning } = useAppStore.getState().action;
+    expect({ previewMatched, previewSample, actionRunning }).toEqual({
+      previewMatched: -1,
+      previewSample: [],
+      actionRunning: false,
+    });
+  });
+
+  it("drops a late error too", async () => {
+    const { done, reject } = startPreview();
+    useAppStore.getState().setActionField("Size (Bytes)");
+    reject(new Error("too late"));
+    await done;
+    expect(useAppStore.getState().action.actionError).toBeNull();
+  });
+
+  it("does not mark a running Apply as finished", async () => {
+    startPreview();
+    let finish!: (v: unknown) => void;
+    vi.mocked(client.bulkDecide).mockReturnValueOnce(
+      new Promise((res) => {
+        finish = res;
+      }) as never
+    );
+    const applying = useAppStore.getState().applyBulkDecide();
+    useAppStore.getState().setActionField("Size (Bytes)");
+    expect(useAppStore.getState().action.actionRunning).toBe(true);
+    finish(answer);
+    await applying;
+    expect(useAppStore.getState().action.actionRunning).toBe(false);
+  });
+});
+
+describe("a verb over many rows updates the screen once", () => {
+  const paths = Array.from({ length: 50 }, (_, i) => `/a/${i}.jpg`);
+
+  beforeEach(() => seedManifest([makeGroup(1, paths)]));
+
+  it.each([
+    ["setDecisions", () => useAppStore.getState().setDecisions(paths, "delete")],
+    ["setLocks", () => useAppStore.getState().setLocks(paths, true)],
+  ])("%s", async (_name, run) => {
+    let updates = 0;
+    let last = useAppStore.getState().manifest.groups;
+    const stop = useAppStore.subscribe((s) => {
+      if (s.manifest.groups !== last) updates += 1;
+      last = s.manifest.groups;
+    });
+    const pending = run();
+    stop();
+    expect(updates).toBe(1);
+    await pending;
+  });
+});
