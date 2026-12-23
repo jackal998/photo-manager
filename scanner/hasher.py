@@ -147,7 +147,7 @@ except ImportError:
 # folded into ONE bump so that re-scan is needed once, not twice.
 # "7" — the picture fingerprint (scanner/picture_digest.py), a 13th return
 # element. No hash VALUE changes. Measured per file with the bytes in memory:
-# JPEG 5 ms, DNG 27 ms, HEIC 3 ms, PNG 2 ms.
+# JPEG 3 ms, DNG 26 ms, HEIC 3 ms, PNG 2 ms.
 HASH_RECIPE_VERSION = "7"
 
 # Shrink-on-load target shared by every pixel path, so RAW and JPEG hash at the

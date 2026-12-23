@@ -15,8 +15,11 @@ nothing.
 from __future__ import annotations
 
 import hashlib
+import re
 import struct
 from collections.abc import Iterator
+from itertools import chain
+from xml.etree import ElementTree
 
 from PIL import Image
 
@@ -24,24 +27,58 @@ Part = tuple[str, "memoryview | bytes"]
 
 # --- What may differ -------------------------------------------------------
 
-# JPEG: comments, EXIF, XMP and the Photoshop/IPTC block. Extended XMP is not
-# here: phones keep a depth map or a second picture in it.
+# XMP properties of these vocabularies may differ: titles, keywords, dates, people
+# and their faces, ratings, places and copies of EXIF fields. All others count:
+# Lightroom keeps its edits in XMP, phones the place of a motion clip, and how the
+# HDR layer or the depth map is applied.
+_XMP_METADATA = frozenset({
+    "http://purl.org/dc/elements/1.1/",
+    "http://ns.adobe.com/xap/1.0/",
+    "http://ns.adobe.com/xap/1.0/mm/",
+    "http://ns.adobe.com/xap/1.0/rights/",
+    "http://ns.adobe.com/photoshop/1.0/",
+    "http://ns.adobe.com/exif/1.0/",
+    "http://ns.adobe.com/exif/1.0/aux/",
+    "http://cipa.jp/exif/1.0/",
+    "http://ns.adobe.com/tiff/1.0/",
+    "http://ns.adobe.com/lightroom/1.0/",
+    "http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/",
+    "http://iptc.org/std/Iptc4xmpExt/2008-02-29/",
+    "http://ns.microsoft.com/photo/1.0/",
+    "http://ns.microsoft.com/photo/1.0",
+    "http://www.digikam.org/ns/1.0/",
+    "http://www.metadataworkinggroup.com/schemas/regions/",
+})
+_RDF = "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}"
+_XMP_BODY = re.compile(rb"<x:xmpmeta\b.*</x:xmpmeta\s*>|<rdf:RDF\b.*</rdf:RDF\s*>", re.DOTALL)
+_XMP_WRAPPER = re.compile(rb"<\?xpacket[^>]*\?>|\xef\xbb\xbf|[\s\0]+")
+# Photoshop's block: IPTC text, its checksum and the print resolution. Clipping
+# paths and layers live there too, and count.
+_PHOTOSHOP_METADATA = frozenset({0x0404, 0x0425, 0x03ED})
+
 _JPEG_COMMENT = 0xFE
-_JPEG_METADATA = (
-    (0xE1, b"Exif\0\0"),
-    (0xE1, b"http://ns.adobe.com/xap/1.0/\0"),
-    (0xED, b"Photoshop 3.0\0"),
-)
-_PNG_METADATA = (b"tEXt", b"zTXt", b"iTXt", b"tIME", b"eXIf")
-_WEBP_METADATA = (b"EXIF", b"XMP ")
-# TIFF-based RAW: description, software, dates, people, XMP, IPTC, ratings, the
+_JPEG_EXIF = (0xE1, b"Exif\0\0")
+_JPEG_XMP = (0xE1, b"http://ns.adobe.com/xap/1.0/\0")
+_JPEG_PHOTOSHOP = (0xED, b"Photoshop 3.0\0")
+_PNG_METADATA = (b"tIME", b"eXIf")
+_PNG_TEXTS = (b"tEXt", b"zTXt", b"iTXt")
+# The keywords of the PNG standard. A program may keep a whole document under its own.
+_PNG_KEYWORDS = frozenset({
+    b"Title", b"Author", b"Description", b"Copyright", b"Creation Time", b"Software", b"Disclaimer", b"Warning",
+    b"Source", b"Comment",
+})
+_PNG_XMP = b"XML:com.adobe.xmp"
+# TIFF-based RAW: description, software, dates, people, IPTC, ratings, the
 # Windows XP* fields, the original file name, comments and time zones.
 _TIFF_METADATA = frozenset({
-    270, 305, 306, 315, 316, 700, 18246, 18249, 33432, 33723, 34377,
+    270, 305, 306, 315, 316, 18246, 18249, 33432, 33723,
     36867, 36868, 36880, 36881, 36882, 37510, 37520, 37521, 37522,
     40091, 40092, 40093, 40094, 40095, 42016, 50827, 50971,
 })
 _TIFF_GPS = 34853
+_TIFF_GPS_FIELDS = range(32)
+_TIFF_XMP = 700
+_TIFF_PHOTOSHOP = 34377
 
 # --- TIFF layout -----------------------------------------------------------
 
@@ -50,7 +87,8 @@ _TIFF_SIZES = {
 }
 # Tags that hold file positions: the data there counts, not the position.
 _TIFF_IMAGES = {273: 279, 324: 325, 513: 514}
-_TIFF_DIRECTORIES = (330, 34665, 40965, _TIFF_GPS)
+_INTEROP = 40965
+_TIFF_DIRECTORIES = (330, 34665, _INTEROP, _TIFF_GPS)
 # Apple's maker note is a directory of its own, with positions counted from its
 # start. A tool that rewrites the file may store the same fields in another order.
 _MAKER_NOTE = 37500
@@ -65,7 +103,12 @@ def picture_digest(data: bytes, opened: Image.Image | None = None) -> bytes | No
     fields that change how a picture looks; a RAW keeps those in its own tags."""
     try:
         digest = hashlib.sha256()
-        for name, part in (*_shown_as(opened), *_parts(data)):
+        # Overlapping pieces could make a small damaged file cost minutes.
+        budget = 2 * len(data) + (1 << 16)
+        for name, part in chain(_shown_as(opened), _parts(data)):
+            budget -= len(part) + 32
+            if budget < 0:
+                raise ValueError("pieces overlap")
             digest.update(f"{name} {len(part)}\n".encode())
             digest.update(part)
         return digest.digest()
@@ -76,13 +119,73 @@ def picture_digest(data: bytes, opened: Image.Image | None = None) -> bytes | No
 
 
 def _shown_as(opened: Image.Image | None) -> Iterator[Part]:
-    """The EXIF orientation and colour space: metadata by place, look by effect.
-    Read before the picture is turned upright, which clears the first."""
+    """The EXIF orientation, colour space (with the Adobe RGB marker) and maker
+    note: metadata by place, look by effect. An iPhone keeps in its maker note how
+    the HDR layer is applied. Read before the picture is turned upright, which
+    clears the orientation."""
     if opened is None:
         return
     exif = opened.getexif()
-    look = (exif.get(0x0112, 1), opened.info.get("original_orientation"), exif.get_ifd(0x8769).get(0xA001))
+    details = exif.get_ifd(0x8769)
+    adobe_rgb = exif.get_ifd(_INTEROP).get(1) if _INTEROP in details else None
+    look = (exif.get(0x0112, 1), opened.info.get("original_orientation"), details.get(0xA001), adobe_rgb)
     yield "shown as", repr(look).encode()
+    note = details.get(_MAKER_NOTE, b"")
+    if note.startswith(_APPLE_NOTE):
+        yield from _apple_note_parts(note)
+    else:
+        yield "note", note
+
+
+def _xmp_part(packet: bytes) -> Iterator[Part]:
+    """The properties of an XMP packet that are not plain metadata, in one order
+    and one spelling: a tool that rewrites the packet may change both."""
+    if not _XMP_WRAPPER.sub(b"", packet):
+        return
+    found = _XMP_BODY.search(packet)
+    if not found or _XMP_WRAPPER.sub(b"", packet[:found.start()] + packet[found.end():]):
+        raise ValueError("unknown XMP packet")
+    root = ElementTree.fromstring(found[0])
+    rdf = root if root.tag == _RDF + "RDF" else root.find(_RDF + "RDF")
+    kept = sorted(
+        value for value in _xmp_values(rdf if rdf is not None else root, ())
+        if not value[0] or value[0][0].partition("}")[0][1:] not in _XMP_METADATA
+    )
+    if kept:
+        yield "xmp", repr(kept).encode()
+
+
+def _xmp_values(element: ElementTree.Element, path: tuple[str, ...]) -> Iterator[tuple[tuple[str, ...], str]]:
+    """``(path of the property, value)`` of everything below ``element``. The two
+    spellings of a property, attribute and element, give the same result."""
+    for name, value in element.attrib.items():
+        if name not in (_RDF + "about", _RDF + "parseType"):
+            yield (*path, name), value
+    text = (element.text or "").strip()
+    if text or not (len(element) or element.attrib):
+        yield path, text
+    for number, child in enumerate(element):
+        if (child.tail or "").strip():
+            raise ValueError("text between properties")
+        if child.tag == _RDF + "Description":
+            yield from _xmp_values(child, path)
+        else:
+            name = f"{child.tag} {number}" if child.tag == _RDF + "li" else child.tag
+            yield from _xmp_values(child, (*path, name))
+
+
+def _photoshop_parts(block: bytes) -> Iterator[Part]:
+    """The resources of a Photoshop block that are not plain metadata."""
+    at = 0
+    while at < len(block.rstrip(b"\0")):
+        name = 1 + block[at + 6]
+        body = at + 6 + name + name % 2 + 4
+        size = int.from_bytes(block[body - 4:body], "big")
+        if block[at:at + 4] != b"8BIM" or body + size > len(block):
+            raise ValueError("not a Photoshop block")
+        if int.from_bytes(block[at + 4:at + 6], "big") not in _PHOTOSHOP_METADATA:
+            yield "photoshop", block[at:body + size]
+        at = body + size + size % 2
 
 
 def _parts(data: bytes) -> Iterator[Part]:
@@ -116,10 +219,15 @@ def _jpeg_parts(data: bytes, view: memoryview) -> Iterator[Part]:
             yield "picture", view[at:len(data.rstrip(b"\0"))]
             return
         after = at + 2 + int.from_bytes(data[at + 2:at + 4], "big")
-        body = data[at + 4:at + 40]
-        if marker != _JPEG_COMMENT and not any(
-            marker == kind and body.startswith(start) for kind, start in _JPEG_METADATA
-        ):
+        kind = next(
+            (known for known in (_JPEG_EXIF, _JPEG_XMP, _JPEG_PHOTOSHOP)
+             if marker == known[0] and data.startswith(known[1], at + 4)), None,
+        )
+        if kind == _JPEG_XMP:
+            yield from _xmp_part(data[at + 4 + len(kind[1]):after])
+        elif kind == _JPEG_PHOTOSHOP:
+            yield from _photoshop_parts(data[at + 4 + len(kind[1]):after])
+        elif kind is None and marker != _JPEG_COMMENT:
             yield f"segment {marker:x}", view[at:after]
         at = after
     raise ValueError("no picture data")
@@ -132,7 +240,14 @@ def _png_parts(data: bytes, view: memoryview) -> Iterator[Part]:
         after = at + 12 + size
         if after > len(data):
             raise ValueError("cut off")
-        if kind not in _PNG_METADATA:
+        if kind in _PNG_TEXTS:
+            body = data[at + 8:after - 4]
+            keyword, _, rest = body.partition(b"\0")
+            if keyword == _PNG_XMP and rest[:1] == b"\0":  # not compressed
+                yield from _xmp_part(rest[2:].split(b"\0", 2)[2])
+            elif keyword not in _PNG_KEYWORDS:
+                yield kind.hex(), body
+        elif kind not in _PNG_METADATA:
             yield kind.hex(), view[at + 8:after - 4]
         at = after
         if kind == b"IEND":
@@ -148,22 +263,28 @@ def _webp_parts(data: bytes, view: memoryview) -> Iterator[Part]:
     while at + 8 <= end:
         kind, size = struct.unpack_from("<4sI", data, at)
         body = view[at + 8:at + 8 + size]
+        if at + 8 + size > end:
+            raise ValueError("cut off")
         if kind == b"VP8X":  # its first byte also says whether EXIF and XMP follow
             yield kind.hex(), bytes((body[0] & ~0x0C,)) + bytes(body[1:])
-        elif kind not in _WEBP_METADATA:
+        elif kind == b"XMP ":
+            yield from _xmp_part(bytes(body))
+        elif kind != b"EXIF":
             yield kind.hex(), body
         at += 8 + size + size % 2
-    yield "after", view[end:]
+    yield "after", view[min(at, end):]
 
 
 def _unread(view: memoryview, spans: list[tuple[int, int]]) -> Iterator[Part]:
     """The bytes no part of the reader has claimed. They count too: nobody knows
     what they are."""
     at = 0
-    for start, end in sorted(spans):
+    for start, end in sorted(set(spans)):
+        if start < at:
+            raise ValueError("pieces overlap")
         if start > at and any(view[at:start]):
             yield "unread", view[at:start]
-        at = max(at, end)
+        at = end
     if at > len(view):
         raise ValueError("cut off")
     if any(view[at:]):
@@ -200,6 +321,8 @@ def _tiff_parts(data: bytes, view: memoryview) -> Iterator[Part]:
             continue
         seen.add(offset)
         end, fields = _tiff_entries(data, order, offset)
+        if len({field[0] for field in fields}) < len(fields):
+            raise ValueError("a tag twice")
         spans.append((offset, end))
         numbers: dict[int, tuple[int, ...]] = {}
         for tag, kind, count, start, size in fields:
@@ -214,9 +337,13 @@ def _tiff_parts(data: bytes, view: memoryview) -> Iterator[Part]:
                 for at, length in zip(numbers[tag], numbers[_TIFF_IMAGES[tag]], strict=True):
                     spans.append((at, at + length))
                     yield f"image {tag}", view[at:at + length]
-            elif counts and tag == _MAKER_NOTE and data.startswith(_APPLE_NOTE, start):
+            elif tag == _TIFF_XMP:
+                yield from _xmp_part(data[start:start + size])
+            elif tag == _TIFF_PHOTOSHOP:
+                yield from _photoshop_parts(data[start:start + size])
+            elif tag == _MAKER_NOTE and data.startswith(_APPLE_NOTE, start):
                 yield from _apple_note_parts(data[start:start + size])
-            elif counts and tag not in _TIFF_METADATA:
+            elif tag not in (_TIFF_METADATA if counts else _TIFF_GPS_FIELDS):
                 yield f"tag {tag} {kind}", view[start:start + size]
         todo.append((struct.unpack_from(order + "I", data, end - 4)[0], counts))
     yield from _unread(view, spans)
@@ -254,8 +381,8 @@ def _heif_parts(data: bytes, view: memoryview) -> Iterator[Part]:
     for kind, start, body, end in _boxes(data, 0, len(data)):
         if kind == b"mdat":
             spans.append((start, body))
-        elif kind in (b"free", b"skip"):
-            spans.append((start, end))
+        elif kind in (b"free", b"skip"):  # left to _unread: empty unless it holds something
+            spans.append((start, body))
         elif kind == b"meta" and not found:
             found = True
             spans.append((start, end))
@@ -275,26 +402,38 @@ def _heif_items(
     properties. Only the EXIF and XMP items may differ."""
     inner = {}
     for kind, start, body, after in _boxes(data, at, end):
-        inner[kind] = (body, after)
-        if kind not in (b"iinf", b"iloc", b"iref", b"free", b"skip"):
+        if kind in (b"free", b"skip"):
+            if any(view[body:after]):
+                yield kind.hex(), view[body:after]
+        elif kind in inner:
+            raise ValueError("a box twice")
+        elif kind not in (b"iinf", b"iloc", b"iref"):
             yield kind.hex(), view[start:after]
+        inner[kind] = (body, after)
     body, after = inner[b"iinf"]
     first = body + (6 if data[body] == 0 else 8)
-    items, metadata = {}, set()
+    items, metadata, xmp = {}, set(), set()
     for _, _, info, info_end in _boxes(data, first, after):
         item, kind = struct.unpack_from(">HxxI" if data[info] == 2 else ">IxxI", data, info + 4)
         if data[info] not in (2, 3):
             raise ValueError("unknown item entry")
+        if item in items:
+            raise ValueError("an item twice")
         items[item] = view[info:info_end]
-        if kind == int.from_bytes(b"Exif", "big") or (
-            kind == int.from_bytes(b"mime", "big") and b"\0application/rdf+xml\0" in data[info:info_end]
-        ):
+        if kind == int.from_bytes(b"Exif", "big"):
             metadata.add(item)
+        elif kind == int.from_bytes(b"mime", "big") and b"\0application/rdf+xml\0" in data[info:info_end]:
+            metadata.add(item)
+            xmp.add(item)
     places = _heif_places(data, *inner[b"iloc"])
     for item, info in sorted(items.items()):
         in_file, pieces = places.pop(item, (False, []))
         if in_file:
             spans += [(start, start + size) for start, size in pieces]
+        if item in xmp:
+            if not in_file:
+                raise ValueError("XMP outside the file data")
+            yield from _xmp_part(b"".join(data[start:start + size] for start, size in pieces))
         if item in metadata:
             continue
         yield f"item {item}", info
@@ -338,5 +477,7 @@ def _heif_places(data: bytes, at: int, end: int) -> dict[int, tuple[bool, list[t
             pieces.append((start, size))
         if method > 1 or other_file:
             raise ValueError("data outside the file")
+        if item in places:
+            raise ValueError("an item twice")
         places[item] = (method == 0, pieces)
     return places
