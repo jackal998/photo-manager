@@ -13,8 +13,9 @@ Two things make a small change in pale text as visible as one in black text:
 
 Only a photo taken with a camera is judged. Two screenshots, receipts or forms may
 line up exactly and differ in one character, and beside a dark line or on a pattern
-no measure tried here tells that from compression. Two shots of a camera never line
-up like that: they start more than ten times above the limit.
+no measure tried here tells that from compression. Two hand-held shots do not line up
+like that: they start more than ten times above the limit. Known limit: two versions
+of one photo, or two shots from a tripod, that differ in a tiny detail can pass.
 
 Both files are decoded, so the scan asks this only for the few files that a delete
 rule could mark (:mod:`core.app_service.small_copy_pass`).
