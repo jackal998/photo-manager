@@ -9,6 +9,7 @@ resolve symlinks identically.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 
@@ -63,3 +64,33 @@ def is_under_roots(path: str, allowed_roots: list[str]) -> bool:
             return True
 
     return False
+
+
+def _plain(path: str) -> str:
+    return os.path.normcase(os.path.abspath(path))
+
+
+def files_under_roots(paths: list[str], allowed_roots: list[str]) -> list[str]:
+    """Return the ``paths`` whose folder lies under an allowed root, in order.
+
+    For marking many files. The names are compared first, which asks no disk; only
+    a folder that does not match by name is resolved, once. ``is_under_roots``
+    resolves every file, which over a network took minutes for some thousands.
+    The difference is a link that leads out of the roots: a file behind it can be
+    marked here, and Execute, which checks every file, refuses to delete it.
+    """
+    folders: dict[str, bool] = {}
+    roots = [_plain(root) for root in allowed_roots if root and root.strip()]
+    kept = []
+    for path in paths:
+        folder, name = os.path.split(path or "")
+        if not folder or name.strip() in ("", ".", ".."):
+            continue
+        if folder not in folders:
+            plain = _plain(folder)
+            folders[folder] = any(
+                plain == root or plain.startswith(root.rstrip(os.sep) + os.sep) for root in roots
+            ) or is_under_roots(folder, allowed_roots)
+        if folders[folder] and "\0" not in name:
+            kept.append(path)
+    return kept

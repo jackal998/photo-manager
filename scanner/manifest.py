@@ -214,7 +214,7 @@ def write_manifest(
             if lock_states:
                 conn.executemany(
                     _UPDATE_LOCK_SQL,
-                    [(1 if v else 0, k) for k, v in lock_states.items()],
+                    [{"locked": int(v), "path": k} for k, v in lock_states.items()],
                 )
             decision_log.append_changes(conn, ctx)
 

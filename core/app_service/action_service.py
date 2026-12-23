@@ -6,7 +6,7 @@ via ManifestRepository.  SQLite is the only source of truth.
 No UI imports — this module must stay headless for the FastAPI process.
 
 Security note: every ``source_path`` resolved by ``resolve_matched_paths`` is
-re-validated against ``allowed_roots`` via ``is_under_roots`` before any DB
+re-validated against ``allowed_roots`` via ``files_under_roots`` before any DB
 write.  This mirrors the 2C1 ship-blocker fix in ``execute_service``: an
 in-root manifest carrying an out-of-root ``source_path`` row cannot be used to
 mutate records outside the trusted root set.
@@ -22,7 +22,7 @@ from typing import Any
 
 from core.app_service.action_resolve import resolve_matched_paths
 from core.app_service.lock_gate import apply_gated_writes, verdict_from_named
-from core.app_service.path_safety import is_under_roots
+from core.app_service.path_safety import files_under_roots
 from core.app_service.review_view import serialize_groups
 from core.services.auto_select import (
     build_auto_select_writes,
@@ -157,7 +157,7 @@ def bulk_decide(
 
     # Root-safety filter — mirrors execute_service's per-row check.
     if allowed_roots:
-        safe: list[str] = [p for p in resolved if is_under_roots(p, allowed_roots)]
+        safe: list[str] = files_under_roots(resolved, allowed_roots)
     else:
         safe = resolved
 

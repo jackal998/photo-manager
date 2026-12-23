@@ -90,21 +90,27 @@ _TEMP_DDL = (
     "(path TEXT PRIMARY KEY, confirmed INTEGER NOT NULL)",
     "CREATE TEMP TABLE IF NOT EXISTS dl_before "
     "(id INTEGER PRIMARY KEY, old_decision TEXT, old_locked INTEGER, "
-    "old_outcome TEXT, confirmed INTEGER)",
+    "old_outcome TEXT, confirmed INTEGER, path TEXT)",
+    "CREATE INDEX IF NOT EXISTS temp.dl_before_path ON dl_before(path)",
 )
+
+# For the guarded UPDATEs that run after ``snapshot_paths``: the rows of one path.
+# source_path has no index in the manifest, so "source_path = :path" reads the whole
+# table for every single write.
+ROWS_OF_PATH = "id IN (SELECT id FROM temp.dl_before WHERE path = :path)"
 
 _SNAPSHOT_TARGET_SQL = "INSERT OR IGNORE INTO dl_target (path, confirmed) VALUES (?, ?)"
 
 # Every manifest row sharing a target path (source_path is not unique).
 _SNAPSHOT_PATHS_SQL = """
 INSERT INTO dl_before
-SELECT m.id, m.user_decision, m.is_locked, m.outcome, t.confirmed
+SELECT m.id, m.user_decision, m.is_locked, m.outcome, t.confirmed, m.source_path
   FROM migration_manifest m JOIN dl_target t ON t.path = m.source_path
 """
 
 _SNAPSHOT_IDS_SQL = """
 INSERT OR IGNORE INTO dl_before
-SELECT id, user_decision, is_locked, outcome, 0
+SELECT id, user_decision, is_locked, outcome, 0, source_path
   FROM migration_manifest WHERE id = ?
 """
 

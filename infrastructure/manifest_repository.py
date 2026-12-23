@@ -43,6 +43,7 @@ from loguru import logger
 from core.app_service.lock_gate import LockedRowsError
 from core.models import PhotoGroup, PhotoRecord
 from infrastructure.decision_log import (
+    ROWS_OF_PATH,
     DecisionLogEntry,
     LogContext,
     append_changes,
@@ -216,20 +217,20 @@ _POST_DROP_COLUMNS = (
     "content_group_id",
 )
 
-_UPDATE_LOCK_SQL = """
-UPDATE migration_manifest SET is_locked = ? WHERE source_path = ?
+_UPDATE_LOCK_SQL = f"""
+UPDATE migration_manifest SET is_locked = :locked WHERE {ROWS_OF_PATH}
 """
 
 # A3 — a decision write. Value, lock and lock condition live in ONE statement,
 # so a lock set after the plan's read is still refused (B-1). The condition
 # stops a caller with a wrong ``confirmed`` from clearing a lock it did not name.
-_WRITE_DECISION_SQL = """
+_WRITE_DECISION_SQL = f"""
 UPDATE migration_manifest
    SET user_decision = :decision,
        is_locked = CASE WHEN :lock_after IS NOT NULL THEN :lock_after
                         WHEN :confirmed = 1          THEN 0
                         ELSE is_locked END
- WHERE source_path = :path
+ WHERE {ROWS_OF_PATH}
    AND (is_locked = 0 OR :confirmed = 1)
 """
 
@@ -237,21 +238,21 @@ UPDATE migration_manifest
 # The outcome condition and the lock condition sit in the statement itself: a
 # row that moved on, or that got locked after the plan and is not confirmed,
 # is left exactly as it is (design 2.3).
-_TRANSITION_SQL = """
+_TRANSITION_SQL = f"""
 UPDATE migration_manifest
    SET outcome = :to_outcome,
        executed = :executed,
        is_locked = :lock_after
- WHERE source_path = :path
+ WHERE {ROWS_OF_PATH}
    AND outcome = :from_outcome
    AND (is_locked = 0 OR :confirmed = 1)
 """
 
 # A4 — the per-file Execute write after a successful delete. It records a fact
 # (the file is already gone), so it carries no guard (design 2.3).
-_RECORD_DELETED_SQL = """
+_RECORD_DELETED_SQL = f"""
 UPDATE migration_manifest SET outcome = 'deleted', executed = 1, is_locked = 0
- WHERE source_path = ?
+ WHERE {ROWS_OF_PATH}
 """
 
 # A9 — Execute's pre-call re-check: a plain read of the lock and the outcome.
@@ -669,7 +670,7 @@ class ManifestTxn:
         snapshot_paths(self._conn, lock_states, ())
         self._conn.executemany(
             _UPDATE_LOCK_SQL,
-            [(1 if v else 0, k) for k, v in lock_states.items()],
+            [{"locked": int(v), "path": k} for k, v in lock_states.items()],
         )
         append_changes(self._conn, self._ctx)
 
@@ -719,7 +720,7 @@ class ManifestTxn:
         Called after the file is gone, so it is a fact, not a guarded write.
         """
         snapshot_paths(self._conn, [path], ())
-        self._conn.execute(_RECORD_DELETED_SQL, (path,))
+        self._conn.execute(_RECORD_DELETED_SQL, {"path": path})
         append_changes(self._conn, self._ctx)
 
 
