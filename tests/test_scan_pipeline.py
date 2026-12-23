@@ -16,6 +16,7 @@ unchanged; only the plumbing that reaches them moved.
 from __future__ import annotations
 
 import hashlib
+import shutil
 import sqlite3
 import threading
 import time
@@ -2547,6 +2548,49 @@ class TestCancelStopsTheReadInProgress:
         assert failed == ["Scan cancelled."]
         assert measured == []
         assert self.process_pools == (1 if step == "processes" else 0)
+
+    def test_cancelled_speed_test_leaves_no_work_behind(self, tmp_path):
+        """Real worker processes went on through the whole sample after a cancel,
+        and the app could not close before that. Thread stand-ins cannot tell."""
+        import concurrent.futures as _cf
+
+        from core.app_service.scan_runner import _profile_process_pool
+        from scanner.hasher import HashResult
+        from scanner.walker import scan_sources
+
+        noise = Image.effect_noise((2400, 1800), 60).convert("RGB")
+        noise.save(tmp_path / "p00.jpg", quality=95)
+        for i in range(1, 24):
+            shutil.copyfile(tmp_path / "p00.jpg", tmp_path / f"p{i:02}.jpg")
+        records = scan_sources({"s": tmp_path}, recursive_map={"s": False})
+        token = _CancelToken()
+        futures: list = []
+
+        class Pool(_cf.ProcessPoolExecutor):
+            def submit(self, *args, **kw):
+                futures.append(super().submit(*args, **kw))
+                futures[-1].add_done_callback(lambda _f: token.request())
+                return futures[-1]
+
+        _profile_process_pool(Pool, records, 1, token)
+        _cf.wait(futures, timeout=60)
+        hashed = [f for f in futures if not f.cancelled() and isinstance(f.result()[1], HashResult)]
+        assert len(records) == 24
+        assert 1 <= len(hashed) <= 4, f"{len(hashed)} photos were hashed after the cancel"
+
+    def test_the_next_scan_does_not_clear_this_cancel(self):
+        """A worker can still read its flag when the scan has ended. The next flag
+        got the same memory and set it back to "not cancelled"."""
+        import ctypes
+
+        from core.app_service.cancel_token import _SharedCancelFlag
+
+        flag = _SharedCancelFlag()
+        flag.set()
+        place = ctypes.addressof(flag._value)
+        del flag
+        later = [_SharedCancelFlag() for _ in range(8)]
+        assert place not in {ctypes.addressof(f._value) for f in later}
 
     def test_real_worker_processes_hash_photos_and_videos(self, tmp_path):
         """The cancel signal has to survive the trip to a spawned process; the

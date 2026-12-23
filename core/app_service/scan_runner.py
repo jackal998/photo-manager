@@ -102,13 +102,20 @@ def _done_until_cancelled(futures, cancelled):
 
 
 def _hash_batch(pool, batch: list, cancelled) -> float:
-    """Hash ``batch`` on ``pool`` and return the seconds it took."""
+    """Hash ``batch`` on ``pool`` and return the seconds it took.
+
+    Takes back what has not started, by itself: ``shutdown(cancel_futures=True)``
+    does nothing when the pool object is gone before its thread wakes up."""
     from scanner.hasher import run_hash_for_record
 
     start = time.perf_counter()
     futures = [pool.submit(run_hash_for_record, i, r) for i, r in enumerate(batch)]
-    for fut in _done_until_cancelled(futures, cancelled):
-        fut.result()
+    try:
+        for fut in _done_until_cancelled(futures, cancelled):
+            fut.result()
+    finally:
+        for fut in futures:
+            fut.cancel()
     return time.perf_counter() - start
 
 
@@ -1173,8 +1180,8 @@ def _run_pipeline(
             )
             for dev in proc_device_records
         }
+        futures: dict = {}
         try:
-            futures: dict = {}
             for dev, items in proc_device_records.items():
                 pool = process_pools[dev]
                 for _idx, _r in items:
@@ -1212,6 +1219,8 @@ def _run_pipeline(
                 return
         finally:
             stop_reads.set()  # also when the scan dies on an error
+            for future in futures:  # see _hash_batch
+                future.cancel()
             for _p in process_pools.values():
                 _p.shutdown(wait=False)
     else:
@@ -1304,16 +1313,14 @@ def _run_pipeline(
             """Drive read futures into hash_in_q; put a None sentinel when done."""
             gated = read_permits is not None
             reader_futures: set = set()
-            for dev, items in device_records.items():
-                for _idx, _r in items:
-                    if gated:
-                        reader_futures.add(
-                            reader_pools[dev].submit(_gated_read, dev, _idx, _r)
-                        )
-                    else:
-                        reader_futures.add(
-                            reader_pools[dev].submit(_budgeted_read, dev, _idx, _r)
-                        )
+            read = _gated_read if gated else _budgeted_read
+            try:
+                for dev, items in device_records.items():
+                    for _idx, _r in items:
+                        reader_futures.add(reader_pools[dev].submit(read, dev, _idx, _r))
+            except RuntimeError:  # a cancel has closed the pool, as in #594
+                if not cancel_token.is_set():
+                    raise
             for fut in as_completed(reader_futures):
                 if cancel_token.is_set():
                     break

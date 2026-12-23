@@ -172,17 +172,23 @@ def init_hash_worker(cancel) -> None:
     _worker.cancel = cancel
 
 
+def _stop_if_cancelled() -> None:
+    """Raise :class:`ReadCancelled` when the scan of this worker is cancelled."""
+    cancel = getattr(_worker, "cancel", None)
+    if cancel is not None and cancel.is_set():
+        raise ReadCancelled("scan cancelled")
+
+
 def compute_sha256(path: Path) -> str:
     """Stream-compute SHA-256 of a file in 64 KB chunks.
 
     Raises :class:`ReadCancelled` when the worker's scan is cancelled: a video
     of many GB must not be read to its end for a result nobody wants (#1036)."""
-    cancel = getattr(_worker, "cancel", None)
     h = hashlib.sha256()
     with open(path, "rb") as fh:
         for n, chunk in enumerate(iter(lambda: fh.read(65536), b"")):
-            if cancel is not None and n % _CANCEL_CHECK_CHUNKS == 0 and cancel.is_set():
-                raise ReadCancelled("scan cancelled")
+            if n % _CANCEL_CHECK_CHUNKS == 0:
+                _stop_if_cancelled()
             h.update(chunk)
     return h.hexdigest()
 
@@ -526,6 +532,7 @@ def run_hash_for_record(
     use) or a ``ProcessPoolExecutor`` (planned, see follow-up to #486).
     """
     try:
+        _stop_if_cancelled()  # a file handed over before the cancel is not read
         return compute_from_bytes(*read_for_record(idx, record))
     except Exception as exc:  # pylint: disable=broad-exception-caught
         # One bad file must never abort the whole scan — caller logs + skips.
