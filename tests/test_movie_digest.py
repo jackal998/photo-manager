@@ -5,6 +5,7 @@ import struct
 
 import pytest
 
+from scanner.facts import Fingerprint, held_by
 from scanner.hasher import compute_from_bytes, compute_hashes
 from scanner.movie_digest import MovieDigest
 from scanner.walker import FileRecord
@@ -54,11 +55,16 @@ def _movie(media: bytes = MEDIA, **index) -> bytes:
     return _box(b"ftyp", b"qt  ") + _box(b"wide") + _box(b"mdat", media) + _index(**index)
 
 
-def _digest(data: bytes, step: int = 1 << 16) -> bytes | None:
+def _digest(data: bytes, step: int = 1 << 16) -> Fingerprint | None:
     movie = MovieDigest()
     for at in range(0, len(data), step):
         movie.feed(data[at:at + step])
     return movie.digest()
+
+
+def _content(data: bytes) -> bytes | None:
+    found = _digest(data)
+    return found and found.content
 
 
 @pytest.mark.parametrize("other", [
@@ -66,7 +72,7 @@ def _digest(data: bytes, step: int = 1 << 16) -> bytes | None:
     _box(b"ftyp", b"mp42") + _box(b"free", bytes(20)) + _box(b"free", bytes(22)) + _box(b"mdat", MEDIA) + _index(offset=78),
 ], ids=["dates and place rewritten", "the data moved, the positions too"])
 def test_a_copy_with_other_metadata_is_the_same_movie(other):
-    assert _digest(other) == _digest(_movie()) is not None
+    assert _content(other) == _content(_movie()) is not None
 
 
 @pytest.mark.parametrize("other", [
@@ -77,11 +83,14 @@ def test_a_copy_with_other_metadata_is_the_same_movie(other):
     _movie() + _box(b"uuid", b"edit"),
     _movie(more=_box(b"uuid", b"a view of 360 degrees")),
     _movie(offset=528),
+    _movie() + _box(b"free", b"something"),
+    _movie(more=_box(b"free", b"something")),
     _box(b"mdat", MEDIA[:9]) + _box(b"mdat", MEDIA[9:]) + _index(offset=8),
 ], ids=["one byte of the picture", "turned", "trimmed", "another codec", "an unknown part", "an unknown part of the track",
-        "plays from another place", "another layout of the data"])
+        "plays from another place", "bytes in the free space", "bytes in the free space of the index",
+        "another layout of the data"])
 def test_what_changes_the_movie_counts(other):
-    assert None is not _digest(other) != _digest(_movie())
+    assert None is not _content(other) != _content(_movie())
 
 
 def test_a_movie_whose_positions_were_not_moved_with_the_data_is_no_copy():
@@ -101,10 +110,15 @@ def test_a_movie_whose_positions_were_not_moved_with_the_data_is_no_copy():
     _movie(more=_box(b"tkhd")),
     _movie(more=NESTED),
     _movie(more=_box(b"saio", bytes(12))),
+    _movie(more=_box(b"mvex", bytes(12))),
+    _movie(more=_box(b"cmov", bytes(12))),
+    _movie() + struct.pack(">I4sQ", 1, b"uuid", (1 << 64) - 1) + bytes(9),
+    _movie(place=b"x" * (1 << 20) + b"y"),
+    _movie(place=b"".join(b"+%02d.5+100.5/" % n for n in range(90)) + b"".join(b"-%02d.5+100.5/" % n for n in range(90))),
     _index(offset=len(_index()) + 8) + struct.pack(">I4s", 7, b"mdat") + MEDIA,
     _box(b"mdat", MEDIA[:9]) + _box(b"free", bytes(99)) + _box(b"mdat", MEDIA[9:]) + _index(offset=30),
 ], ids=["empty", "no movie", "cut off", "no index", "fragmented", "damaged index", "empty header", "nested without end",
-        "encrypted", "impossible size", "plays from between the data"])
+        "encrypted", "in fragments", "compressed index", "a size beyond all disks", "endless notes", "thousands of places", "impossible size", "plays from between the data"])
 def test_a_file_it_cannot_read_has_no_fingerprint(data):
     """No fingerprint matches nothing, so such a file always stays."""
     assert _digest(data) is None
@@ -113,8 +127,22 @@ def test_a_file_it_cannot_read_has_no_fingerprint(data):
 def test_the_size_of_the_pieces_does_not_matter():
     """The scan reads 64 KB at a time; a box may begin anywhere in a piece."""
     data = _box(b"ftyp", b"qt  ") + _long_box(b"mdat", MEDIA) + _index()  # 28: 12 + 16
+    data += _box(b"free", b"some\0\0\0thing" + bytes(99)) + _box(b"udta", b"+25+121/")
     assert {_digest(data, step) for step in (1, 7, 4096, len(data))} == {_digest(data)}
     assert _digest(data) is not None
+
+
+@pytest.mark.parametrize("notes", [
+    _movie(date=0, place=b"+25.03+121.56/"),
+    _movie(date=0, more=_box(b"meta", b"2020-05-01T10:00:00+0800")),
+    _movie(date=0) + _box(b"udta", b"+25.03+121.56/"),
+    _movie(date=3_671_172_000),
+], ids=["a place", "a date beside a track", "a place at the end", "the date in the header"])
+def test_the_dates_and_places_of_a_clip_come_with_it(notes):
+    full, bare = _digest(notes), _digest(_movie(date=0))
+    assert full.content == bare.content
+    assert held_by(full.facts, bare.facts)
+    assert not held_by(bare.facts, full.facts)
 
 
 @pytest.mark.parametrize("kind", ["mp4", "mov"])
@@ -128,11 +156,13 @@ def test_the_scan_takes_the_fingerprint_of_a_video(tmp_path, kind):
     assert result.picture_digest == compute_hashes(path, kind)[-1] == _digest(_movie()) is not None
 
 
-@pytest.mark.parametrize("damage", [_box(b"mvhd"), NESTED], ids=["empty header", "nested without end"])
-def test_a_damaged_video_stays_in_the_scan(tmp_path, damage):
+@pytest.mark.parametrize("data", [
+    _movie(more=_box(b"mvhd")), _movie(more=NESTED), _movie() + struct.pack(">I4sQ", 1, b"uuid", (1 << 64) - 1) + bytes(9),
+], ids=["empty header", "nested without end", "a size beyond all disks"])
+def test_a_damaged_video_stays_in_the_scan(tmp_path, data):
     """Catches: the fingerprint fails, and the file is skipped as unreadable."""
     path = tmp_path / "clip.mov"
-    path.write_bytes(_movie(more=damage))
+    path.write_bytes(data)
     _, result = compute_from_bytes(0, FileRecord(path=path, source_label="", file_type="mov"), None)
     assert len(result.sha256) == 64
     assert result.picture_digest is None

@@ -31,10 +31,11 @@ from collections import defaultdict
 from itertools import groupby
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Iterable
+from typing import Collection, Iterable
 
 from core.services.auto_select_rules import LEGACY_RULES, RuleToggles
 from core.services.live_photo import content_identifier, live_photo_stills
+from scanner.facts import held_by
 from scanner.media import RAW_EXTENSIONS, is_video
 
 # #824 — extensions the scanner types as ``raw``. This is
@@ -361,8 +362,9 @@ def _same_picture(row: object, keeper: object) -> bool:
     """True when ``row`` holds nothing that ``keeper`` does not hold too.
 
     Either the two files have the same bytes, or everything in them except their
-    metadata is the same (``picture_digest``), the metadata of ``row`` was read, it
-    has no date or place that ``keeper`` lacks, and ``row`` is not notably larger.
+    metadata is the same (``picture_digest``), the metadata of ``row`` was read,
+    every date and place in it is in ``keeper`` too, and ``row`` is not notably
+    larger. "Has a place" would not do: some apps hand out a file with place 0, 0.
     Without an ``exif_tag_count`` nothing was read (no exiftool, or it failed on
     this file), so "no date, no place" would be a guess. Two videos may name their
     time differently: one in local time, one in UTC, or by its end. A row without
@@ -370,8 +372,11 @@ def _same_picture(row: object, keeper: object) -> bool:
     source_hash = getattr(row, "source_hash", None)
     if source_hash and source_hash == getattr(keeper, "source_hash", None):
         return True
-    digest = getattr(row, "picture_digest", None)
-    if digest is None or digest != getattr(keeper, "picture_digest", None):
+    going = getattr(row, "picture_digest", None)
+    kept_one = getattr(keeper, "picture_digest", None)
+    if going is None or kept_one is None or going.content != kept_one.content:
+        return False
+    if not held_by(kept_one.facts, going.facts):
         return False
     if getattr(row, "exif_tag_count", None) is None:
         return False
@@ -407,10 +412,10 @@ def _without_a_twin(rows: list, deletes: set[str]) -> set[str]:
 
 def doubt_unproven_copies(
     rows: list, *, confirm_below: str, rules: RuleToggles = LEGACY_RULES
-) -> int:
+) -> set[str]:
     """Lower the confidence of every ``EXACT`` row that would be marked for delete
     although no file that stays is the same picture, and of a kept one that is not
-    the same picture as its original. Return how many.
+    the same picture as its original. Return their paths.
 
     ``EXACT`` rests on reduced grey pictures and mean colours. Two colourings of
     one old photo pass that, and so does a file saved again at a lower quality:
@@ -418,7 +423,7 @@ def doubt_unproven_copies(
     is one that needs a look. Nothing is doubted when the user lets similar photos be
     marked (B8 off at "medium"): an unproven copy is at least a similar photo."""
     if not rules.b8 and confirm_below == "medium":
-        return 0
+        return set()
     keepers = top_score_path_per_group(rows)
     base, _ = _aggressive_sets(rows, keepers, confirm_below=confirm_below, rules=rules)
     unproven = _without_a_twin(rows, base)
@@ -430,7 +435,7 @@ def doubt_unproven_copies(
     doubted = [r for r in rows if r.source_path in unproven and r.action == "EXACT"]
     for row in doubted:
         row.match_confidence = "low"
-    return len(doubted)
+    return {row.source_path for row in doubted}
 
 
 def identical_to_keeper(
@@ -709,6 +714,7 @@ def plan_auto_select(
     aggressive: bool,
     confirm_below: str,
     rules: RuleToggles = LEGACY_RULES,
+    doubted: Collection[str] = (),
 ) -> tuple[set[str], set[str]]:
     """Return ``(stamped, deletes)`` for the post-scan auto-select pass.
 
@@ -716,6 +722,11 @@ def plan_auto_select(
     ``confirm_below``. Such a group gets its top scorer stamped KEEP. A group
     with a below-threshold row gets no stamp; it is shown under "Needs your
     look" instead.
+
+    A row in ``doubted`` looks the same as the kept file but is not proven to be:
+    it does not hold back the stamp. The user still decides about it, and the
+    stamp shows which of the two is the better file. A doubted keeper gets none: the
+    stamp would replace its level, and with it the group's "Needs your look".
 
     Delete protection uses every group's top scorer, stamped or not, so the
     unstamped keeper of an uncertain group is never a delete candidate. In
@@ -728,6 +739,7 @@ def plan_auto_select(
         rows: ``ManifestRow``-shaped objects.
         aggressive: Whether the aggressive delete set is wanted.
         confirm_below: ``"high"`` or ``"medium"``; the threshold.
+        doubted: What :func:`doubt_unproven_copies` returned.
 
     Returns:
         ``(stamped, deletes)`` — ``stamped`` are the keeper paths to stamp
@@ -736,11 +748,15 @@ def plan_auto_select(
     """
     rows = list(rows)
     keepers = top_score_path_per_group(rows)
-    needs_look = groups_needing_look(rows, confirm_below)
+    needs_look = groups_needing_look(
+        (row for row in rows if row.source_path not in doubted), confirm_below
+    )
     stamped = {
         row.source_path
         for row in rows
-        if row.source_path in keepers and row.group_id not in needs_look
+        if row.source_path in keepers
+        and row.group_id not in needs_look
+        and row.source_path not in doubted
     }
     deletes: set[str] = set()
     if aggressive:

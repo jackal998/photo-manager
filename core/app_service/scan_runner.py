@@ -700,7 +700,8 @@ def _run_pipeline(
         as_completed,
     )
     from collections import OrderedDict
-    from scanner.walker import scan_sources, without_repeats
+    from scanner.repeats import without_repeats
+    from scanner.walker import scan_sources
     from scanner.hasher import (
         HashFailure,
         init_hash_worker,
@@ -809,14 +810,6 @@ def _run_pipeline(
     # Force a final emit so the stage bar reflects the true count
     # when scan_sources finishes faster than the 1Hz throttle.
     _emit_stage(bus, walk_tracker, walk_files_seen, 0, force=True)
-    if len(config.sources) > 1:
-        found = len(records)
-        records = without_repeats(records, config.sources)
-        if found > len(records):
-            bus.log(
-                f"  {found - len(records):,} files were found twice, because two sources"
-                " name the same folder. Each counts once."
-            )
     bus.log(f"  Total: {len(records):,} media files")
 
     # #491 — gate-out after WALK if the user cancelled.
@@ -1479,7 +1472,13 @@ def _run_pipeline(
         bus.failed("Scan cancelled.")
         return
 
-    hash_results = [r for r in hash_results if r is not None]
+    found = [r for r in hash_results if r is not None]
+    hash_results = without_repeats(found)
+    if len(found) > len(hash_results):
+        bus.log(
+            f"  {len(found) - len(hash_results):,} files were found twice, because two"
+            " folders lead to the same place. Each counts once."
+        )
     grey_put_failures = grey_store.failures
     _report_grey_failures(bus, grey_put_failures, "could not be stored")
 
@@ -1600,7 +1599,7 @@ def _run_pipeline(
         )
         if doubted:
             bus.log(
-                f"{doubted:,} file(s) look the same as a kept file but are not proven"
+                f"{len(doubted):,} file(s) look the same as a kept file but are not proven"
                 " to be; they stay for you to decide."
             )
         look_groups = groups_needing_look(rows, confirm_below)
@@ -1609,6 +1608,7 @@ def _run_pipeline(
             aggressive=config.auto_select_aggressive_delete,
             confirm_below=confirm_below,
             rules=config.auto_select_rules,
+            doubted=doubted,
         )
         # Traced before the KEEP stamp below rewrites row actions.
         trace = Counter(rule_trace(

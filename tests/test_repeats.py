@@ -1,0 +1,87 @@
+"""``scanner.repeats``: one file on the disk is one row, whatever path led to it.
+
+Listed twice, a file is its own exact copy, and one of the two rows gets marked for
+delete although there is only one file.
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from scanner.dedup import HashResult
+from scanner.hasher import run_hash_for_record
+from scanner.repeats import without_repeats
+from scanner.walker import FileRecord, scan_sources
+
+
+def _found(sources: dict[str, Path]) -> list[str]:
+    results = [run_hash_for_record(0, record)[1] for record in scan_sources(sources)]
+    assert all(isinstance(result, HashResult) for result in results)
+    return [f"{r.record.source_label}/{r.record.path.name}" for r in without_repeats(results)]
+
+
+@pytest.fixture
+def clip(tmp_path: Path) -> Path:
+    folder = tmp_path / "2020"
+    folder.mkdir()
+    (folder / "a.mov").write_bytes(b"\0\0\0\x14ftypqt  " + bytes(200))
+    return folder
+
+
+def test_a_source_inside_another_one(tmp_path, clip):
+    assert _found({"all": tmp_path, "one": clip}) == ["all/a.mov"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a junction is a Windows folder; the walk skips symbolic links everywhere")
+def test_a_junction_inside_the_only_source(tmp_path, clip):
+    import _winapi
+
+    _winapi.CreateJunction(str(clip), str(tmp_path / "again"))
+    assert _found({"all": tmp_path}) == ["all/a.mov"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="elsewhere two spellings are two folders")
+def test_the_same_folder_in_other_letter_case(clip):
+    assert _found({"one": clip, "two": Path(str(clip).upper())}) == ["one/a.mov"]
+
+
+def test_two_copies_and_two_names_of_one_file_stay_two(tmp_path, clip):
+    """A copy is a file of its own. A hard link can be removed on its own: the user
+    may want to be rid of one of the two names."""
+    for name in ("copy", "link"):
+        (tmp_path / name).mkdir()
+    (tmp_path / "copy" / "a.mov").write_bytes((clip / "a.mov").read_bytes())
+    os.link(clip / "a.mov", tmp_path / "link" / "a.mov")
+    assert len(_found({"all": tmp_path})) == 3
+
+
+@pytest.mark.parametrize("kind", ["jpeg", "mov"])
+def test_the_scan_asks_the_system_which_file_it_reads(tmp_path, kind):
+    """Only this number tells that a drive letter and a network path are one place."""
+    path = tmp_path / f"a.{kind}"
+    Image.new("RGB", (64, 64), (100, 150, 200)).save(path, "JPEG")
+    seen = path.stat()
+    _, found = run_hash_for_record(0, FileRecord(path=path, source_label="", file_type=kind))
+    assert found.record.file_id == (seen.st_dev, seen.st_ino, 1)
+
+
+def _result(path: str, file_id: tuple[int, int, int] | None, sha256: str = "same") -> HashResult:
+    record = FileRecord(path=Path(path), source_label="", file_type="mov", file_id=file_id)
+    return HashResult(record=record, sha256=sha256, phash=None, exif_date=None)
+
+
+@pytest.mark.parametrize(("first", "second", "left"), [
+    (("/disk/a.jpg", (7, 1, 1)), ("/network/A.JPG", (7, 1, 1)), 1),
+    (("/disk/IMG.jpg", (7, 1, 1)), ("/disk/img.jpg", (7, 2, 1)), 2),
+    (("/disk/a.jpg", (7, 1, 1)), ("/other/a.jpg", (7, 1, 1), "other"), 2),
+    (("/disk/a.jpg", (7, 1, 1)), ("/other/a.jpg", (8, 1, 1)), 2),
+    (("/disk/a.jpg", (7, 0, 1)), ("/other/a.jpg", (7, 0, 1)), 2),
+    (("/disk/a.jpg", None), ("/disk/./a.jpg", None), 1),
+], ids=["a share under two names", "a folder that tells upper from lower case", "a number used twice", "another volume",
+        "a file system without numbers", "without a number, one path"])
+def test_what_the_system_says_decides(first, second, left):
+    """These need a share or a special disk, so its answer is given here."""
+    assert len(without_repeats([_result(*first), _result(*second)])) == left

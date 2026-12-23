@@ -17,6 +17,7 @@ import pytest
 from PIL import Image, ImageDraw, PngImagePlugin
 
 from scanner.hasher import compute_hashes
+from scanner.facts import Fingerprint, held_by
 from scanner.picture_digest import picture_digest
 
 
@@ -29,7 +30,8 @@ def _photo(shift: int = 0) -> Image.Image:
 
 
 def _exif(
-    software: str = "camera", orientation: int = 1, colour_space: int = 1, *, adobe_rgb: bool = False, note: bytes = b""
+    software: str = "camera", orientation: int = 1, colour_space: int = 1, *, adobe_rgb: bool = False, note: bytes = b"",
+    date: str = "", place: tuple[int, int] | None = None,
 ) -> bytes:
     exif = Image.Exif()
     exif[0x0131], exif[0x0112] = software, orientation
@@ -39,13 +41,17 @@ def _exif(
         details[0xA005] = {1: "R03"}
     if note:
         details[0x927C] = note
+    if date:
+        details[0x9003] = date
+    if place:
+        exif.get_ifd(0x8825).update({1: "N", 2: (place[0], 0, 0), 3: "E", 4: (place[1], 0, 0)})
     return exif.tobytes()
 
 
 @pytest.fixture
 def scanned(tmp_path: Path):
     """The fingerprint the scan takes of a file with these bytes."""
-    def scan(data: bytes, suffix: str) -> bytes | None:
+    def scan(data: bytes, suffix: str) -> Fingerprint | None:
         path = tmp_path / f"a.{suffix}"
         path.write_bytes(data)
         return compute_hashes(path, suffix)[-1]
@@ -103,7 +109,7 @@ class TestJpeg:
         """A Takeout or tagging tool rewrites these and leaves the picture alone."""
         plain = scanned(self._with(self.CAMERA), "jpeg")
         assert plain is not None
-        assert scanned(self._with(*segments), "jpeg") == plain
+        assert scanned(self._with(*segments), "jpeg").content == plain.content
 
     def test_a_re_encoded_copy_is_another_picture(self, scanned):
         """It looks the same, but the camera's own pixels are gone from it."""
@@ -117,17 +123,65 @@ class TestJpeg:
         [CAMERA, _segment(0xE1, b"http://ns.adobe.com/xmp/extension/\0" + b"a depth map" * 20)],
         [CAMERA, _segment(0xE7, b"a maker's own data")],
         [CAMERA, _segment(0xE1, XMP_HEAD + EDITED)],
-        [CAMERA, _segment(0xE1, XMP_HEAD + _xmp('exif:GPSLatitude="25,2.1N"'))],
-        [CAMERA, _segment(0xE1, XMP_HEAD + _xmp('photoshop:DateCreated="2020-05-01T10:00:00"'))],
         [CAMERA, _segment(0xE1, XMP_HEAD + _xmp('GCamera:MotionPhoto="1"'))],
         [CAMERA, _segment(0xED, PHOTOSHOP + _resource(0x07D0, b"a clipping path"))],
         [_segment(0xE1, _exif(adobe_rgb=True))],
         [_segment(0xE1, _exif(note=b"how the HDR layer is applied"))],
-    ], ids=["orientation", "colour space", "profile", "extended xmp", "unknown", "lightroom edit", "a place only in xmp", "a date only in xmp", "motion photo",
+    ], ids=["orientation", "colour space", "profile", "extended xmp", "unknown", "lightroom edit", "motion photo",
             "clipping path", "adobe rgb", "maker note"])
     def test_what_is_not_plain_metadata_counts(self, scanned, segments):
         plain = scanned(self._with(self.CAMERA), "jpeg")
         assert scanned(self._with(*segments), "jpeg") not in (None, plain)
+
+    @pytest.mark.parametrize("segment", [
+        _segment(0xE1, _exif(date="2020:05:01 10:00:00")),
+        _segment(0xE1, _exif(place=(25, 121))),
+        _segment(0xE1, XMP_HEAD + _xmp('exif:GPSLatitude="25,2.1N"')),
+        _segment(0xE1, XMP_HEAD + _xmp('photoshop:DateCreated="2020-05-01"')),
+        _segment(0xE1, XMP_HEAD + _xmp('exif:DateTimeOriginal="2020-05-01T10:00"') + b"\0\0"),
+        _segment(0xE1, XMP_HEAD + _xmp('photoshop:City="Taipei"')),
+        _segment(0xED, PHOTOSHOP + _resource(0x0404, b"\x1c\x02\x37\x00\x0820200501")),
+    ], ids=["date", "place", "place in xmp", "day in xmp", "date in a padded packet", "city", "day for a news agency"])
+    def test_a_date_or_place_is_told_apart_from_the_picture(self, scanned, segment):
+        """A stripped copy may go for the full file. The full file may never go for the
+        stripped one, nor for one whose place an app has set to 0, 0."""
+        emptied = _segment(0xE1, _exif(place=(0, 0)))
+        first = [] if segment[4:8] == b"Exif" else [_segment(0xE1, _exif())]
+        full, bare = (scanned(self._with(*parts), "jpeg") for parts in ([*first, segment], [emptied]))
+        assert full.content == bare.content
+        assert held_by(full.facts, bare.facts)
+        assert not held_by(bare.facts, full.facts)
+
+    @pytest.mark.parametrize("broken", [
+        b"Exif\0\0" + b"XX*\0" + bytes(40),
+        _exif(date="2020:05:01 10:00:00").replace(b"\x87\x69\x00\x04\x00\x00\x00\x01\x00\x00\x00", b"\x87\x69\x00\x04\x00\x00\x00\x01\x7f\x00\x00"),
+        b"Exif\0\0" + struct.pack(">2sHIH", b"MM", 42, 8, 1) + struct.pack(">HHII", 0x8769, 4, 1, 26) + bytes(4)
+        + struct.pack(">HHHII", 1, 0x9003, 2, 20, 9_999) + bytes(4),
+    ], ids=["its header", "where the dates are", "where the date is"])
+    def test_an_exif_block_that_cannot_be_read_leaves_no_fingerprint(self, scanned, broken):
+        """Pillow reports it as empty, so the file looked as if it had no date to lose."""
+        assert broken != _exif(date="2020:05:01 10:00:00")
+        assert scanned(self._with(_segment(0xE1, broken)), "jpeg") is None
+
+    def test_a_phone_with_its_location_off_writes_an_empty_directory(self, scanned):
+        """Catches: every photo of such a phone counts as damaged and its copies all stay."""
+        block = struct.pack(">2sHIH", b"MM", 42, 8, 1) + struct.pack(">HHII", 0x8825, 4, 1, 26) + bytes(4) + bytes(6)
+        found = scanned(self._with(_segment(0xE1, b"Exif\0\0" + block)), "jpeg")
+        assert found is not None
+        assert found.facts == frozenset()
+
+    def test_a_damaged_field_that_is_no_date_does_no_harm(self, scanned):
+        block = struct.pack(">2sHIH", b"MM", 42, 8, 1) + struct.pack(">HHII", 0x8769, 4, 1, 26) + bytes(4)
+        block += struct.pack(">HHHII", 1, 0x9286, 7, 20, 9_999) + bytes(4)
+        assert scanned(self._with(_segment(0xE1, b"Exif\0\0" + block)), "jpeg") is not None
+
+    def test_a_file_with_thousands_of_places_has_none(self, scanned):
+        many = "".join(f"<rdf:li>place {n}</rdf:li>" for n in range(101))
+        packet = _xmp().replace(b"/></rdf:RDF>", (
+            '><e:LocationShown xmlns:e="http://iptc.org/std/Iptc4xmpExt/2008-02-29/"><rdf:Bag>'
+            + many + "</rdf:Bag></e:LocationShown></rdf:Description></rdf:RDF>"
+        ).encode())
+        assert scanned(self._with(_segment(0xE1, XMP_HEAD + packet)), "jpeg") is None
 
     def test_a_rewritten_packet_with_the_same_edit_still_matches(self, scanned):
         """exiftool writes attributes as elements and sorts them anew."""
@@ -194,6 +248,15 @@ class TestPngAndWebp:
         assert scanned(_saved(_photo(), "PNG", pnginfo=note), "png") == plain
         note.add_text("mxfile", "a whole drawing")
         assert scanned(_saved(_photo(), "PNG", pnginfo=note), "png") != plain
+
+    @pytest.mark.parametrize("compressed", [False, True])
+    def test_the_date_beside_a_png_comes_with_it(self, scanned, compressed):
+        note = PngImagePlugin.PngInfo()
+        note.add_text("Creation Time", "2020:05:01 10:00:00", zip=compressed)
+        dated, bare = (scanned(_saved(_photo(), "PNG", pnginfo=info), "png") for info in (note, None))
+        assert dated.content == bare.content
+        assert dated.facts
+        assert not bare.facts
 
     def test_one_changed_pixel_is_another_picture(self, scanned):
         """What the similarity number cannot see: it still reads 99 %."""
@@ -376,6 +439,11 @@ class TestRaw:
 
         assert placed((1, 2, b"N\0"), (29, 2, b"2024:01:01\0")) == self.PLAIN
         assert placed((1, 2, b"N\0"), (60000, 7, b"hidden here")) not in (None, self.PLAIN)
+
+    def test_the_date_for_a_news_agency_comes_with_a_raw(self):
+        found = picture_digest(_raw((33723, 7, b"\x1c\x02\x37\x00\x0820200501")))
+        assert found.content == self.PLAIN.content
+        assert found.facts == {("text", "20200501")}
 
     def test_the_maker_note_is_compared_by_field(self):
         """A tool that rewrites the file stores Apple's fields in another order."""

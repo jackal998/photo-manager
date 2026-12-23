@@ -21,6 +21,7 @@ Tests:
 from __future__ import annotations
 
 import contextlib
+import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -607,7 +608,45 @@ class TestAutoSelectPipeline:
         # Without this the scan no longer takes them for one picture and the test proves nothing.
         assert "EXACT" in {r["action"] for r in rows.values()}, rows
         assert {r["user_decision"] for r in rows.values()} == {""}
-        assert "KEEP" not in {r["action"] for r in rows.values()}, "The group must ask for a look."
+        assert "low" in {r["match_confidence"] for r in rows.values() if r["action"] == "EXACT"}, "The group must ask for a look."
+
+    def test_the_better_file_of_two_that_look_alike_is_suggested(self, tmp_path):
+        """Nothing is marked, and the user sees at once which of the two is the better one."""
+        from core.app_service.cancel_token import _CancelToken
+        from core.app_service.scan_runner import run_pipeline
+        from core.services.auto_select_rules import DEFAULT_RULES
+        from qa.web._lookalikes import write_lookalikes
+
+        src = tmp_path / "src"
+        src.mkdir()
+        write_lookalikes(src, "quality", kept_name="a_kept.jpg")
+        out = tmp_path / "manifest.sqlite"
+        run_pipeline(self._aggressive_config(src, out, DEFAULT_RULES), _CancelToken(), _SpyBus())
+        with contextlib.closing(sqlite3.connect(out)) as db:
+            stamped = db.execute("SELECT source_path FROM migration_manifest WHERE action = 'KEEP'").fetchall()
+        assert [Path(path).name for (path,) in stamped] == ["a_kept.jpg"]
+
+    @pytest.mark.skipif(os.name != "nt", reason="a junction is a Windows folder")
+    def test_a_folder_reached_twice_marks_none_of_its_files(self, tmp_path):
+        """Catches: the only file there is stands in the list twice, as its own copy."""
+        import _winapi
+        from dataclasses import replace
+
+        from core.app_service.cancel_token import _CancelToken
+        from core.app_service.scan_runner import run_pipeline
+        from core.services.auto_select_rules import DEFAULT_RULES
+
+        src = tmp_path / "src"
+        (src / "2020").mkdir(parents=True)
+        Image.new("RGB", (64, 64), (100, 150, 200)).save(src / "2020" / "a.jpg", "JPEG")
+        out = tmp_path / "manifest.sqlite"
+        _winapi.CreateJunction(str(src / "2020"), str(src / "again"))
+        config = self._aggressive_config(src, out, DEFAULT_RULES)
+        config = replace(config, recursive_map=dict.fromkeys(config.sources, True))
+        run_pipeline(config, _CancelToken(), _SpyBus())
+        with contextlib.closing(sqlite3.connect(out)) as db:
+            rows = db.execute("SELECT source_path, COALESCE(user_decision, '') FROM migration_manifest").fetchall()
+        assert [(Path(path).name, decision) for path, decision in rows] == [("a.jpg", "")]
 
     def test_default_config_rules_are_prd_defaults(self, tmp_path):
         from core.app_service.dtos import ScanConfig

@@ -46,6 +46,7 @@ try:
 except ImportError:
     _IMAGEHASH_AVAILABLE = False
 
+from scanner.facts import Fingerprint
 from scanner.grey_store import GREY_SIDE, GREY_SIG_BYTES, GreySig
 from scanner.thumb_store import Thumb
 from scanner.media import RAW_EXTENSIONS, is_video
@@ -130,7 +131,7 @@ class HashResult:
     camera: Optional[str] = None
     # Fingerprint of the picture without its metadata (``scanner.picture_digest``).
     # Scan-time only. None = never the same picture as anything.
-    picture_digest: bytes | None = None
+    picture_digest: Fingerprint | None = None
 
     def to_media_extract(self) -> "MediaExtract":  # noqa: F821 — runtime import
         """Convert this HashResult into a MediaExtract (#187 — PR 2).
@@ -275,7 +276,7 @@ class ManifestRow:
     content_group_id: Optional[str] = None
     # ``HashResult.picture_digest``, for auto-select at the end of the scan. NOT
     # written to the DB.
-    picture_digest: bytes | None = None
+    picture_digest: Fingerprint | None = None
 
 
 # ---------------------------------------------------------------------------

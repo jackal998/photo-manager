@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import shutil
 import sqlite3
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -2465,12 +2466,17 @@ class _EndlessVideo:
     def __init__(self):
         self.reading = threading.Event()
         self.closed = threading.Event()
+        self._real = tempfile.TemporaryFile()
 
     def __enter__(self):
         return self
 
     def __exit__(self, *exc):
         self.closed.set()
+
+    def fileno(self):
+        """The scan asks the system which file it has open; any real one will do."""
+        return self._real.fileno()
 
     def read(self, _size):
         self.reading.set()

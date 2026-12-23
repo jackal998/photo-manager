@@ -52,12 +52,13 @@ import os
 import threading
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional, Union
+from typing import TYPE_CHECKING, BinaryIO, Optional, Union
 
 from scanner.dedup import HashResult
 from scanner.exif import extract_pil_scoring_signals, parse_exif_date
 from scanner.grey_store import GREY_SIDE, GreyBytes
 from scanner.movie_digest import MovieDigest
+from scanner.facts import Fingerprint
 from scanner.picture_digest import picture_digest
 from scanner.thumb_store import ThumbBytes
 from scanner.thumbnail import (
@@ -184,29 +185,42 @@ def _stop_if_cancelled() -> None:
         raise ReadCancelled("scan cancelled")
 
 
-def compute_sha256(path: Path, movie: MovieDigest | None = None) -> str:
-    """Stream-compute SHA-256 of a file in 64 KB chunks. ``movie`` hears the same
+def compute_sha256(path: Path) -> str:
+    """SHA-256 of the file at ``path``, see :func:`_sha256_of`."""
+    with open(path, "rb") as handle:
+        return _sha256_of(handle)
+
+
+def _sha256_of(handle: BinaryIO, movie: MovieDigest | None = None) -> str:
+    """Stream-compute SHA-256 of an open file in 64 KB chunks. ``movie`` hears the same
     chunks, so a video is read once for both.
 
     Raises :class:`ReadCancelled` when the worker's scan is cancelled: a video
     of many GB must not be read to its end for a result nobody wants (#1036)."""
     h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for n, chunk in enumerate(iter(lambda: fh.read(65536), b"")):
-            if n % _CANCEL_CHECK_CHUNKS == 0:
-                _stop_if_cancelled()
-            h.update(chunk)
-            if movie is not None:
-                movie.feed(chunk)
+    for n, chunk in enumerate(iter(lambda: handle.read(65536), b"")):
+        if n % _CANCEL_CHECK_CHUNKS == 0:
+            _stop_if_cancelled()
+        h.update(chunk)
+        if movie is not None:
+            movie.feed(chunk)
     return h.hexdigest()
 
 
-def _streamed(path: Path, file_type: str) -> tuple[str, bytes | None]:
+def _stamped(record: "FileRecord", handle: BinaryIO) -> "FileRecord":
+    """``record`` with what the system says about the file that is open."""
+    seen = os.fstat(handle.fileno())
+    return replace(
+        record, mtime_ns=seen.st_mtime_ns, file_id=(seen.st_dev, seen.st_ino, seen.st_nlink)
+    )
+
+
+def _streamed(handle: BinaryIO, file_type: str) -> tuple[str, Fingerprint | None]:
     """``(SHA-256, fingerprint)`` of a file that is never held in memory."""
     if file_type not in ("mp4", "mov"):
-        return compute_sha256(path), None
+        return _sha256_of(handle), None
     movie = MovieDigest()
-    return compute_sha256(path, movie), movie.digest()
+    return _sha256_of(handle, movie), movie.digest()
 
 
 def _phash_quality(img: "Image.Image") -> float:
@@ -493,7 +507,8 @@ def compute_hashes(
     For videos SHA-256 is streamed in 64 KB chunks so large files never load into RAM.
     """
     if file_type in ("mp4", "mov", "gif", "skip"):
-        sha, digest = _streamed(path, file_type)
+        with path.open("rb") as handle:
+            sha, digest = _streamed(handle, file_type)
         return sha, None, None, None, None, None, None, None, None, None, None, None, digest
 
     # Single read: delegate all hash computation to _hashes_from_data.
@@ -573,7 +588,7 @@ def read_for_record(
     """READ stage: load raw bytes for ``record`` without any decoding.
 
     Returns ``(idx, record, data)``; for an image, ``record`` is a copy that
-    carries the file's ``mtime_ns``. ``data`` is:
+    carries the file's ``mtime_ns`` and ``file_id``. ``data`` is:
 
     * ``None``              — video/gif/skip; no bytes to read (SHA will be
                              streamed from disk in :func:`compute_from_bytes`).
@@ -591,7 +606,7 @@ def read_for_record(
         with record.path.open("rb") as handle:
             # Taken from the open file, before the read: a file replaced
             # during the scan can then never pass as the one hashed here.
-            stamped = replace(record, mtime_ns=os.fstat(handle.fileno()).st_mtime_ns)
+            stamped = _stamped(record, handle)
             return idx, stamped, handle.read()
     except OSError as exc:
         return idx, record, ReadFailure(type(exc).__name__, str(exc))
@@ -619,7 +634,9 @@ def compute_from_bytes(
     try:
         if data is None:
             # video/gif/skip: stream SHA from path, no perceptual hashes.
-            sha256, picture = _streamed(record.path, record.file_type)
+            with open(record.path, "rb") as handle:
+                record = _stamped(record, handle)
+                sha256, picture = _streamed(handle, record.file_type)
             phash = dhash = mean_color = raw_date = px_w = px_h = inmemory_signals = None
             phash_quality = rgb32 = grey128 = thumb = None
         else:

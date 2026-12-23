@@ -11,6 +11,7 @@ from typing import Optional
 
 import pytest
 
+from scanner.facts import Fingerprint
 from core.services.auto_select import top_score_path_per_group
 
 
@@ -935,9 +936,14 @@ class TestLiveVideoRule:
         assert trace.get("/b/IMG_1.MOV") != "B6:delete"
         # Same sound and picture, the time told in UTC: the same clip.
         for row in rows:
-            row.picture_digest = b"clip" if row.source_path.endswith("MOV") else None
+            row.picture_digest = Fingerprint(b"clip", frozenset()) if row.source_path.endswith("MOV") else None
         rows[2].shot_date = "2024-01-01T02:00:00"
         assert "/b/IMG_1.MOV" in _live_plan(rows, DEFAULT_RULES)[0]
+        # The clip that stays was stripped of the place.
+        for row in rows:
+            if row.source_path == "/b/IMG_1.MOV":
+                row.picture_digest = Fingerprint(b"clip", frozenset({("lat", 25.0), ("lon", 121.5)}))
+        assert "/b/IMG_1.MOV" not in _live_plan(rows, DEFAULT_RULES)[0]
 
 
 @dataclass
@@ -945,7 +951,7 @@ class _File(_Row):
     """A row with what the scan knows about the file itself."""
 
     source_hash: str = ""
-    picture_digest: bytes | None = None
+    picture_digest: Any = None  # bytes stand for a fingerprint without a date or place
     shot_date: str | None = "2024-01-01T10:00:00"
     file_size_bytes: int | None = 1_000_000
     pixel_width: int | None = None
@@ -953,6 +959,10 @@ class _File(_Row):
     gps_present: int = 0
     exif_tag_count: int | None = 3
     duplicate_of: str | None = None
+
+    def __post_init__(self) -> None:
+        if isinstance(self.picture_digest, bytes):
+            self.picture_digest = Fingerprint(self.picture_digest, frozenset())
 
 
 class TestUnprovenCopies:
@@ -968,8 +978,8 @@ class TestUnprovenCopies:
 
         given = {"confirm_below": level, "rules": replace(DEFAULT_RULES, **rules)}
         doubted = doubt_unproven_copies(rows, **given)
-        _, deletes = plan_auto_select(rows, aggressive=True, **given)
-        return doubted, deletes, groups_needing_look(rows, level)
+        self.stamped, deletes = plan_auto_select(rows, aggressive=True, doubted=doubted, **given)
+        return len(doubted), deletes, groups_needing_look(rows, level)
 
     def _pair(self, **copy) -> list[_File]:
         same = {"match_confidence": "high", "picture_digest": b"same"}
@@ -993,9 +1003,24 @@ class TestUnprovenCopies:
         {"gps_present": 1},
         {"file_size_bytes": 9_000_000},
         {"exif_tag_count": None},
-    ], ids=["other colours or quality", "damaged", "another time", "the only place", "holds more", "metadata not read"])
+        {"picture_digest": Fingerprint(b"same", frozenset({("text", "Taipei")}))},
+    ], ids=["other colours or quality", "damaged", "another time", "the only place", "holds more", "metadata not read",
+            "a fact the kept one lacks"])
     def test_anything_else_stays_and_asks_for_a_look(self, copy):
+        """The better file is still suggested: it carries the stamp."""
         assert self._plan(*self._pair(**copy)) == (1, set(), {"g1"})
+        assert self.stamped == {"/kept.jpg"}
+
+    def test_no_file_is_suggested_when_a_similar_one_is_uncertain_too(self):
+        kept, copy = self._pair(picture_digest=b"other")
+        similar = _File("/similar.jpg", "g1", 0.4, action="REVIEW_DUPLICATE", match_confidence="low")
+        self._plan(kept, copy, similar)
+        assert self.stamped == set()
+
+    def test_what_the_kept_file_holds_more_does_not_matter(self):
+        kept, copy = self._pair()
+        kept.picture_digest = Fingerprint(b"same", frozenset({("text", "Taipei")}))
+        assert self._plan(kept, copy)[1] == {"/copy.jpg"}
 
     def test_it_goes_only_when_the_user_lets_similar_photos_go(self):
         """B8 off at Medium marks similar photos. At High it does not, so an unproven
