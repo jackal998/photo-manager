@@ -201,6 +201,13 @@ code decides it, and which test or scenario pins it.
 - **Pins:** `tests/test_auto_select.py::TestLiveVideoRule::test_b6_video_follows_deleted_photo`, `tests/test_auto_select.py::TestLiveVideoRule::test_b6_renamed_video_follows_its_still`, `tests/test_auto_select.py::TestLiveVideoRule::test_decision3_video_spared_when_one_still_is_kept`, `tests/test_auto_select.py::TestLiveVideoRule::test_decision2_motion_guard_keeps_last_clip`, `tests/test_auto_select.py::TestLiveVideoRule::test_decision1_exact_video_spared_when_b3_off`, `tests/test_auto_select.py::TestLiveVideoRule::test_b6_never_deletes_a_keeper_video`, `tests/test_auto_select.py::TestLiveVideoRule::test_b6_off_is_today`
 - **Status:** pinned
 
+### R-SCAN-13 — A burst joins groups by camera and time, never makes a file a delete candidate, and is off in content mode
+
+- **Rule:** With `scan.burst_grouping` at `camera_run` (the default), stills of one camera make and model with gaps of at most 2 s share one group. A still without a camera model or a date is never a frame. A frame joined only by the burst stays undecided. The best-scoring row of every picture in a burst group is never in the delete set, and scores compare sizes only among the copies of one picture. A burst merges content groups and never splits one. A Live clip brought in with its still counts as in any other group (Live bonus in the score, R-SCAN-12). At `content`, groups are formed on content alone. Takes effect at the next scan.
+- **Owning code:** `scanner/dedup.py::_burst_edges`, `scanner/dedup.py::_join_bursts`, `scanner/scoring.py::score_group`, `core/services/auto_select.py::_protected_rows`, `core/services/burst_grouping.py::resolve_burst_grouping`
+- **Pins:** `tests/test_burst_grouping.py::TestWhichShotsJoin::test_one_camera_two_seconds_apart_is_one_group`, `tests/test_burst_grouping.py::TestWhichShotsJoin::test_not_a_burst`, `tests/test_burst_grouping.py::TestContentMode::test_different_pictures_of_one_burst_stay_apart`, `tests/test_burst_grouping.py::TestDeletesInsideABurst::test_best_copy_of_every_picture_is_protected`, `tests/test_burst_grouping.py::TestDeletesInsideABurst::test_the_mode_adds_no_delete`, `tests/test_burst_grouping.py::TestThroughTheScan::test_keep_best_never_trades_the_full_size_photo_for_a_small_copy`, `tests/test_burst_grouping.py::TestWhichShotsJoin::test_a_burst_never_splits_a_content_group`
+- **Status:** pinned
+
 ## SORT
 
 ### R-SORT-1 — Header clicks sort the result tree by File Name, Size and Action

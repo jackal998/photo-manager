@@ -61,7 +61,7 @@ const RULE_SPECS: readonly RuleSpec[] = [
     labelDefault: "Burst: keep every frame",
     help: "web.scan.rule_b5_off",
     helpDefault:
-      "When off, burst frames are judged as near-duplicates. Takes effect at the next scan.",
+      "When the burst frames inside one group, each at most 2 seconds after the one before, span more than 2 seconds, they are not suggested for delete just for looking alike. Otherwise, or when this is off, they can be. Takes effect at the next scan.",
     aggressiveOnly: false,
   },
   {

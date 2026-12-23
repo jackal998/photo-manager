@@ -220,6 +220,21 @@ class TestPatchSettings:
             assert resp.status_code == 422, junk
         assert tmp_settings.read_text(encoding="utf-8") == before
 
+    def test_burst_grouping_round_trip_and_junk(self, client, tmp_settings: Path):
+        """GROUPING 20 - the burst mode reads "camera_run" when unset, round-trips a
+        PATCH, and an unknown value is a 422 that writes nothing."""
+        key = "scan.burst_grouping"
+        assert client.get("/api/settings").json()[key] == "camera_run"
+        assert client.patch(
+            "/api/settings", json={"updates": {key: "content"}}
+        ).status_code == 200
+        assert client.get("/api/settings").json()[key] == "content"
+        before = tmp_settings.read_text(encoding="utf-8")
+        for junk in ("always", True, None):
+            resp = client.patch("/api/settings", json={"updates": {key: junk}})
+            assert resp.status_code == 422, junk
+        assert tmp_settings.read_text(encoding="utf-8") == before
+
     def test_cloud_analysis_opt_in_round_trip(self, client, tmp_settings: Path):
         """scan.cloud_analysis_opt_in (privacy policy) is a boolean switch that
         defaults to false when unset, round-trips true and false through PATCH

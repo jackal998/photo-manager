@@ -70,6 +70,9 @@ class PhotoRecord:
     # against. None for rows that could not be measured, and for every row
     # of an older manifest.
     similarity: int | None = None
+    # Set only when a burst joined this row's group: rows with the same value are
+    # the ones their pictures alone would group (scanner/dedup.py, GROUPING 20).
+    content_group_id: str | None = None
     # The classifier's reason for this row's grouping (dedup's reason string,
     # e.g. "near-duplicate (hamming=3)" or "unique"); "" when the manifest
     # predates the column or the row is ungrouped. Served to the web tree.

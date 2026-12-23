@@ -411,6 +411,7 @@ def compute_score(
     row: "ManifestRow",
     group_rows: list["ManifestRow"],
     weights: dict[str, float] = DEFAULT_WEIGHTS,
+    picture_rows: list["ManifestRow"] | None = None,
 ) -> Optional[float]:
     """Composite keep-worthiness score in ``[0.0, 1.0]``, or ``None``.
 
@@ -420,6 +421,9 @@ def compute_score(
     its own action (it is not decided by its HEIC) and is not a standalone
     ranking candidate. Under rule B6 its delete decision follows its photo
     (``core/services/live_photo.py``).
+
+    ``picture_rows`` (default: the whole group) are the rows resolution and file
+    size are compared with; see :func:`score_group`.
 
     Pure function: no I/O, no globals. Same (row, group_rows, weights)
     always produces the same result.
@@ -434,10 +438,11 @@ def compute_score(
     fmt_penalty = FORMAT_PENALTY.get(_suffix(row), _DEFAULT_FORMAT_PENALTY)
     derived_penalty = DERIVED_PENALTY if row.xmp_derived else 0.0
 
+    copies = group_rows if picture_rows is None else picture_rows
     # Tier 2 — weighted continuous composite.
     tier2 = (
-        weights["resolution"]    * _score_resolution(row, group_rows)
-        + weights["file_size"]     * _score_file_size(row, group_rows)
+        weights["resolution"]    * _score_resolution(row, copies)
+        + weights["file_size"]     * _score_file_size(row, copies)
         + weights["exif_complete"] * _score_exif_completeness(row)
         + weights["date_prov"]     * _score_date_provenance(row)
         + weights["gps"]           * _score_gps(row)
@@ -460,10 +465,18 @@ def score_group(
     skips None entries and locked rows, then applies KEEP/DELETE to the
     survivors.
 
+    GROUPING 20: a group that a burst joined holds several pictures. Resolution
+    and file size are compared among the copies of one picture
+    (``content_group_id``), so another frame of the burst never changes which
+    copy is the better one. A Live clip still finds its still group-wide.
+
     Pure function — sample fixtures and weights, get deterministic scores.
     """
+    pictures: dict[str | None, list] = {}
+    for r in group_rows:
+        pictures.setdefault(r.content_group_id, []).append(r)
     return {
-        r.source_path: compute_score(r, group_rows, weights)
+        r.source_path: compute_score(r, group_rows, weights, pictures[r.content_group_id])
         for r in group_rows
     }
 

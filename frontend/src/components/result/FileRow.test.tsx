@@ -311,6 +311,16 @@ describe("FileRow why and how sure (#1047)", () => {
     expect(chip?.textContent).toBe("Keep all · burst");
   });
 
+  it("renders the burst chip with its explanation, before low confidence", () => {
+    const rowEl = renderRow(
+      makeRow({ burst_joined: true, keep_all: false, match_confidence: "low" })
+    );
+    const chip = rowEl.querySelector<HTMLElement>("[data-verdict-chip]");
+    expect(chip?.dataset.verdictChip).toBe("burst_joined");
+    expect(chip?.textContent).toBe("Joined by burst");
+    expect(chip?.title).toMatch(/can still suggest it for delete/);
+  });
+
   it("renders the low-confidence chip", () => {
     const rowEl = renderRow(makeRow({ match_confidence: "low" }));
     const chip = rowEl.querySelector<HTMLElement>("[data-verdict-chip]");

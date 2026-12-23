@@ -30,6 +30,7 @@ from __future__ import annotations
 from collections import defaultdict
 from itertools import groupby
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Iterable
 
 from core.services.auto_select_rules import LEGACY_RULES, RuleToggles
@@ -320,6 +321,36 @@ def _raw_displaced_keepers(rows: Iterable, keepers: set[str]) -> set[str]:
     return protected
 
 
+def _by_content_group(rows: Iterable) -> list:
+    """GROUPING 20: the rows of burst-joined groups, regrouped by content.
+
+    A burst group holds several pictures, each perhaps with copies. Rows of a
+    group that content alone formed carry no ``content_group_id`` and are left
+    out."""
+    return [
+        SimpleNamespace(
+            group_id=row.content_group_id, source_path=row.source_path, score=row.score
+        )
+        for row in rows
+        if getattr(row, "content_group_id", None) is not None
+    ]
+
+
+def _protected_rows(rows: list, keepers: set[str]) -> tuple[set[str], set[str]]:
+    """Return ``(keepers, raw_protected)`` for the delete chain.
+
+    In a burst-joined group the best row of every picture counts as a keeper too,
+    and #824 is read per picture as well as per group. Without this, one keeper
+    for the whole burst would let the best copy of every other frame be deleted
+    in favour of a worse one."""
+    pictures = _by_content_group(rows)
+    picture_keepers = top_score_path_per_group(pictures)
+    raw_protected = _raw_displaced_keepers(rows, keepers) | _raw_displaced_keepers(
+        pictures, picture_keepers
+    )
+    return keepers | picture_keepers, raw_protected
+
+
 def _delete_blocker(
     row: object,
     keepers: set[str],
@@ -417,7 +448,7 @@ def _aggressive_sets(
     ``base`` is the rule chain of :func:`_delete_blocker` alone. ``followers``
     is empty unless ``rules.b6`` is on, so with B6 off the delete set is v1's.
     """
-    raw_protected = _raw_displaced_keepers(rows, keepers)
+    keepers, raw_protected = _protected_rows(rows, keepers)
     base = {
         row.source_path for row in rows
         if _delete_blocker(
@@ -469,6 +500,9 @@ def non_keepers_for_aggressive_delete(
     outscored into the delete set; without this, the review-time
     ``apply_best_copy`` path wrote ``decision='delete'`` onto a JPEG export
     that nothing had asked to delete before.
+
+    GROUPING 20 — in a group that a burst joined, the best row of each picture is
+    protected too (:func:`_protected_rows`).
 
     PR-4a — ``rules`` (see :mod:`core.services.auto_select_rules`) narrows
     this set. B4 off drops the #824 protection above. B3 off spares every
@@ -567,10 +601,10 @@ def rule_trace(
     trace = {path: "B1:keep" for path in stamped}
     if not aggressive:
         return trace
-    raw_protected = _raw_displaced_keepers(rows, keepers)
+    protected, raw_protected = _protected_rows(rows, keepers)
     for row in rows:
         blocker = _delete_blocker(
-            row, keepers, raw_protected, confirm_below=confirm_below, rules=rules
+            row, protected, raw_protected, confirm_below=confirm_below, rules=rules
         )
         if blocker is None:
             trace[row.source_path] = (

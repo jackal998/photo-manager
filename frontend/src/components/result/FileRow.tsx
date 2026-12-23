@@ -12,7 +12,13 @@ import {
   formatDate,
   formatDims,
 } from "@/lib/format";
-import { rowTooltip, verdictChip, verdictChipLabel } from "@/lib/reason";
+import {
+  rowTooltip,
+  verdictChip,
+  verdictChipLabel,
+  verdictChipTooltip,
+  type VerdictChip,
+} from "@/lib/reason";
 import type { FileRow as FileRowData } from "@/api/types";
 import {
   COLUMNS,
@@ -40,6 +46,15 @@ import {
 // header reads the same registry, so deriving the body cell's classes from it
 // is what stops the two drifting (layout REPLY L2 — size · date · dims · score
 // are machine values and must align digit-over-digit down the column).
+// The burst chip is information, not a warning: neutral, no border, the
+// similarity badge's metrics (design ruling 2026-12-23).
+const CHIP_CLASS: Record<VerdictChip, string> = {
+  keep_all: "border border-hairline px-1.5 py-px text-[10px] font-medium text-ink-muted",
+  burst_joined: "bg-titlebar px-2 py-[2px] text-[11px] font-semibold text-ink-muted",
+  low_confidence:
+    "border border-caution-line bg-caution-bg px-1.5 py-px text-[10px] font-medium text-caution-ink",
+};
+
 const COLUMN_BY_ID = Object.fromEntries(
   COLUMNS.map((c) => [c.id, c])
 ) as Record<ColumnId, (typeof COLUMNS)[number]>;
@@ -253,13 +268,8 @@ export function FileRow({ row, groupId, groupNumber, columnWidths, visibleCols, 
           {chip !== null && (
             <span
               data-verdict-chip={chip}
-              title={verdictChipLabel(chip, t)}
-              className={cn(
-                "flex-shrink-0 rounded-[5px] border px-1.5 py-px text-[10px] font-medium",
-                chip === "keep_all"
-                  ? "border-hairline text-ink-muted"
-                  : "border-caution-line bg-caution-bg text-caution-ink"
-              )}
+              title={verdictChipTooltip(chip, t)}
+              className={cn("flex-shrink-0 rounded-[5px]", CHIP_CLASS[chip])}
             >
               {verdictChipLabel(chip, t)}
             </span>

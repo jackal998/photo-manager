@@ -371,6 +371,19 @@ SCAN_CONFIRM_BELOW = "scan-confirm-below"
 """'Ask me to confirm when confidence is below' select (Advanced settings, PR-3):
 'high' (default) or 'medium'. Saved on change to scan.auto_select.confirm_below."""
 
+SCAN_BURST_GROUPING = "scan-burst-grouping"
+"""GROUPING 20 — the 'Burst: how photos are grouped' radio group (Advanced
+settings, above Rules). Saved on change to scan.burst_grouping."""
+
+SCAN_BURST_GROUPING_CAMERA_RUN = "scan-burst-grouping-camera-run"
+"""Its 'Whole burst in one group' radio (camera_run, the default)."""
+
+SCAN_BURST_GROUPING_CONTENT = "scan-burst-grouping-content"
+"""Its 'Only photos that look alike' radio (content)."""
+
+SCAN_BURST_GROUPING_ERROR = "scan-burst-grouping-error"
+"""The line shown when the setting could not be saved."""
+
 SCAN_AUTOTUNE = "scan-autotune"
 """'Auto-tune reader concurrency' checkbox (Advanced settings) — default ON
 (opt-out, #551 Phase 4); never changes grouping."""

@@ -81,6 +81,9 @@ class MediaExtract:
     # GROUPING 10 (G1) — Apple ContentIdentifier, upper-cased. Equal on a Live
     # Photo still and its video; None when absent or stripped.
     content_identifier: Optional[str] = None
+    # GROUPING 20 — make and model (``scanner.exif.camera_text``), the burst
+    # grouping key. None when the file names no camera model.
+    camera: Optional[str] = None
     mtime: Optional[datetime] = None
     ctime: Optional[datetime] = None
 

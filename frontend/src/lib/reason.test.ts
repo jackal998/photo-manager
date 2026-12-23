@@ -36,6 +36,10 @@ function makeRow(overrides: Partial<FileRow> = {}): FileRow {
 }
 
 describe("verdictChip", () => {
+  it("verdictChip prefers keep_all over burst_joined", () => {
+    expect(verdictChip(makeRow({ keep_all: true, burst_joined: true }))).toBe("keep_all");
+  });
+
   it("verdictChip prefers keep_all over low", () => {
     // A burst member that is also low-confidence: "keep all" is the decision
     // that changes what the user does, so it wins the one chip slot.

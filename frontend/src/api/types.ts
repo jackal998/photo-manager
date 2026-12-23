@@ -58,6 +58,9 @@ export interface FileRow {
    *  server derives it from the scanner's burst prefix; the client never
    *  parses `reason` for it. */
   keep_all?: boolean;
+  /** GROUPING 20 — true for a picture that only a burst brought into the group:
+   *  not the same picture as the Ref. All its copies carry it. Server-derived. */
+  burst_joined?: boolean;
   /** PR-3 — the threshold level: "high" (EXACT / high match), "medium"
    *  (REVIEW_DUPLICATE: pixels differ), "low", or null (unrated, ignored). The
    *  server computes it; the client never derives it from an English prefix. */
@@ -67,6 +70,9 @@ export interface FileRow {
 /** PR-3 — the auto-select confirm threshold: a group with a row below it needs
  *  a look and gets no keeper stamp. */
 export type ConfirmBelow = "high" | "medium";
+
+/** GROUPING 20 — what a burst does to the groups (`scan.burst_grouping`). */
+export type BurstGrouping = "camera_run" | "content";
 
 /** PR-4a — the auto-select rule ids, and one on/off flag per id. */
 export type RuleId = "B3" | "B4" | "B5" | "B6" | "B7" | "B8";
@@ -172,6 +178,8 @@ export interface WebScanRequest {
   auto_select_confirm_below?: ConfirmBelow;
   /** PR-4a — the rule toggles; omitted, the server reads settings. */
   auto_select_rules?: RuleToggles;
+  /** GROUPING 20 — omitted, the server reads settings. */
+  burst_grouping?: BurstGrouping;
   autotune_read_knee?: boolean;
   autotune_knees?: Record<string, number>;
 }
@@ -237,6 +245,8 @@ export interface SettingsMap {
    * refused with 422; the client resolves a missing id to its default.
    */
   "scan.auto_select.rules"?: Partial<Record<string, unknown>> | null;
+  /** GROUPING 20: the burst grouping mode; any other value is refused with 422. */
+  "scan.burst_grouping"?: BurstGrouping | null;
 }
 
 // ---------------------------------------------------------------------------

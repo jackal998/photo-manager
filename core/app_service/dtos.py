@@ -12,6 +12,7 @@ from pathlib import Path
 
 from core.services.auto_select import DEFAULT_CONFIRM_BELOW
 from core.services.auto_select_rules import DEFAULT_RULES, RuleToggles
+from core.services.burst_grouping import DEFAULT_BURST_GROUPING
 
 # Near-duplicate Hamming-distance range accepted for the pHash and dHash
 # thresholds (#823, #876). The floor is 2, not 1: ``classify`` groups on
@@ -84,6 +85,8 @@ class ScanConfig:
     # PR-4a: B5/B7 act at classify in every mode; B3/B4/B8 narrow aggressive deletes.
     # PR-4b: B6 adds Live-video followers to aggressive deletes.
     auto_select_rules: RuleToggles = DEFAULT_RULES
+    # GROUPING 20: "camera_run" groups a whole burst, "content" ignores bursts.
+    burst_grouping: str = DEFAULT_BURST_GROUPING
 
     # Read-knee autotune (#551): ramp per-device read concurrency to a measured knee.
     autotune_read_knee: bool = False

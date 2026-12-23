@@ -165,12 +165,17 @@ def _build_file_row(
     ref_phash: str | None,
     measured: bool = False,
     ref_gone: bool = False,
+    other_picture: bool = False,
 ) -> dict[str, Any]:
     """Build a FileRow dict for one PhotoRecord."""
     action = getattr(record, "action", "") or ""
     raw_decision = getattr(record, "user_decision", "") or ""
     file_path = str(getattr(record, "file_path", ""))
     reason: str = getattr(record, "reason", "") or ""
+    # The verdict of a row that a burst put next to another picture's Ref is about a
+    # copy of its own picture. Its relation to the Ref is only the group, so it must
+    # not read as a copy of it (badge, delete confirmation).
+    ref_action = "" if other_picture else action
 
     return {
         "file_path": file_path,
@@ -181,9 +186,9 @@ def _build_file_row(
         "is_locked": bool(getattr(record, "is_locked", False)),
         "is_ref_winner": is_ref_winner,
         "similarity": (
-            measured_similarity(action, record, is_ref_winner, ref_gone)
+            measured_similarity(ref_action, record, is_ref_winner, ref_gone)
             if measured
-            else compute_similarity(action, record, is_ref_winner, ref_phash)
+            else compute_similarity(ref_action, record, is_ref_winner, ref_phash)
         ),
         "score": getattr(record, "score", None),
         # #680 — the per-dimension signals the composite ``score`` is built
@@ -218,7 +223,22 @@ def _build_file_row(
         # adds the classifier-action medium tier that match_confidence lacks.
         "confidence_level": row_confidence_level(record),
         "keep_all": reason.startswith(BURST_PREFIX),
+        # GROUPING 20. A video is never a burst frame: a Live clip came with its still.
+        "burst_joined": other_picture and not _is_video(file_path),
     }
+
+
+def _other_picture(record: Any, ref: Any | None) -> bool:
+    """True for a row that is another picture than the Ref, in a group a burst
+    joined (GROUPING 20). ``content_group_id`` is set only in such a group, and
+    copies of one picture share it. Without a Ref there is nothing to differ
+    from, so no row is marked."""
+    picture = getattr(record, "content_group_id", None)
+    return (
+        ref is not None
+        and picture is not None
+        and picture != getattr(ref, "content_group_id", None)
+    )
 
 
 def serialize_groups(groups: list[Any]) -> list[dict[str, Any]]:
@@ -242,7 +262,9 @@ def serialize_groups(groups: list[Any]) -> list[dict[str, Any]]:
         ref_gone = _measured_ref_gone(ref)
 
         file_rows = [
-            _build_file_row(record, record is ref, ref_phash, measured, ref_gone)
+            _build_file_row(
+                record, record is ref, ref_phash, measured, ref_gone, _other_picture(record, ref)
+            )
             for record in items_list
         ]
 
