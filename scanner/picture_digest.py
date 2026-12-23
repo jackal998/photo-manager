@@ -50,8 +50,11 @@ _XMP_METADATA = frozenset({
     "http://www.metadataworkinggroup.com/schemas/regions/",
 })
 _RDF = "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}"
-_XMP_BODY = re.compile(rb"<x:xmpmeta\b.*</x:xmpmeta\s*>|<rdf:RDF\b.*</rdf:RDF\s*>", re.DOTALL)
-_XMP_WRAPPER = re.compile(rb"<\?xpacket[^>]*\?>|\xef\xbb\xbf|[\s\0]+")
+_XMP_ROOTS = ((b"<x:xmpmeta", b"</x:xmpmeta>"), (b"<rdf:RDF", b"</rdf:RDF>"))
+# Real packets have some kilobytes. Reading a damaged one must not cost gigabytes.
+_XMP_BYTES_MAX = 1 << 20
+_XMP_LONG_NAME = re.compile(rb"""xmlns[^=<>]{0,99}=\s{0,9}["'][^"'<>]{512}""")
+_XMP_WRAPPER = re.compile(rb"<\?xpacket[^<>]*\?>|\xef\xbb\xbf|[\s\0]+")
 # Photoshop's block: IPTC text, its checksum and the print resolution. Clipping
 # paths and layers live there too, and count.
 _PHOTOSHOP_METADATA = frozenset({0x0404, 0x0425, 0x03ED})
@@ -87,6 +90,7 @@ _TIFF_SIZES = {
 }
 # Tags that hold file positions: the data there counts, not the position.
 _TIFF_IMAGES = {273: 279, 324: 325, 513: 514}
+_TIFF_POSITIONS = {3: "H", 4: "I", 13: "I"}
 _INTEROP = 40965
 _TIFF_DIRECTORIES = (330, 34665, _INTEROP, _TIFF_GPS)
 # Apple's maker note is a directory of its own, with positions counted from its
@@ -140,17 +144,27 @@ def _shown_as(opened: Image.Image | None) -> Iterator[Part]:
 def _xmp_part(packet: bytes) -> Iterator[Part]:
     """The properties of an XMP packet that are not plain metadata, in one order
     and one spelling: a tool that rewrites the packet may change both."""
+    if len(packet) > _XMP_BYTES_MAX or _XMP_LONG_NAME.search(packet):
+        raise ValueError("XMP too large")
     if not _XMP_WRAPPER.sub(b"", packet):
         return
-    found = _XMP_BODY.search(packet)
-    if not found or _XMP_WRAPPER.sub(b"", packet[:found.start()] + packet[found.end():]):
+    opening, closing = next(root for root in _XMP_ROOTS if root[0] in packet)
+    start, end = packet.index(opening), packet.rindex(closing) + len(closing)
+    if _XMP_WRAPPER.sub(b"", packet[:start] + packet[end:]):
         raise ValueError("unknown XMP packet")
-    root = ElementTree.fromstring(found[0])
-    rdf = root if root.tag == _RDF + "RDF" else root.find(_RDF + "RDF")
-    kept = sorted(
-        value for value in _xmp_values(rdf if rdf is not None else root, ())
-        if not value[0] or value[0][0].partition("}")[0][1:] not in _XMP_METADATA
-    )
+    root = ElementTree.fromstring(packet[start:end])
+    rdf = [root] if root.tag == _RDF + "RDF" else list(root)
+    if len(rdf) != 1 or rdf[0].tag != _RDF + "RDF":
+        raise ValueError("unknown XMP packet")
+    kept, room = [], 4 * _XMP_BYTES_MAX
+    for path, value in _xmp_values(rdf[0], ()):
+        if path and path[0].partition("}")[0][1:] in _XMP_METADATA:
+            continue
+        room -= sum(map(len, path)) + len(value)
+        if room < 0:
+            raise ValueError("XMP too large")
+        kept.append((path, value))
+    kept.sort()
     if kept:
         yield "xmp", repr(kept).encode()
 
@@ -314,6 +328,7 @@ def _tiff_parts(data: bytes, view: memoryview) -> Iterator[Part]:
         spans.append((8, 8 + len(_APPLE_SIGNATURE)))
     todo = [(first, True)]
     seen: set[int] = set()
+    texts: set[int] = set()
     yield "tiff", view[:4]
     while todo:
         offset, counts = todo.pop(0)
@@ -329,8 +344,12 @@ def _tiff_parts(data: bytes, view: memoryview) -> Iterator[Part]:
             if size > 4:
                 spans.append((start, start + size))
             if tag in _TIFF_DIRECTORIES or tag in _TIFF_IMAGES or tag in _TIFF_IMAGES.values():
-                numbers[tag] = struct.unpack_from(f"{order}{count}{'H' if kind == 3 else 'I'}", data, start)
+                numbers[tag] = struct.unpack_from(f"{order}{count}{_TIFF_POSITIONS[kind]}", data, start)
         for tag, kind, _, start, size in fields:
+            if tag in (_TIFF_XMP, _TIFF_PHOTOSHOP):
+                if start in texts:
+                    raise ValueError("a text twice")
+                texts.add(start)
             if tag in _TIFF_DIRECTORIES:
                 todo += [(target, counts and tag != _TIFF_GPS) for target in numbers[tag]]
             elif tag in _TIFF_IMAGES:
@@ -433,6 +452,8 @@ def _heif_items(
         if item in xmp:
             if not in_file:
                 raise ValueError("XMP outside the file data")
+            if sum(size for _, size in pieces) > _XMP_BYTES_MAX:
+                raise ValueError("XMP too large")
             yield from _xmp_part(b"".join(data[start:start + size] for start, size in pieces))
         if item in metadata:
             continue
@@ -480,4 +501,6 @@ def _heif_places(data: bytes, at: int, end: int) -> dict[int, tuple[bool, list[t
         if item in places:
             raise ValueError("an item twice")
         places[item] = (method == 0, pieces)
+    if at != end:
+        raise ValueError("bytes after the last place")
     return places

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import struct
+import time
 import zlib
 from collections.abc import Sequence
 from pathlib import Path
@@ -257,6 +258,7 @@ class TestHeic:
         with_xmp = [picture_digest(_heic(_photo(), exif=_exif("a"), xmp=x)) for x in (RATED, _xmp('xmp:Rating="1"'), EDITED)]
         assert None not in with_xmp
         assert with_xmp[0] == with_xmp[1] != with_xmp[2]
+        assert picture_digest(_heic(_photo(), xmp=RATED + b" " * (1 << 20))) is None
 
     def test_how_an_item_is_shown_and_what_is_left_over_count(self):
         """Properties (size, colour, rotation), references between items, and bytes
@@ -391,10 +393,31 @@ class TestRaw:
         """A damaged directory could hide data behind another field, or make a
         small file cost minutes."""
         assert picture_digest(_raw((60000, 7, b"x" * 9), (60000, 7, b"y" * 9))) is None
+        many = _directory([(tag, 7, b"" * 5) for tag in range(1000, 1400)], 8)
+        shared = bytearray(b"II*\0" + _long(8) + many + b"x" * 50_000)
+        for entry in range(10, 10 + 400 * 12, 12):
+            struct.pack_into("<II", shared, entry + 4, 50_000, 8 + len(many))
+        assert picture_digest(bytes(shared)) is None
         data = _raw((305, 2, b"another tool\0"))
         at = data.index(struct.pack("<HHI", 305, 2, 13)) + 8
         start = struct.unpack_from("<I", data, at)[0]
         assert picture_digest(data[:at] + _long(start + 4) + data[at + 4:]) is None
+
+    @pytest.mark.parametrize("packet", [
+        b"<?xpacket" * 50_000,
+        b"<rdf:RDF " * 50_000,
+        RATED + b" " * (1 << 20),
+        _xmp(*(f'crs:P{n}="1"' for n in range(4000))).replace(b"camera-raw-settings", b"n" * 100_000),
+        RATED.replace(b"</x:xmpmeta>", b"<rdf:RDF><rdf:Description crs:Exposure2012='1' xmlns:crs='c'/></rdf:RDF></x:xmpmeta>")
+        .replace(b"<x:xmpmeta ", b'<x:xmpmeta xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '),
+        _xmp().replace(b"/></rdf:RDF>", b">" + b"<crs:a>" * 400 + b"<crs:b>1</crs:b>" * 40_000 + b"</crs:a>" * 400
+                       + b"</rdf:Description></rdf:RDF>"),
+    ], ids=["repeated wrapper", "repeated root", "huge", "long names", "second body", "deep paths"])
+    def test_a_packet_built_to_cost_or_to_hide_gives_none(self, packet):
+        """The first four took up to half a minute or gigabytes of memory."""
+        started = time.perf_counter()
+        assert picture_digest(_raw((700, 1, packet))) is None
+        assert time.perf_counter() - started < 2
 
     def test_a_cut_file_and_a_foreign_format_give_none(self):
         assert picture_digest(_raw()[:-10]) is None
