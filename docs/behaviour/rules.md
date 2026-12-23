@@ -210,9 +210,9 @@ code decides it, and which test or scenario pins it.
 
 ### R-SCAN-14 — Aggressive auto-select marks the scan's original only when the kept file is the very same picture
 
-- **Rule:** The scan names one file of a picture its original (no duplicate action), and the score may keep a copy of it. The original is marked for delete only when a kept file of its group has the same bytes, or has exactly the same pixels, the same known capture time, and the original is at most 4 KB larger. Anything unknown keeps it. It is judged as an `EXACT` row, so B3 off spares it. A group that needs a look keeps its original, and a Live video beside its photo is left to B6.
-- **Owning code:** `core/services/auto_select.py::identical_to_keeper`, `scanner/picture_digest.py::pixel_digest`
-- **Pins:** `tests/test_auto_select.py::TestIdenticalToKeeper::test_any_doubt_keeps_it`, `tests/test_auto_select.py::TestIdenticalToKeeper::test_it_must_match_the_file_that_stays`, `tests/test_picture_digest.py::TestDecodedFormats::test_one_changed_pixel_is_another_picture`, `tests/test_scan_runner.py::TestAutoSelectPipeline::test_the_original_goes_only_for_a_kept_copy_with_its_very_pixels`, `qa/web/scenarios/s57_scan_auto_select_aggressive.py`
+- **Rule:** The scan names one file of a picture its original (no duplicate action), and the score may keep a copy of it. The original is marked for delete only when a kept file of its group has the same bytes, or differs in nothing but metadata, has the same known capture time, and the original is at most 4 KB larger. Anything unknown keeps it. It is judged as an `EXACT` row, so B3 off spares it. A group that needs a look keeps its original, and a Live video beside its photo is left to B6.
+- **Owning code:** `core/services/auto_select.py::identical_to_keeper`, `scanner/picture_digest.py::picture_digest`
+- **Pins:** `tests/test_auto_select.py::TestIdenticalToKeeper::test_any_doubt_keeps_it`, `tests/test_auto_select.py::TestIdenticalToKeeper::test_it_must_match_the_file_that_stays`, `tests/test_picture_digest.py::TestPngAndWebp::test_one_changed_pixel_is_another_picture`, `tests/test_picture_digest.py::TestRaw::test_everything_else_counts`, `tests/test_scan_runner.py::TestAutoSelectPipeline::test_the_original_goes_only_for_a_kept_copy_with_its_very_pixels`, `qa/web/scenarios/s57_scan_auto_select_aggressive.py`
 - **Status:** pinned
 
 ## SORT

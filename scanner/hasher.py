@@ -57,7 +57,7 @@ from typing import TYPE_CHECKING, Optional, Union
 from scanner.dedup import HashResult
 from scanner.exif import extract_pil_scoring_signals, parse_exif_date
 from scanner.grey_store import GREY_SIDE, GreyBytes
-from scanner.picture_digest import digest_or_none, jpeg_digest, pixel_digest, tiff_digest
+from scanner.picture_digest import picture_digest
 from scanner.thumb_store import ThumbBytes
 from scanner.thumbnail import (
     SCAN_ONLY,
@@ -147,7 +147,7 @@ except ImportError:
 # folded into ONE bump so that re-scan is needed once, not twice.
 # "7" — the picture fingerprint (scanner/picture_digest.py), a 13th return
 # element. No hash VALUE changes. Measured per file with the bytes in memory:
-# JPEG 2 ms, DNG 32 ms, 12 MP HEIC 70 ms.
+# JPEG 5 ms, DNG 27 ms, HEIC 3 ms, PNG 2 ms.
 HASH_RECIPE_VERSION = "7"
 
 # Shrink-on-load target shared by every pixel path, so RAW and JPEG hash at the
@@ -268,15 +268,6 @@ def _grey_for_route(
     return _grey_signature(img)
 
 
-def _orientation(img: "Image.Image") -> int:
-    """The EXIF Orientation of an opened file; 1 (upright) when it has none or
-    its EXIF block is damaged, as :func:`turn_upright` reads it."""
-    try:
-        return int(img.getexif().get(0x0112, 1))
-    except Exception:  # pylint: disable=broad-exception-caught  # noqa: BLE001
-        return 1
-
-
 def _thumbnail_or_none(make, source) -> bytes | None:
     """``make(source)``, or ``None`` when the thumbnail cannot be made. A
     thumbnail is an extra: its failure must never cost a file its hashes."""
@@ -380,7 +371,7 @@ def _hashes_from_data(
             img, fallback_w, fallback_h, raw_grey, raw_thumb = _raw_preview_and_sizes(str(path))
             if px_w is None:
                 px_w, px_h = fallback_w, fallback_h
-        digest = digest_or_none(tiff_digest, data)
+        digest = picture_digest(data)
         # True sensor dimensions come from rawpy metadata, never from the
         # embedded preview — on ProRAW the preview is the full 8064×6048 frame,
         # on other bodies it can be a small thumbnail; neither is authoritative.
@@ -418,17 +409,11 @@ def _hashes_from_data(
                 # In place: an Orientation-1 file (the common case) costs
                 # nothing extra against the #453 per-worker RAM ceiling. A
                 # damaged EXIF block leaves the un-rotated pixels to hash.
-                # The fingerprint needs the tag too: turning the picture clears it.
-                orientation = _orientation(pil_img)
+                # The fingerprint reads the tag too: turning the picture clears it.
+                digest = picture_digest(data, pil_img)
                 turn_upright(pil_img)
                 img = pil_img.convert("RGB")
                 img.load()
-                if is_jpeg:
-                    digest = digest_or_none(jpeg_digest, data, orientation)
-                else:
-                    digest = digest_or_none(
-                        pixel_digest, pil_img, img, pil_img.format or file_type
-                    )
                 # The thumbnail alone needs the transparency.
                 if pil_img.has_transparency_data:
                     picture = with_transparency(pil_img)

@@ -351,18 +351,19 @@ def _protected_rows(rows: list, keepers: set[str]) -> tuple[set[str], set[str]]:
     return keepers | picture_keepers, raw_protected
 
 
-# A file marked as its keeper's twin may be this many bytes larger: room for a
-# rewritten text field. Anything more could be content the keeper lacks, such as
-# the motion clip a phone hides after the picture.
+# A file marked as its keeper's twin may be this many bytes larger. The fingerprint
+# leaves only metadata to differ, so this is room for a rewritten text field; a file
+# with much more metadata than its keeper stays for the user.
 TWIN_EXTRA_BYTES_MAX = 4096
 
 
 def _same_picture(row: object, keeper: object) -> bool:
     """True when ``row`` holds nothing that ``keeper`` does not hold too.
 
-    Either the two files have the same bytes, or they hold exactly the same
-    pixels (``picture_digest``), were taken at the same known time, and ``row`` is
-    not larger. A row without these fields never matches."""
+    Either the two files have the same bytes, or everything in them except their
+    metadata is the same (``picture_digest``), they were taken at the same known
+    time, and ``row`` is not notably larger. A row without these fields never
+    matches."""
     source_hash = getattr(row, "source_hash", None)
     if source_hash and source_hash == getattr(keeper, "source_hash", None):
         return True
