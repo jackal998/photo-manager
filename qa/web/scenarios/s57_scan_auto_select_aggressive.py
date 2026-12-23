@@ -33,6 +33,12 @@ Qt divergence:
       observe-the-platform-dependent-bit pattern. Aggressive must still fire on
       ≥1 duplicate (guards the silent no-op).
 
+Second scan, two files of one photo (qa/web/_metadata_twins.py), default rules:
+  - The scan calls the file with fewer details its original and the score keeps
+    the other one. Both hold the same compressed picture, so the original is
+    marked for delete and the group needs no decision by hand.
+  - The same pair with one spot retouched: both files stay.
+
 Desktop source: the s57_scan_auto_select_aggressive driver (removed with #646)
 Fixture:        qa/sandbox/near-duplicates/ (5 JPEGs; q95 = keeper)
 """
@@ -46,6 +52,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from qa.web._metadata_twins import write_metadata_twins
 from qa.web._pw import PWContext
 from qa.web._invariants import (
     add_scan_source,
@@ -94,6 +101,38 @@ def _collect(manifest: dict) -> dict[str, dict]:
                 "is_locked": bool(it.get("is_locked")),
             }
     return out
+
+
+def _check_metadata_twins(base_url: str, tmpdir: str, *, edited: bool) -> None:
+    """Scan one pair of files with aggressive auto-select and the default rules."""
+    name = "edited" if edited else "twins"
+    folder = Path(tmpdir) / name
+    folder.mkdir()
+    original, kept = write_metadata_twins(folder, edited=edited)
+    db_path = os.path.join(tmpdir, f"{name}.db")
+    with PWContext(base_url=base_url) as ctx:
+        page = ctx.new_page()
+        page.goto("/")
+        open_scan_dialog(page)
+        page.get_by_test_id(SCAN_ADVANCED).click()
+        page.get_by_test_id(SCAN_AUTO_SELECT).click()
+        page.get_by_test_id(SCAN_AGGRESSIVE_DELETE).click()
+        # The first scan left B8 off and the level at Medium; back to the defaults.
+        page.get_by_test_id(SCAN_CONFIRM_BELOW).select_option("high")
+        page.get_by_test_id(SCAN_RULE_B8).set_checked(True)
+        add_scan_source(page, str(folder), idx=0)
+        set_output_path(page, db_path)
+        start_scan(page)
+        wait_manifest_loaded(page, timeout=60_000)
+
+        state = _collect(_get_manifest(base_url, db_path))
+        print(f"probe_status: s57 {name}={state}")
+        assert state[kept.name]["user_decision"] == "", "The kept file must stay."
+        expected = "" if edited else "delete"
+        assert state[original.name]["user_decision"] == expected, (
+            f"{name}: expected user_decision={expected!r} on {original.name}, got {state[original.name]}"
+        )
+        assert original.exists() and kept.exists(), "A scan only marks; it must delete nothing."
 
 
 def run(*, base_url: str) -> None:
@@ -191,5 +230,8 @@ def run(*, base_url: str) -> None:
                 "Aggressive mode marked zero non-keeper duplicates for delete — "
                 "the auto_select_aggressive_delete flag did not fire (silent no-op)."
             )
+
+        _check_metadata_twins(base_url, tmpdir, edited=False)
+        _check_metadata_twins(base_url, tmpdir, edited=True)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)

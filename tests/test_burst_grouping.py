@@ -224,7 +224,9 @@ class TestDeletesInsideABurst:
 
     def test_the_mode_adds_no_delete(self):
         """Random libraries, scored as the scan scores them: whatever content mode
-        would keep, the burst mode keeps."""
+        would keep, the burst mode keeps. One exception loses nothing: a group that
+        needs a look in content mode may need none as a burst, and its original
+        then goes when a file with the same bytes stays (R-SCAN-14)."""
         near = [LEFT, LEFT_NEAR, "00000003fffffffc"]
         joined = deleted = 0
         for seed in range(60):
@@ -254,6 +256,7 @@ class TestDeletesInsideABurst:
             }
             for rules, level in ((LEGACY_RULES, "medium"), (DEFAULT_RULES, "high")):
                 deletes = {}
+                kept_bytes = set()
                 for grouped in (True, False):
                     named = _classified(records, group_bursts=grouped)
                     rows = [replace(row, **facts[name]) for name, row in named.items()]
@@ -262,7 +265,11 @@ class TestDeletesInsideABurst:
                     deletes[grouped] = plan_auto_select(
                         rows, aggressive=True, confirm_below=level, rules=rules
                     )[1]
-                assert deletes[True] <= deletes[False], (seed, level)
+                    if grouped:
+                        kept_bytes = {r.source_hash for r in rows if r.source_path not in deletes[True]}
+                        bytes_of = {r.source_path: r.source_hash for r in rows}
+                extra = deletes[True] - deletes[False]
+                assert {bytes_of[p] for p in extra} <= kept_bytes, (seed, level)
                 deleted += len(deletes[True])
         assert joined and deleted  # the libraries really had bursts and deletes
 
