@@ -1,1 +1,1 @@
-Mark a smaller copy without a date for delete too, after comparing it in full detail with the photo that is kept (#1092)
+Say in the tooltip when a smaller picture without a date looks like a copy of the photo that is kept (#1092)

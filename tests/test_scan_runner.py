@@ -546,18 +546,22 @@ class TestAutoSelectPipeline:
 
         run_pipeline(self._aggressive_config(src, out, DEFAULT_RULES), _CancelToken(), _SpyBus())
 
-        rows = {r["source_path"]: r for r in self._read_manifest_rows(out)}
-        assert rows[str(kept)]["action"] == "KEEP", rows
+        with contextlib.closing(sqlite3.connect(out)) as db:
+            db.row_factory = sqlite3.Row
+            rows = {r["source_path"]: dict(r) for r in db.execute("SELECT * FROM migration_manifest")}
+        # Two pictures under one number: the group asks for a look, no keeper is stamped.
+        assert rows[str(kept)]["action"] == ("EXACT" if edited else "KEEP"), rows
         assert rows[str(original)]["action"] == "", rows
         assert rows[str(kept)]["user_decision"] == ""
         assert rows[str(original)]["user_decision"] == ("" if edited else "delete")
 
     @pytest.mark.parametrize("changed", [False, True])
-    def test_a_smaller_undated_copy_goes_only_when_it_shows_the_same(self, tmp_path, changed):
-        """What a messenger sends back of a photo. A copy that shows another amount
-        looks 99 % alike and must stay."""
+    def test_a_smaller_undated_copy_is_named_and_stays(self, tmp_path, changed):
+        """What a messenger sends back of a photo. The review says so; nothing marks
+        it. A copy that shows another amount looks 99 % alike and is not named."""
         from core.app_service.cancel_token import _CancelToken
         from core.app_service.scan_runner import run_pipeline
+        from core.app_service.small_copy_pass import REASON
         from core.services.auto_select_rules import DEFAULT_RULES
         from qa.web._small_copy import write_small_copy
 
@@ -573,9 +577,37 @@ class TestAutoSelectPipeline:
             rows = {r["source_path"]: r for r in db.execute("SELECT * FROM migration_manifest")}
         assert rows[str(copy)]["group_id"] == rows[str(photo)]["group_id"] is not None, rows
         assert rows[str(photo)]["user_decision"] == ""
-        assert rows[str(copy)]["action"] == ("REVIEW_DUPLICATE" if changed else "EXACT"), rows
-        assert rows[str(copy)]["user_decision"] == ("" if changed else "delete")
+        assert rows[str(copy)]["action"] == "REVIEW_DUPLICATE", rows
+        assert (rows[str(copy)]["reason"] == REASON) is not changed
+        assert rows[str(copy)]["user_decision"] == ""
         assert rows[str(copy)]["similarity"] <= 99
+
+    @pytest.mark.parametrize("kept_name", ["a_kept.jpg", "c_kept.jpg"])
+    @pytest.mark.parametrize("kind", ["colour", "quality"])
+    def test_a_lookalike_that_is_no_copy_stays(self, tmp_path, kind, kept_name):
+        """Two colourings of one photo, or one saved again at a lower quality: the
+        scan calls them exact. Marking one would lose a picture, or its best file.
+        Whichever of the two it calls the copy, the group asks for a look."""
+        from core.app_service.cancel_token import _CancelToken
+        from core.app_service.scan_runner import run_pipeline
+        from core.services.auto_select_rules import DEFAULT_RULES
+        from qa.web._lookalikes import write_lookalikes
+
+        src = tmp_path / "src"
+        src.mkdir()
+        write_lookalikes(src, kind, kept_name=kept_name)
+        out = tmp_path / "manifest.sqlite"
+        bus = _SpyBus()
+
+        run_pipeline(self._aggressive_config(src, out, DEFAULT_RULES), _CancelToken(), bus)
+
+        with contextlib.closing(sqlite3.connect(out)) as db:
+            db.row_factory = sqlite3.Row
+            rows = {r["source_path"]: dict(r) for r in db.execute("SELECT * FROM migration_manifest")}
+        # Without this the scan no longer takes them for one picture and the test proves nothing.
+        assert "EXACT" in {r["action"] for r in rows.values()}, rows
+        assert {r["user_decision"] for r in rows.values()} == {""}
+        assert "KEEP" not in {r["action"] for r in rows.values()}, "The group must ask for a look."
 
     def test_default_config_rules_are_prd_defaults(self, tmp_path):
         from core.app_service.dtos import ScanConfig

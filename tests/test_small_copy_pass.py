@@ -1,7 +1,7 @@
 """core.app_service.small_copy_pass — the step that reads the few smaller copies."""
 from __future__ import annotations
 
-from core.app_service.small_copy_pass import confirm_reduced_copies
+from core.app_service.small_copy_pass import REASON, name_reduced_copies
 from qa.web._small_copy import write_small_copy
 from scanner.dedup import ManifestRow
 
@@ -19,12 +19,13 @@ def _rows(folder) -> list[ManifestRow]:
 
 def test_the_count_is_known_before_the_first_file_is_read(tmp_path):
     rows, heard = _rows(tmp_path), []
-    assert confirm_reduced_copies(rows, starting=lambda count: heard.append((count, rows[1].action))) == (1, 1)
-    assert heard == [(1, "REVIEW_DUPLICATE")]
-    assert (rows[1].action, rows[1].match_confidence) == ("EXACT", "high")
+    assert name_reduced_copies(rows, starting=lambda count: heard.append((count, rows[1].reason))) == (1, 1)
+    assert heard == [(1, "similar")]
+    # A hint for the review: the row stays one that is never marked on its own.
+    assert (rows[1].action, rows[1].reason) == ("REVIEW_DUPLICATE", REASON)
 
 
 def test_after_a_cancel_nothing_is_read_or_changed(tmp_path):
     rows = _rows(tmp_path)
-    assert confirm_reduced_copies(rows, lambda: True) == (1, 0)
-    assert rows[1].action == "REVIEW_DUPLICATE"
+    assert name_reduced_copies(rows, lambda: True) == (1, 0)
+    assert rows[1].reason == "similar"

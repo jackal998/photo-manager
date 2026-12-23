@@ -24,8 +24,8 @@ from typing import Mapping
 # v3: B6 pairs by identifier and folder, not by file name.
 # v4: B3 also covers the scanner's own "original" when the file that stays is the
 # same picture (auto_select.identical_to_keeper).
-# v5: B3 also covers a smaller, undated copy confirmed in full detail
-# (auto_select.reduced_copy_candidates).
+# v5: a copy is marked only when a file with the same picture data stays
+# (auto_select.doubt_unproven_copies).
 RULES_VERSION = "v5"
 RULE_IDS: tuple[str, ...] = ("B3", "B4", "B5", "B6", "B7", "B8")
 

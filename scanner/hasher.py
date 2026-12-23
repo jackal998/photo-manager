@@ -57,6 +57,7 @@ from typing import TYPE_CHECKING, Optional, Union
 from scanner.dedup import HashResult
 from scanner.exif import extract_pil_scoring_signals, parse_exif_date
 from scanner.grey_store import GREY_SIDE, GreyBytes
+from scanner.movie_digest import MovieDigest
 from scanner.picture_digest import picture_digest
 from scanner.thumb_store import ThumbBytes
 from scanner.thumbnail import (
@@ -183,8 +184,9 @@ def _stop_if_cancelled() -> None:
         raise ReadCancelled("scan cancelled")
 
 
-def compute_sha256(path: Path) -> str:
-    """Stream-compute SHA-256 of a file in 64 KB chunks.
+def compute_sha256(path: Path, movie: MovieDigest | None = None) -> str:
+    """Stream-compute SHA-256 of a file in 64 KB chunks. ``movie`` hears the same
+    chunks, so a video is read once for both.
 
     Raises :class:`ReadCancelled` when the worker's scan is cancelled: a video
     of many GB must not be read to its end for a result nobody wants (#1036)."""
@@ -194,7 +196,17 @@ def compute_sha256(path: Path) -> str:
             if n % _CANCEL_CHECK_CHUNKS == 0:
                 _stop_if_cancelled()
             h.update(chunk)
+            if movie is not None:
+                movie.feed(chunk)
     return h.hexdigest()
+
+
+def _streamed(path: Path, file_type: str) -> tuple[str, bytes | None]:
+    """``(SHA-256, fingerprint)`` of a file that is never held in memory."""
+    if file_type not in ("mp4", "mov"):
+        return compute_sha256(path), None
+    movie = MovieDigest()
+    return compute_sha256(path, movie), movie.digest()
 
 
 def _phash_quality(img: "Image.Image") -> float:
@@ -481,7 +493,8 @@ def compute_hashes(
     For videos SHA-256 is streamed in 64 KB chunks so large files never load into RAM.
     """
     if file_type in ("mp4", "mov", "gif", "skip"):
-        return compute_sha256(path), None, None, None, None, None, None, None, None, None, None, None, None
+        sha, digest = _streamed(path, file_type)
+        return sha, None, None, None, None, None, None, None, None, None, None, None, digest
 
     # Single read: delegate all hash computation to _hashes_from_data.
     return _hashes_from_data(path, file_type, path.read_bytes())
@@ -606,9 +619,9 @@ def compute_from_bytes(
     try:
         if data is None:
             # video/gif/skip: stream SHA from path, no perceptual hashes.
-            sha256 = compute_sha256(record.path)
+            sha256, picture = _streamed(record.path, record.file_type)
             phash = dhash = mean_color = raw_date = px_w = px_h = inmemory_signals = None
-            phash_quality = rgb32 = grey128 = thumb = picture = None
+            phash_quality = rgb32 = grey128 = thumb = None
         else:
             (
                 sha256, phash, dhash, mean_color, raw_date, px_w, px_h, inmemory_signals,

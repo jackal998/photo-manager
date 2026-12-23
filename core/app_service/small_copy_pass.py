@@ -1,11 +1,12 @@
-"""Look closely at the undated, smaller copies before auto-select decides.
+"""Name the undated, smaller copies for the review.
 
 A picture sent through a messenger comes back smaller and without its date. The
 scan groups it with the photo but calls it only similar, because small pictures
 that look alike may still differ in a word or an amount. This step decodes such a
 copy and the file that stays, and compares them block by block
-(:mod:`scanner.small_copy`). A copy that passes becomes an ``EXACT`` row, so the
-exact-copies rule (B3) decides about it. Only these few files are read again.
+(:mod:`scanner.small_copy`). A copy that passes gets that as its reason, which the
+review shows. It is a hint and marks nothing: the measure has a limit, and only a
+file proven identical may be marked. Only these few files are read again.
 """
 from __future__ import annotations
 
@@ -19,18 +20,19 @@ from scanner.small_copy import is_reduced_copy
 
 # Two full-size pictures are in memory per worker.
 _WORKERS = 4
-REASON = "smaller copy of the kept picture, compared in full detail"
+REASON = "looks like a smaller copy of the kept picture"
 
 
-def confirm_reduced_copies(
+def name_reduced_copies(
     rows: list[ManifestRow],
     cancelled: Callable[[], bool] = lambda: False,
     starting: Callable[[int], None] = lambda count: None,
 ) -> tuple[int, int]:
-    """Turn every confirmed reduced copy into an ``EXACT`` row.
+    """Write the reason of every row that looks like a reduced copy.
 
-    ``starting`` hears how many files will be read, before the first one. Returns ``(looked at, confirmed)``. Once ``cancelled()``, the rest is not read
-    and stays as it was."""
+    ``starting`` hears how many files will be read, before the first one. Returns
+    ``(looked at, named)``. Once ``cancelled()``, the rest is not read and stays as
+    it was."""
     candidates = reduced_copy_candidates(rows)
     if not candidates:
         return 0, 0
@@ -44,5 +46,5 @@ def confirm_reduced_copies(
         verdicts = list(pool.map(confirmed, candidates))
     for (copy, _), same in zip(candidates, verdicts, strict=True):
         if same:
-            copy.action, copy.match_confidence, copy.reason = "EXACT", "high", REASON
+            copy.reason = REASON
     return len(candidates), sum(verdicts)

@@ -41,7 +41,7 @@ const RULE_SPECS: readonly RuleSpec[] = [
     labelDefault: "Copies of the same picture: mark the extra copies for delete",
     help: "web.scan.rule_b3_off",
     helpDefault:
-      "A copy is an identical file, the same picture saved in another file, or a smaller copy of a camera photo that has lost its date. When off, copies are left undecided. Used by Also mark all other files for delete.",
+      "A copy is an identical file, or one that differs only in its metadata. When off, copies are left undecided. Used by Also mark all other files for delete.",
     aggressiveOnly: true,
   },
   {

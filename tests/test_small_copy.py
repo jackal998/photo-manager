@@ -1,5 +1,5 @@
-"""scanner.small_copy — a smaller copy may be deleted only when the larger file shows
-everything it shows. Nearly every test here is a picture that must NOT pass."""
+"""scanner.small_copy — a file is named a smaller copy only when the larger one
+shows everything it shows. Nearly every test here is a picture that must NOT pass."""
 from __future__ import annotations
 
 import io

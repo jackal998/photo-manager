@@ -17,8 +17,8 @@ no measure tried here tells that from compression. Two hand-held shots do not li
 like that: they start more than ten times above the limit. Known limit: two versions
 of one photo, or two shots from a tripod, that differ in a tiny detail can pass.
 
-Both files are decoded, so the scan asks this only for the few files that a delete
-rule could mark (:mod:`core.app_service.small_copy_pass`).
+So the answer is a hint for the review and marks nothing. Both files are decoded,
+and the scan asks only for a few files (:mod:`core.app_service.small_copy_pass`).
 """
 from __future__ import annotations
 
