@@ -15,7 +15,12 @@ from infrastructure.app_data import app_data_override, app_data_root
 
 
 def init_logging(log_dir: str | None = None) -> None:
-    """Initialize rotating file logging under the given directory."""
+    """Initialize rotating file logging under the given directory.
+
+    Old logs are removed by ``infrastructure.housekeeping`` and not by
+    loguru's ``retention``, which runs only when a log reaches the rotation
+    size and so never ran here.
+    """
     if log_dir is None:
         log_dir = str(app_data_root() / "logs")
     log_path = Path(log_dir)
@@ -25,7 +30,6 @@ def init_logging(log_dir: str | None = None) -> None:
     logger.add(
         str(log_path / "app_{time:YYYYMMDD}.log"),
         rotation="10 MB",
-        retention="10 days",
         compression="zip",
         enqueue=True,
         backtrace=False,

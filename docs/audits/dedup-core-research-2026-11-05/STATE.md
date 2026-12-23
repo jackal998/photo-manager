@@ -1213,3 +1213,8 @@ Next: wait for the owner merge word per PR; then similarity rule C into the engi
 
 - Review NEEDS-FIX on 32ce0f6, all four fixed with tests: a picture whose shape is only in its transparency became a blank tile (alpha now kept until after the resize, scan and review); a RAW the scan develops itself has other highlights than the review (marked SCAN_ONLY, not handed over); two folders that differ only in case shared one cache name; the route wiring had no test.
 - Owner, same day: every operation must feel instant; the app never leaves garbage; the app never crashes. With that held, the work goes on with grouping and auto-select.
+
+### 2026-12-23: the app cleans up after itself (stacked on #1082)
+
+- Caches: unused for 30 days or over 2 GB. Logs: 10 days; their old `Deleted file:` lines (5,735 real deletions with no CSV) are moved to delete_logs first. Scan temp files vanish with the process.
+- Review of the clean-up (NEEDS-FIX, all fixed with tests): zipped logs lost their deletion lines; an older start-up step deleted every .jpg directly in the cache folder, also when the setting points at a photo folder; half-written videos have another name than assumed. #1028 and #1026 are fixed in their own PR.

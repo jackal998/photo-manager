@@ -148,9 +148,9 @@ class ThumbStore:
     def _handle(self) -> IO[bytes]:
         """Return the open file, creating it on first use. Caller holds the lock."""
         if self._fh is None:
-            fh = tempfile.NamedTemporaryFile(
-                prefix="photo-manager-thumbs-", suffix=".tmp", delete=False
-            )
+            # delete=True: Windows removes the file when the process ends, also
+            # when it is killed, so a scan never leaves one behind.
+            fh = tempfile.NamedTemporaryFile(prefix="photo-manager-thumbs-", suffix=".tmp", delete=True)
             self._fh = fh
             self._path = Path(fh.name)
         return self._fh

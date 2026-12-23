@@ -40,8 +40,8 @@ one that just failed.
 Cache design mirrors image_service.py:
 - Versioned sub-directory under the configured base dir.
 - Cache key = sha1(source_path | mtime_ns).hexdigest() + ".mp4".
-- Atomic write: transcode to <key>.mp4.tmp, os.replace → <key>.mp4 on
-  success; delete .tmp on failure so no half-written file survives.
+- Atomic write: transcode to <key>_tmp.mp4, os.replace → <key>.mp4 on
+  success; delete it on failure so no half-written file survives.
 - Two concurrency guards:
   (a) Per-cache-key Lock: serialises concurrent requests for the SAME
       source so the second caller finds the cache hit after the first
@@ -68,6 +68,7 @@ from typing import Optional
 from loguru import logger
 
 from infrastructure.app_data import app_data_root
+from infrastructure.housekeeping import mark_used, trim_cache
 
 # Bump to invalidate the on-disk cache namespace.
 TRANSCODE_RECIPE_VERSION = "1"
@@ -399,10 +400,18 @@ class TranscodeService:
             # Fast path: cache hit (checked inside the key-lock so a
             # concurrent first-call can't race past the rename).
             if out_path.exists():
+                mark_used(out_path)
                 return out_path
 
             self._transcode(source, out_path)
+            # One long video can be hundreds of MB, so the limit is applied
+            # here too and not only at the next start.
+            self.trim_disk_cache()
             return out_path
+
+    def trim_disk_cache(self) -> int:
+        """Remove old videos from the cache; returns the bytes freed."""
+        return trim_cache(self._base_dir.parent)
 
     # ------------------------------------------------------------------
     # Internal helpers
