@@ -440,6 +440,21 @@ class TestReasonAndConfidenceSerialisation:
         assert [r["similarity"]["kind"] for r in rows] == ["ref", "percent", "passenger", "passenger"]
         assert rows[3]["action"] == "EXACT"  # the verdict itself is untouched
 
+    def test_a_live_clip_of_another_burst_picture_is_not_a_copy_of_the_ref(self):
+        """Without stored numbers an EXACT row reads 100%, and the delete
+        confirmation would say "Exact duplicate of 001.jpg"."""
+        class _Group:
+            group_number = 1
+            items = [
+                _FakeRecord("/photos/001.jpg", action="", score=0.9, content_group_id="p1"),
+                _FakeRecord("/photos/002.jpg", action="", score=0.8, content_group_id="p2"),
+                _FakeRecord("/photos/002.mov", action="EXACT", score=0.1, content_group_id="p2"),
+            ]
+
+        clip = rv.serialize_groups([_Group()])[0]["items"][2]
+        assert clip["similarity"]["kind"] != "percent"
+        assert clip["burst_joined"] is False
+
     def test_no_row_is_marked_once_the_ref_is_gone(self):
         """The Ref and the burst picture were deleted; two copies of the Ref are
         left. "A burst brought this in" would be false for both."""

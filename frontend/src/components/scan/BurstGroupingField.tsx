@@ -37,6 +37,8 @@ export function useBurstGrouping(): BurstGroupingState {
   const picked = useRef(false);
   // A pick was saved since the dialog opened, so a loaded value is out of date.
   const stored = useRef(false);
+  // Number of the newest pick that was saved: answers can arrive in another order.
+  const lastSaved = useRef(0);
 
   const change = useCallback((next: BurstGrouping) => {
     const mine = ++pick.current;
@@ -45,6 +47,8 @@ export function useBurstGrouping(): BurstGroupingState {
     setSaveFailed(false);
     patchSettings({ "scan.burst_grouping": next }).then(
       () => {
+        if (mine < lastSaved.current) return;
+        lastSaved.current = mine;
         saved.current = next;
         stored.current = true;
         if (!picked.current) setValue(next);

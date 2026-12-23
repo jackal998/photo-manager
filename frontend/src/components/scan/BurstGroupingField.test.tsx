@@ -94,6 +94,19 @@ describe("useBurstGrouping", () => {
     expect(result.current.value).toBe("content");
   });
 
+  it("two saves answered in reverse order leave the newer one as the saved value", async () => {
+    const finish: ((value: never) => void)[] = [];
+    mockPatch.mockImplementation(() => new Promise((resolve) => finish.push(resolve)));
+    const { result } = renderHook(() => useBurstGrouping());
+    act(() => result.current.change("content"));
+    act(() => result.current.change("camera_run"));
+    await act(async () => finish[1]({} as never));
+    await act(async () => finish[0]({} as never));
+    mockPatch.mockRejectedValue(new Error("offline"));
+    await act(async () => result.current.change("content"));
+    expect(result.current.value).toBe("camera_run");
+  });
+
   it("ignores a stored value it does not know", () => {
     const { result } = renderHook(() => useBurstGrouping());
     act(() => result.current.load("by_colour"));
