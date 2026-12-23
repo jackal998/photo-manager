@@ -61,8 +61,10 @@ from qa.web._invariants import (
     click_context_item,
     load_manifest,
     open_execute_dialog,
+    open_scan_dialog,
     right_click_row,
     run_scan,
+    wait_no_modal_overlay,
 )
 from qa.web.testid_constants import (
     ACTION_BTN_APPLY,
@@ -79,6 +81,8 @@ from qa.web.testid_constants import (
     EXECUTE_RESIZE_HANDLE,
     EXECUTE_TITLE_BAR,
     EXECUTE_TREE,
+    MAIN_SCAN_BUTTON,
+    SCAN_DIALOG,
     row_file_testid,
 )
 
@@ -197,6 +201,33 @@ def _close(page, dialog_testid: str) -> None:
     # unmount lands after it. Waiting on the state — never a fixed sleep — is
     # what keeps this correct whatever the animation does.
     page.get_by_test_id(dialog_testid).wait_for(state="hidden", timeout=5_000)
+
+
+def _check_reopen_while_closing(page) -> None:
+    """A click that reopens a dialog still fading out must leave it open.
+
+    The backdrop fades faster than the content, so for ~50 ms the toolbar is
+    clickable while the old content is still mounted. That content used to take
+    the same click as a press outside it and close the dialog again (s81 failed
+    on it now and then). The fade is stretched here so the gap is always hit.
+    """
+    page.add_style_tag(
+        content=f'[data-testid="{SCAN_DIALOG}"][data-state="closed"]'
+        "{animation-duration: 3s !important}"
+    )
+    dialog = page.get_by_test_id(SCAN_DIALOG)
+    open_scan_dialog(page)
+    page.wait_for_timeout(300)  # let the opening animation end
+    page.keyboard.press("Escape")
+    wait_no_modal_overlay(page)
+    assert dialog.get_attribute("data-state") == "closed", "the dialog is not mid-close"
+    page.get_by_test_id(MAIN_SCAN_BUTTON).click()
+    page.wait_for_timeout(300)
+    state = dialog.get_attribute("data-state") if dialog.count() else "gone"
+    assert state == "open", f"the click that reopened the dialog closed it again: {state}"
+    # An ordinary click outside must still close it.
+    page.mouse.click(5, 400)
+    dialog.wait_for(state="hidden", timeout=5_000)
 
 
 def _exercise(
@@ -563,6 +594,8 @@ def run(*, base_url: str) -> int:
                 reopen=_open_action,
                 failures=failures,
             )
+
+            _check_reopen_while_closing(page)
 
             # One shared key would move both dialogs together; the two rects
             # were dragged from different defaults, so they must differ.
