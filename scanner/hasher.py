@@ -57,6 +57,7 @@ from typing import TYPE_CHECKING, Optional, Union
 from scanner.dedup import HashResult
 from scanner.exif import extract_pil_scoring_signals, parse_exif_date
 from scanner.grey_store import GREY_SIDE, GreyBytes
+from scanner.picture_digest import picture_digest
 from scanner.thumb_store import ThumbBytes
 from scanner.thumbnail import (
     SCAN_ONLY,
@@ -144,7 +145,10 @@ except ImportError:
 # manifest keeps its recipe-"3" hashes with no staleness signal, so its rotated
 # pairs stay ungrouped until the user re-scans that library; the two changes are
 # folded into ONE bump so that re-scan is needed once, not twice.
-HASH_RECIPE_VERSION = "6"
+# "7" — the picture fingerprint (scanner/picture_digest.py), a 13th return
+# element. No hash VALUE changes. Measured per file with the bytes in memory:
+# JPEG 3 ms, DNG 26 ms, HEIC 3 ms, PNG 2 ms.
+HASH_RECIPE_VERSION = "7"
 
 # Shrink-on-load target shared by every pixel path, so RAW and JPEG hash at the
 # same working resolution (#569 chose it; #826 pointed the RAW path at it).
@@ -301,8 +305,8 @@ def _thumbnail_for_route(
 
 def _hashes_from_data(
     path: Path, file_type: str, data: bytes
-) -> tuple[str, Optional[str], Optional[str], Optional[str], Optional[str], Optional[int], Optional[int], Optional[dict], Optional[float], Optional[bytes], Optional[bytes], bytes | None]:
-    """Derive ``(sha256, phash, dhash, mean_color, raw_date, px_w, px_h, inmemory_signals, phash_quality, rgb32, grey128, thumb)``
+) -> tuple[str, Optional[str], Optional[str], Optional[str], Optional[str], Optional[int], Optional[int], Optional[dict], Optional[float], Optional[bytes], Optional[bytes], bytes | None, bytes | None]:
+    """Derive ``(sha256, phash, dhash, mean_color, raw_date, px_w, px_h, inmemory_signals, phash_quality, rgb32, grey128, thumb, picture)``
     from bytes that have already been read off disk.
 
     ``phash_quality`` (recipe "5") is :func:`_phash_quality` of the working
@@ -320,6 +324,10 @@ def _hashes_from_data(
     or the thumbnail could not be made. Scan-time only: the similarity number
     is read from it after grouping.
 
+    ``picture`` is the fingerprint of the picture without its metadata
+    (:mod:`scanner.picture_digest`); ``None`` when ``phash`` is ``None`` or the
+    picture could not be fingerprinted. Scan-time only.
+
     This is the single implementation used by both :func:`compute_hashes`
     (which reads the bytes) and :func:`compute_from_bytes` (which receives
     them from the bounded read→compute queue).  Only call for non-video/gif/skip
@@ -333,7 +341,7 @@ def _hashes_from_data(
     sha = hashlib.sha256(data).hexdigest()
 
     if not _HASH_AVAILABLE:
-        return sha, None, None, None, None, None, None, None, None, None, None, None
+        return sha, None, None, None, None, None, None, None, None, None, None, None, None
 
     img: Optional[Image.Image] = None
     raw_date: Optional[str] = None
@@ -343,6 +351,7 @@ def _hashes_from_data(
     raw_grey: Optional[bytes] = None  # RAW only: set by _raw_preview_and_sizes
     raw_thumb: bytes | None = None  # RAW only: set by _raw_preview_and_sizes
     picture: Image.Image | None = None  # set only for a picture with transparency
+    digest: bytes | None = None  # the picture's fingerprint
     is_jpeg = False  # set by the non-RAW branch from PIL's format
 
     if file_type == "raw":
@@ -362,6 +371,7 @@ def _hashes_from_data(
             img, fallback_w, fallback_h, raw_grey, raw_thumb = _raw_preview_and_sizes(str(path))
             if px_w is None:
                 px_w, px_h = fallback_w, fallback_h
+        digest = picture_digest(data)
         # True sensor dimensions come from rawpy metadata, never from the
         # embedded preview — on ProRAW the preview is the full 8064×6048 frame,
         # on other bodies it can be a small thumbnail; neither is authoritative.
@@ -399,6 +409,8 @@ def _hashes_from_data(
                 # In place: an Orientation-1 file (the common case) costs
                 # nothing extra against the #453 per-worker RAM ceiling. A
                 # damaged EXIF block leaves the un-rotated pixels to hash.
+                # The fingerprint reads the tag too: turning the picture clears it.
+                digest = picture_digest(data, pil_img)
                 turn_upright(pil_img)
                 img = pil_img.convert("RGB")
                 img.load()
@@ -409,7 +421,7 @@ def _hashes_from_data(
             img = None
 
     if img is None:
-        return sha, None, None, None, raw_date, None, None, inmemory_signals, None, None, None, None
+        return sha, None, None, None, raw_date, None, None, inmemory_signals, None, None, None, None, None
     try:
         tiny = img.resize((1, 1), Image.LANCZOS)
         mc = tiny.getpixel((0, 0))[:3]
@@ -432,15 +444,16 @@ def _hashes_from_data(
         # Wiping them to None would force scoring._score_resolution to 0.0 even
         # though the dimensions are known and valid; phash failure shouldn't
         # cascade into a fake resolution-zero penalty.
-        return sha, None, None, None, raw_date, px_w, px_h, inmemory_signals, None, None, None, None
-    # Last on purpose: the thumbnail may shrink ``img`` in place.
-    return (*hashes, _thumbnail_for_route(file_type, is_jpeg, picture or img, data, raw_thumb))
+        return sha, None, None, None, raw_date, px_w, px_h, inmemory_signals, None, None, None, None, None
+    # After the hashes on purpose: the thumbnail may shrink ``img`` in place.
+    thumb = _thumbnail_for_route(file_type, is_jpeg, picture or img, data, raw_thumb)
+    return (*hashes, thumb, digest)
 
 
 def compute_hashes(
     path: Path, file_type: str
-) -> tuple[str, Optional[str], Optional[str], Optional[str], Optional[str], Optional[int], Optional[int], Optional[dict], Optional[float], Optional[bytes], Optional[bytes], bytes | None]:
-    """Single file read: ``(sha256, phash, dhash, mean_color, raw_exif_date, width, height, inmemory_signals, phash_quality, rgb32, grey128, thumb)``.
+) -> tuple[str, Optional[str], Optional[str], Optional[str], Optional[str], Optional[int], Optional[int], Optional[dict], Optional[float], Optional[bytes], Optional[bytes], bytes | None, bytes | None]:
+    """Single file read: ``(sha256, phash, dhash, mean_color, raw_exif_date, width, height, inmemory_signals, phash_quality, rgb32, grey128, thumb, picture)``.
 
     ``rgb32`` is the 32×32 RGB pixel signature (3,072 bytes) for the EXACT
     pixel-identity gate; ``None`` for video/skip and on decode failure.
@@ -448,6 +461,8 @@ def compute_hashes(
     ``None`` exactly when ``rgb32`` is.
     ``thumb`` is the review thumbnail as JPEG bytes (:mod:`scanner.thumbnail`);
     ``None`` for video/gif/skip, on decode failure, or when it could not be made.
+    ``picture`` is the fingerprint of the picture without its metadata
+    (:mod:`scanner.picture_digest`), with the same ``None`` cases.
 
     All values are derived from one in-memory read — no extra file open.
     For tests and probes: a scan goes through :func:`run_hash_for_record` or the
@@ -466,7 +481,7 @@ def compute_hashes(
     For videos SHA-256 is streamed in 64 KB chunks so large files never load into RAM.
     """
     if file_type in ("mp4", "mov", "gif", "skip"):
-        return compute_sha256(path), None, None, None, None, None, None, None, None, None, None, None
+        return compute_sha256(path), None, None, None, None, None, None, None, None, None, None, None, None
 
     # Single read: delegate all hash computation to _hashes_from_data.
     return _hashes_from_data(path, file_type, path.read_bytes())
@@ -593,11 +608,11 @@ def compute_from_bytes(
             # video/gif/skip: stream SHA from path, no perceptual hashes.
             sha256 = compute_sha256(record.path)
             phash = dhash = mean_color = raw_date = px_w = px_h = inmemory_signals = None
-            phash_quality = rgb32 = grey128 = thumb = None
+            phash_quality = rgb32 = grey128 = thumb = picture = None
         else:
             (
                 sha256, phash, dhash, mean_color, raw_date, px_w, px_h, inmemory_signals,
-                phash_quality, rgb32, grey128, thumb,
+                phash_quality, rgb32, grey128, thumb, picture,
             ) = _hashes_from_data(record.path, record.file_type, data)
     except Exception as exc:  # pylint: disable=broad-exception-caught
         return idx, HashFailure(type(exc).__name__, str(exc))
@@ -622,6 +637,7 @@ def compute_from_bytes(
         rgb32=rgb32,
         grey128=GreyBytes(grey128) if grey128 is not None else None,
         thumb=ThumbBytes(thumb) if thumb is not None else None,
+        picture_digest=picture,
     )
 
 

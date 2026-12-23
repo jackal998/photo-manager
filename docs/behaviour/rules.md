@@ -208,6 +208,13 @@ code decides it, and which test or scenario pins it.
 - **Pins:** `tests/test_burst_grouping.py::TestWhichShotsJoin::test_one_camera_two_seconds_apart_is_one_group`, `tests/test_burst_grouping.py::TestWhichShotsJoin::test_not_a_burst`, `tests/test_burst_grouping.py::TestContentMode::test_different_pictures_of_one_burst_stay_apart`, `tests/test_burst_grouping.py::TestDeletesInsideABurst::test_best_copy_of_every_picture_is_protected`, `tests/test_burst_grouping.py::TestDeletesInsideABurst::test_the_mode_adds_no_delete`, `tests/test_burst_grouping.py::TestThroughTheScan::test_keep_best_never_trades_the_full_size_photo_for_a_small_copy`, `tests/test_burst_grouping.py::TestWhichShotsJoin::test_a_burst_never_splits_a_content_group`
 - **Status:** pinned
 
+### R-SCAN-14 — Aggressive auto-select marks the scan's original only when the kept file is the very same picture
+
+- **Rule:** The scan names one file of a picture its original (no duplicate action), and the score may keep a copy of it. The original is marked for delete only when a kept file of its group has the same bytes, or differs in nothing but known metadata (edits stored as metadata count as a difference), has the same known capture time, and the original is at most 4 KB larger. Anything unknown keeps it. It is judged as an `EXACT` row, so B3 off spares it. A group that needs a look keeps its original, and a Live video beside its photo is left to B6.
+- **Owning code:** `core/services/auto_select.py::identical_to_keeper`, `scanner/picture_digest.py::picture_digest`
+- **Pins:** `tests/test_auto_select.py::TestIdenticalToKeeper::test_any_doubt_keeps_it`, `tests/test_auto_select.py::TestIdenticalToKeeper::test_it_must_match_the_file_that_stays`, `tests/test_picture_digest.py::TestPngAndWebp::test_one_changed_pixel_is_another_picture`, `tests/test_picture_digest.py::TestRaw::test_everything_else_counts`, `tests/test_scan_runner.py::TestAutoSelectPipeline::test_the_original_goes_only_for_a_kept_copy_with_its_very_pixels`, `qa/web/scenarios/s57_scan_auto_select_aggressive.py`
+- **Status:** pinned
+
 ## SORT
 
 ### R-SORT-1 — Header clicks sort the result tree by File Name, Size and Action

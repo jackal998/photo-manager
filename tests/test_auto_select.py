@@ -32,6 +32,8 @@ class _Row:
     action: str = ""
     # PR-4b — the Apple ContentIdentifier that pairs a Live still with its video.
     content_identifier: str | None = None
+    # GROUPING 20 — which rows of a burst are one picture's copies.
+    content_group_id: str | None = None
 
 
 class TestTopScorePathPerGroup:
@@ -918,3 +920,111 @@ class TestLiveVideoRule:
         assert "/b/IMG_1.HEIC" in deletes
         assert "/b/IMG_1.JPG" not in deletes
         assert "/b/IMG_1.MOV" not in deletes
+
+
+@dataclass
+class _File(_Row):
+    """A row with what the scan knows about the file itself."""
+
+    source_hash: str = ""
+    picture_digest: bytes | None = None
+    shot_date: str | None = "2024-01-01T10:00:00"
+    file_size_bytes: int | None = 1_000_000
+
+
+class TestIdenticalToKeeper:
+    """The scan calls one file of a picture its original, the score keeps a
+    copy of it. Without this rule both files stay and the user has to settle a
+    group of two equal files. Every "stays" case is a photo that would be lost."""
+
+    KEPT = {"match_confidence": "high", "action": "EXACT", "source_hash": "k", "picture_digest": b"same"}
+
+    def _deleted(self, *rows: _File, confirm_below: str = "medium", **rules: bool) -> set[str]:
+        from dataclasses import replace
+
+        from core.services.auto_select import plan_auto_select
+        from core.services.auto_select_rules import DEFAULT_RULES
+
+        _, deletes = plan_auto_select(
+            rows, aggressive=True, confirm_below=confirm_below, rules=replace(DEFAULT_RULES, **rules)
+        )
+        return deletes
+
+    def _kept(self, path: str = "/copy.jpg", **changes) -> _File:
+        return _File(path, "g1", 0.9, **{**self.KEPT, **changes})
+
+    def _original(self, **changes) -> _File:
+        return _File("/original.jpg", "g1", 0.5, **{"source_hash": "o", "picture_digest": b"same", **changes})
+
+    def test_the_original_goes_when_the_kept_copy_is_the_same_picture(self):
+        assert self._deleted(self._kept(), self._original()) == {"/original.jpg"}
+
+    @pytest.mark.parametrize("level", ["high", "medium"])
+    def test_same_bytes_need_no_date_and_no_fingerprint(self, level):
+        """Two copies of one video, or of an undated picture."""
+        kept = self._kept("/copy.mp4", picture_digest=None, shot_date=None)
+        same = self._original(source_hash="k", picture_digest=None, shot_date=None, action="UNDATED")
+        assert self._deleted(kept, same, confirm_below=level) == {"/original.jpg"}
+
+    @pytest.mark.parametrize("changes", [
+        {"picture_digest": b"other"},
+        {"picture_digest": None},
+        {"shot_date": "2024-01-01T10:00:01"},
+        {"shot_date": None},
+        {"file_size_bytes": 1_000_000 + 4097},
+        {"file_size_bytes": None},
+    ], ids=["other pixels", "unknown pixels", "other time", "no time", "holds more", "unknown size"])
+    def test_any_doubt_keeps_it(self, changes):
+        assert self._deleted(self._kept(), self._original(**changes)) == set()
+
+    def test_two_files_without_a_fingerprint_or_date_are_not_equal(self):
+        """Unknown compared with unknown is no evidence."""
+        blank = {"picture_digest": None, "shot_date": None, "source_hash": ""}
+        assert self._deleted(self._kept(**blank), self._original(**blank)) == set()
+        dateless = {"shot_date": None}
+        assert self._deleted(self._kept(**dateless), self._original(**dateless)) == set()
+
+    def test_it_must_match_the_file_that_stays(self):
+        """Matching another copy that is itself deleted would lose the picture."""
+        going = _File("/going.jpg", "g1", 0.7, action="EXACT", match_confidence="high", picture_digest=b"other")
+        assert self._deleted(self._kept(), going, self._original(picture_digest=b"other")) == {"/going.jpg"}
+
+    def test_a_match_in_another_group_does_not_count(self):
+        elsewhere = _File("/elsewhere.jpg", "g2", 0.5, picture_digest=b"same")
+        beside = _File("/beside.jpg", "g2", 0.9, picture_digest=b"other")
+        assert self._deleted(self._kept(), elsewhere, beside) == set()
+
+    def test_each_picture_of_a_burst_is_matched_with_its_own_keeper(self):
+        frames = [
+            _File("/f1.jpg", "g1", 0.9, content_group_id="p1", picture_digest=b"1"),
+            _File("/f2 copy.jpg", "g1", 0.8, content_group_id="p2", picture_digest=b"2", action="EXACT"),
+            _File("/f2.jpg", "g1", 0.6, content_group_id="p2", picture_digest=b"2"),
+            _File("/f3.jpg", "g1", 0.7, content_group_id="p3", picture_digest=b"3"),
+        ]
+        assert self._deleted(*frames) == {"/f2.jpg"}
+
+    def test_a_group_that_needs_a_look_keeps_its_original(self):
+        """The review compares every other file with the original."""
+        near = _File("/near.jpg", "g1", 0.4, action="REVIEW_DUPLICATE", match_confidence="high")
+        assert self._deleted(self._kept(), self._original(), near, confirm_below="high") == set()
+        assert self._deleted(self._kept(), self._original(), near) == {"/original.jpg"}
+
+    def test_a_live_video_stays_beside_its_photo(self):
+        """Only the Live Photo rule may part them."""
+        kept = self._kept("/backup/IMG_1.MOV", content_identifier="C1")
+        still = _File("/roll/IMG_1.HEIC", "g1", 0.6, content_identifier="C1")
+        video = _File("/roll/IMG_1.MOV", "g1", 0.5, content_identifier="C1", source_hash="k")
+        assert self._deleted(kept, still, video) == set()
+
+    def test_the_exact_copies_rule_switches_it_off(self):
+        assert self._deleted(self._kept(), self._original(), b3=False) == set()
+
+    def test_the_scan_log_counts_it_as_an_exact_copy(self):
+        from core.services.auto_select import rule_trace
+        from core.services.auto_select_rules import DEFAULT_RULES
+
+        trace = rule_trace(
+            [self._kept(), self._original()], {"/copy.jpg"},
+            aggressive=True, confirm_below="medium", rules=DEFAULT_RULES,
+        )
+        assert trace == {"/copy.jpg": "B1:keep", "/original.jpg": "B3:delete"}

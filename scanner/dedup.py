@@ -128,6 +128,9 @@ class HashResult:
     # GROUPING 20: make and model (``scanner.exif.camera_text``), backfilled from
     # the extract in scan_runner. Scan-time only. None = never part of a burst.
     camera: Optional[str] = None
+    # Fingerprint of the picture without its metadata (``scanner.picture_digest``).
+    # Scan-time only. None = never the same picture as anything.
+    picture_digest: bytes | None = None
 
     def to_media_extract(self) -> "MediaExtract":  # noqa: F821 — runtime import
         """Convert this HashResult into a MediaExtract (#187 — PR 2).
@@ -270,6 +273,9 @@ class ManifestRow:
     # lone frame carries its own path). Persisted, so ``Keep best`` can protect
     # the best copy of every picture in a burst, not only the group's keeper.
     content_group_id: Optional[str] = None
+    # ``HashResult.picture_digest``, for auto-select at the end of the scan. NOT
+    # written to the DB.
+    picture_digest: bytes | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -1861,4 +1867,5 @@ def _make_row(
         phash_quality=hr.phash_quality,
         match_confidence=match_confidence,
         content_identifier=hr.content_identifier,
+        picture_digest=hr.picture_digest,
     )

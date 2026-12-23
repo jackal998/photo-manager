@@ -351,10 +351,66 @@ def _protected_rows(rows: list, keepers: set[str]) -> tuple[set[str], set[str]]:
     return keepers | picture_keepers, raw_protected
 
 
+# A file marked as its keeper's twin may be this many bytes larger. The fingerprint
+# leaves only metadata to differ, so this is room for a rewritten text field; a file
+# with much more metadata than its keeper stays for the user.
+TWIN_EXTRA_BYTES_MAX = 4096
+
+
+def _same_picture(row: object, keeper: object) -> bool:
+    """True when ``row`` holds nothing that ``keeper`` does not hold too.
+
+    Either the two files have the same bytes, or everything in them except their
+    metadata is the same (``picture_digest``), they were taken at the same known
+    time, and ``row`` is not notably larger. A row without these fields never
+    matches."""
+    source_hash = getattr(row, "source_hash", None)
+    if source_hash and source_hash == getattr(keeper, "source_hash", None):
+        return True
+    digest = getattr(row, "picture_digest", None)
+    if digest is None or digest != getattr(keeper, "picture_digest", None):
+        return False
+    if not row.shot_date or row.shot_date != keeper.shot_date:
+        return False
+    size, kept = row.file_size_bytes, keeper.file_size_bytes
+    return size is not None and kept is not None and size <= kept + TWIN_EXTRA_BYTES_MAX
+
+
+def identical_to_keeper(
+    rows: list, keepers: set[str], *, confirm_below: str
+) -> set[str]:
+    """Paths of the rows the scan called an original although the file that stays
+    is the same picture.
+
+    The scan names one file of a picture the original and the others its copies;
+    the score may then keep a copy. The original carries no duplicate action, so
+    the chain could never mark it and the group stayed open with two equal files.
+
+    ``keepers`` includes the keeper of every picture in a burst. A group that
+    needs a look is left out: its original is the file the review compares
+    against. So is a Live video beside its photo, which only B6 may decide."""
+    needs_look = groups_needing_look(rows, confirm_below)
+    live_videos = live_photo_stills(rows)
+    kept_by_group: dict[str, list] = defaultdict(list)
+    for row in rows:
+        if row.group_id is not None and row.source_path in keepers:
+            kept_by_group[row.group_id].append(row)
+    return {
+        row.source_path
+        for row in rows
+        if getattr(row, "action", "") not in _DUPLICATE_ACTIONS
+        and row.source_path not in keepers
+        and row.source_path not in live_videos
+        and row.group_id not in needs_look
+        and any(_same_picture(row, kept) for kept in kept_by_group.get(row.group_id, ()))
+    }
+
+
 def _delete_blocker(
     row: object,
     keepers: set[str],
     raw_protected: set[str],
+    twins: set[str],
     *,
     confirm_below: str,
     rules: RuleToggles,
@@ -364,12 +420,13 @@ def _delete_blocker(
     The checks run in a fixed order, and the first hit wins. Under
     :data:`LEGACY_RULES` the chain is exactly the pre-PR-4a filter. The rule
     blockers ("B4", "B3", "B8") can only remove a row from the delete set.
+    ``twins`` (:func:`identical_to_keeper`) are judged as EXACT rows.
     """
     if row.group_id is None or row.score is None:
         return "unranked"
     if row.source_path in keepers:
         return "keeper"
-    action = getattr(row, "action", "")
+    action = "EXACT" if row.source_path in twins else getattr(row, "action", "")
     if action not in _DUPLICATE_ACTIONS:
         return "action"
     if getattr(row, "match_confidence", None) == "low":
@@ -449,10 +506,11 @@ def _aggressive_sets(
     is empty unless ``rules.b6`` is on, so with B6 off the delete set is v1's.
     """
     keepers, raw_protected = _protected_rows(rows, keepers)
+    twins = identical_to_keeper(rows, keepers, confirm_below=confirm_below)
     base = {
         row.source_path for row in rows
         if _delete_blocker(
-            row, keepers, raw_protected, confirm_below=confirm_below, rules=rules
+            row, keepers, raw_protected, twins, confirm_below=confirm_below, rules=rules
         ) is None
     }
     followers: set[str] = set()
@@ -479,7 +537,9 @@ def non_keepers_for_aggressive_delete(
     ``UNDATED``) pulled into a group by the ungated pair edge renders as a
     "—" passenger and is NOT a duplicate the engine asserted — auto-deleting
     it risks removing a complementary original (the same-stem RAW+JPG /
-    Live-Photo case). Only positively-classified duplicates are eligible.
+    Live-Photo case). Only positively-classified duplicates are eligible, plus a
+    row that is the very same picture as the file that stays
+    (:func:`identical_to_keeper`), which loses nothing.
 
     #517 — rows whose ``match_confidence`` is ``"low"`` (a pHash-only
     near-duplicate match with no independent dHash agreement) are EXCLUDED,
@@ -588,7 +648,8 @@ def rule_trace(
     """PR-4a — map each decided path to the rule that decided it.
 
     Values: ``"B1:keep"`` for a stamped keeper; and, only when ``aggressive``,
-    ``"B3:delete"`` / ``"B1:delete"`` for a delete (EXACT vs. the rest) or
+    ``"B3:delete"`` / ``"B1:delete"`` for a delete (EXACT or identical to the
+    keeper vs. the rest) or
     ``"B3:spared"`` / ``"B4:spared"`` / ``"B8:spared"`` when a rule blocked a
     row that would otherwise be deleted, and ``"B6:delete"`` for a Live video
     that follows its photo (PR-4b; it overrides a blocker entry, since B6
@@ -602,13 +663,16 @@ def rule_trace(
     if not aggressive:
         return trace
     protected, raw_protected = _protected_rows(rows, keepers)
+    twins = identical_to_keeper(rows, protected, confirm_below=confirm_below)
     for row in rows:
         blocker = _delete_blocker(
-            row, protected, raw_protected, confirm_below=confirm_below, rules=rules
+            row, protected, raw_protected, twins, confirm_below=confirm_below, rules=rules
         )
         if blocker is None:
             trace[row.source_path] = (
-                "B3:delete" if row.action == "EXACT" else "B1:delete"
+                "B3:delete"
+                if row.action == "EXACT" or row.source_path in twins
+                else "B1:delete"
             )
         elif blocker in ("B3", "B4", "B8"):
             trace[row.source_path] = f"{blocker}:spared"

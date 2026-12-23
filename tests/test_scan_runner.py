@@ -527,6 +527,30 @@ class TestAutoSelectPipeline:
         assert sum(1 for r in rows if r["action"] == "KEEP") == 1, rows
         assert sum(1 for r in rows if r["user_decision"] == "delete") == 0, rows
 
+    @pytest.mark.parametrize("edited", [False, True], ids=["same picture", "edited picture"])
+    def test_the_original_goes_only_for_a_kept_copy_with_its_very_pixels(self, tmp_path, edited):
+        """Two files of one photo, the second with a place and more details. The
+        scan calls the first one the original, the score keeps the second. The
+        first is marked for delete only when nothing of it is lost: an edit that
+        every perceptual check still calls the same picture keeps both."""
+        from core.app_service.cancel_token import _CancelToken
+        from core.app_service.scan_runner import run_pipeline
+        from core.services.auto_select_rules import DEFAULT_RULES
+        from qa.web._metadata_twins import write_metadata_twins
+
+        src = tmp_path / "src"
+        src.mkdir()
+        original, kept = write_metadata_twins(src, edited=edited)
+        out = tmp_path / "manifest.sqlite"
+
+        run_pipeline(self._aggressive_config(src, out, DEFAULT_RULES), _CancelToken(), _SpyBus())
+
+        rows = {r["source_path"]: r for r in self._read_manifest_rows(out)}
+        assert rows[str(kept)]["action"] == "KEEP", rows
+        assert rows[str(original)]["action"] == "", rows
+        assert rows[str(kept)]["user_decision"] == ""
+        assert rows[str(original)]["user_decision"] == ("" if edited else "delete")
+
     def test_default_config_rules_are_prd_defaults(self, tmp_path):
         from core.app_service.dtos import ScanConfig
         from core.services.auto_select_rules import DEFAULT_RULES
@@ -579,7 +603,7 @@ class TestAutoSelectPipeline:
             bus,
         )
 
-        assert any(msg.startswith("Rules v3: ") for msg in bus.logs), bus.logs
+        assert any(msg.startswith("Rules v4: ") for msg in bus.logs), bus.logs
 
 
 # ── #793 acceptance — exiftool-missing mode + malformed EXIF ───────────────
