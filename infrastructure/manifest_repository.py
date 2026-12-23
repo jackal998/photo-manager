@@ -70,6 +70,12 @@ def _connect(path: str) -> sqlite3.Connection:
     conn.execute("PRAGMA temp_store = MEMORY")
     return conn
 
+_REVIEW_STATE_SQL = """
+SELECT source_path, group_id, user_decision, is_locked
+FROM   migration_manifest
+WHERE  outcome = '' AND group_id <> ''
+"""
+
 _LOAD_ALL_SQL = """
 SELECT id, source_path, source_label, group_id, hamming_distance, reason,
        action, executed, user_decision, is_locked,
@@ -955,11 +961,16 @@ class ManifestRepository:
             for _, _, is_locked, group_id in candidates
             if is_locked and group_id is not None
         }
-        skipped = [
-            (row_id, is_locked, group_id)
-            for row_id, source_path, is_locked, group_id in candidates
-            if has_skip_directory_ancestor(source_path)
-        ]
+        # The rule looks at folders only, so one answer per folder is enough.
+        # Kept for this pass only: a cache across calls would need invalidating.
+        in_skipped: dict[str, bool] = {}
+        skipped = []
+        for row_id, source_path, is_locked, group_id in candidates:
+            folder = source_path[: max(source_path.rfind("/"), source_path.rfind("\\")) + 1]
+            if folder not in in_skipped:
+                in_skipped[folder] = has_skip_directory_ancestor(source_path)
+            if in_skipped[folder]:
+                skipped.append((row_id, is_locked, group_id))
         row_ids = [
             row_id for row_id, is_locked, group_id in skipped
             if not is_locked and group_id not in locked_groups
@@ -1030,6 +1041,19 @@ class ManifestRepository:
         return dismissed
 
     # ------------------------------------------------------------------ load
+
+    def review_state(self, manifest_path: str) -> list[tuple[str, str, str, bool]]:
+        """``(path, group_id, decision, locked)`` of every row :meth:`load` groups.
+
+        What a decision write can change, for a caller that has just loaded the
+        rest and does not want to build every record again.
+        """
+        conn = _connect(manifest_path)
+        try:
+            rows = conn.execute(_REVIEW_STATE_SQL).fetchall()
+        finally:
+            conn.close()
+        return [(path, group_id, decision or "", bool(locked)) for path, group_id, decision, locked in rows]
 
     def load(self, manifest_path: str) -> Iterator[PhotoRecord]:
         """Yield PhotoRecords for every row in a similarity group (group_id IS NOT NULL).
