@@ -1218,3 +1218,9 @@ Next: wait for the owner merge word per PR; then similarity rule C into the engi
 
 - Caches: unused for 30 days or over 2 GB. Logs: 10 days; their old `Deleted file:` lines (5,735 real deletions with no CSV) are moved to delete_logs first. Scan temp files vanish with the process.
 - Review of the clean-up (NEEDS-FIX, all fixed with tests): zipped logs lost their deletion lines; an older start-up step deleted every .jpg directly in the cache folder, also when the setting points at a photo folder; half-written videos have another name than assumed. #1028 and #1026 are fixed in their own PR.
+
+### 2026-12-23: #1082, #1085 and #1084 merged
+
+- Owner: "ok go" to the three merges. Master is `67bcebe`: #1082 `53bad99` (review reuses the scan thumbnails), #1085 `60e5a51` (Execute keeps a file whose delete was taken back; closes #1028 and #1026), #1084 `67bcebe` (old cache, log and temporary files are removed at start).
+- #1084 failed `web-scenario-batch` once on s17 without a message (known flake, #884); the rerun passed, and so did the run on its rebased head.
+- Next: measure how often a burst group would hold photos that do not belong together, then build both burst modes.
