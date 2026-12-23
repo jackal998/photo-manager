@@ -1,0 +1,30 @@
+"""core.app_service.small_copy_pass — the step that reads the few smaller copies."""
+from __future__ import annotations
+
+from core.app_service.small_copy_pass import confirm_reduced_copies
+from qa.web._small_copy import write_small_copy
+from scanner.dedup import ManifestRow
+
+
+def _rows(folder) -> list[ManifestRow]:
+    photo, copy = write_small_copy(folder)
+    common = {"source_label": "a", "duplicate_of": None, "source_hash": "", "phash": "", "group_id": "g", "hamming_distance": 0}
+    return [
+        ManifestRow(source_path=str(photo), action="", reason="unique", score=0.9, shot_date="2024-05-06T07:08:09",
+                    pixel_width=1500, pixel_height=2000, file_size_bytes=photo.stat().st_size, **common),
+        ManifestRow(source_path=str(copy), action="REVIEW_DUPLICATE", reason="similar", score=0.2, shot_date=None,
+                    pixel_width=960, pixel_height=1280, file_size_bytes=copy.stat().st_size, **common),
+    ]
+
+
+def test_the_count_is_known_before_the_first_file_is_read(tmp_path):
+    rows, heard = _rows(tmp_path), []
+    assert confirm_reduced_copies(rows, starting=lambda count: heard.append((count, rows[1].action))) == (1, 1)
+    assert heard == [(1, "REVIEW_DUPLICATE")]
+    assert (rows[1].action, rows[1].match_confidence) == ("EXACT", "high")
+
+
+def test_after_a_cancel_nothing_is_read_or_changed(tmp_path):
+    rows = _rows(tmp_path)
+    assert confirm_reduced_copies(rows, lambda: True) == (1, 0)
+    assert rows[1].action == "REVIEW_DUPLICATE"

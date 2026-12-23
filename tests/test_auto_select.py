@@ -976,6 +976,12 @@ class TestReducedCopyCandidates:
         clip = _File("/copy.mov", "g1", None, action="", content_identifier="live")
         assert self._pairs({"content_identifier": "live"}, {}, clip) == []
 
+    def test_only_a_file_that_stays_counts(self):
+        """Compared with a file that is deleted too, both would be gone."""
+        goes = _File("/large-but-goes.jpg", "g1", 0.5, action="EXACT", **{**self.LARGE, "pixel_width": 5000})
+        assert self._pairs({}, {}, goes) == [("/copy.jpg", "/kept.jpg")]
+        assert self._pairs({}, {"pixel_width": 1000, "pixel_height": 900}, goes) == []
+
     def test_in_a_burst_the_copy_is_compared_with_its_own_frame(self):
         other = _File("/a-other-frame.jpg", "g1", 0.95, action="", content_group_id="c2", **self.LARGE)
         assert self._pairs({"content_group_id": "c1"}, {"content_group_id": "c1"}, other) == [("/copy.jpg", "/kept.jpg")]
