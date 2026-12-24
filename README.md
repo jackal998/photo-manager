@@ -126,6 +126,7 @@ app served by the same process.
 
 ```powershell
 .venv\Scripts\python -m pytest
+.venv\Scripts\python scripts\run_tests.py   # the same in 4 processes, as CI does
 ```
 
 This runs **layer 1** (unit + mock-based). Coverage is configured in

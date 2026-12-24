@@ -92,7 +92,7 @@ jobs:
 
       - name: Run pytest with coverage
         if: steps.filter.outputs.backend == 'true'
-        run: python -m pytest
+        run: python scripts/run_tests.py --workers 4
 
       - name: Per-file coverage floor (every tracked module ≥ 70%)
         if: steps.filter.outputs.backend == 'true'
