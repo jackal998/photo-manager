@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -58,29 +59,51 @@ def test_an_ordinary_heic_opens():
         assert image.getexif()[0x0110] == "camera"
 
 
-def _item(version: int, number: bytes, rest: bytes) -> bytes:
-    body = b"infe" + bytes((version, 0, 0, 0)) + number + b"\0\0" + rest
-    return (len(body) + 4).to_bytes(4, "big") + body
+def _box(kind: bytes, body: bytes, long: bool = False) -> bytes:
+    if long:
+        return b"\0\0\0\1" + kind + (len(body) + 16).to_bytes(8, "big") + body
+    return (len(body) + 8).to_bytes(4, "big") + kind + body
 
 
-def _file(*items: bytes, long_box: bool = False) -> io.BytesIO:
-    items_box = b"\0\0\0\0" + b"".join(items)
-    head = b"\0\0\0\1meta" + (len(items_box) + 16).to_bytes(8, "big") if long_box else (
-        (len(items_box) + 8).to_bytes(4, "big") + b"meta")
-    # What stands after the list is picture data: the same letters mean nothing there.
-    return io.BytesIO(b"\0\0\0\x0cftypheic" + head + items_box + b"\0\0\0\x20mdat" + _item(2, b"\0\1", b"\xff\xff\xff\xff"))
+def _item(version: int, number: bytes, rest: bytes, long: bool = False) -> bytes:
+    return _box(b"infe", bytes((version, 0, 0, 0)) + number + b"\0\0" + rest, long)
+
+
+def _file(*items: bytes, long: bool = False, before: bytes = b"") -> io.BytesIO:
+    listed = _box(b"iinf", b"\0\0\0\0" + len(items).to_bytes(2, "big") + b"".join(items), long)
+    # What stands outside the list is picture data: the same letters mean nothing there.
+    data = _box(b"mdat", _item(2, b"\0\1", b"\xff\xff\xff\xff"))
+    return io.BytesIO(_box(b"ftyp", b"heic") + before + data + _box(b"meta", b"\0\0\0\0" + listed, long) + data)
 
 
 @pytest.mark.parametrize(("file", "damaged"), [
     (_file(_item(2, b"\0\xff", b"hvc1\0")), False),
     (_file(_item(3, b"\0\0\0\xff", b"hvc1\0")), False),
     (_file(_item(2, b"\0\1", b"mime" + "照片".encode() + b"\0text/plain\0")), False),
+    (_file(_item(2, b"\0\1", b"mimecaf\xe9\0text/plain\0")), False),
+    (_file(_item(2, b"\0\1", b"hvc1winfe.jpg\0"), _item(2, b"\xff\xff", b"hvc1\0")), False),
+    (_file(_item(0, b"\0\1", "照片".encode() + b"\0text/plain\0")), False),
     (_file(_item(2, b"\0\1", b"hvc1\0"), _item(2, b"\0\2", b"mime\0te\x80t\0")), True),
+    (_file(_item(0, b"\0\1", b"name\0te\x80t\0")), True),
     (_file(_item(3, b"\0\0\0\1", b"\xc3vc1\0")), True),
-    (_file(_item(2, b"\0\1", b"hvc\xe7\0"), long_box=True), True),
+    (_file(_item(2, b"\0\1", b"hvc\xe7\0"), long=True), True),
+    (_file(_item(2, b"\0\1", b"hvc\xe7\0", long=True)), True),
+    (_file(_item(2, b"\0\1", b"hvc\xe7\0"), before=_box(b"meta", b"")), True),
     (io.BytesIO(b"\0\0\0\x04ftypheic"), False),
-], ids=["an item with a high number", "a long number", "a name in Chinese", "the second item", "a damaged type",
-        "a list with a long size", "an impossible size"])
+], ids=["an item with a high number", "a long number", "a name in Chinese", "a name in another code", "a name with infe",
+        "an old item", "the second item", "a damaged old item", "a damaged type", "a list with a long size",
+        "an item with a long size", "an empty list before", "an impossible size"])
 def test_only_text_that_is_no_text_counts_as_damage(file, damaged):
     """Refusing too much would hide good photos from the scan."""
     assert heif.has_damaged_text(file) is damaged
+
+
+def test_a_hostile_file_does_not_take_long():
+    """Catches: 937 KB of item letters took 12 seconds, because each one read all that follows."""
+    def seconds(items: int) -> float:
+        file = _file(*[_item(2, b"\0\1", b"mime" + b"\0\0\0\xffinfe" * 8)] * items)
+        start = time.perf_counter()
+        heif.has_damaged_text(file)
+        return time.perf_counter() - start
+
+    assert seconds(16_000) < 40 * max(seconds(2_000), 0.001)

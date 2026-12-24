@@ -1,27 +1,28 @@
 """Opens HEIC files with Pillow, except those that would end the program.
 
-``pillow_heif`` turns the type of each item in the file, and what it says about its
-content, into Python text. When damaged bytes are no text any more, it reads from address
-zero: Windows ends the process, and no ``except`` can catch that. One such file stopped a
-whole scan. So these texts are looked at first, and a file with damaged ones is refused
-like any other file that cannot be read.
+``pillow_heif`` turns the type of each item in the file, and the type of its content, into
+Python text. When damaged bytes are no text any more, it reads from address zero: Windows
+ends the process, and no ``except`` can catch that. One such file stopped a whole scan. So
+these texts are looked at first, and a file with damaged ones is refused like any other
+file that cannot be read. The name of an item may be anything: the library copes with it.
 """
 from __future__ import annotations
 
-import struct
+import io
+import os
+from collections.abc import Iterator
 from typing import BinaryIO
 
 from PIL import Image
 from pillow_heif import register_heif_opener
 from pillow_heif.as_plugin import HeifImageFile
 
-# The list of items has some kilobytes, also in a photo of many tiles.
-_META_BYTES_MAX = 64 << 20
+# The list of items holds at most 65,535 in a photo, some 25 bytes each.
+_ITEM_LIST_BYTES_MAX = 16 << 20
 
 
 class _CheckedHeifImageFile(HeifImageFile):
     def _open(self) -> None:
-        self.fp.seek(0)
         if has_damaged_text(self.fp):
             raise SyntaxError("damaged HEIF item")
         self.fp.seek(0)
@@ -36,32 +37,66 @@ def register() -> None:
 
 
 def has_damaged_text(file: BinaryIO) -> bool:
-    """True when an item (``infe`` box) has a type, a name or a content type that is no text."""
-    meta = _meta(file)
-    at = meta.find(b"infe")
-    while at >= 0:
-        size = int.from_bytes(meta[max(at - 4, 0):at], "big")
-        # The number of the item has two bytes, from version 3 on four.
-        start = at + 4 + 4 + (4 if meta[at + 4:at + 5] >= b"\3" else 2) + 2
-        try:
-            meta[start:start + 4].decode()
-            meta[start + 4:at - 4 + size].decode()
-        except UnicodeDecodeError:
-            return True
-        at = meta.find(b"infe", at + 4)
+    """True when an item has a type, or a content type, that is no text."""
+    file_end = file.seek(0, os.SEEK_END)
+    for kind, start, end in _boxes(file, 0, file_end):
+        if kind != b"meta":
+            continue
+        for inner, first, last in _boxes(file, start + 4, end):
+            if inner != b"iinf":
+                continue
+            if last - first > _ITEM_LIST_BYTES_MAX:
+                return True
+            file.seek(first)
+            if _damaged_items(file.read(last - first)):
+                return True
     return False
 
 
-def _meta(file: BinaryIO) -> bytes:
-    """The box at the top of the file that lists its items."""
-    while len(head := file.read(8)) == 8:
-        size, kind = struct.unpack(">I4s", head)
-        taken = 8
+def _damaged_items(items: bytes) -> bool:
+    """The same for the content of an ``iinf`` box."""
+    # Version and flags, then the number of items: two bytes, from version 1 on four.
+    for kind, start, end in _boxes(io.BytesIO(items), 8 if items[:1] > b"\0" else 6, len(items)):
+        if kind != b"infe":
+            continue
+        item = items[start:end]
+        version = item[:1]
+        if version < b"\2":
+            texts = [_text_after_name(item[8:])]
+        else:
+            at = 10 if version > b"\2" else 8
+            texts = [item[at:at + 4]]
+            if texts[0] == b"mime":
+                texts.append(_text_after_name(item[at + 4:]))
+        if not all(_is_text(text) for text in texts):
+            return True
+    return False
+
+
+def _text_after_name(strings: bytes) -> bytes:
+    """The second of the strings that end with a zero: what kind of content the item has."""
+    return strings.partition(b"\0")[2].partition(b"\0")[0]
+
+
+def _is_text(raw: bytes) -> bool:
+    try:
+        raw.decode()
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
+def _boxes(file: BinaryIO, at: int, end: int) -> Iterator[tuple[bytes, int, int]]:
+    """``(type, start, end)`` of the content of each box between two places in the file."""
+    while at + 8 <= end:
+        file.seek(at)
+        head = file.read(16)
+        size, kind, start = int.from_bytes(head[:4], "big"), head[4:8], at + 8
         if size == 1:
-            size, taken = int.from_bytes(file.read(8), "big"), 16
-        if kind == b"meta":
-            return file.read(min(size - taken, _META_BYTES_MAX) if size > taken else _META_BYTES_MAX)
-        if size < taken:
-            break
-        file.seek(size - taken, 1)
-    return b""
+            size, start = int.from_bytes(head[8:16], "big"), at + 16
+        elif size == 0:
+            size = end - at
+        if at + size < start:
+            return
+        yield kind, start, min(at + size, end)
+        at += size

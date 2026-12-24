@@ -188,9 +188,9 @@ Entries for the **Scan** area of the feature inventory. The index and the sectio
 - **Area:** Scan
 
 - **Entry point:** `register` in [scanner/heif.py](../../scanner/heif.py), used by the hash pass and by the image service.
-- **Trigger:** A HEIC or HEIF file in which the type, name or content type of an item is damaged is opened: during a scan, or for a thumbnail or preview.
+- **Trigger:** A HEIC or HEIF file in which the type or the content type of an item is damaged is opened: during a scan, or for a thumbnail or preview.
 - **Behaviour:** The file is refused like any other file that cannot be read. The scan lists it under "Skipped (unreadable)" and goes on; the preview shows no picture. Before, one such file ended the whole program: `pillow_heif` 1.3.0 reads from address zero when these bytes are no text, which Python cannot catch.
-- **Conditions / variants:** Only the list of items at the top of the file is read, before the file is opened. Names in any language pass.
+- **Conditions / variants:** Only the list of items at the top of the file is read, before the file is opened. The name of an item is not looked at.
 - **Related:** Pinned by `tests/test_heif.py`, which opens damaged files in a process of its own.
 
 ---
