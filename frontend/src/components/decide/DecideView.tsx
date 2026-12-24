@@ -135,11 +135,13 @@ function GroupView({ open, session, index, root }: GroupViewProps) {
     [window, pictures, shownLarge]
   );
 
-  // After the browser has painted: a picture counts once the user can see it.
+  // A missing picture counts at once, one that is there only after the browser
+  // has painted, when the user can see it.
   const visible = isCloseUp ? closeUpPaths : large;
   const isReady = visible.every((path) => shownLarge.get(path)?.state !== "loading");
   useEffect(() => {
-    const frame = requestAnimationFrame(() => picturesVisible(isReady));
+    if (!isReady) return picturesVisible(false);
+    const frame = requestAnimationFrame(() => picturesVisible(true));
     return () => cancelAnimationFrame(frame);
   }, [isReady, opening, picturesVisible]);
 

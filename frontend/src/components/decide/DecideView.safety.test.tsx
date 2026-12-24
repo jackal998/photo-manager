@@ -81,6 +81,21 @@ describe("Enter decides one group, and only one the user has seen", () => {
     expect(savedMarks(2)).toBe("?");
   });
 
+  it("in a large group, a picture the cursor has just brought up is waited for too", async () => {
+    pictures.slow = (url) => url.includes("1-4.jpg");
+    await show([group(1, 6), group(2)]);
+    press("ArrowRight");
+    press("ArrowRight");
+    press("Enter");
+    await wait(5000);
+    expect(savedMarks(1)).toBe("?");
+    press("ArrowLeft");
+    await look();
+    press("Enter");
+    await wait();
+    expect(savedMarks(1)).toBe("kddddd");
+  });
+
   it("a picture that cannot be read does not hold up the group", async () => {
     pictures.broken = (url) => url.includes("1-2.jpg");
     await show([group(1), group(2)]);
