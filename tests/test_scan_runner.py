@@ -109,6 +109,32 @@ class TestRunPipelineHappyPath:
             f"got stages: {bus.stages!r}"
         )
 
+    def test_the_similarity_step_counts_the_grouped_files(self, tmp_path):
+        """It takes minutes on a large library, and showed no progress at all."""
+        from core.app_service.cancel_token import _CancelToken
+        from core.app_service.dtos import ScanConfig
+        from core.app_service.scan_runner import run_pipeline
+
+        src = tmp_path / "src"
+        src.mkdir()
+        _write_jpeg(src / "a.jpg")
+        (src / "copy.jpg").write_bytes((src / "a.jpg").read_bytes())
+        bus = _SpyBus()
+
+        run_pipeline(
+            ScanConfig(
+                sources={"src": src}, output_path=tmp_path / "manifest.sqlite",
+                recursive_map={"src": False}, workers=1, exif_workers=1, hash_pool="thread",
+            ),
+            _CancelToken(), bus,
+        )
+
+        seen = [(done, total) for name, done, total, _ in bus.stages if name == "SIMILARITY"]
+        assert seen[0] == (0, 2)
+        assert seen[-1] == (2, 2)
+        names = [s[0] for s in bus.stages]
+        assert names.index("SCORE") < names.index("SIMILARITY") < names.index("WRITE")
+
 
 class TestRunPipelinePreCancel:
     def test_pre_cancel_skips_manifest_write(self, tmp_path, monkeypatch):

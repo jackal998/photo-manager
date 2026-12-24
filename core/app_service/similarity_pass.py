@@ -36,6 +36,7 @@ def apply_similarity_to_rows(
     rows: Iterable[ManifestRow],
     hash_results: Iterable[HashResult],
     cancelled: Callable[[], bool] = lambda: False,
+    progress: Callable[[int, int], None] = lambda done, total: None,
 ) -> int:
     """Set ``row.similarity`` on every grouped row that can be measured
     against its group's Ref; return how many rows were measured.
@@ -47,16 +48,20 @@ def apply_similarity_to_rows(
     (video, a picture that did not decode) and every row of a group whose
     Ref has no thumbnail keep ``None``.
     Stops early, leaving the remaining groups unmeasured, once ``cancelled()``.
+    ``progress`` hears how many of the grouped rows are dealt with, after each group.
     """
     hashed_by_path = {str(h.record.path): h for h in hash_results}
     groups: dict[str, list[ManifestRow]] = defaultdict(list)
     for row in rows:
         if row.group_id:
             groups[row.group_id].append(row)
-    measured = 0
+    measured = done = 0
+    total = sum(map(len, groups.values()))
     for members in groups.values():
         if cancelled():
             break
+        progress(done, total)
+        done += len(members)
         ref = pick_ref_winner(members)
         ref_hashed = hashed_by_path.get(ref.source_path) if ref is not None else None
         ref_signature = _signature(ref_hashed) if ref_hashed is not None else None
@@ -75,4 +80,5 @@ def apply_similarity_to_rows(
                     continue
                 row.similarity = percent(similarity(ref_signature, signature), identical=False)
             measured += 1
+    progress(done, total)
     return measured

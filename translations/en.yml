@@ -787,6 +787,7 @@ web:
     stage_exiftool: "Reading EXIF + scoring signals"
     stage_classify: "Classifying duplicates"
     stage_score: "Scoring keepers"
+    stage_similarity: "Comparing pictures"
     stage_write: "Writing manifest"
     # #823 — helper under the pHash / dHash threshold inputs. The web
     # analogue of the desktop scan_dialog.{phash,dhash}_tooltip parity

@@ -32,6 +32,7 @@ STAGE_HASH = "HASH"
 STAGE_EXIFTOOL = "EXIFTOOL"
 STAGE_CLASSIFY = "CLASSIFY"
 STAGE_SCORE = "SCORE"
+STAGE_SIMILARITY = "SIMILARITY"
 STAGE_WRITE = "WRITE"
 
 # Throughput / throttle constants — same values as scan_worker.py.
@@ -1522,7 +1523,11 @@ def _run_pipeline(
         bus.failed("Scan cancelled.")
         return
     bus.log("Measuring similarity against each group's Ref…")
-    measured = apply_similarity_to_rows(rows, hash_results, cancel_token)
+    similarity_tracker = _StageTracker(STAGE_SIMILARITY)
+    measured = apply_similarity_to_rows(
+        rows, hash_results, cancel_token,
+        lambda done, total: _emit_stage(bus, similarity_tracker, done, total),
+    )
     bus.log(f"Similarity: measured {measured:,} picture(s) against their group's Ref.")
     if thumb_store.failures:
         bus.log(

@@ -653,6 +653,7 @@ web:
     stage_exiftool: "正在讀取 EXIF 與評分訊號"
     stage_classify: "正在分類重複項"
     stage_score: "正在評分候選"
+    stage_similarity: "正在比對照片"
     stage_write: "正在寫入清單"
     # #823 — 對應 en.yml 的 web.scan.threshold_parity_note。
     # 全形標點（Z1）：這段長句原本在同一句中混用半形「:」「,」與全形「。」。
