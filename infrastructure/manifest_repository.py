@@ -43,6 +43,7 @@ from loguru import logger
 from core.app_service.lock_gate import LockedRowsError
 from core.models import PhotoGroup, PhotoRecord
 from infrastructure.decision_log import (
+    ROWS_OF_PATH,
     DecisionLogEntry,
     LogContext,
     append_changes,
@@ -68,6 +69,12 @@ def _connect(path: str) -> sqlite3.Connection:
     conn.execute("PRAGMA cache_size = -32000")   # 32 MB page cache
     conn.execute("PRAGMA temp_store = MEMORY")
     return conn
+
+_REVIEW_STATE_SQL = """
+SELECT source_path, group_id, user_decision, is_locked
+FROM   migration_manifest
+WHERE  outcome = '' AND group_id <> ''
+"""
 
 _LOAD_ALL_SQL = """
 SELECT id, source_path, source_label, group_id, hamming_distance, reason,
@@ -216,20 +223,20 @@ _POST_DROP_COLUMNS = (
     "content_group_id",
 )
 
-_UPDATE_LOCK_SQL = """
-UPDATE migration_manifest SET is_locked = ? WHERE source_path = ?
+_UPDATE_LOCK_SQL = f"""
+UPDATE migration_manifest SET is_locked = :locked WHERE {ROWS_OF_PATH}
 """
 
 # A3 — a decision write. Value, lock and lock condition live in ONE statement,
 # so a lock set after the plan's read is still refused (B-1). The condition
 # stops a caller with a wrong ``confirmed`` from clearing a lock it did not name.
-_WRITE_DECISION_SQL = """
+_WRITE_DECISION_SQL = f"""
 UPDATE migration_manifest
    SET user_decision = :decision,
        is_locked = CASE WHEN :lock_after IS NOT NULL THEN :lock_after
                         WHEN :confirmed = 1          THEN 0
                         ELSE is_locked END
- WHERE source_path = :path
+ WHERE {ROWS_OF_PATH}
    AND (is_locked = 0 OR :confirmed = 1)
 """
 
@@ -237,21 +244,21 @@ UPDATE migration_manifest
 # The outcome condition and the lock condition sit in the statement itself: a
 # row that moved on, or that got locked after the plan and is not confirmed,
 # is left exactly as it is (design 2.3).
-_TRANSITION_SQL = """
+_TRANSITION_SQL = f"""
 UPDATE migration_manifest
    SET outcome = :to_outcome,
        executed = :executed,
        is_locked = :lock_after
- WHERE source_path = :path
+ WHERE {ROWS_OF_PATH}
    AND outcome = :from_outcome
    AND (is_locked = 0 OR :confirmed = 1)
 """
 
 # A4 — the per-file Execute write after a successful delete. It records a fact
 # (the file is already gone), so it carries no guard (design 2.3).
-_RECORD_DELETED_SQL = """
+_RECORD_DELETED_SQL = f"""
 UPDATE migration_manifest SET outcome = 'deleted', executed = 1, is_locked = 0
- WHERE source_path = ?
+ WHERE {ROWS_OF_PATH}
 """
 
 # A9 — Execute's pre-call re-check: a plain read of the lock and the outcome.
@@ -430,6 +437,24 @@ def migrate_manifest_schema(conn: sqlite3.Connection) -> None:
     ensure_decision_log(conn)
 
 
+_FOLDER_STRINGS: dict[str, str] = {}
+
+
+def _folder_of(source_path: str) -> str:
+    """Return ``str(Path(source_path).parent) + os.sep``, computed once per folder.
+
+    The parent string is a pure function of the directory part of the path, so
+    every row in the same folder shares one memoised value. Path-normalisation
+    cache only; it never holds decisions.
+    """
+    key = os.path.dirname(source_path)
+    folder = _FOLDER_STRINGS.get(key)
+    if folder is None:
+        folder = str(Path(source_path).parent) + os.sep
+        _FOLDER_STRINGS[key] = folder
+    return folder
+
+
 def _photo_record(
     source_path: str,
     group_number: int,
@@ -468,7 +493,7 @@ def _photo_record(
     """
     from datetime import datetime
 
-    folder = str(Path(source_path).parent) + os.sep
+    folder = _folder_of(source_path)
 
     # file_size_bytes — DB first, filesystem fallback
     if db_file_size is not None:
@@ -651,7 +676,7 @@ class ManifestTxn:
         snapshot_paths(self._conn, lock_states, ())
         self._conn.executemany(
             _UPDATE_LOCK_SQL,
-            [(1 if v else 0, k) for k, v in lock_states.items()],
+            [{"locked": int(v), "path": k} for k, v in lock_states.items()],
         )
         append_changes(self._conn, self._ctx)
 
@@ -701,7 +726,7 @@ class ManifestTxn:
         Called after the file is gone, so it is a fact, not a guarded write.
         """
         snapshot_paths(self._conn, [path], ())
-        self._conn.execute(_RECORD_DELETED_SQL, (path,))
+        self._conn.execute(_RECORD_DELETED_SQL, {"path": path})
         append_changes(self._conn, self._ctx)
 
 
@@ -936,11 +961,16 @@ class ManifestRepository:
             for _, _, is_locked, group_id in candidates
             if is_locked and group_id is not None
         }
-        skipped = [
-            (row_id, is_locked, group_id)
-            for row_id, source_path, is_locked, group_id in candidates
-            if has_skip_directory_ancestor(source_path)
-        ]
+        # The rule looks at folders only, so one answer per folder is enough.
+        # Kept for this pass only: a cache across calls would need invalidating.
+        in_skipped: dict[str, bool] = {}
+        skipped = []
+        for row_id, source_path, is_locked, group_id in candidates:
+            folder = source_path[: max(source_path.rfind("/"), source_path.rfind("\\")) + 1]
+            if folder not in in_skipped:
+                in_skipped[folder] = has_skip_directory_ancestor(source_path)
+            if in_skipped[folder]:
+                skipped.append((row_id, is_locked, group_id))
         row_ids = [
             row_id for row_id, is_locked, group_id in skipped
             if not is_locked and group_id not in locked_groups
@@ -1011,6 +1041,19 @@ class ManifestRepository:
         return dismissed
 
     # ------------------------------------------------------------------ load
+
+    def review_state(self, manifest_path: str) -> list[tuple[str, str, str, bool]]:
+        """``(path, group_id, decision, locked)`` of every row :meth:`load` groups.
+
+        What a decision write can change, for a caller that has just loaded the
+        rest and does not want to build every record again.
+        """
+        conn = _connect(manifest_path)
+        try:
+            rows = conn.execute(_REVIEW_STATE_SQL).fetchall()
+        finally:
+            conn.close()
+        return [(path, group_id, decision or "", bool(locked)) for path, group_id, decision, locked in rows]
 
     def load(self, manifest_path: str) -> Iterator[PhotoRecord]:
         """Yield PhotoRecords for every row in a similarity group (group_id IS NOT NULL).
@@ -1087,7 +1130,15 @@ class ManifestRepository:
                 action: str = row["action"]
                 source_path: str = row["source_path"]
                 user_decision: str = row["user_decision"] or ""
-                read_exif = action == "REVIEW_DUPLICATE"
+                # A row that carries any scan metadata was already scanned;
+                # NULL shot_date then means "no EXIF date found". Only old
+                # pre-metadata rows (all three NULL) still need the EXIF read.
+                has_scan_meta = (
+                    row["file_size_bytes"] is not None
+                    or row["creation_date"] is not None
+                    or row["mtime"] is not None
+                )
+                read_exif = action == "REVIEW_DUPLICATE" and not has_scan_meta
                 try:
                     yield _photo_record(
                         source_path=source_path,

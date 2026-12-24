@@ -6,7 +6,7 @@ via ManifestRepository.  SQLite is the only source of truth.
 No UI imports — this module must stay headless for the FastAPI process.
 
 Security note: every ``source_path`` resolved by ``resolve_matched_paths`` is
-re-validated against ``allowed_roots`` via ``is_under_roots`` before any DB
+re-validated against ``allowed_roots`` via ``files_under_roots`` before any DB
 write.  This mirrors the 2C1 ship-blocker fix in ``execute_service``: an
 in-root manifest carrying an out-of-root ``source_path`` row cannot be used to
 mutate records outside the trusted root set.
@@ -15,15 +15,18 @@ mutate records outside the trusted root set.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Collection
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 from core.app_service.action_resolve import resolve_matched_paths
 from core.app_service.lock_gate import apply_gated_writes, verdict_from_named
-from core.app_service.path_safety import is_under_roots
+from core.app_service.path_safety import files_under_roots
 from core.app_service.review_view import serialize_groups
+from core.models import PhotoGroup
 from core.services.auto_select import (
     build_auto_select_writes,
     non_keepers_for_aggressive_delete,
@@ -67,6 +70,42 @@ def _load_vm(manifest_path: str):
     vm = MainVM(default_sort=default_sort)
     vm.load_from_repo(ManifestRepository(), manifest_path)
     return vm
+
+
+def _after_write(vm, manifest_path: str) -> list[PhotoGroup]:
+    """The groups of ``vm`` as they are after a decision or lock write.
+
+    Loading a list of 25,000 files takes most of a second, and such a write
+    changes two columns. So only these are read again. When anything else is
+    not as it was (a row left the review or came back, or a new scan put the
+    files together in another way), the list is loaded.
+
+    A load first dismisses files in a recycle bin, except beside a locked one. An
+    unlock ends that exception, so it is done here too: a file in the bin must
+    never be shown as the copy that stays.
+    """
+    repo = ManifestRepository()
+    repo.reconcile_skip_directory_rows(manifest_path)
+    rows = repo.review_state(manifest_path)
+    sizes = Counter(group_id for _, group_id, _, _ in rows)
+    fresh = {path: (decision, locked) for path, group_id, decision, locked in rows if sizes[group_id] > 1}
+    records = [record for group in vm.groups for record in group.items]
+    shown = sum(size for size in sizes.values() if size > 1)
+    group_of = {path: group_id for path, group_id, _, _ in rows}
+    together = {frozenset(record.file_path for record in group.items) for group in vm.groups}
+    now: dict[str, set[str]] = {}
+    for path in fresh:
+        now.setdefault(group_of[path], set()).add(path)
+    if not len(fresh) == shown == len(records) or together != {frozenset(paths) for paths in now.values()}:
+        return _load_vm(manifest_path).groups
+
+    def updated(record):
+        decision, locked = fresh[record.file_path]
+        if (record.user_decision, record.is_locked) == (decision, locked):
+            return record
+        return replace(record, user_decision=decision, is_locked=locked)
+
+    return [replace(group, items=[updated(record) for record in group.items]) for group in vm.groups]
 
 
 def bulk_decide(
@@ -126,7 +165,8 @@ def bulk_decide(
         - ``matched``: int — number of paths in the affected set.
         - ``affected_paths``: list[str] — the path strings.
         - ``action_applied``: ``"decision"`` | ``"lock"`` | ``"unlock"``.
-        - ``groups``: serialised group list (pre-mutation on preview, post-mutation otherwise).
+        - ``groups``: serialised group list after the write; empty on preview,
+          which changes nothing, so the caller has the list already.
 
     Raises
     ------
@@ -157,7 +197,7 @@ def bulk_decide(
 
     # Root-safety filter — mirrors execute_service's per-row check.
     if allowed_roots:
-        safe: list[str] = [p for p in resolved if is_under_roots(p, allowed_roots)]
+        safe: list[str] = files_under_roots(resolved, allowed_roots)
     else:
         safe = resolved
 
@@ -189,7 +229,7 @@ def bulk_decide(
             "matched": len(safe),
             "affected_paths": safe,
             "action_applied": action_applied,
-            "groups": serialize_groups(groups_objs),
+            "groups": [],
         }
 
     # Apply. Lock verbs stay unguarded (BE-10). A decision write runs the lock
@@ -206,9 +246,7 @@ def bulk_decide(
         with repo.write_txn(manifest_path, verb="bulk_decide") as tx:
             safe = apply_gated_writes(tx, writes, verdict, named=named)
 
-    # Reload for the fresh post-mutation serialisation.
-    vm2 = _load_vm(manifest_path)
-    fresh_groups = serialize_groups(vm2.groups)
+    fresh_groups = serialize_groups(_after_write(vm, manifest_path))
 
     return {
         "matched": len(safe),
@@ -344,8 +382,7 @@ def apply_best_copy(
     with repo.write_txn(manifest_path, verb="apply_best_copy") as tx:
         written = apply_gated_writes(tx, writes, verdict, named=named)
 
-    vm2 = _load_vm(manifest_path)
-    fresh_groups = serialize_groups(vm2.groups)
+    fresh_groups = serialize_groups(_after_write(vm, manifest_path))
 
     return {
         "matched": len(written),

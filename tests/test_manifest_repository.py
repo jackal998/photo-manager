@@ -968,6 +968,61 @@ class TestLoadFromDB:
         rec = next(r for r in records if r.file_path == str(f))
         assert rec.file_size_bytes == os.path.getsize(str(f))
 
+    def test_load_new_row_null_shot_date_opens_no_file(self, tmp_path):
+        """A scanned row (metadata present) with NULL shot_date must not open EXIF."""
+        from unittest.mock import patch
+        f = tmp_path / "photo.jpg"
+        f2 = tmp_path / "photo2.jpg"
+        _make_jpeg(f)
+        _make_jpeg(f2)
+        gid = "/group/a"
+        db = _make_manifest(tmp_path, [
+            self._row_with_metadata(str(f),
+                action="REVIEW_DUPLICATE",
+                group_id=gid,
+                hamming_distance=3,
+                file_size_bytes=100,
+                creation_date="2022-01-01T00:00:00",
+                mtime="2022-01-01T00:00:00"),
+            self._row_with_metadata(str(f2),
+                group_id=gid,
+                file_size_bytes=100,
+                creation_date="2022-01-01T00:00:00",
+                mtime="2022-01-01T00:00:00"),
+        ], ddl=_DDL_WITH_METADATA)
+
+        with patch("infrastructure.manifest_repository.get_exif_datetime_original") as exif:
+            records = list(ManifestRepository().load(str(db)))
+
+        exif.assert_not_called()
+        rec = next(r for r in records if r.file_path == str(f))
+        assert rec.shot_date is None
+
+    def test_load_old_row_review_duplicate_still_reads_exif(self, tmp_path):
+        """Old manifest (all scan metadata NULL) keeps the EXIF date fallback."""
+        from datetime import datetime
+        from unittest.mock import patch
+        f = tmp_path / "photo.jpg"
+        f2 = tmp_path / "photo2.jpg"
+        _make_jpeg(f)
+        _make_jpeg(f2)
+        gid = "/group/a"
+        db = _make_manifest(tmp_path, [
+            self._row_with_metadata(str(f),
+                action="REVIEW_DUPLICATE",
+                group_id=gid,
+                hamming_distance=3),
+            self._row_with_metadata(str(f2), group_id=gid),
+        ], ddl=_DDL_WITH_METADATA)
+
+        with patch("infrastructure.manifest_repository.get_exif_datetime_original",
+                   return_value=datetime(2000, 1, 1)) as exif:
+            records = list(ManifestRepository().load(str(db)))
+
+        exif.assert_any_call(str(f))
+        rec = next(r for r in records if r.file_path == str(f))
+        assert rec.shot_date == datetime(2000, 1, 1)
+
     def test_load_skips_no_existence_check(self, tmp_path):
         """Nonexistent files must be yielded — existence check moved to execute time."""
         f2 = tmp_path / "real.jpg"

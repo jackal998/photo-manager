@@ -8,6 +8,7 @@ stopped.
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 from pathlib import Path
 
@@ -239,6 +240,24 @@ class TestDecisionWrites:
         entries = _log(manifest)
         assert len(entries) == 2
         assert len({e.row_id for e in entries}) == 2
+
+    @pytest.mark.parametrize("name", [
+        "_WRITE_DECISION_SQL", "_UPDATE_LOCK_SQL", "_TRANSITION_SQL", "_RECORD_DELETED_SQL",
+    ])
+    def test_a_write_does_not_read_the_whole_list(self, tmp_path, name):
+        """Catches: one pass over all rows per written row. Marking 6,000 files in a
+        list of 25,000 then takes most of a minute."""
+        from infrastructure import decision_log, manifest_repository
+
+        manifest = _manifest(tmp_path, [{"source_path": str(_file(tmp_path, "a.jpg"))}])
+        with contextlib.closing(sqlite3.connect(manifest)) as conn:
+            decision_log.snapshot_paths(conn, [str(tmp_path / "a.jpg")], ())
+            values = dict.fromkeys(
+                ("path", "decision", "lock_after", "confirmed", "locked", "to_outcome", "executed", "from_outcome")
+            )
+            plan = conn.execute("EXPLAIN QUERY PLAN " + getattr(manifest_repository, name), values).fetchall()
+        assert any("dl_before_path" in step[3] for step in plan), plan
+        assert not any(step[3].startswith("SCAN") for step in plan), plan
 
     def test_apply_best_copy_skip_locked_logs_only_written_rows(self, tmp_path):
         keeper, peer = _file(tmp_path, "keep.jpg"), _file(tmp_path, "peer.jpg")
