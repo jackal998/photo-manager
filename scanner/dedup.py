@@ -37,6 +37,7 @@ Format priority (lossy only): heic > jpeg > png > others
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
@@ -1788,6 +1789,29 @@ def _assign_group_ids(
 # ---------------------------------------------------------------------------
 
 
+def _on_disk(record: FileRecord) -> tuple[int | None, int | None, int | None]:
+    """``(size, modified, created)``, the times in nanoseconds; ``None`` for a file that
+    is gone. The hash pass took them from the open file. Asking again costs a trip to a
+    network disk for every file: minutes in a large library."""
+    if record.mtime_ns is not None and record.file_id is not None:
+        return record.size, record.mtime_ns, record.file_id[1]
+    try:
+        seen = os.stat(record.path)
+    except OSError:
+        return None, None, None
+    return seen.st_size, seen.st_mtime_ns, getattr(seen, "st_birthtime_ns", seen.st_ctime_ns)
+
+
+def _local_time(ns: int | None) -> str | None:
+    if ns is None:
+        return None
+    try:
+        seconds, rest = divmod(ns, 10**9)
+        return datetime.fromtimestamp(seconds + 1e-9 * rest).isoformat()  # rounded as os.stat does
+    except (OSError, ValueError, OverflowError):
+        return None  # a date the system cannot hold, such as one before 1970 on Windows
+
+
 def _make_row(
     hr: HashResult,
     action: str,
@@ -1796,24 +1820,11 @@ def _make_row(
     hamming: Optional[int] = None,
     match_confidence: Optional[str] = None,
 ) -> ManifestRow:
-    import os
-    from datetime import datetime as _dt
-    from infrastructure.utils import get_filesystem_creation_datetime
-
-    path_str = str(hr.record.path)
-    try:
-        _size: Optional[int] = os.path.getsize(path_str)
-    except OSError:
-        _size = None
-    try:
-        _mtime: Optional[str] = _dt.fromtimestamp(os.path.getmtime(path_str)).isoformat()
-    except OSError:
-        _mtime = None
-    _ctime = get_filesystem_creation_datetime(path_str)
+    size, mtime_ns, created_ns = _on_disk(hr.record)
     _shot: Optional[str] = hr.exif_date.isoformat() if hr.exif_date else None
 
     return ManifestRow(
-        source_path=path_str,
+        source_path=str(hr.record.path),
         source_label=hr.record.source_label,
         action=action,
         source_hash=hr.sha256,
@@ -1821,10 +1832,10 @@ def _make_row(
         hamming_distance=int(hamming) if hamming is not None else None,
         duplicate_of=duplicate_of,
         reason=reason,
-        file_size_bytes=_size,
+        file_size_bytes=size,
         shot_date=_shot,
-        creation_date=_ctime.isoformat() if _ctime else None,
-        mtime=_mtime,
+        creation_date=_local_time(created_ns),
+        mtime=_local_time(mtime_ns),
         pixel_width=hr.pixel_width,
         pixel_height=hr.pixel_height,
         phash_quality=hr.phash_quality,

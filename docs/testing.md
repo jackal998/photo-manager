@@ -517,7 +517,7 @@ cutover, with their scan roots narrowed to the remaining trees:
 |---|---|
 | `test_probe_scanner_and_infrastructure_popen_declare_creationflags` | No `subprocess.Popen` under `scanner/` or `infrastructure/` omits `creationflags` (#427 — a visible console window on the `--noconsole` build) |
 | `test_probe_production_code_does_not_write_literal_keep_to_user_decision` | Nothing writes the literal `"keep"` to `user_decision` (#425) |
-| `test_probe_make_row_per_row_stat_budget` | `scanner/dedup.py::_make_row` stays within its per-row `stat` budget (#474) |
+| `test_probe_make_row_per_row_stat_budget` | `scanner/dedup.py::_make_row` asks the disk nothing: size and dates come from the hash pass (#474) |
 | `test_probe_sse_bus_implements_every_scanprogressbus_method` | `SseScanBus` implements every `ScanProgressBus` method — the Protocol's stub bodies can't be unit-tested (T7) |
 | `test_probe_video_tile_video_element_carries_video_testid` | `VideoTile.tsx` still emits the `-video` testid s71 locates |
 | `test_probe_zh_tw_translations_are_not_english_passthroughs` + `test_probe_no_legacy_move_wording_in_user_facing_translations` | Translation VALUE sweeps — English passthroughs, and legacy `MOVE` wording in user-facing copy |

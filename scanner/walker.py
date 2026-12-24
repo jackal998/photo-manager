@@ -108,6 +108,7 @@ class FileRecord:
     # What the system says this file is, whatever path led to it: its number and when
     # it was created. Taken with ``mtime_ns``, from the open file.
     file_id: tuple[int, int] | None = None
+    size: int | None = None  # in bytes; taken with ``mtime_ns``
 
 
 def scan_sources(
