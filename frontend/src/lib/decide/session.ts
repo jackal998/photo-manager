@@ -69,13 +69,33 @@ export const messageOf = (
 
 export const noteOf = (key: string): Message => messageOf("note", [text(key)]);
 
-/** @param groupNumber Null: the group has left the list. */
-export const saveFailed = (groupNumber: number | null): Message =>
+/**
+ * @param groupNumber Null: the group has left the list.
+ * @param isHandled An earlier decision holds, so the group is not left to look at.
+ */
+export const saveFailed = (groupNumber: number | null, isHandled = false): Message =>
   messageOf("failed", [
     groupNumber === null
       ? text("message.save_failed_gone")
-      : text("message.save_failed", { g: groupNumber }),
+      : text(isHandled ? "message.save_failed_handled" : "message.save_failed", {
+          g: groupNumber,
+        }),
   ]);
+
+const STILL_TRUE: Readonly<Record<string, (isHandled: boolean) => boolean>> = {
+  "web.decide.message.save_failed": (isHandled) => !isHandled,
+  "web.decide.message.save_failed_handled": (isHandled) => isHandled,
+  "web.decide.message.undo_failed": (isHandled) => isHandled,
+};
+
+/** What a failure says about its group ends when the group is decided or undone. */
+export function withoutOldFailure(session: Session, index: ListIndex): Session {
+  if (session.message?.kind !== "failed") return session;
+  const { key, params } = session.message.texts[0];
+  const group = typeof params.g === "number" ? index.find(params.g) : undefined;
+  if (group === undefined || (STILL_TRUE[key]?.(group.handled ?? false) ?? true)) return session;
+  return { ...session, message: null };
+}
 
 /** What the list says about a group, without its number. */
 export const basisOf = (group: DecideGroup) =>

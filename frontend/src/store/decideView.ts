@@ -54,6 +54,8 @@ interface Pressed {
   shown: Choice;
   /** The server knew a lock this window did not: the view has moved on. */
   isLate: boolean;
+  /** The group had a decision before this one: that holds when this is not saved. */
+  wasHandled: boolean;
 }
 
 interface SaveOptions {
@@ -124,10 +126,9 @@ const decideArgs = (pressed: Pressed, group: DecideGroup, options: SaveOptions =
 
 export const useDecideView = create<DecideView>()((set, get) => {
   const looked = createLooked();
-  // A late question has no point when its group was decided again meanwhile.
-  const questions = createLockQuestions<Pressed>(
-    ({ isLate, filePaths }) => !isLate || !groupOfFiles(filePaths)?.handled
-  );
+  const questions = createLockQuestions<Pressed>((pressed) => {
+    if (pressed.isLate) takeBack(pressed);
+  });
   /** What the pictures showed before the last decision, for its Undo. */
   let undoable: { id: number; choice: Choice } | null = null;
 
@@ -156,6 +157,7 @@ export const useDecideView = create<DecideView>()((set, get) => {
       wanted,
       shown: choiceIn(session(), group),
       isLate: false,
+      wasHandled: group.handled,
     };
     if (lockedThatWouldChange(group.items, wanted).length === 0) {
       save(pressed, group);
@@ -194,7 +196,7 @@ export const useDecideView = create<DecideView>()((set, get) => {
   }
 
   function settled(pressed: Pressed, result: GroupDecisionResult): void {
-    if (result.ok) return;
+    if (result.ok || result.reason === "replaced") return;
     // Another list by now: its own message is on the screen.
     if (pressed.manifestPath !== useAppStore.getState().manifest.path) return;
     if (result.reason === "locked") {
@@ -205,22 +207,22 @@ export const useDecideView = create<DecideView>()((set, get) => {
   }
 
   /** Not saved: say so, and bring back what the user had chosen. */
-  function takeBack({ filePaths, shown }: Pressed): void {
+  function takeBack({ filePaths, shown, wasHandled }: Pressed): void {
     step((now) => {
       const group = groupOfFiles(filePaths);
       if (group === null) return { ...now, note: null, message: saveFailed(null) };
       const groupNumber = group.group_number;
-      // Decided again meanwhile, or chosen again: the newer one counts. And a
-      // choice for other files than the group has now is no choice for it.
+      // Decided in another window meanwhile, or chosen again: the newer one counts.
+      // And a choice for other files than the group has now is no choice for it.
       const isNewer =
-        group.handled ||
+        (group.handled && !wasHandled) ||
         now.remembered.has(groupNumber) ||
         group.items.length !== filePaths.length ||
         !group.items.every((row) => filePaths.includes(row.file_path));
       const told: Session = {
         ...(isNewer ? now : remember(now, group, shown)),
         note: null,
-        message: saveFailed(groupNumber),
+        message: saveFailed(groupNumber, group.handled),
       };
       // "No group is left" would not be true any more.
       return now.isOpen && now.group === null
@@ -325,11 +327,10 @@ export const useDecideView = create<DecideView>()((set, get) => {
         return tell("undone", "message.undone")(openGroup(known, currentIndex(), groupNumber));
       });
       void answer.then((result) => {
-        if (result.ok || result.reason === "nothing") return;
+        if (result.ok || result.reason === "nothing" || result.reason === "replaced") return;
         if (manifestPath !== useAppStore.getState().manifest.path) return;
         // "locked": the decision holds until the question is answered. Then this
         // runs again with the answer.
-        if (result.reason === "locked") questions.interrupted();
         step(tell("failed", "message.undo_failed"));
       });
     },

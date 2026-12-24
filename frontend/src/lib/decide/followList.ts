@@ -7,7 +7,13 @@
 import type { Group } from "@/api/types";
 import { toDecideGroup, type ListIndex } from "./listIndex";
 import type { SeenHistory } from "./navigation";
-import { basisOf, openOrSummary, saveFailed, type Session } from "./session";
+import {
+  basisOf,
+  openOrSummary,
+  saveFailed,
+  withoutOldFailure,
+  type Session,
+} from "./session";
 import type { Text } from "./text";
 
 export interface Moves {
@@ -130,7 +136,10 @@ export function followList(
   index: ListIndex,
   moves: Moves | null = movesBetween(before, after)
 ): Session {
-  const now = moves === null ? session : withNewNumbers(session, moves);
+  const now = withoutOldFailure(
+    moves === null ? session : withNewNumbers(session, moves),
+    index
+  );
   if (!session.isOpen || session.group === null) return now;
   if (now.group === null) {
     return openOrSummary(now, index, moves!.near(session.group, index.isLeft));

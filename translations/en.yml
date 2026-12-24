@@ -1235,6 +1235,7 @@ web:
       last_group: "This is the last group left."
       no_earlier: "There is no earlier group."
       save_failed: "Group {g} could not be saved. It still needs your look."
+      save_failed_handled: "Group {g} could not be saved. The decision from before still holds."
       save_failed_gone: "A group could not be saved. It is no longer in the list."
       undo_failed: "Group {g} could not be undone. Your decision still holds."
     top:

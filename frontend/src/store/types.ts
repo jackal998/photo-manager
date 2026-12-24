@@ -8,6 +8,7 @@ import type { DecisionSnapshot } from "../lib/decisionSort";
 import type { PanelId } from "../lib/panelWidths";
 import type { Density } from "../lib/density";
 import type { PrunePref } from "../lib/prune";
+import type { Press } from "./latestDecision";
 
 // ---------------------------------------------------------------------------
 // State slices
@@ -332,8 +333,9 @@ export type GroupDecisionResult =
   | { ok: true }
   | {
       ok: false;
-      /** "locked": the question is open. "nothing": there was nothing to undo. */
-      reason: "no_list" | "locked" | "group_changed" | "failed" | "nothing";
+      /** "locked": the question is open. "nothing": there was nothing to undo.
+       *  "replaced": not done, and a newer decision on the group was sent since. */
+      reason: "no_list" | "locked" | "group_changed" | "failed" | "nothing" | "replaced";
     };
 
 /** The last decision about a group: what its Undo restores. */
@@ -391,6 +393,8 @@ export interface LockConflict {
   groupNumber?: number;
   manifestPath?: string;
   decide?: Pick<DecideGroupArgs, "deletePaths" | "lockPaths" | "source">;
+  /** The press this is about, to know whether the user has decided again since. */
+  press?: Press;
   /** `op === "undo"`: it is the Undo of a group decision, not of a bulk verb. */
   undoesGroup?: boolean;
   /** `op === "remove"`: the refused skip offers Undo, so its re-send must too (#1007). */
