@@ -175,7 +175,9 @@ export function ActionDialog() {
     }, 300);
   }, [pattern, manifestPath, previewBulkDecide]);
 
+  // Also on opening: a dialog reopened on the same row has the same condition.
   useEffect(() => {
+    if (!actionDialogOpen) return;
     triggerPreview();
     return () => {
       if (debounceRef.current !== null) {
@@ -183,7 +185,7 @@ export function ActionDialog() {
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [field, pattern]);
+  }, [actionDialogOpen, field, pattern]);
 
   // ---------------------------------------------------------------------------
   // Recent patterns — read on dialog open (#741 sub-item B)
@@ -256,11 +258,19 @@ export function ActionDialog() {
   // [action]-only dep list recorded a stale/empty Recent entry (#741 fix).
   const handleApply = useCallback(async () => {
     if (action === "delete") {
+      // The question names the number of files, so it waits for the count. -1 is
+      // "not known", which must never be shown as 0. A failed lookup shows its
+      // error in the dialog instead.
+      if (pattern !== "" && previewMatched < 0) {
+        await previewBulkDecide();
+        const now = useAppStore.getState().action;
+        if (!now.actionDialogOpen || now.previewMatched < 0) return;
+      }
       setDeleteConfirmOpen(true);
       return;
     }
     await doApply({});
-  }, [action, doApply]);
+  }, [action, doApply, pattern, previewMatched, previewBulkDecide]);
 
   const handleDeleteConfirmConfirm = useCallback(async () => {
     setDeleteConfirmOpen(false);
