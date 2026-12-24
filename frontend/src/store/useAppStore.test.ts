@@ -3779,6 +3779,16 @@ describe("a preview still in flight never lands under another condition (#963)",
     });
   });
 
+  // Only a write locks the dialog. Escape, Cancel and Apply all wait for
+  // `actionRunning`, and on a large library the count takes a while.
+  it("does not lock the dialog while the matches are being counted", async () => {
+    const { done, resolve } = startPreview();
+    expect(useAppStore.getState().action.actionRunning).toBe(false);
+    resolve(answer);
+    await done;
+    expect(useAppStore.getState().action.previewMatched).toBe(answer.matched);
+  });
+
   it("drops a late error too", async () => {
     const { done, reject } = startPreview();
     useAppStore.getState().setActionField("Size (Bytes)");

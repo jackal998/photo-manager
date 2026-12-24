@@ -154,6 +154,9 @@ export function ActionDialog() {
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const isNumeric = NUMERIC_FIELDS.has(field);
+  // The matches of this condition are not known yet, and nothing has failed.
+  const counting =
+    pattern !== "" && manifestPath !== null && previewMatched < 0 && actionError === null;
 
   // ---------------------------------------------------------------------------
   // Debounced live preview
@@ -262,6 +265,8 @@ export function ActionDialog() {
       // "not known", which must never be shown as 0. A failed lookup shows its
       // error in the dialog instead.
       if (pattern !== "" && previewMatched < 0) {
+        // The delayed lookup would replace this one, and its answer would be lost.
+        if (debounceRef.current !== null) clearTimeout(debounceRef.current);
         await previewBulkDecide();
         const now = useAppStore.getState().action;
         if (!now.actionDialogOpen || now.previewMatched < 0) return;
@@ -624,7 +629,7 @@ export function ActionDialog() {
             >
               {matchCounterText}
             </span>
-            {actionRunning && (
+            {(actionRunning || counting) && (
               <span className="text-xs text-ink-muted">updating…</span>
             )}
           </div>

@@ -238,6 +238,28 @@ def run(*, base_url: str) -> None:
             counter = page.get_by_test_id(ACTION_MATCH_COUNTER).inner_text()
             assert counter.startswith("1 "), f"the reopened dialog shows no count: {counter!r}"
 
+            # While the matches are being counted, the dialog is not locked: Apply
+            # stays usable and Escape closes it.
+            page.keyboard.press("Escape")
+            page.get_by_test_id(ACTION_DIALOG).wait_for(state="hidden", timeout=5_000)
+            held = []
+            page.route("**/api/action/bulk-decide", lambda route: held.append(route))
+            with page.expect_request("**/api/action/bulk-decide"):
+                right_click_row(page, row_testid)
+                click_context_item(page, CTX_SET_ACTION_BY_FIELD)
+            page.wait_for_timeout(100)
+            assert page.get_by_test_id(ACTION_BTN_APPLY).is_enabled(), (
+                "Apply is locked while the dialog only counts the matches"
+            )
+            page.keyboard.press("Escape")
+            page.get_by_test_id(ACTION_DIALOG).wait_for(state="hidden", timeout=5_000)
+            for route in held:
+                route.continue_()
+            page.unroute("**/api/action/bulk-decide")
+            right_click_row(page, row_testid)
+            click_context_item(page, CTX_SET_ACTION_BY_FIELD)
+            page.get_by_test_id(ACTION_DIALOG).wait_for(state="visible", timeout=10_000)
+
             # The seed must not pin the control: a hand-typed pattern has to
             # survive the controlled round trip through the store.
             page.get_by_test_id(ACTION_REGEX_INPUT).fill("neardup_0")

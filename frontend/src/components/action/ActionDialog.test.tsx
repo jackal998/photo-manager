@@ -854,6 +854,18 @@ describe("ActionDialog", () => {
     expect(applyMock).not.toHaveBeenCalled();
   });
 
+  it("counts once when Apply is clicked just before the delayed count starts", async () => {
+    // Two lookups would replace each other, and the click would do nothing.
+    const user = userEvent.setup();
+    openDialog();
+    act(() => useAppStore.setState((s) => ({ action: { ...s.action, pattern: "IMG" } })));
+    render(<ActionDialog />);
+    await user.click(screen.getByTestId(ACTION_BTN_APPLY));
+    await new Promise((done) => setTimeout(done, 400));
+
+    expect(previewMock).toHaveBeenCalledTimes(1);
+  });
+
   it("does not ask to delete when the matches cannot be counted", async () => {
     const user = userEvent.setup();
     openDialog(); // the lookup (previewMock) leaves the count unknown
