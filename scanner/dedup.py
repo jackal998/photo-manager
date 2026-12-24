@@ -11,6 +11,8 @@ Classification rules:
                                             but one group_id — #824)
   pHash hamming == 0, all RAW            → "" all (same, #824)
   pHash hamming 1–threshold AND dHash agrees → REVIEW_DUPLICATE (#524 gate)
+  the same with dHash apart, but the pictures fit after a small shift
+                                         → REVIEW_DUPLICATE (GROUPING 21)
   pHash near-dup, shot times disagree or both PNG → REVIEW_DUPLICATE, confidence
                                             low (dedup-core research 2026-11-05 class B)
   no EXIF date                           → UNDATED
@@ -47,6 +49,7 @@ except ImportError:
     _IMAGEHASH_AVAILABLE = False
 
 from scanner.facts import Fingerprint
+from scanner.camera_moved import same_scene
 from scanner.grey_store import GREY_SIDE, GREY_SIG_BYTES, GreySig
 from scanner.thumb_store import Thumb
 from scanner.media import RAW_EXTENSIONS, is_video
@@ -316,6 +319,24 @@ def _dhash_vote(a: HashResult, b: HashResult, dhash_threshold: int) -> str:
     except (ValueError, TypeError):
         return "unknown"
     return "agree" if distance <= dhash_threshold else "disagree"
+
+
+def _structure_vote(a: HashResult, b: HashResult, dhash_threshold: int) -> str:
+    """:func:`_dhash_vote`, with a second look at a ``"disagree"`` (GROUPING 21).
+
+    dHash also disagrees when the camera moved a little between two shots of one
+    scene. ``same_scene`` allows for that. It is not asked for a PNG: screens of
+    one app share their frame, and would all fit each other.
+    """
+    vote = _dhash_vote(a, b, dhash_threshold)
+    if vote != "disagree" or a.grey128 is None or b.grey128 is None:
+        return vote
+    if "png" in (a.record.file_type, b.record.file_type):
+        return vote
+    try:
+        return "agree" if same_scene(a.grey128.bytes(), b.grey128.bytes()) else vote
+    except OSError:
+        return vote  # store read failed: counted by the store, logged by scan_runner
 
 
 def _screenshot_pair(a: HashResult, b: HashResult) -> bool:
@@ -930,7 +951,7 @@ def _format_verdict(
     pHash, pixels differ), never an EXACT one."""
     if not _gates_pass(keeper, duplicate, mean_color_threshold, dhash_threshold):
         return None
-    vote = _dhash_vote(keeper, duplicate, dhash_threshold)
+    vote = _structure_vote(keeper, duplicate, dhash_threshold)
     # EXACT means pixel-identical, not just pHash 0: pHash is greyscale, so
     # a colour grade, a resize or the next frame of a burst also hashes 0.
     same_pixels = _pixels_identical(keeper, duplicate)
@@ -1101,7 +1122,7 @@ def _gates_pass(
     or a mono edit (owner decision 2026-11-09, blind round 2 case C016). Mean
     colour decides only the pHash-only fallback, where no second structural
     signal exists."""
-    vote = _dhash_vote(a, b, dhash_threshold)
+    vote = _structure_vote(a, b, dhash_threshold)
     if vote == "disagree":
         return False
     return vote == "agree" or _mean_color_passes(a, b, mean_color_threshold)
@@ -1209,7 +1230,11 @@ def _mean_color_passes(a: HashResult, b: HashResult, threshold: int) -> bool:
 # one group, whatever the pictures show (``_burst_edges``, ``_join_bursts``). It
 # joins groups and never makes a row a duplicate. The other mode is GROUPING 19.
 # Measured on a 20,761-shot library: 0 unrelated in about 70 judged pairs.
-GROUPING_STRATEGY_VERSION = "20"
+# "21": a near pHash pair whose dHash disagrees is one scene after all when the two
+# pictures fit after a small shift (``_structure_vote``, scanner/camera_moved.py).
+# Found on 19,177 files never used before: of 391 near pairs left apart, 216 were
+# shot within a minute, and all 36 of those looked at were one scene.
+GROUPING_STRATEGY_VERSION = "21"
 
 # Candidate count below which we keep the legacy O(N²) brute-force pairwise
 # scan instead of building a BK-tree.
@@ -1389,7 +1414,7 @@ def _classify_near_duplicates(
             # independent dHash must also agree (or be unavailable). A
             # "disagree" verdict means the two scenes only collided on the
             # coarse pHash → not a real near-dup → no edge, no classification.
-            vote = _dhash_vote(hr_a, hr_b, dhash_threshold)
+            vote = _structure_vote(hr_a, hr_b, dhash_threshold)
             if vote == "disagree":
                 continue
             # #462 mean-colour gate, GROUPING 16: read only for the pHash-only

@@ -95,6 +95,7 @@ Each entry lives in its Area file under [`features/`](features/). The table belo
 | [Scan grouping — low-confidence matches never group](features/scan.md#scan-grouping--low-confidence-matches-never-group) | Scan |
 | [Scan grouping — pHash contrast (quality) gate](features/scan.md#scan-grouping--phash-contrast-quality-gate) | Scan |
 | [Scan grouping — same-moment bursts become a stack](features/scan.md#scan-grouping--same-moment-bursts-become-a-stack) | Scan |
+| [Scan grouping — two shots with the camera moved a little are one group](features/scan.md#scan-grouping--two-shots-with-the-camera-moved-a-little-are-one-group) | Scan |
 | [Scan walk — recycle-bin / system folders are never walked](features/scan.md#scan-walk--recycle-bin--system-folders-are-never-walked) | Scan |
 | [Scan walk — skip-on-error traversal](features/scan.md#scan-walk--skip-on-error-traversal) | Scan |
 | [Scan — a damaged HEIC is skipped, not fatal](features/scan.md#scan--a-damaged-heic-is-skipped-not-fatal) | Scan |
