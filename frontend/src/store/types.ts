@@ -334,7 +334,7 @@ export interface LockConflict {
    * for every other op.
    */
   groupNumber?: number;
-  /** Set only when ``op === "apply-best-copy"``: the manifest the group was pressed in. */
+  /** Set only when ``op === "apply-best-copy"``: the list the group was pressed in. */
   manifestPath?: string;
   /** `op === "remove"`: the refused skip offers Undo, so its re-send must too (#1007). */
   undoable?: boolean;
