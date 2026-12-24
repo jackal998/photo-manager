@@ -87,6 +87,8 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         daemon=True,
     ).start()
     app.state.allowed_roots = []
+    # The list files opened since the start; see _path_guard.validate_manifest.
+    app.state.opened_lists = set()
     # asyncio.Lock for POST /api/execute — prevents concurrent destructive
     # operations from racing on the same manifest.  Created during startup
     # (not at import time) so it is always bound to the running event loop.

@@ -8,6 +8,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 
 from app.web.models import DecisionUpdate, LockUpdate
+from app.web.routes._path_guard import list_key
 from core.app_service.lock_gate import LockFlagsConflictError
 from core.app_service.review_service import load_review, set_decisions, set_locks
 
@@ -67,6 +68,7 @@ def get_manifest(path: str = "", request: Request = None) -> dict:  # type: igno
     # route will serve thumbnails for files in this manifest.
     if request is not None:
         _merge_roots(request, result.get("roots", []))
+        request.app.state.opened_lists.add(list_key(path))
 
     return {
         "manifest_path": result["manifest_path"],

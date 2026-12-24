@@ -171,6 +171,71 @@ class TestAllowedRootsGuard:
         )
 
 
+class TestListStoredAwayFromItsPhotos:
+    """The list file may lie in any folder; only its photos are bound to the roots."""
+
+    @pytest.fixture()
+    def opened(self, client, tmp_path):
+        photos, lists = tmp_path / "photos", tmp_path / "lists"
+        photos.mkdir()
+        lists.mkdir()
+        kept, marked = _make_real_files(photos)
+        rows = [
+            {"source_path": str(path), "action": "EXACT", "group_id": "g1", "user_decision": decision, "file_size_bytes": 128}
+            for path, decision in ((kept, ""), (marked, "delete"))
+        ]
+        manifest = _make_manifest(lists, rows)
+        assert client.get("/api/manifest", params={"path": str(manifest)}).status_code == 200
+        return client, manifest, kept, marked
+
+    def test_execute_deletes_the_marked_photo(self, opened):
+        client, manifest, kept, marked = opened
+        with patch.object(DeleteService, "delete_to_recycle", autospec=True) as delete:
+            delete.return_value = DeleteResult(success_paths=[str(marked)], failed=[])
+            resp = client.post("/api/execute", json={"manifest_path": str(manifest)})
+        assert resp.status_code == 200, resp.text
+        assert [call.args[1] for call in delete.call_args_list] == [[str(marked)]]
+
+    @pytest.mark.parametrize("route, files", [
+        ("remove", True), ("restore", True), ("prune", False), ("prune/candidates", False), ("save", False),
+    ])
+    def test_the_other_actions_accept_the_opened_list(self, opened, route, files):
+        client, manifest, kept, _ = opened
+        written_otherwise = str(manifest.parent / "x" / ".." / manifest.name.upper())
+        body = {"manifest_path": written_otherwise, **({"file_paths": [str(kept)]} if files else {})}
+        resp = client.post(f"/api/{route}", json=body)
+        assert resp.status_code == 200, resp.text
+
+    def test_a_copy_may_not_replace_a_file_next_to_the_list(self, opened):
+        client, manifest, _, _ = opened
+        notes = manifest.with_name("notes.txt")
+        notes.write_text("mine")
+        resp = client.post("/api/save", json={"manifest_path": str(manifest), "target_path": str(notes)})
+        assert (resp.status_code, notes.read_text()) == (403, "mine")
+
+    def test_a_photo_is_refused_while_no_folder_is_known(self, client, tmp_path):
+        """An empty list opens without folders; a row that arrives later is not trusted."""
+        manifest = _make_manifest(tmp_path, [])
+        assert client.get("/api/manifest", params={"path": str(manifest)}).status_code == 200
+        photo, other = _make_real_files(tmp_path)
+        with sqlite3.connect(manifest) as conn:
+            conn.executemany(
+                "INSERT INTO migration_manifest (source_path, source_label, action, group_id, user_decision)"
+                " VALUES (?, 'test', 'EXACT', 'g1', ?)", [(str(photo), "delete"), (str(other), "")],
+            )
+        conn.close()
+        with patch.object(DeleteService, "delete_to_recycle", autospec=True) as delete:
+            resp = client.post("/api/execute", json={"manifest_path": str(manifest)})
+        assert delete.call_count == 0
+        assert resp.json()["failed"] == [[str(photo), "outside_allowed_roots"]]
+
+    def test_another_list_in_that_folder_is_still_refused(self, opened):
+        client, manifest, _, _ = opened
+        other = manifest.with_name("never-opened.sqlite")
+        other.write_bytes(manifest.read_bytes())
+        assert client.post("/api/execute", json={"manifest_path": str(other)}).status_code == 403
+
+
 # ---------------------------------------------------------------------------
 # POST /api/execute — happy path
 # ---------------------------------------------------------------------------
