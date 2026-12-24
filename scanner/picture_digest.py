@@ -95,7 +95,7 @@ _TIFF_METADATA = frozenset({
     36867, 36868, 36880, 36881, 36882, 37510, 37520, 37521, 37522,
     40091, 40092, 40093, 40094, 40095, 42016, 50827, 50971,
 })
-_TIFF_GPS = 34853
+_TIFF_EXIF, _TIFF_GPS = 34665, 34853
 _TIFF_GPS_FIELDS = range(32)
 _TIFF_XMP = 700
 _TIFF_IPTC = 33723
@@ -110,7 +110,7 @@ _TIFF_SIZES = {
 _TIFF_IMAGES = {273: 279, 324: 325, 513: 514}
 _TIFF_POSITIONS = {3: "H", 4: "I", 13: "I"}
 _INTEROP = 40965
-_TIFF_DIRECTORIES = (330, 34665, _INTEROP, _TIFF_GPS)
+_TIFF_DIRECTORIES = (330, _TIFF_EXIF, _INTEROP, _TIFF_GPS)
 # Apple's maker note is a directory of its own, with positions counted from its
 # start. A tool that rewrites the file may store the same fields in another order.
 _MAKER_NOTE = 37500
@@ -243,8 +243,8 @@ def _xmp_values(element: ElementTree.Element, path: tuple[str, ...]) -> Iterator
 
 def _photoshop_parts(block: bytes) -> Iterator[Part]:
     """The resources of a Photoshop block that are not plain metadata."""
-    at = 0
-    while at < len(block.rstrip(b"\0")):
+    at, end = 0, len(block.rstrip(b"\0"))
+    while at < end:
         name = 1 + block[at + 6]
         body = at + 6 + name + name % 2 + 4
         size = int.from_bytes(block[body - 4:body], "big")
@@ -276,7 +276,7 @@ def _parts(data: bytes) -> Iterator[Part]:
 
 
 def _jpeg_parts(data: bytes, view: memoryview) -> Iterator[Part]:
-    at = 2
+    at, exif_read = 2, False
     while data[at] == 0xFF:
         marker = data[at + 1]
         if marker == 0xFF:  # fill byte before a marker
@@ -298,7 +298,9 @@ def _jpeg_parts(data: bytes, view: memoryview) -> Iterator[Part]:
             yield from _xmp_part(data[at + 4 + len(kind[1]):after])
         elif kind == _JPEG_PHOTOSHOP:
             yield from _photoshop_parts(data[at + 4 + len(kind[1]):after])
-        elif kind is None and marker != _JPEG_COMMENT:
+        elif kind == _JPEG_EXIF and not exif_read:
+            exif_read = True
+        elif marker != _JPEG_COMMENT:  # a second EXIF block too: only the first is read
             yield f"segment {marker:x}", view[at:after]
         at = after
     raise ValueError("no picture data")
@@ -334,7 +336,7 @@ def _webp_parts(data: bytes, view: memoryview) -> Iterator[Part]:
     end = 8 + int.from_bytes(data[4:8], "little")
     if end > len(data):
         raise ValueError("cut off")
-    at = 12
+    at, exif_read = 12, False
     while at + 8 <= end:
         kind, size = struct.unpack_from("<4sI", data, at)
         body = view[at + 8:at + 8 + size]
@@ -344,7 +346,9 @@ def _webp_parts(data: bytes, view: memoryview) -> Iterator[Part]:
             yield kind.hex(), bytes((body[0] & ~0x0C,)) + bytes(body[1:])
         elif kind == b"XMP ":
             yield from _xmp_part(bytes(body))
-        elif kind != b"EXIF":
+        elif kind == b"EXIF" and not exif_read:
+            exif_read = True
+        else:
             yield kind.hex(), body
         at += 8 + size + size % 2
     yield "after", view[min(at, end):]
@@ -389,7 +393,8 @@ def _tiff_parts(data: bytes, view: memoryview) -> Iterator[Part]:
         spans.append((8, 8 + len(_APPLE_SIGNATURE)))
     todo = [(first, True)]
     seen: set[int] = set()
-    texts: set[int] = set()
+    once: set[int] = set()
+    room = len(data)  # each text once: they could all name the same bytes
     yield "tiff", view[:4]
     while todo:
         offset, counts = todo.pop(0)
@@ -407,10 +412,14 @@ def _tiff_parts(data: bytes, view: memoryview) -> Iterator[Part]:
             if tag in _TIFF_DIRECTORIES or tag in _TIFF_IMAGES or tag in _TIFF_IMAGES.values():
                 numbers[tag] = struct.unpack_from(f"{order}{count}{_TIFF_POSITIONS[kind]}", data, start)
         for tag, kind, _, start, size in fields:
-            if tag in (_TIFF_XMP, _TIFF_PHOTOSHOP):
-                if start in texts:
-                    raise ValueError("a text twice")
-                texts.add(start)
+            if tag in (_TIFF_XMP, _TIFF_PHOTOSHOP, _TIFF_IPTC):
+                room -= size
+                if room < 0:
+                    raise ValueError("pieces overlap")
+            if tag in (_TIFF_EXIF, _TIFF_GPS):
+                if tag in once:
+                    raise ValueError("a second EXIF block")  # only the first is read
+                once.add(tag)
             if tag in _TIFF_DIRECTORIES:
                 todo += [(target, counts and tag != _TIFF_GPS) for target in numbers[tag]]
             elif tag in _TIFF_IMAGES:
@@ -421,6 +430,9 @@ def _tiff_parts(data: bytes, view: memoryview) -> Iterator[Part]:
                 yield from _xmp_part(data[start:start + size])
             elif tag == _TIFF_PHOTOSHOP:
                 yield from _photoshop_parts(data[start:start + size])
+            elif tag in EXIF_DATES:
+                for fact in date_facts(data[start:start + size]):
+                    yield _FACT, fact
             elif tag == _TIFF_IPTC and counts:
                 for fact in iptc_facts(data[start:start + size]):
                     yield _FACT, fact
@@ -503,12 +515,12 @@ def _heif_items(
         if item in items:
             raise ValueError("an item twice")
         items[item] = view[info:info_end]
-        if kind == int.from_bytes(b"Exif", "big"):
+        if kind == int.from_bytes(b"Exif", "big") and metadata <= xmp:  # only the first is read
             metadata.add(item)
         elif kind == int.from_bytes(b"mime", "big") and b"\0application/rdf+xml\0" in data[info:info_end]:
             metadata.add(item)
             xmp.add(item)
-    places = _heif_places(data, *inner[b"iloc"])
+    places, room = _heif_places(data, *inner[b"iloc"]), len(data)
     for item, info in sorted(items.items()):
         in_file, pieces = places.pop(item, (False, []))
         if in_file:
@@ -516,7 +528,9 @@ def _heif_items(
         if item in xmp:
             if not in_file:
                 raise ValueError("XMP outside the file data")
-            if sum(size for _, size in pieces) > _XMP_BYTES_MAX:
+            size = sum(size for _, size in pieces)
+            room -= size
+            if size > _XMP_BYTES_MAX or room < 0:
                 raise ValueError("XMP too large")
             yield from _xmp_part(b"".join(data[start:start + size] for start, size in pieces))
         if item in metadata:

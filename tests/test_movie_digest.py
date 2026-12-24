@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import struct
+import time
 
 import pytest
 
@@ -114,14 +115,28 @@ def test_a_movie_whose_positions_were_not_moved_with_the_data_is_no_copy():
     _movie(more=_box(b"cmov", bytes(12))),
     _movie() + struct.pack(">I4sQ", 1, b"uuid", (1 << 64) - 1) + bytes(9),
     _movie(place=b"x" * (1 << 20) + b"y"),
+    _movie() + _box(b"udta", bytes((1 << 20) + 1)),
+    _movie(more=_box(b"udta", bytes(1 << 19)) * 3),
+    _movie() + _index(),
+    _movie(more=_box(b"free", bytes(16 << 20))),
+    _movie() + _box(b"mdat") * 1000,
     _movie(place=b"".join(b"+%02d.5+100.5/" % n for n in range(90)) + b"".join(b"-%02d.5+100.5/" % n for n in range(90))),
     _index(offset=len(_index()) + 8) + struct.pack(">I4s", 7, b"mdat") + MEDIA,
     _box(b"mdat", MEDIA[:9]) + _box(b"free", bytes(99)) + _box(b"mdat", MEDIA[9:]) + _index(offset=30),
 ], ids=["empty", "no movie", "cut off", "no index", "fragmented", "damaged index", "empty header", "nested without end",
-        "encrypted", "in fragments", "compressed index", "a size beyond all disks", "endless notes", "thousands of places", "impossible size", "plays from between the data"])
+        "encrypted", "in fragments", "compressed index", "a size beyond all disks", "endless notes", "endless notes at the end", "many notes",
+        "two indexes", "a huge index", "thousands of blocks", "thousands of places", "impossible size", "plays from between the data"])
 def test_a_file_it_cannot_read_has_no_fingerprint(data):
     """No fingerprint matches nothing, so such a file always stays."""
     assert _digest(data) is None
+
+
+def test_a_small_file_never_costs_much():
+    """This one took more than half a minute: the blocks were listed anew for every part of the index."""
+    data = _movie(more=_box(b"stco", struct.pack(">III", 0, 1, 28)) * 30_000) + _box(b"mdat") * 900
+    started = time.perf_counter()
+    assert _digest(data) is not None
+    assert time.perf_counter() - started < 2
 
 
 def test_the_size_of_the_pieces_does_not_matter():

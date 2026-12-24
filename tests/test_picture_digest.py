@@ -31,7 +31,7 @@ def _photo(shift: int = 0) -> Image.Image:
 
 def _exif(
     software: str = "camera", orientation: int = 1, colour_space: int = 1, *, adobe_rgb: bool = False, note: bytes = b"",
-    date: str = "", place: tuple[int, int] | None = None,
+    date: str = "", place: tuple[int, int] | None = None, beside: str = "",
 ) -> bytes:
     exif = Image.Exif()
     exif[0x0131], exif[0x0112] = software, orientation
@@ -43,6 +43,8 @@ def _exif(
         details[0x927C] = note
     if date:
         details[0x9003] = date
+    if beside:
+        exif[0x9003] = beside
     if place:
         exif.get_ifd(0x8825).update({1: "N", 2: (place[0], 0, 0), 3: "E", 4: (place[1], 0, 0)})
     return exif.tobytes()
@@ -102,7 +104,7 @@ class TestJpeg:
         [_segment(0xE1, _exif("another tool"))],
         [CAMERA, _segment(0xE1, XMP_HEAD + RATED)],
         [CAMERA, _segment(0xE1, XMP_HEAD + _xmp('exif:DateTimeOriginal="2020-05-01T02:00:00+00:00"'))],
-        [CAMERA, _segment(0xED, PHOTOSHOP + _resource(0x0404, b"keywords") + _resource(0x0425, b"check"))],
+        [CAMERA, _segment(0xED, PHOTOSHOP + _resource(0x0404, b"\x1c\x02\x19\x00\x06people") + _resource(0x0425, b"check"))],
         [CAMERA, _segment(0xFE, b"a caption")],
     ], ids=["exif", "xmp", "a date the scan reads", "iptc", "comment"])
     def test_rewritten_metadata_keeps_the_fingerprint(self, scanned, segments):
@@ -127,8 +129,9 @@ class TestJpeg:
         [CAMERA, _segment(0xED, PHOTOSHOP + _resource(0x07D0, b"a clipping path"))],
         [_segment(0xE1, _exif(adobe_rgb=True))],
         [_segment(0xE1, _exif(note=b"how the HDR layer is applied"))],
+        [CAMERA, _segment(0xE1, _exif(place=(25, 121)))],
     ], ids=["orientation", "colour space", "profile", "extended xmp", "unknown", "lightroom edit", "motion photo",
-            "clipping path", "adobe rgb", "maker note"])
+            "clipping path", "adobe rgb", "maker note", "a second exif block"])
     def test_what_is_not_plain_metadata_counts(self, scanned, segments):
         plain = scanned(self._with(self.CAMERA), "jpeg")
         assert scanned(self._with(*segments), "jpeg") not in (None, plain)
@@ -136,12 +139,13 @@ class TestJpeg:
     @pytest.mark.parametrize("segment", [
         _segment(0xE1, _exif(date="2020:05:01 10:00:00")),
         _segment(0xE1, _exif(place=(25, 121))),
+        _segment(0xE1, _exif(beside="2020:05:01 10:00:00")),
         _segment(0xE1, XMP_HEAD + _xmp('exif:GPSLatitude="25,2.1N"')),
         _segment(0xE1, XMP_HEAD + _xmp('photoshop:DateCreated="2020-05-01"')),
         _segment(0xE1, XMP_HEAD + _xmp('exif:DateTimeOriginal="2020-05-01T10:00"') + b"\0\0"),
         _segment(0xE1, XMP_HEAD + _xmp('photoshop:City="Taipei"')),
         _segment(0xED, PHOTOSHOP + _resource(0x0404, b"\x1c\x02\x37\x00\x0820200501")),
-    ], ids=["date", "place", "place in xmp", "day in xmp", "date in a padded packet", "city", "day for a news agency"])
+    ], ids=["date", "place", "date beside the camera name", "place in xmp", "day in xmp", "date in a padded packet", "city", "day for a news agency"])
     def test_a_date_or_place_is_told_apart_from_the_picture(self, scanned, segment):
         """A stripped copy may go for the full file. The full file may never go for the
         stripped one, nor for one whose place an app has set to 0, 0."""
@@ -288,6 +292,10 @@ class TestPngAndWebp:
         assert scanned(one, "webp") == scanned(rated, "webp")
         assert scanned(one, "webp") != scanned(edited, "webp")
         assert scanned(one + b"clip" * 9, "webp") not in (None, scanned(one, "webp"))
+        block = _exif("b", date="2020:05:01 10:00:00").ljust(300, b"\0")
+        second_block = bytearray(one + b"EXIF" + struct.pack("<I", 300) + block)
+        second_block[4:8] = struct.pack("<I", len(second_block) - 8)
+        assert picture_digest(bytes(second_block)) not in (None, picture_digest(one))
         looped = bytearray(one)
         looped[20] |= 0x02  # the header's animation flag
         assert picture_digest(bytes(looped)) != picture_digest(one)
@@ -325,6 +333,38 @@ class TestHeic:
         assert None not in with_xmp
         assert with_xmp[0] == with_xmp[1] != with_xmp[2]
         assert picture_digest(_heic(_photo(), xmp=RATED + b" " * (1 << 20))) is None
+
+    def test_the_date_of_a_second_picture_counts(self):
+        """Only the EXIF block of the first one is read."""
+        def two(date: str) -> bytes:
+            file, buffer = pillow_heif.HeifFile(), io.BytesIO()
+            for shift, day in ((0, "2020:01:01 10:00:00"), (30, date)):
+                file.add_from_pillow(_photo(shift)).info["exif"] = _exif(date=day)
+            file.save(buffer, quality=90)
+            return buffer.getvalue()
+
+        first, second = (picture_digest(two(date)) for date in ("2020:05:01 10:00:00", "2021:05:01 10:00:00"))
+        assert first is not None
+        assert first.content != second.content
+
+    @pytest.mark.parametrize(("items", "readable"), [(1, True), (2, False)])
+    def test_one_text_named_by_many_items_gives_none(self, items, readable):
+        """Forty of them in a file of one megabyte took four seconds."""
+        def box(kind: bytes, body: bytes) -> bytes:
+            return struct.pack(">I4s", len(body) + 8, kind) + body
+
+        packet = RATED + b" " * 9000
+        names = b"".join(
+            box(b"infe", struct.pack(">IHH4s", 2 << 24, n, 0, b"mime") + b"\0application/rdf+xml\0") for n in range(items)
+        )
+
+        def file(at: int) -> bytes:
+            places = b"".join(struct.pack(">HHHII", n, 0, 1, at, len(packet)) for n in range(items))
+            index = box(b"iinf", struct.pack(">IH", 0, items) + names) + box(b"iloc", struct.pack(">IHH", 0, 0x4400, items) + places)
+            return box(b"ftyp", b"heic") + box(b"meta", bytes(4) + index) + box(b"mdat", packet)
+
+        data = file(len(file(0)) - len(packet))
+        assert (picture_digest(data) is not None) is readable
 
     def test_how_an_item_is_shown_and_what_is_left_over_count(self):
         """Properties (size, colour, rotation), references between items, and bytes
@@ -402,6 +442,19 @@ def _raw(
     )
 
 
+def _two_directories_with_one_text() -> bytes:
+    """Two directories name the same long text. With hundreds, a file of half a
+    megabyte took most of a minute."""
+    packet = RATED + b" " * 9000
+    first = _directory([(330, 4, _long(26)), ], 8)
+    body = b"II*\0" + _long(8) + first
+    second_at = 26 + 18 * 2
+    for number in range(2):
+        entry = struct.pack("<HHII", 700, 1, len(packet), second_at)
+        body += struct.pack("<H", 1) + entry + _long(26 + 18 if number == 0 else 0)
+    return body + packet
+
+
 NOTE_HEAD = b"Apple iOS\0\0\x01MM"
 
 
@@ -437,8 +490,24 @@ class TestRaw:
             at = len(_raw((34853, 4, _long(0))))
             return picture_digest(_raw((34853, 4, _long(at))) + _directory(list(fields), at))
 
-        assert placed((1, 2, b"N\0"), (29, 2, b"2024:01:01\0")) == self.PLAIN
+        assert placed((1, 2, b"N\0"), (29, 2, b"2024:01:01\0")).content == self.PLAIN.content
         assert placed((1, 2, b"N\0"), (60000, 7, b"hidden here")) not in (None, self.PLAIN)
+
+    @pytest.mark.parametrize("pointer", [0, 330, 34665])
+    def test_the_date_of_a_raw_comes_with_it(self, pointer):
+        """A camera keeps it beside its name or in one of the directories."""
+        taken: Entry = (36867, 2, b"2020:05:01 10:00:00\0")
+        first = _directory([(pointer, 4, _long(26))] if pointer else [taken], 8)
+        found = picture_digest(b"II*\0" + _long(8) + first + (_directory([taken], 26) if pointer else b""))
+        assert [kind for kind, _ in found.facts] == ["date"]
+        assert picture_digest(_raw(taken)).content == self.PLAIN.content
+
+    def test_a_second_exif_directory_gives_none(self):
+        """Only one is read, so the other could hide a date."""
+        first = _directory([(330, 4, _long(38)), (34665, 4, _long(56))], 8)
+        second = _directory([(34665, 4, _long(56 + 6))], 38)
+        empty = _directory([], 56)
+        assert picture_digest(b"II*\0" + _long(8) + first + second + empty + empty) is None
 
     def test_the_date_for_a_news_agency_comes_with_a_raw(self):
         found = picture_digest(_raw((33723, 7, b"\x1c\x02\x37\x00\x0820200501")))
@@ -469,6 +538,7 @@ class TestRaw:
         for entry in range(10, 10 + 400 * 12, 12):
             struct.pack_into("<II", shared, entry + 4, 50_000, 8 + len(many))
         assert picture_digest(bytes(shared)) is None
+        assert picture_digest(_two_directories_with_one_text()) is None
         data = _raw((305, 2, b"another tool\0"))
         at = data.index(struct.pack("<HHI", 305, 2, 13)) + 8
         start = struct.unpack_from("<I", data, at)[0]

@@ -105,8 +105,8 @@ class FileRecord:
     misnamed: bool = False   # True if magic bytes differ from file extension
     # Modification time of the very bytes the hash pass read; None until then.
     mtime_ns: int | None = None
-    # What the system says this file is, whatever path led to it: volume, number on
-    # it, and how many names it has. Taken with ``mtime_ns``, from the open file.
+    # What the system says this file is, whatever path led to it: its number, how
+    # many names it has, and when it was created. Taken with ``mtime_ns``, from the open file.
     file_id: tuple[int, int, int] | None = None
 
 

@@ -65,7 +65,7 @@ def test_the_scan_asks_the_system_which_file_it_reads(tmp_path, kind):
     Image.new("RGB", (64, 64), (100, 150, 200)).save(path, "JPEG")
     seen = path.stat()
     _, found = run_hash_for_record(0, FileRecord(path=path, source_label="", file_type=kind))
-    assert found.record.file_id == (seen.st_dev, seen.st_ino, 1)
+    assert found.record.file_id == (seen.st_ino, 1, getattr(seen, "st_birthtime_ns", seen.st_ctime_ns))
 
 
 def _result(path: str, file_id: tuple[int, int, int] | None, sha256: str = "same") -> HashResult:
@@ -74,13 +74,15 @@ def _result(path: str, file_id: tuple[int, int, int] | None, sha256: str = "same
 
 
 @pytest.mark.parametrize(("first", "second", "left"), [
-    (("/disk/a.jpg", (7, 1, 1)), ("/network/A.JPG", (7, 1, 1)), 1),
-    (("/disk/IMG.jpg", (7, 1, 1)), ("/disk/img.jpg", (7, 2, 1)), 2),
-    (("/disk/a.jpg", (7, 1, 1)), ("/other/a.jpg", (7, 1, 1), "other"), 2),
-    (("/disk/a.jpg", (7, 1, 1)), ("/other/a.jpg", (8, 1, 1)), 2),
-    (("/disk/a.jpg", (7, 0, 1)), ("/other/a.jpg", (7, 0, 1)), 2),
+    (("/disk/a.jpg", (7, 1, 5)), ("/network/A.JPG", (7, 1, 5)), 1),
+    (("/disk/IMG.jpg", (7, 1, 5)), ("/disk/img.jpg", (8, 1, 5)), 2),
+    (("/disk/a.jpg", (7, 1, 5)), ("/disk/b.jpg", (7, 1, 5)), 2),
+    (("/disk/a.jpg", (7, 1, 5)), ("/other/a.jpg", (7, 1, 5), "other"), 2),
+    (("/disk/a.jpg", (7, 1, 5)), ("/other/a.jpg", (7, 1, 6)), 2),
+    (("/disk/a.jpg", (0, 1, 5)), ("/other/a.jpg", (0, 1, 5)), 2),
     (("/disk/a.jpg", None), ("/disk/./a.jpg", None), 1),
-], ids=["a share under two names", "a folder that tells upper from lower case", "a number used twice", "another volume",
+], ids=["a share under two names", "a folder that tells upper from lower case", "another name", "a number used twice",
+        "a copy on another disk that got the same number",
         "a file system without numbers", "without a number, one path"])
 def test_what_the_system_says_decides(first, second, left):
     """These need a share or a special disk, so its answer is given here."""

@@ -15,6 +15,7 @@ import hashlib
 import struct
 from bisect import bisect_right
 from collections.abc import Callable, Iterator
+from itertools import accumulate
 
 from scanner.facts import FACTS_MAX, Fingerprint, video_facts
 
@@ -34,6 +35,8 @@ _UNREADABLE = frozenset({b"mvex", b"cmov", b"saio"})
 # Real indexes have some megabytes for hours of video.
 _INDEX_BYTES_MAX = 16 << 20
 _NOTES_BYTES_MAX = 1 << 20
+# A camera writes one or two blocks of sound and picture data.
+_PLACES_MAX = 1000
 _NAME = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_\xa9"
 
 
@@ -73,7 +76,7 @@ class MovieDigest:
         try:
             self._end_free()
             index = memoryview(bytes(self._index))
-            for name, part in _played(index, self._in_the_data):
+            for name, part in _played(index, _in_the_data(self._places)):
                 self._data.update(name + struct.pack(">Q", len(part)))
                 self._data.update(part)
             created, notes = _created_and_notes(index)
@@ -85,22 +88,6 @@ class MovieDigest:
             # extra: a damaged video keeps its SHA-256 and stays in the scan.
             return None
         return Fingerprint(self._data.digest(), facts)
-
-    def _in_the_data(self, positions: tuple[int, ...]) -> bytes:
-        """Positions in the file as positions in the sound and picture data: a tool
-        that rewrites the metadata may move the data, but not what is played."""
-        starts, before, total = [], [], 0
-        for start, end in self._places:
-            starts.append(start)
-            before.append(total)
-            total += end - start
-        found = []
-        for position in positions:
-            part = bisect_right(starts, position) - 1
-            if part < 0 or position >= self._places[part][1]:
-                raise ValueError("points outside the data")
-            found.append(before[part] + position - starts[part])
-        return struct.pack(f">{len(found)}Q", *found)
 
     def _read_head(self, view: memoryview) -> memoryview:
         wanted = 16 if self._head[:4] == b"\0\0\0\1" else 8
@@ -136,6 +123,7 @@ class MovieDigest:
             self._data.update(kind + struct.pack(">q", self._left))
             if kind == b"mdat":
                 self._places.append((self._at, self._at))
+                self._valid = len(self._places) <= _PLACES_MAX
 
     def _body(self, part: memoryview) -> None:
         if self._kind == b"moov" and self._index is not None:
@@ -150,6 +138,24 @@ class MovieDigest:
             self._data.update(part)
             if self._kind == b"mdat":
                 self._places[-1] = (self._places[-1][0], self._at + len(part))
+
+
+def _in_the_data(places: list[tuple[int, int]]) -> Callable[[tuple[int, ...]], bytes]:
+    """Turns positions in the file into positions in the sound and picture data: a
+    tool that rewrites the metadata may move the data, but not what is played."""
+    starts = [start for start, _ in places]
+    before = [0, *accumulate(end - start for start, end in places)]
+
+    def moved(positions: tuple[int, ...]) -> bytes:
+        found = []
+        for position in positions:
+            part = bisect_right(starts, position) - 1
+            if part < 0 or position >= places[part][1]:
+                raise ValueError("points outside the data")
+            found.append(before[part] + position - starts[part])
+        return struct.pack(f">{len(found)}Q", *found)
+
+    return moved
 
 
 def _boxes(view: memoryview) -> Iterator[tuple[bytes, memoryview]]:
@@ -169,17 +175,18 @@ def _boxes(view: memoryview) -> Iterator[tuple[bytes, memoryview]]:
 
 def _created_and_notes(index: memoryview) -> tuple[int, bytes]:
     """The date in the header, in seconds since 1904, and all notes in the index."""
-    created, notes = 0, b""
-    for kind, body in _boxes(index):
-        if kind in _INDEX_NOTES:
-            notes += bytes(body)
-        elif kind == b"mvhd":
-            created = struct.unpack_from(">Q" if body[0] == 1 else ">I", body, 4)[0]
-        elif kind in _CONTAINERS:
-            notes += _created_and_notes(body)[1]
-    if len(notes) > _NOTES_BYTES_MAX:
-        raise ValueError("notes too large")
-    return created, notes
+    created, notes, todo = 0, bytearray(), [index]
+    for view in todo:
+        for kind, body in _boxes(view):
+            if kind in _INDEX_NOTES:
+                notes += body
+                if len(notes) > _NOTES_BYTES_MAX:
+                    raise ValueError("notes too large")
+            elif kind == b"mvhd":
+                created = struct.unpack_from(">Q" if body[0] == 1 else ">I", body, 4)[0]
+            elif kind in _CONTAINERS:
+                todo.append(body)
+    return created, bytes(notes)
 
 
 def _played(

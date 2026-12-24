@@ -210,9 +210,8 @@ def _sha256_of(handle: BinaryIO, movie: MovieDigest | None = None) -> str:
 def _stamped(record: "FileRecord", handle: BinaryIO) -> "FileRecord":
     """``record`` with what the system says about the file that is open."""
     seen = os.fstat(handle.fileno())
-    return replace(
-        record, mtime_ns=seen.st_mtime_ns, file_id=(seen.st_dev, seen.st_ino, seen.st_nlink)
-    )
+    created = getattr(seen, "st_birthtime_ns", seen.st_ctime_ns)
+    return replace(record, mtime_ns=seen.st_mtime_ns, file_id=(seen.st_ino, seen.st_nlink, created))
 
 
 def _streamed(handle: BinaryIO, file_type: str) -> tuple[str, Fingerprint | None]:

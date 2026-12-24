@@ -6,7 +6,9 @@ folder. Listed twice it would be its own exact copy, and one of the two rows wou
 be marked for delete: the only file there is.
 
 Paths cannot settle this. Only the system knows which file a path leads to, and the
-hash pass has already asked it while each file was open.
+hash pass has already asked it while each file was open. A server may give each of its
+shares a volume number of its own, so the volume does not count: two files with equal
+bytes, name, file number and moment of creation are one.
 """
 from __future__ import annotations
 
@@ -43,7 +45,7 @@ def _identity(result: HashResult) -> object:
     A file with several names (hard links) is one file for the system, but each name
     can be removed on its own, so there the path counts too. It also decides where
     the system gives no number."""
-    volume, number, names = result.record.file_id or (0, 0, 0)
+    number, names, created = result.record.file_id or (0, 0, 0)
     if number and names <= 1:
-        return volume, number
-    return volume, number, os.path.realpath(result.record.path)
+        return number, created
+    return number, created, os.path.realpath(result.record.path)

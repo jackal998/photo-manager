@@ -17,12 +17,14 @@ DATE = 36867
 EXIF, PHOTOSHOP = "{http://ns.adobe.com/exif/1.0/}", "{http://ns.adobe.com/photoshop/1.0/}"
 
 
-def _exif(date: str = "", place: tuple = (), south: bool = False, tag: int = DATE) -> set:
+def _exif(date: str = "", place: tuple = (), south: bool = False, tag: int = DATE, gps: dict | None = None) -> set:
     exif = Image.Exif()
     if date:
         exif.get_ifd(0x8769)[tag] = date
     if place:
         exif.get_ifd(0x8825).update({1: "S" if south else "N", 2: place[0], 3: "E", 4: place[1]})
+    if gps:
+        exif.get_ifd(0x8825).update(gps)
     again = Image.Exif()
     again.load(exif.tobytes())
     return set(exif_facts(again))
@@ -65,12 +67,39 @@ def test_nothing_is_lost(going, kept):
     (_exif(place=(HOME[0], (IFDRational(121, 0),) * 3)), set()),
     (set(xmp_facts((EXIF + "GPSLatitude",), "25,2.0S")), set(xmp_facts((EXIF + "GPSLatitude",), "25,2.0N"))),
     (set(iptc_facts(b"\x1c\x02\x5a\x00\x06Taipei")), set()),
+    (set(iptc_facts(b"\x1c\x02\x3e\x00\x0820200501")), set()),
+    (set(xmp_facts((EXIF + "DateTimeDigitized",), "2020-05-01T10:00:00")), set()),
+    (set(xmp_facts(("{http://purl.org/dc/elements/1.1/}date", "li 0"), "2020-05-01")), set()),
+    (set(xmp_facts((PHOTOSHOP + "LocationShown", "{a}ProvinceState"), "Hualien")), set()),
+    (_exif(gps={29: "2020:05:01", 7: (2, 0, 0)}), set()),
+    (_exif(gps={29: "2020:05:01"}), set()),
 ], ids=["the date", "the real place, the kept one has 0, 0", "north or south", "ten kilometres away", "another minute",
         "another day", "a date without a day", "a city", "a date for a news agency", "a date in words",
-        "only the date it was scanned", "a place that is no number", "north or south as text", "a city for a news agency"])
+        "only the date it was scanned", "a place that is no number", "north or south as text", "a city for a news agency",
+        "the digital date for a news agency", "the digital date as text", "a date in a list", "a province in a list",
+        "only the date of the satellites", "only their day"])
 def test_something_is_lost(going, kept):
     assert going
     assert not held_by(kept, going)
+
+
+@pytest.mark.parametrize("name", ["xap/1.0/}ModifyDate", "xap/1.0/}MetadataDate", "exif/1.0/}GPSAltitude", "exif/1.0/}ExposureTime"])
+def test_what_says_nothing_about_when_and_where_is_no_loss(name):
+    """Every tool that touches a file writes the first two anew."""
+    assert not set(xmp_facts(("{http://ns.adobe.com/" + name,), "2020-05-01T10:00:00"))
+
+
+def test_the_satellites_and_the_camera_name_one_moment():
+    assert held_by(_exif("2020:05:01 10:00:00"), _exif(gps={29: "2020:05:01", 7: (2, 0, 0)}))
+
+
+@pytest.mark.parametrize("block", [
+    b"\0\x1c\x02\x37\x00\x0820200501", b"\x1d\x02\x37\x00\x0820200501",
+    b"\x1c\x02\x37\x00\x0820200501xx", b"\x1c\x02\x37\x00\x09" + b"20200501",
+], ids=["a byte in front", "another start", "bytes at the end", "cut off"])
+def test_a_news_agency_block_it_cannot_read_is_an_error(block):
+    with pytest.raises(ValueError, match="IPTC"):
+        set(iptc_facts(block))
 
 
 def test_the_two_fields_of_a_news_agency_are_one_date():
@@ -107,11 +136,19 @@ class TestVideo:
         ((b"2020-05-01T18:00:00+0800", 0), (b"", 0)),
         ((b"", HEADER), (b"", HEADER + 90_061)),
         ((PLACE, 0), (PLACE.replace(b"+25", b"-25"), 0)),
-    ], ids=["the place", "the place in numbers", "the date", "another day", "north or south"])
+        ((b"\xa9day\0\x0a\x15\xc72012-06-01", HEADER), (b"", HEADER)),
+        ((b"\xa9day\0\0\0\x14data\0\0\0\1\0\0\0\0" + b"2012", HEADER), (b"\xa9day\0\0\0\x14data\0\0\0\1\0\0\0\0" + b"2013", HEADER)),
+        ((b"\xa9xyz\0\x13\x15\xc7+2502.00+12133.92/", HEADER), (b"", HEADER)),
+    ], ids=["the place", "the place in numbers", "the date", "another day", "north or south",
+            "a day without a time", "only the year", "a place in minutes"])
     def test_something_is_lost(self, going, kept):
         assert not held_by(set(video_facts(*kept)), video_facts(*going))
 
-    def test_a_place_it_cannot_read_is_an_error(self):
+    @pytest.mark.parametrize("notes", [
+        b"\0\0\0\x10loci\0\0\0\0", b"\xa9day\0", b"com.apple.quicktime.creationdate" + bytes(20) + b"May 2020",
+        b"com.apple.quicktime.location.ISO6709" + bytes(20) + b"Taipei", b"<exif:GPSLatitude>north</exif:GPSLatitude>",
+    ], ids=["numbers", "cut off", "a date in words", "a place in words", "degrees in words"])
+    def test_a_date_or_place_it_cannot_read_is_an_error(self, notes):
         """Then the clip has no fingerprint, and stays."""
-        with pytest.raises(ValueError, match="place"):
-            set(video_facts(b"\0\0\0\x10loci\0\0\0\0", 0))
+        with pytest.raises(ValueError, match="cannot be read"):
+            set(video_facts(notes, 0))
