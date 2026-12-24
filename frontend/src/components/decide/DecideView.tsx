@@ -36,6 +36,7 @@ import { TopBar } from "./TopBar";
 import { useDecideKeys } from "./useDecideKeys";
 import { useDecideText } from "./useDecideText";
 import { usePictures } from "./usePictures";
+import { usePlayerFocus } from "./usePlayerFocus";
 
 const subscribeToWindow = (changed: () => void) => {
   window.addEventListener("resize", changed);
@@ -236,6 +237,7 @@ function OpenView() {
   const index = listIndex(groups, below);
   const open = useOpenGroup(session, index);
   const root = useRef<HTMLDivElement>(null);
+  usePlayerFocus(root);
 
   useLayoutEffect(() => {
     root.current?.focus();
@@ -264,13 +266,7 @@ function OpenView() {
         // to mean "save this choice".
         if ((e.target as Element).closest("button")) e.preventDefault();
         root.current?.focus();
-      }}
-      onMouseUp={(e) => {
-        // The same for a player. Its focus comes after the press, and to refuse
-        // the press would break its sliders.
-        if ((e.target as Element).closest("video")) root.current?.focus();
-      }}
-    >
+      }}    >
       <TopBar
         group={group}
         message={session.note ?? session.message}

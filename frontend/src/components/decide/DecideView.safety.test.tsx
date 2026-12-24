@@ -413,11 +413,15 @@ describe("the keys", () => {
       const best = row("1-1.mp4", { media_type: "video", suggestion: "keep" });
       await show([group(1, [best, row("1-2.mp4", { media_type: "video" })]), group(2)]);
       fireEvent.click(screen.getAllByLabelText("Play video")[0]);
+      player().tabIndex = 0; // jsdom does not know that a player takes the focus.
     };
 
     it("Enter and Space on a player reached with Tab are the player's", async () => {
       await start();
       press("Tab");
+      act(() => player().focus());
+      await wait(400);
+      expect(document.activeElement).toBe(player());
       for (const key of ["Enter", " "]) {
         // True: nobody took the key, so the browser gives it to mute or pause.
         expect(fireEvent.keyDown(player(), { key })).toBe(true);
@@ -428,11 +432,10 @@ describe("the keys", () => {
 
     it("on a player that was only clicked, Enter still saves the choice", async () => {
       await start();
-      player().tabIndex = 0; // jsdom does not know that a player takes the focus.
-      fireEvent.mouseDown(player());
+      press("Tab");
+      await wait(400);
+      // The buttons of a player send no mouse event, they only take the focus.
       act(() => player().focus());
-      expect(document.activeElement).toBe(player());
-      fireEvent.mouseUp(player());
       expect(fireEvent.keyDown(document.activeElement!, { key: "Enter" })).toBe(false);
       await wait();
       expect(savedMarks(1)).toBe("kd");
