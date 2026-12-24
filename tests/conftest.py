@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tracemalloc
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -52,6 +53,21 @@ def _isolate_unc_resolution(monkeypatch):
     monkeypatch.setattr(_dk, "_resolve_unc_via_win32", lambda letter: None)
     yield
     _dk._unc_cache.clear()
+
+
+@pytest.fixture(autouse=True)
+def _memory_tracing_is_switched_off_again():
+    """Fail the test that leaves Python's memory tracing on.
+
+    Tracing records a call stack for every allocation, for the rest of the
+    run: one forgotten stop made the scan tests after it about ten times
+    slower, slow enough to miss their time limits.
+    """
+    before = tracemalloc.is_tracing()
+    yield
+    if tracemalloc.is_tracing() and not before:
+        tracemalloc.stop()
+        pytest.fail("this test left tracemalloc on; stop it in the test")
 
 
 @pytest.fixture(autouse=True)

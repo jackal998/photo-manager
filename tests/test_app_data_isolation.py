@@ -44,12 +44,14 @@ def test_unset_override_falls_back_to_profile_default(tmp_path, monkeypatch):
     assert app_data_root() == home / "AppData" / "Local" / "PhotoManager"
 
 
-def test_ensure_isolated_app_data_uses_fresh_temp_dir_when_unset(monkeypatch):
+def test_ensure_isolated_app_data_uses_fresh_temp_dir_when_unset(tmp_path, monkeypatch):
     import os
+    import tempfile
 
     from infrastructure.app_data import ensure_isolated_app_data
 
     monkeypatch.delenv("PHOTO_MANAGER_DATA_DIR", raising=False)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))  # pytest removes it again
 
     active = ensure_isolated_app_data()
 

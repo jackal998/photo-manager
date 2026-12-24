@@ -163,6 +163,15 @@ def _open_action(page) -> None:
     btn.wait_for(state="visible", timeout=10_000)
     btn.click()
     page.get_by_test_id(ACTION_DIALOG).wait_for(state="visible", timeout=10_000)
+    # A condition filled in from the selected row is looked up 300 ms after opening,
+    # and its preview makes the centred dialog taller: the title bar moves up. A
+    # timer in the page itself always ends after that one, however busy the machine.
+    page.evaluate("() => new Promise((done) => setTimeout(done, 350))")
+    page.wait_for_function(
+        "(id) => !document.querySelector('[data-testid=\"' + id + '\"]').disabled",
+        arg=ACTION_BTN_APPLY,
+        timeout=10_000,
+    )
     page.wait_for_timeout(200)  # brief settle before measuring
 
 

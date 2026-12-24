@@ -14,14 +14,26 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+import pytest
 from PIL import Image
 
+from core.app_service import scan_runner
 from core.app_service.cancel_token import _CancelToken
 from core.app_service.dtos import ScanConfig
 from core.app_service.scan_runner import run_pipeline
 from scanner.media_extract import MediaExtract
 
 _FAKE_EXIF_DATE = datetime(2021, 5, 6, 7, 8, 9)
+
+
+# Small exiftool requests: the same full queue and second request with a tenth of
+# the files. The queue then holds 100 records at one worker.
+_BATCH = 50
+
+
+@pytest.fixture(autouse=True)
+def _small_batches(monkeypatch):
+    monkeypatch.setattr(scan_runner, "_EXIF_BATCH_FILES", _BATCH)
 
 
 class _SpyBus:
@@ -197,7 +209,7 @@ class TestWedgedExiftoolRotation:
     def test_batch_failing_twice_is_recorded_and_later_batch_uses_rotated_proc(
         self, tmp_path, monkeypatch
     ):
-        """Two wedges on the first 500-file batch each cost one file: those two
+        """Two wedges on the first full batch each cost one file: those two
         rows reach the manifest with no EXIF date, every other row is dated,
         and the next batch succeeds on the process rotated in last."""
 
@@ -207,16 +219,16 @@ class TestWedgedExiftoolRotation:
 
         created, calls = _install_fake_exiftool(monkeypatch, _on_batch)
 
-        rows, bus, finished = _run_scan(tmp_path, 501)
+        rows, bus, finished = _run_scan(tmp_path, _BATCH + 1)
 
         assert finished, "scan must finish when reads keep wedging"
         assert bus.failed_msgs == []
-        assert len(rows) == 501, f"all 501 records must reach the manifest; got {len(rows)}"
+        assert len(rows) == _BATCH + 1, f"all records must reach the manifest; got {len(rows)}"
         wedged = {str(calls[0][2][0]), str(calls[1][2][0])}
         dated = [r for r in rows if _has_fake_date(r)]
         undated = [r for r in rows if not _has_fake_date(r)]
         assert {r["source_path"] for r in undated} == wedged
-        assert len(dated) == 499, f"every other file must be dated; dated={len(dated)}"
+        assert len(dated) == _BATCH - 1, f"every other file must be dated; dated={len(dated)}"
         assert calls[-1][1] == len(created) - 1, (
             "the later batch must run on the most recently rotated process"
         )
@@ -225,7 +237,7 @@ class TestWedgedExiftoolRotation:
         self, tmp_path, monkeypatch
     ):
         """Deadlock regression: every exiftool call times out and there are
-        more exif-routed records than ``_EXIF_QUEUE_MAXSIZE`` (1000 at one
+        more exif-routed records than ``_EXIF_QUEUE_MAXSIZE`` (100 at one
         worker). Before the fix the consumer died after its first batch and
         the HASH stage blocked forever on ``exif_queue.put``."""
 
@@ -234,10 +246,10 @@ class TestWedgedExiftoolRotation:
 
         _install_fake_exiftool(monkeypatch, _on_batch)
 
-        rows, _bus, finished = _run_scan(tmp_path, 1600, timeout=60.0)
+        rows, _bus, finished = _run_scan(tmp_path, 160, timeout=60.0)
 
         assert finished, "scan deadlocked: the exif consumer stopped draining"
-        assert len(rows) == 1600
+        assert len(rows) == 160
 
     def test_replacement_that_cannot_start_degrades_past_queue_capacity(
         self, tmp_path, monkeypatch
@@ -257,11 +269,11 @@ class TestWedgedExiftoolRotation:
             monkeypatch, _on_batch, _on_construct
         )
 
-        rows, _bus, finished = _run_scan(tmp_path, 1600, timeout=60.0)
+        rows, _bus, finished = _run_scan(tmp_path, 160, timeout=60.0)
 
         assert finished, "scan deadlocked after the replacement failed to start"
         assert len(created) == 1, f"no process may start after a failed rotation; got {len(created)}"
-        assert len(rows) == 1600
+        assert len(rows) == 160
 
     def test_non_timeout_batch_error_is_recorded_and_next_batch_works(
         self, tmp_path, monkeypatch
@@ -275,14 +287,14 @@ class TestWedgedExiftoolRotation:
 
         created, calls = _install_fake_exiftool(monkeypatch, _on_batch)
 
-        rows, bus, finished = _run_scan(tmp_path, 501)
+        rows, bus, finished = _run_scan(tmp_path, _BATCH + 1)
 
         assert finished
         assert bus.failed_msgs == []
         assert len(created) == 2, f"expected one rotation; got {len(created)}"
         assert calls[1][1] == 1, "the next batch must run on the rotated process"
-        assert len(rows) == 501
-        assert sum(1 for r in rows if not _has_fake_date(r)) == 500
+        assert len(rows) == _BATCH + 1
+        assert sum(1 for r in rows if not _has_fake_date(r)) == _BATCH
         assert sum(1 for r in rows if _has_fake_date(r)) == 1
 
     def test_cancel_kill_never_starts_a_replacement_process(
@@ -304,7 +316,7 @@ class TestWedgedExiftoolRotation:
 
         created, _calls = _install_fake_exiftool(monkeypatch, _on_batch)
 
-        rows, bus, finished = _run_scan(tmp_path, 1100, token=token)
+        rows, bus, finished = _run_scan(tmp_path, 110, token=token)
 
         assert finished, "cancelled scan must return"
         assert len(created) == 1, (
