@@ -23,6 +23,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from core.app_service.action_resolve import resolve_matched_paths
+from core.app_service.gc_pause import no_garbage_collection
 from core.app_service.lock_gate import apply_gated_writes, verdict_from_named
 from core.app_service.path_safety import files_under_roots
 from core.app_service.review_view import list_state, serialize_groups
@@ -128,6 +129,7 @@ def _answer(vm, manifest_path: str, written: Collection[str], shown_state: int |
     return {"groups": serialize_groups(touched), "groups_partial": True}
 
 
+@no_garbage_collection()
 def bulk_decide(
     manifest_path: str,
     field: str,
@@ -279,6 +281,7 @@ def bulk_decide(
     }
 
 
+@no_garbage_collection()
 def apply_best_copy(
     manifest_path: str,
     group_number: int,
