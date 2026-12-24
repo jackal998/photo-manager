@@ -1115,10 +1115,10 @@ def _mean_color_passes(a: HashResult, b: HashResult, threshold: int) -> bool:
 
 # #526 — version token for the grouping *strategy* (candidate-search structure
 # + the gates that decide a near-dup). Folded into
-# ``scan_worker.hash_pool_fingerprint`` so the #486 calibration cache (which
-# now also stores grouping micro-rates) invalidates when grouping changes.
+# ``scan_runner.hash_pool_fingerprint``, so the #486 calibration cache invalidates when
+# grouping changes.
 # BUMP whenever the candidate-search algorithm or a grouping gate changes in a
-# way that shifts cost or verdict: e.g. the BK-tree metric, the threshold
+# way that shifts cost or verdict: e.g. the distance metric, the threshold
 # defaults, or adding/removing a gate (mean-color #462, dHash #524, entropy
 # #516, dimension #523). Opaque cache-keying token; only equality matters.
 # "3" (#824): the exact tier now emits complementary edges for RAW+lossy and
