@@ -457,6 +457,8 @@ web:
     apply_best_copy_failed: "無法套用最佳版本決策。"
     reveal_failed: "無法開啟檔案總管。"
     already_running: "已有動作正在執行中 — 請等待它完成。"
+    group_changed: "清單已在另一個視窗變更，所以這次沒有標記任何檔案。現在顯示的是最新清單。"
+    list_not_loaded: "你的選擇已儲存，但清單無法重新載入。請重新開啟清單查看。"
     locked_paths: "範圍內有部分列已鎖定。"
     # 後端 4xx／5xx 回應所帶的四個 detail.code。
     permission_denied: "此應用程式無權存取該位置。"

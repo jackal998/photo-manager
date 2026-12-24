@@ -13,6 +13,7 @@ from __future__ import annotations
 import math
 import os
 import urllib.parse
+import zlib
 from datetime import datetime
 from typing import Any
 
@@ -254,6 +255,21 @@ def _other_picture(record: Any, ref: Any | None) -> bool:
         and picture is not None
         and picture != getattr(ref, "content_group_id", None)
     )
+
+
+def list_state(groups: list[Any]) -> int:
+    """What a list says, in one number: which files are together, their decisions and locks.
+
+    A window sends the number of the list it shows (frontend/src/lib/listState.ts).
+    """
+    lines: list[str] = []
+    for group in groups:
+        lines.append(str(group.group_number))
+        lines += [
+            f"{item.file_path}\t{_normalize_decision(item.user_decision or '')}\t{int(item.is_locked)}"
+            for item in group.items
+        ]
+    return zlib.crc32("\n".join(lines).encode("utf-8", "replace"))
 
 
 def serialize_groups(groups: list[Any]) -> list[dict[str, Any]]:

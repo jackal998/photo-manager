@@ -25,7 +25,7 @@ from typing import Any
 from core.app_service.action_resolve import resolve_matched_paths
 from core.app_service.lock_gate import apply_gated_writes, verdict_from_named
 from core.app_service.path_safety import files_under_roots
-from core.app_service.review_view import serialize_groups
+from core.app_service.review_view import list_state, serialize_groups
 from core.models import PhotoGroup
 from core.services.auto_select import (
     build_auto_select_writes,
@@ -109,14 +109,16 @@ def _after_write(vm, manifest_path: str) -> tuple[list[PhotoGroup], bool]:
     return [replace(group, items=[updated(record) for record in group.items]) for group in vm.groups], True
 
 
-def _answer(vm, manifest_path: str, written: Collection[str]) -> dict[str, Any]:
+def _answer(vm, manifest_path: str, written: Collection[str], shown_state: int | None) -> dict[str, Any]:
     """The part of the answer that says how the list looks after a write.
 
-    Only the groups with a changed or written file, when the others are as they
-    were: the whole list is 23 MB for 25,000 files, and "Keep best" changes one group.
+    Only the groups with a changed or written file, when the others are as the
+    window shows them (``shown_state``): the whole list is 23 MB for 25,000 files,
+    and "Keep best" changes one group. A window that shows an older list gets the
+    whole one, or it would go on showing what another window changed.
     """
     groups, same = _after_write(vm, manifest_path)
-    if not same:
+    if not same or shown_state != list_state(vm.groups):
         return {"groups": serialize_groups(groups), "groups_partial": False}
     written = set(written)
     touched = [
@@ -136,6 +138,7 @@ def bulk_decide(
     confirmed_locked: Collection[str] = (),
     skip_locked: bool = False,
     preview: bool = False,
+    shown_state: int | None = None,
 ) -> dict[str, Any]:
     """Apply a decision or lock mutation to all rows matching ``pattern`` on ``field``.
 
@@ -176,6 +179,9 @@ def bulk_decide(
     preview:
         When True, compute ``affected_paths`` but do not write any DB changes.
         Returns the same shape dict with an unchanged manifest.
+    shown_state:
+        :func:`list_state` of the list the caller shows. The answer holds only the
+        touched groups when it fits, else the whole list.
 
     Returns
     -------
@@ -269,7 +275,7 @@ def bulk_decide(
         "matched": len(safe),
         "affected_paths": safe,
         "action_applied": action_applied,
-        **_answer(vm, manifest_path, safe),
+        **_answer(vm, manifest_path, safe, shown_state),
     }
 
 
@@ -279,6 +285,8 @@ def apply_best_copy(
     *,
     confirmed_locked: Collection[str] = (),
     skip_locked: bool = False,
+    shown_state: int | None = None,
+    file_paths: Collection[str] = (),
 ) -> dict[str, Any]:
     """Apply best-copy decisions to ONE duplicate group (#744).
 
@@ -320,6 +328,9 @@ def apply_best_copy(
         confirmed_locked: Locked paths the user confirmed by name; each is
             unlocked in the same write. Naming and ``skip_locked`` are exclusive.
         skip_locked: Narrow the write to the unlocked subset only.
+        shown_state: :func:`list_state` of the list the caller shows.
+        file_paths: The files the caller shows in this group. Numbers move when
+            another window removes a group, and then name other files.
 
     Returns:
         dict with keys ``matched`` (int), ``affected_paths`` (list[str]),
@@ -330,6 +341,8 @@ def apply_best_copy(
         FileNotFoundError: manifest_path does not exist on disk.
         ValueError("group_not_found", group_number): no group with this
             number exists in the current load.
+        ValueError("group_changed"): the number means other files than
+            ``file_paths`` now. Nothing is written.
         ValueError: ``confirmed_locked`` and ``skip_locked`` are both set.
         ValueError("locked_paths", [...], matched_total): the write would
             touch a locked row that is not named and ``skip_locked`` is not set.
@@ -342,6 +355,8 @@ def apply_best_copy(
         (g for g in vm.groups if getattr(g, "group_number", None) == group_number),
         None,
     )
+    if file_paths and (group is None or {item.file_path for item in group.items} != set(file_paths)):
+        raise ValueError("group_changed")
     if group is None:
         raise ValueError("group_not_found", group_number)
 
@@ -375,8 +390,7 @@ def apply_best_copy(
             "matched": 0,
             "affected_paths": [],
             "action_applied": "apply_best_copy",
-            "groups": serialize_groups([group]),
-            "groups_partial": True,
+            **_answer(vm, manifest_path, (), shown_state),
         }
 
     # PR-3: a user-invoked best-copy keeps #517 semantics (threshold "medium")
@@ -404,5 +418,5 @@ def apply_best_copy(
         "matched": len(written),
         "affected_paths": sorted(written),
         "action_applied": "apply_best_copy",
-        **_answer(vm, manifest_path, written),
+        **_answer(vm, manifest_path, written, shown_state),
     }

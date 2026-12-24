@@ -409,6 +409,8 @@ export interface BulkDecideRequest {
   // with confirmed_locked). Omitted/false on every other call.
   skip_locked?: boolean;
   preview?: boolean;
+  /** `listState` of the list shown. Without it the answer is the whole list. */
+  shown_state?: number;
 }
 
 export interface BulkDecideResult {
@@ -433,4 +435,8 @@ export interface ApplyBestCopyRequest {
   confirmed_locked?: string[];
   // Apply to the unlocked subset only (mutually exclusive with confirmed_locked).
   skip_locked?: boolean;
+  /** `listState` of the list shown. Without it the answer is the whole list. */
+  shown_state?: number;
+  /** The files shown in this group: the server writes nothing when they are others now. */
+  file_paths?: string[];
 }

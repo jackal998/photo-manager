@@ -77,6 +77,7 @@ async def post_bulk_decide(body: BulkDecideRequest, request: Request) -> BulkDec
             body.skip_locked,
             body.preview,
             [str(r) for r in roots],
+            body.shown_state,
         )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -111,6 +112,7 @@ def _run_bulk_decide(
     skip_locked: bool,
     preview: bool,
     allowed_roots: list[str],
+    shown_state: int | None,
 ) -> dict:
     """Blocking worker — runs in the default thread pool.
 
@@ -130,6 +132,7 @@ def _run_bulk_decide(
         confirmed_locked=confirmed_locked,
         skip_locked=skip_locked,
         preview=preview,
+        shown_state=shown_state,
     )
 
 
@@ -152,6 +155,8 @@ async def post_apply_best_copy(body: ApplyBestCopyRequest) -> BulkDecideResult:
         409 locked_paths (a locked row that would be written is not named in
             confirmed_locked, and skip_locked=False) — same detail shape as
             bulk-decide's 409
+        409 group_changed (the group's number means other files now than the
+            window shows; nothing is written)
         422 confirmed_locked and skip_locked both set, or other validation error
     """
     try:
@@ -162,6 +167,8 @@ async def post_apply_best_copy(body: ApplyBestCopyRequest) -> BulkDecideResult:
             body.group_number,
             body.confirmed_locked,
             body.skip_locked,
+            body.shown_state,
+            body.file_paths,
         )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -172,6 +179,8 @@ async def post_apply_best_copy(body: ApplyBestCopyRequest) -> BulkDecideResult:
             if len(args) > 2:
                 detail["matched_total"] = args[2]
             raise HTTPException(status_code=409, detail=detail) from exc
+        if args and args[0] == "group_changed":
+            raise HTTPException(status_code=409, detail={"code": "group_changed"}) from exc
         if args and args[0] == "group_not_found":
             raise HTTPException(
                 status_code=404,
@@ -189,6 +198,8 @@ def _run_apply_best_copy(
     group_number: int,
     confirmed_locked: list[str],
     skip_locked: bool,
+    shown_state: int | None,
+    file_paths: list[str],
 ) -> dict:
     """Blocking worker — runs in the default thread pool."""
     from core.app_service.action_service import apply_best_copy
@@ -198,4 +209,6 @@ def _run_apply_best_copy(
         group_number=group_number,
         confirmed_locked=confirmed_locked,
         skip_locked=skip_locked,
+        shown_state=shown_state,
+        file_paths=file_paths,
     )

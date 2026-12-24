@@ -25,8 +25,10 @@ import {
   startScan,
 } from "../api/client";
 import type {
+  BulkDecideResult,
   DecisionValue,
   FileRow,
+  Group,
   ScanFailedEvent,
   ScanFinishedEvent,
   ScanHashPoolMeasuredEvent,
@@ -55,6 +57,7 @@ import { loadDensity, saveDensity, type Density } from "../lib/density";
 import { visibleSelection } from "../lib/rowFilter";
 import { bulkApplyToast } from "../lib/bulkApplyToast";
 import { mergeGroups } from "../lib/mergeGroups";
+import { listState } from "../lib/listState";
 import { normalizePrunePref } from "../lib/prune";
 import type { PrunePref } from "../lib/prune";
 import {
@@ -98,6 +101,24 @@ function dropPendingPreview(): boolean {
   _bulkDecideSeq++;
   _pendingPreviewSeq = null;
   return true;
+}
+
+/**
+ * The list after a write. When the answer does not fit the list shown, the list is
+ * loaded; the write has landed by then, so a failed load must not read as a failed write.
+ */
+async function groupsAfter(
+  get: () => AppStore,
+  manifestPath: string,
+  result: BulkDecideResult
+): Promise<Group[]> {
+  const merged = mergeGroups(get().manifest.groups, result);
+  if (merged !== null) return merged;
+  try {
+    return (await getManifest(manifestPath)).groups;
+  } catch {
+    throw new Error("409 Conflict: list_not_loaded");
+  }
 }
 
 // Monotonic id for the single-slot undo toast (#878 slice G). The Toast
@@ -1515,10 +1536,16 @@ export const useAppStore = create<AppStore>()(
           confirmed_locked: confirmedLocked,
           skip_locked: skipLocked,
           preview: false,
+          shown_state: listState(groupsBefore),
         });
-        const groups =
-          mergeGroups(get().manifest.groups, result) ??
-          (await getManifest(manifestPath)).groups;
+        if (get().manifest.path !== manifestPath) {
+          // Another list was opened meanwhile; this answer is not about it.
+          set((state) => {
+            state.action.actionRunning = false;
+          });
+          return;
+        }
+        const groups = await groupsAfter(get, manifestPath, result);
 
         set((state) => {
           state.action.actionRunning = false;
@@ -1605,10 +1632,11 @@ export const useAppStore = create<AppStore>()(
           group_number: groupNumber,
           confirmed_locked: confirmedLocked,
           skip_locked: skipLocked,
+          shown_state: listState(get().manifest.groups),
+          file_paths: [...before.keys()],
         });
-        const groups =
-          mergeGroups(get().manifest.groups, result) ??
-          (await getManifest(manifestPath)).groups;
+        if (get().manifest.path !== manifestPath) return;
+        const groups = await groupsAfter(get, manifestPath, result);
 
         const affected = new Set(result.affected_paths);
         const after =
@@ -1714,6 +1742,13 @@ export const useAppStore = create<AppStore>()(
             };
           });
         } else {
+          // The numbers moved: show the list as it is now, then say so. A load
+          // that fails puts its own error there.
+          if (get().manifest.path !== manifestPath) return;
+          if (err instanceof ApiConflictError && err.code === "group_changed") {
+            await get().loadManifest(manifestPath);
+            if (get().manifest.error !== null) return;
+          }
           set((state) => {
             state.manifest.error =
               err instanceof Error ? err.message : String(err);
