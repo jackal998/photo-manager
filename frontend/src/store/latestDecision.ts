@@ -1,42 +1,71 @@
-// Which decision on a group is the user's last one. The window shows a decision
-// before it is saved, so the user can decide the same group again, or undo it,
-// while the answer is still on its way. A late answer may only ask or say
-// something about a decision that nothing has come after.
+// Which press on a file is the user's last one: a mark, a decision on its group, or
+// an Undo. The window shows a press before it is saved, so the user can press again
+// for the same file while the answer is still on its way. A late answer may only ask
+// or say something about files that nothing has come after.
 
-/** One press of the user that decides a group, or takes such a decision back. */
+/**
+ * "asked": a decision on a group that was only asked about, nothing was sent.
+ * "group": a decision on a group, or the Undo of one. "marks": marks on single
+ * files, or the Undo of those; they never make a group handled.
+ */
+type Kind = "asked" | "group" | "marks";
+
+/** One press of the user for some files. */
 export interface Press {
+  kind: Kind;
   list: string;
   files: string[];
   turn: number;
 }
 
 /**
- * "passed-over": the user has pressed again for a file of it, but that press was
- * only asked about and nothing was sent. "replaced": the newer one was sent.
+ * "replaced": something newer was sent for all of it. "passed-over": there is a newer
+ * press, but not for all of it: some of this is lost when it is not saved.
  */
 export type Standing = "latest" | "passed-over" | "replaced";
 
+type Turns = Map<string, Map<string, number>>;
+
 let turns = 0;
-/** The last press for each file, and the last one that was sent. */
-const pressed = new Map<string, number>();
-const sent = new Map<string, number>();
+/** For each file of a list the last press of these kinds. */
+const asked: Turns = new Map();
+const written: Turns = new Map();
+const decided: Turns = new Map();
 
-const keysOf = ({ list, files }: Press) => files.map((file) => `${list}\n${file}`);
+function remember(where: Turns, { list, files, turn }: Press): void {
+  const ofList = where.get(list) ?? new Map<string, number>();
+  where.set(list, ofList);
+  for (const file of files) ofList.set(file, turn);
+}
 
-export function pressOn(list: string, files: readonly string[]): Press {
+/** Count a press, before it is shown. */
+export function pressOn(list: string, files: readonly string[], kind: Kind): Press {
   turns += 1;
-  const press = { list, files: [...files], turn: turns };
-  keysOf(press).forEach((key) => pressed.set(key, press.turn));
+  const press = { kind, list, files: [...files], turn: turns };
+  remember(kind === "asked" ? asked : written, press);
+  if (kind === "group") remember(decided, press);
   return press;
 }
 
-export function isSent(press: Press): void {
-  keysOf(press).forEach((key) => sent.set(key, press.turn));
+const hasNewer = (where: Turns, { list, turn }: Press) => {
+  const ofList = where.get(list);
+  return (file: string) => (ofList?.get(file) ?? 0) > turn;
+};
+
+/**
+ * The files of it that nothing newer has come for. A mark waits for the answer to a
+ * newer question: after Cancel nothing was sent, and the mark still counts.
+ */
+export function lastFilesOf(press: Press): string[] {
+  const isWritten = hasNewer(written, press);
+  const isAsked = press.kind === "marks" ? () => false : hasNewer(asked, press);
+  return press.files.filter((file) => !isWritten(file) && !isAsked(file));
 }
 
 export function standingOf(press: Press): Standing {
-  const isAfter = (turnOf: Map<string, number>) =>
-    keysOf(press).some((key) => (turnOf.get(key) ?? 0) > press.turn);
-  if (isAfter(sent)) return "replaced";
-  return isAfter(pressed) ? "passed-over" : "latest";
+  const last = lastFilesOf(press).length;
+  if (last === press.files.length) return "latest";
+  const isReplaced =
+    press.kind === "marks" ? last === 0 : press.files.some(hasNewer(decided, press));
+  return isReplaced ? "replaced" : "passed-over";
 }

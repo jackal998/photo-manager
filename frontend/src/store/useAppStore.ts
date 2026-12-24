@@ -59,6 +59,14 @@ import { normalizePrunePref } from "../lib/prune";
 import type { PrunePref } from "../lib/prune";
 import { lockFiles, markFiles, setRows } from "../lib/patchGroups";
 import { createGroupDecisionActions, isGroupToast } from "./groupDecision";
+import {
+  createLateQuestions,
+  dropOldQuestion,
+  isLockRefusal,
+  leftToMark,
+  undoNotSaved,
+} from "./lateQuestions";
+import { pressOn, standingOf } from "./latestDecision";
 import { createListOnScreen } from "./listOnScreen";
 import { inOrder, writesOnTheirWay } from "./writeQueue";
 import {
@@ -190,6 +198,11 @@ const initialAction: ActionState = {
 const listOnScreen = createListOnScreen(
   (change) => useAppStore.setState(change),
   () => useAppStore.getState()
+);
+
+const lateQuestions = createLateQuestions(
+  () => useAppStore.getState(),
+  (changed) => useAppStore.subscribe(changed)
 );
 
 export const useAppStore = create<AppStore>()(
@@ -384,6 +397,7 @@ export const useAppStore = create<AppStore>()(
       if (manifestPath === null || paths.length === 0) return true;
       const { confirmedLocked = [] } = opts;
       const change = markFiles(paths, decision, confirmedLocked);
+      const press = pressOn(manifestPath, paths, "marks");
 
       try {
         await listOnScreen.write({
@@ -392,6 +406,7 @@ export const useAppStore = create<AppStore>()(
           // #718 — an error of an earlier action must not stand next to this one.
           pressed: (state) => {
             state.manifest.error = null;
+            dropOldQuestion(state);
           },
           send: () =>
             patchDecisions(
@@ -403,32 +418,29 @@ export const useAppStore = create<AppStore>()(
         });
         return true;
       } catch (err) {
-        if (
-          err instanceof ApiConflictError &&
-          err.code === "locked_paths" &&
-          listOnScreen.isOpen(manifestPath)
-        ) {
-          // H1: rows the user already confirmed stay in the reopened dialog, so
-          // the next Unlock & Apply re-sends them with the new ones. The server
-          // names only the unconfirmed rows, so without this a second lock makes
-          // the re-send drop the first and the loop never ends.
-          const priorConfirmed = confirmedLocked.filter((p) => paths.includes(p));
-          const newlyLocked = (err.lockedPaths ?? []).filter(
-            (p) => !priorConfirmed.includes(p)
-          );
-          set((state) => {
-            state.execute.lockConflict = {
-              paths: [...priorConfirmed, ...newlyLocked],
-              op: "decision",
-              // Preserve the original path list so "Unlocked Only" can filter
-              // out the locked paths and re-apply the decision to the rest.
-              originalPaths: [...paths],
-              pendingDecision: decision,
-            };
-          });
-        } else {
+        if (isLockRefusal(err)) await lateQuestions.turn();
+        if (standingOf(press) === "replaced") return false;
+        if (!isLockRefusal(err) || !listOnScreen.isOpen(manifestPath)) {
           listOnScreen.report(manifestPath, err);
+          return false;
         }
+        const { files, locked } = leftToMark(press, err);
+        // H1: rows confirmed before stay in the reopened dialog. The server names
+        // only the others, so without this the next re-send would drop them.
+        const confirmed = accumulateConfirmed(confirmedLocked, files, locked);
+        // The lock was on a file marked again since: nothing stops the others.
+        if (locked.length === 0 && files.length < paths.length) {
+          return get().setDecisions(files, decision, { confirmedLocked: confirmed });
+        }
+        set((state) => {
+          state.execute.lockConflict = {
+            paths: confirmed,
+            op: "decision",
+            originalPaths: files,
+            pendingDecision: decision,
+            press: { ...press, files },
+          };
+        });
         return false;
       }
     },
@@ -958,11 +970,8 @@ export const useAppStore = create<AppStore>()(
         // offer / auto-run a prune (the desktop "Remove from List" parity).
         if (listOnScreen.isOpen(manifestPath)) await get().maybeOfferPrune(undoToastId);
       } catch (err) {
-        if (
-          err instanceof ApiConflictError &&
-          err.code === "locked_paths" &&
-          listOnScreen.isOpen(manifestPath)
-        ) {
+        if (isLockRefusal(err)) await lateQuestions.turn();
+        if (isLockRefusal(err) && listOnScreen.isOpen(manifestPath)) {
           set((state) => {
             state.execute.lockConflict = {
               paths: accumulateConfirmed(
@@ -1028,6 +1037,8 @@ export const useAppStore = create<AppStore>()(
       // BOTH the "ask" and "always" paths — the standing "always" instruction
       // does not bypass the lock confirmation.
       if (locked.length > 0) {
+        await lateQuestions.turn();
+        if (!listOnScreen.isOpen(manifestPath)) return;
         set((state) => {
           state.execute.prunePending = {
             plain,
@@ -1124,6 +1135,7 @@ export const useAppStore = create<AppStore>()(
           },
         });
       } catch (err) {
+        if (isLockRefusal(err)) await lateQuestions.turn();
         if (!listOnScreen.isOpen(manifestPath)) {
           listOnScreen.report(manifestPath, err);
           return;
@@ -1512,7 +1524,13 @@ export const useAppStore = create<AppStore>()(
       });
     },
 
-    ...createGroupDecisionActions(set as ImmerSetFn, get, listOnScreen, () => (_toastSeq += 1)),
+    ...createGroupDecisionActions(
+      set as ImmerSetFn,
+      get,
+      listOnScreen,
+      lateQuestions,
+      () => (_toastSeq += 1)
+    ),
 
     async applyBulkDecision(decision: DecisionValue) {
       const manifestPath = get().manifest.path;
@@ -1617,6 +1635,9 @@ export const useAppStore = create<AppStore>()(
         }));
       };
       const change = (groups: Group[]) => setRows(rowsBack(groups))(groups);
+      const filePaths = rows.map((row) => row.file_path);
+      const press = lockOnly ? null : pressOn(manifestPath, filePaths, "marks");
+      const standing = () => (press === null ? "latest" : standingOf(press));
 
       // A7 (#999): ONE PATCH. Each row carries its prior decision and prior
       // lock. The confirmed set is what the action created, plus every row the
@@ -1632,6 +1653,7 @@ export const useAppStore = create<AppStore>()(
           pressed: (state) => {
             if (state.toast !== null) state.toast.undoing = true;
             state.manifest.error = null;
+            dropOldQuestion(state);
           },
           send: (groups) =>
             patchDecisions(
@@ -1649,10 +1671,21 @@ export const useAppStore = create<AppStore>()(
           },
         });
       } catch (err) {
+        // Leave the toast up on failure — dismissing it would strand the user
+        // with a bulk write they asked to reverse and no way left to reverse
+        // it. The error line under the status bar says what happened.
+        set((state) => {
+          if (state.toast?.id === toast.id) state.toast.undoing = false;
+        });
+        const isLocked = isLockRefusal(err);
+        if (isLocked && standing() === "latest") await lateQuestions.turn();
+        if (standing() === "replaced") return;
         if (
-          err instanceof ApiConflictError &&
-          err.code === "locked_paths" &&
-          listOnScreen.isOpen(manifestPath)
+          isLocked &&
+          standing() === "latest" &&
+          listOnScreen.isOpen(manifestPath) &&
+          // The answer goes to the message on the screen, and that can be a newer one.
+          get().toast?.id === toast.id
         ) {
           // A lock set after the toast: ask, keep the toast.
           // As in the decision 409 (H1), rows the user already confirmed stay in
@@ -1664,22 +1697,16 @@ export const useAppStore = create<AppStore>()(
             (p) => !priorConfirmed.includes(p)
           );
           set((state) => {
-            if (state.toast?.id === toast.id) state.toast.undoing = false;
             state.execute.lockConflict = {
               paths: [...priorConfirmed, ...newlyLocked],
               op: "undo",
-              originalPaths: rows.map((row) => row.file_path),
+              originalPaths: filePaths,
+              press: press ?? undefined,
             };
           });
           return;
         }
-        // Leave the toast up on failure — dismissing it would strand the user
-        // with a bulk write they asked to reverse and no way left to reverse
-        // it. The error line under the status bar says what happened.
-        set((state) => {
-          if (state.toast?.id === toast.id) state.toast.undoing = false;
-        });
-        listOnScreen.report(manifestPath, err);
+        listOnScreen.report(manifestPath, undoNotSaved(err));
       }
     },
 
@@ -1723,11 +1750,8 @@ export const useAppStore = create<AppStore>()(
           },
         });
       } catch (err) {
-        if (
-          err instanceof ApiConflictError &&
-          err.code === "locked_paths" &&
-          listOnScreen.isOpen(manifestPath)
-        ) {
+        if (isLockRefusal(err)) await lateQuestions.turn();
+        if (isLockRefusal(err) && listOnScreen.isOpen(manifestPath)) {
           // #981 — a locked dismissed row. Restore is gated like every other
           // locked action: the lock-confirm dialog owns the retry (op
           // "restore"). The toast stays up, so Cancel keeps its Undo.
@@ -1779,11 +1803,8 @@ export const useAppStore = create<AppStore>()(
           },
         });
       } catch (err) {
-        if (
-          err instanceof ApiConflictError &&
-          err.code === "locked_paths" &&
-          listOnScreen.isOpen(manifestPath)
-        ) {
+        if (isLockRefusal(err)) await lateQuestions.turn();
+        if (isLockRefusal(err) && listOnScreen.isOpen(manifestPath)) {
           set((state) => {
             state.execute.lockConflict = {
               paths: accumulateConfirmed(

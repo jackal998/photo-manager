@@ -567,6 +567,7 @@ web:
     bulk_decide_failed: "The bulk action could not be applied."
     group_not_saved: "Group {g} could not be saved."
     group_not_saved_left: "Group {g} could not be saved. It still needs your look."
+    undo_not_saved: "Undo could not be saved."
     marks_not_saved: "A change could not be saved, so nothing was deleted. Look at the list and try again."
     reveal_failed: "The file manager could not be opened."
     already_running: "An action is already running — wait for it to finish."

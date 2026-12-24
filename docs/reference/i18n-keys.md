@@ -8,5 +8,5 @@ Leaf keys per catalogue: every scalar or list value, excluding `_meta`. `web.*` 
 
 | Locale | File | Keys (total) | Keys under `web.*` |
 |---|---|---|---|
-| `en` | `en.yml` | 828 | 530 |
-| `zh_TW` | `zh_TW.yml` | 828 | 530 |
+| `en` | `en.yml` | 829 | 531 |
+| `zh_TW` | `zh_TW.yml` | 829 | 531 |

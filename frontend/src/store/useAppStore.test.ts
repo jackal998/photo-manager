@@ -2266,7 +2266,7 @@ describe("setDecisions – one PATCH for the whole list, optimistic on all", () 
     expect(items[0].user_decision).toBe(""); // reverted
     expect(items[1].user_decision).toBe(""); // reverted
     expect(useAppStore.getState().manifest.error).toBeNull();
-    expect(useAppStore.getState().execute.lockConflict).toEqual({
+    expect(useAppStore.getState().execute.lockConflict).toMatchObject({
       paths: ["/p/b.jpg"],
       op: "decision",
       originalPaths: ["/p/a.jpg", "/p/b.jpg"],
@@ -2309,7 +2309,7 @@ describe("setDecisions – one PATCH for the whole list, optimistic on all", () 
       ],
       { confirmedLocked: ["/p/b.jpg"] }
     );
-    expect(useAppStore.getState().execute.lockConflict).toEqual({
+    expect(useAppStore.getState().execute.lockConflict).toMatchObject({
       paths: ["/p/b.jpg", "/p/a.jpg"],
       op: "decision",
       originalPaths: original,
@@ -2844,6 +2844,9 @@ describe("setDensity", () => {
 describe("a second 409 accumulates the confirmed rows (A8, M1)", () => {
   const A = "/p/a.jpg";
   const B = "/p/b.jpg";
+  /** The dialog closes before it sends its answer (LockConfirmDialog.tsx). */
+  const closeDialog = () =>
+    useAppStore.setState((s) => ({ execute: { ...s.execute, lockConflict: null } }));
 
   it("execute: round 1's confirmed row stays named when B locks after the dialog", async () => {
     const group = makeGroup(1, [A, B]);
@@ -2872,6 +2875,7 @@ describe("a second 409 accumulates the confirmed rows (A8, M1)", () => {
       .mockResolvedValueOnce(conflict409({ code: "locked_paths", locked_paths: [B] }));
 
     await useAppStore.getState().removeFromList([A, B]);
+    closeDialog();
     await useAppStore.getState().removeFromList([A, B], [A]);
 
     expect(fetchBody(fetchSpy, 1)).toMatchObject({ confirmed_locked: [A] });
@@ -2885,6 +2889,7 @@ describe("a second 409 accumulates the confirmed rows (A8, M1)", () => {
       .mockResolvedValueOnce(conflict409({ code: "locked_paths", locked_paths: [B] }));
 
     await useAppStore.getState().restoreToReview([A, B]);
+    closeDialog();
     await useAppStore.getState().restoreToReview([A, B], { confirmedLocked: [A] });
 
     expect(useAppStore.getState().execute.lockConflict?.paths).toEqual([A, B]);

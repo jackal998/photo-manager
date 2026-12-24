@@ -31,7 +31,8 @@ type Translate = (
 const CONFLICT_RE = /^409 Conflict:\s*(\S+)\s*$/;
 const OTHER_LIST_RE = /^Other list: ([\s\S]*)$/;
 const GROUP_RE = /^Group (\d+) not saved(, still left)?: ([\s\S]*)$/;
-const HTTP_RE = /^HTTP (\d+):\s*([\s\S]*)$/;
+const UNDO_RE = /^Undo not saved: ([\s\S]*)$/;
+const HTTP_RE =/^HTTP (\d+):\s*([\s\S]*)$/;
 
 /**
  * Every `detail.code` the backend attaches, mapped to its catalog sentence.
@@ -203,6 +204,15 @@ export function describeApiError(raw: string, t: Translate): ApiErrorText {
               "Group {g} could not be saved. It still needs your look.",
               { g: group[1] }
             ),
+      detail: [reason.message, reason.detail].filter(Boolean).join(" "),
+    };
+  }
+
+  const undo = UNDO_RE.exec(raw);
+  if (undo !== null) {
+    const reason = describeApiError(undo[1], t);
+    return {
+      message: t("web.error.undo_not_saved", "Undo could not be saved."),
       detail: [reason.message, reason.detail].filter(Boolean).join(" "),
     };
   }

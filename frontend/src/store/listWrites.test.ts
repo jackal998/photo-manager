@@ -447,15 +447,16 @@ async function play(seed: number): Promise<{ story: string; window: string; file
     if (window !== file) wrong.push({ story: story(), window, file });
   };
   let running = 0;
+  const pressNext = () => {
+    const [name, press] = user.press();
+    user.story.push(name);
+    running += 1;
+    void Promise.resolve(press()).then(() => (running -= 1));
+  };
   for (let i = 0; i < 14; i++) {
-    if (server.travelling.length > 0 && user.chance(0.55)) {
-      user.travel();
-    } else {
-      const [name, press] = user.press();
-      user.story.push(name);
-      running += 1;
-      void Promise.resolve(press()).then(() => (running -= 1));
-    }
+    if (server.travelling.length > 0 && user.chance(0.55)) user.travel();
+    else pressNext();
+    vi.advanceTimersByTime(300); // A question that waited for its turn is asked.
     // Two presses can also come before anything else runs.
     if (user.chance(0.8)) await settle();
     if (running > 0 || server.travelling.length > 0) continue;
@@ -466,6 +467,8 @@ async function play(seed: number): Promise<{ story: string; window: string; file
     await settle();
     if (running === 0 && server.travelling.length === 0) continue;
     if (server.travelling.length > 0) user.travel();
+    else if (store().execute.lockConflict !== null) pressNext();
+    vi.advanceTimersByTime(300);
     idle = -1;
   }
   if (user.readFailed && store().manifest.path !== null) {
@@ -482,6 +485,9 @@ async function play(seed: number): Promise<{ story: string; window: string; file
 }
 
 describe("any order of presses, answers and failures", () => {
+  beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+  afterEach(() => void vi.useRealTimers());
+
   it("ends with the window showing what the list file holds", async () => {
     const SEQUENCES = 2500;
     const wrong: Awaited<ReturnType<typeof play>> = [];

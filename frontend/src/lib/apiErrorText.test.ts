@@ -38,6 +38,13 @@ describe("describeApiError", () => {
     expect(detail).toBe("database is locked");
   });
 
+  it("names an Undo that was not saved, with the reason as the detail", () => {
+    expect(describeApiError("Undo not saved: 409 Conflict: locked_paths", en)).toEqual({
+      message: "Undo could not be saved.",
+      detail: "Some of the rows in scope are locked.",
+    });
+  });
+
   it("splits a route's '<verb> failed: {exc}' detail into sentence + detail", () => {
     // The real shape raised by app/web/routes/execute.py.
     const { message, detail } = describeApiError(

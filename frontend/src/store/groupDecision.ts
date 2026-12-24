@@ -21,7 +21,13 @@ import {
 } from "../lib/groupState";
 import { groupNeedsLook } from "../lib/needsLook";
 import { decideGroupOf, setRows } from "../lib/patchGroups";
-import { isSent, pressOn, standingOf, type Press } from "./latestDecision";
+import {
+  dropOldQuestion,
+  isLockRefusal,
+  undoNotSaved,
+  type LateQuestions,
+} from "./lateQuestions";
+import { pressOn, standingOf, type Press } from "./latestDecision";
 import { textOf, type ListOnScreen } from "./listOnScreen";
 import type {
   AppActions,
@@ -59,12 +65,6 @@ function decisionToast(decision: GroupDecision, id: number): UndoToast {
   };
 }
 
-/** A question about a decision the user has replaced must not be answered any more. */
-function dropOldQuestion(state: AppStore): void {
-  const press = state.execute.lockConflict?.press;
-  if (press && standingOf(press) !== "latest") state.execute.lockConflict = null;
-}
-
 /** The message on the screen is about the last group decision, and so is its Undo. */
 export function isGroupToast(toast: UndoToast | null): boolean {
   return toast?.kind === "keep-best" || toast?.kind === "group-done";
@@ -78,6 +78,7 @@ export function createGroupDecisionActions(
   set: ImmerSetFn,
   get: () => AppStore,
   listOnScreen: ListOnScreen,
+  lateQuestions: LateQuestions,
   nextToastId: () => number
 ): GroupDecisionActions {
   const itemsOf = (groupNumber: number, pressed?: PressedGroup) =>
@@ -143,7 +144,9 @@ export function createGroupDecisionActions(
     const unasked = lockedThatWouldChange(items, wanted).filter(
       (path) => !confirmedLocked.includes(path)
     );
-    if (unasked.length > 0) return askAboutLocks(unasked, pressOn(manifestPath, filePaths));
+    if (unasked.length > 0) {
+      return askAboutLocks(unasked, pressOn(manifestPath, filePaths, "asked"));
+    }
 
     const before = items.map(rowState);
     const after = rowsAfter(items, wanted, confirmedLocked);
@@ -174,8 +177,7 @@ export function createGroupDecisionActions(
     };
     // Nothing the user can see changes: nothing to report and nothing to undo.
     const isReported = rowsChange || wasLeft;
-    const press = pressOn(manifestPath, filePaths);
-    isSent(press);
+    const press = pressOn(manifestPath, filePaths, "group");
     const request = listOnScreen.write({
       list: manifestPath,
       change: decideGroupOf(filePaths[0], wanted, confirmedLocked),
@@ -214,16 +216,18 @@ export function createGroupDecisionActions(
       await request;
       return { ok: true };
     } catch (err) {
-      const isOpen = listOnScreen.isOpen(manifestPath);
       set((state) => {
         if (state.groupDecision?.id !== id) return;
         state.groupDecision = null;
         if (isGroupToast(state.toast)) state.toast = null;
       });
+      if (isLockRefusal(err) && standingOf(press) === "latest") {
+        await lateQuestions.turn(source === "view");
+      }
+      const isOpen = listOnScreen.isOpen(manifestPath);
       const standing = standingOf(press);
       if (standing === "replaced") return { ok: false, reason: "replaced" };
-      const isLocked = err instanceof ApiConflictError && err.code === "locked_paths";
-      if (isOpen && isLocked && standing === "latest") {
+      if (isOpen && isLockRefusal(err) && standing === "latest") {
         // A lock this window had not read yet.
         return askAboutLocks(err.lockedPaths ?? [], press);
       }
@@ -293,8 +297,7 @@ export function createGroupDecisionActions(
       const confirmed = opts.confirmedLocked ?? [];
       const answer = lastSaved?.id === id ? lastSaved.answer : Promise.resolve(decision);
       let rowPaths: string[] = [];
-      const press = pressOn(manifestPath, filePaths);
-      isSent(press);
+      const press = pressOn(manifestPath, filePaths, "group");
       try {
         const takenBack = await listOnScreen.write({
           list: manifestPath,
@@ -329,12 +332,12 @@ export function createGroupDecisionActions(
         // The message stays: without it nothing on the screen could take the
         // decision back.
         set((state) => finish(state, false));
+        if (isLockRefusal(err) && standingOf(press) === "latest") await lateQuestions.turn();
         const standing = standingOf(press);
         if (standing === "replaced") return { ok: false, reason: "replaced" };
         if (
           standing === "latest" &&
-          err instanceof ApiConflictError &&
-          err.code === "locked_paths" &&
+          isLockRefusal(err) &&
           listOnScreen.isOpen(manifestPath) &&
           // The answer goes to the last decision, and that is another group's by now.
           get().groupDecision?.id === id
@@ -351,7 +354,7 @@ export function createGroupDecisionActions(
           });
           return { ok: false, reason: "locked" };
         }
-        listOnScreen.report(manifestPath, err);
+        listOnScreen.report(manifestPath, undoNotSaved(err));
         return { ok: false, reason: "failed" };
       }
     },

@@ -245,6 +245,43 @@ describe('"could not be saved, it still needs your look"', () => {
   });
 });
 
+describe("an answer that comes when the user is in the list again", () => {
+  /** Enter on group 1, back to the list, and the server knows a lock on its second file. */
+  async function leaveBeforeTheAnswer(second = group(2)) {
+    await show([group(1), second]);
+    server.gates = [];
+    server.refuseNext = lockedElsewhere("1-2.jpg");
+    press("Enter");
+    press("Escape");
+  }
+
+  it("asks nothing about files marked since, and their marks are what the view shows", async () => {
+    await leaveBeforeTheAnswer();
+    await act(async () => {
+      void useAppStore.getState().setDecisions(["/p/1-1.jpg"], "delete");
+    });
+    await letAllThrough();
+    expect(question()).toBeNull();
+    open(1);
+    await look();
+    expect(message()).toContain("Group 1 could not be saved");
+    expect(shownMarks(2)).toBe("dk");
+  });
+
+  it("waits with its question for the one the list has open", async () => {
+    await leaveBeforeTheAnswer(group(2, [row("2-1.jpg"), row("2-2.jpg", { is_locked: true })]));
+    await act(async () => void useAppStore.getState().keepBest(2, { askAboutLocks: true }));
+    const about2 = question();
+    await letAllThrough();
+    expect(question()).toBe(about2);
+    await click(LOCK_CONFIRM_BTN_CANCEL);
+    await wait(400);
+    expect(question()).toContain("/p/1-2.jpg");
+    await click(LOCK_CONFIRM_BTN_UNLOCK_APPLY);
+    expect([savedMarks(1), savedMarks(2)]).toEqual(["kd", "?"]);
+  });
+});
+
 it("in a large group a picture brought up by the cursor starts no new 0.3 s", async () => {
   await show([group(1, 6), group(2)]);
   press("ArrowRight");

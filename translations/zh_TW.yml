@@ -462,6 +462,7 @@ web:
     bulk_decide_failed: "無法套用批次動作。"
     group_not_saved: "群組 {g} 無法儲存。"
     group_not_saved_left: "群組 {g} 無法儲存，仍需要你決定。"
+    undo_not_saved: "無法儲存這次復原。"
     marks_not_saved: "有一項變更無法儲存，所以沒有刪除任何檔案。請查看清單後再試一次。"
     reveal_failed: "無法開啟檔案總管。"
     already_running: "已有動作正在執行中 — 請等待它完成。"

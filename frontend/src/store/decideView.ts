@@ -8,6 +8,7 @@
 
 import { create } from "zustand";
 
+import type { FileRow } from "@/api/types";
 import { isUnchanged, keepAll, needsSecondEnter, orderFiles } from "@/lib/decide/choice";
 import type { Point } from "@/lib/decide/closeUp";
 import { decidedMessage } from "@/lib/decide/counts";
@@ -48,6 +49,8 @@ interface Pressed {
   key: "enter" | "keep-all";
   manifestPath: string;
   filePaths: readonly string[];
+  /** The marks of these files in the list, in the same order. */
+  marks: readonly FileRow["user_decision"][];
   /** What the key stands for; the lock question can only take away from it. */
   wanted: Choice;
   /** What the pictures showed before the key: Undo brings this back. */
@@ -154,6 +157,7 @@ export const useDecideView = create<DecideView>()((set, get) => {
       key,
       manifestPath: path,
       filePaths: group.items.map((row) => row.file_path),
+      marks: group.items.map((row) => row.user_decision),
       wanted,
       shown: choiceIn(session(), group),
       isLate: false,
@@ -207,18 +211,20 @@ export const useDecideView = create<DecideView>()((set, get) => {
   }
 
   /** Not saved: say so, and bring back what the user had chosen. */
-  function takeBack({ filePaths, shown, wasHandled }: Pressed): void {
+  function takeBack({ filePaths, marks, shown, wasHandled }: Pressed): void {
     step((now) => {
       const group = groupOfFiles(filePaths);
       if (group === null) return { ...now, note: null, message: saveFailed(null) };
       const groupNumber = group.group_number;
-      // Decided in another window meanwhile, or chosen again: the newer one counts.
-      // And a choice for other files than the group has now is no choice for it.
+      // Decided in another window meanwhile, chosen again, or marked in the list: the
+      // newer one counts. And a choice for other files than the group has now is no
+      // choice for it.
+      const marksThen = new Map(filePaths.map((path, i) => [path, marks[i]]));
       const isNewer =
         (group.handled && !wasHandled) ||
         now.remembered.has(groupNumber) ||
         group.items.length !== filePaths.length ||
-        !group.items.every((row) => filePaths.includes(row.file_path));
+        group.items.some((row) => marksThen.get(row.file_path) !== row.user_decision);
       const told: Session = {
         ...(isNewer ? now : remember(now, group, shown)),
         note: null,
