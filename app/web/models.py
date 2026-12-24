@@ -182,18 +182,28 @@ class DecisionItem(BaseModel):
     locked: bool | None = None
 
 
+class HandledUpdate(BaseModel):
+    """Whether the user has decided the whole groups these files belong to."""
+
+    file_paths: list[str]
+    value: bool
+
+
 class DecisionUpdate(BaseModel):
     """Body for PATCH /api/decision.
 
     ``confirmed_locked`` names the locked rows the user saw in the lock dialog
     (A6, design 3.1). No boolean force exists here: a request that still sends
     ``force_locked`` has the field ignored and is refused like an unforced one.
+
+    ``handled`` is written together with the decisions, which may then be empty.
     """
 
     manifest_path: str
     decisions: list[DecisionItem]
     confirmed_locked: list[str] = []
     skip_locked: bool = False
+    handled: HandledUpdate | None = None
 
 
 class LockItem(BaseModel):
@@ -252,6 +262,34 @@ class ApplyBestCopyRequest(BaseModel):
     # What the window shows: the whole list as a number, and the files of this group.
     shown_state: int | None = None
     file_paths: list[str] = []
+
+
+class DecideGroupRequest(BaseModel):
+    """Body for POST /api/action/decide-group: the decision for one whole group."""
+
+    manifest_path: str
+    # Every file the window shows in the group.
+    file_paths: list[str] = Field(min_length=2)
+    delete_paths: list[str] = []
+    lock_paths: list[str] = []
+    confirmed_locked: list[str] = []
+
+
+class GroupFileState(BaseModel):
+    """One file's decision and lock."""
+
+    file_path: str
+    decision: str
+    locked: bool
+
+
+class DecideGroupResult(BaseModel):
+    """Response for POST /api/action/decide-group: the group's files before and after,
+    in the order of the request."""
+
+    before: list[GroupFileState]
+    after: list[GroupFileState]
+    handled_before: bool
 
 
 class WebScanRequest(BaseModel):

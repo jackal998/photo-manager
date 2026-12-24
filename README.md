@@ -542,6 +542,8 @@ SQL update — ~1–3 seconds for 100k rows, zero file I/O.
   one before, is one group (`scan.burst_grouping`: `camera_run` or `content`).
   `content_group_id` records which rows of such a group are copies of one picture; `NULL`
   in every other group and in manifests scanned before the column
+- **Decided groups** — `group_handled` is 1 on every row of a group the user has decided as a
+  whole, 0 in a new scan and in older manifests
 - **Keep-worthiness scoring** — composite score in `[0.0, 1.0]` per file (#187);
   highest-scoring copy lands at the top of each group; batch-apply via the
   Set Action dialog's "Top N per group" Score condition or scan-time auto-select

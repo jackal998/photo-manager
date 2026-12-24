@@ -19,7 +19,6 @@ from collections import Counter
 from collections.abc import Collection
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 from core.app_service.action_resolve import resolve_matched_paths
@@ -28,12 +27,7 @@ from core.app_service.lock_gate import apply_gated_writes, verdict_from_named
 from core.app_service.path_safety import files_under_roots
 from core.app_service.review_view import list_state, serialize_groups
 from core.models import PhotoGroup
-from core.services.auto_select import (
-    build_auto_select_writes,
-    non_keepers_for_aggressive_delete,
-    top_score_path_per_group,
-)
-from core.services.auto_select_rules import LEGACY_RULES
+from core.services.auto_select import best_copy_plan, build_auto_select_writes
 from infrastructure.manifest_repository import DecisionWrite, ManifestRepository
 from infrastructure.settings import load_settings
 
@@ -78,7 +72,8 @@ def _after_write(vm, manifest_path: str) -> tuple[list[PhotoGroup], bool]:
     they are still the same groups of the same files.
 
     Loading a list of 25,000 files takes most of a second, and such a write
-    changes two columns. So only these are read again. When anything else is
+    changes two columns. So only these are read again, and the "handled" mark,
+    which another window may have set meanwhile. When anything else is
     not as it was (a row left the review or came back, or a new scan put the
     files together in another way), the list is loaded.
 
@@ -89,11 +84,11 @@ def _after_write(vm, manifest_path: str) -> tuple[list[PhotoGroup], bool]:
     repo = ManifestRepository()
     repo.reconcile_skip_directory_rows(manifest_path)
     rows = repo.review_state(manifest_path)
-    sizes = Counter(group_id for _, group_id, _, _ in rows)
-    fresh = {path: (decision, locked) for path, group_id, decision, locked in rows if sizes[group_id] > 1}
+    sizes = Counter(row[1] for row in rows)
+    fresh = {path: tuple(state) for path, group_id, *state in rows if sizes[group_id] > 1}
     records = [record for group in vm.groups for record in group.items]
     shown = sum(size for size in sizes.values() if size > 1)
-    group_of = {path: group_id for path, group_id, _, _ in rows}
+    group_of = {row[0]: row[1] for row in rows}
     together = {frozenset(record.file_path for record in group.items) for group in vm.groups}
     now: dict[str, set[str]] = {}
     for path in fresh:
@@ -102,10 +97,10 @@ def _after_write(vm, manifest_path: str) -> tuple[list[PhotoGroup], bool]:
         return _load_vm(manifest_path).groups, False
 
     def updated(record):
-        decision, locked = fresh[record.file_path]
-        if (record.user_decision, record.is_locked) == (decision, locked):
+        decision, locked, handled = fresh[record.file_path]
+        if (record.user_decision, record.is_locked, record.group_handled) == (decision, locked, handled):
             return record
-        return replace(record, user_decision=decision, is_locked=locked)
+        return replace(record, user_decision=decision, is_locked=locked, group_handled=handled)
 
     return [replace(group, items=[updated(record) for record in group.items]) for group in vm.groups], True
 
@@ -363,29 +358,7 @@ def apply_best_copy(
     if group is None:
         raise ValueError("group_not_found", group_number)
 
-    items = list(getattr(group, "items", []))
-
-    # Duck-typed adapter — top_score_path_per_group / non_keepers_for_
-    # aggressive_delete read .group_id/.source_path/.score/.action (the
-    # scanner.dedup.ManifestRow shape); PhotoRecord carries the same data
-    # under different names (.group_number/.file_path) and carries
-    # .match_confidence under the same name (persisted since this fix). A single
-    # constant group_id is fine: every adapted row belongs to the one
-    # already-resolved group, so the helpers' internal grouping is a no-op
-    # bucket of one.
-    scored = [
-        SimpleNamespace(
-            group_id="g",
-            source_path=rec.file_path,
-            score=rec.score,
-            action=getattr(rec, "action", ""),
-            match_confidence=getattr(rec, "match_confidence", None),
-            content_group_id=getattr(rec, "content_group_id", None),
-        )
-        for rec in items
-    ]
-
-    keepers = top_score_path_per_group(scored)
+    keepers, non_keepers = best_copy_plan(group.items)
     if not keepers:
         # No scored rows in this group (e.g. every member is a passenger) —
         # nothing to apply. Benign no-op, mirrors the post-scan auto-select write.
@@ -396,14 +369,6 @@ def apply_best_copy(
             **_answer(vm, manifest_path, (), shown_state),
         }
 
-    # PR-3: a user-invoked best-copy keeps #517 semantics (threshold "medium")
-    # and its keeper lock; the user is already looking at this group.
-    # PR-4a: the rule toggles are engine rules and do not apply here (decision 3
-    # in docs/audits/auto-select-prd-2026-11/pr4-design.md); the button promises
-    # "Keep best · delete rest" on a group the user is looking at.
-    non_keepers = non_keepers_for_aggressive_delete(
-        scored, keepers, confirm_below="medium", rules=LEGACY_RULES
-    )
     decisions, lock_states = build_auto_select_writes(keepers, non_keepers)
 
     # The keeper is written with lock_after=True and every other row with None:

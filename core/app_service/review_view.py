@@ -18,7 +18,7 @@ import zlib
 from datetime import datetime
 from typing import Any
 
-from core.services.auto_select import row_confidence_level
+from core.services.auto_select import best_copy_plan, row_confidence_level
 from scanner.dedup import BURST_PREFIX
 from scanner.media import is_video as _is_video
 from scanner.phash_distance import hamming_distance as _phash_hamming
@@ -177,6 +177,8 @@ def _build_file_row(
     ref_gone: bool = False,
     other_picture: bool = False,
     same_file: bool = False,
+    suggestion: str | None = None,
+    live_capture: str | None = None,
 ) -> dict[str, Any]:
     """Build a FileRow dict for one PhotoRecord."""
     action = getattr(record, "action", "") or ""
@@ -239,6 +241,8 @@ def _build_file_row(
         # GROUPING 20. A video is never a burst frame: a Live clip came with its still.
         "burst_joined": other_picture and not video,
         "same_file_as_ref": same_file,
+        "suggestion": suggestion,
+        "live_capture": live_capture,
     }
 
 
@@ -267,6 +271,23 @@ def _other_picture(record: Any, ref: Any | None) -> bool:
     )
 
 
+def _suggestions(items: list[Any]) -> dict[str, str]:
+    """What "Keep best" would do to this group: path to "keep" or "delete". A file it
+    leaves alone is absent."""
+    keepers, deletes = best_copy_plan(items)
+    return {**dict.fromkeys(deletes, "delete"), **dict.fromkeys(keepers, "keep")}
+
+
+def _live_captures(items: list[Any]) -> set[str]:
+    """The content identifiers that both a still and a video of this group carry:
+    the group holds that Live Photo's picture and its motion."""
+    named = [record for record in items if getattr(record, "content_identifier", None)]
+    if len(named) < 2:
+        return set()
+    kinds = {(record.content_identifier, _is_video(record.file_path)) for record in named}
+    return {capture for capture, video in kinds if video and (capture, False) in kinds}
+
+
 def list_state(groups: list[Any]) -> int:
     """What a list says, in one number: which files are together, their decisions and locks.
 
@@ -289,7 +310,9 @@ def serialize_groups(groups: list[Any]) -> list[dict[str, Any]]:
     ordered groups (score-DESC within each group).
     """
     result: list[dict[str, Any]] = []
-    for group in groups:
+    # In a pass of its own: between the large rows below it takes twice as long.
+    plans = [_suggestions(getattr(group, "items", []) or []) for group in groups]
+    for group, suggestions in zip(groups, plans, strict=True):
         group_number = int(getattr(group, "group_number", 0) or 0)
         items_list = getattr(group, "items", []) or []
 
@@ -301,11 +324,14 @@ def serialize_groups(groups: list[Any]) -> list[dict[str, Any]]:
         # Ref (_measured_ref_gone).
         measured = any(getattr(r, "similarity", None) is not None for r in items_list)
         ref_gone = _measured_ref_gone(ref)
+        live_captures = _live_captures(items_list)
 
         file_rows = [
             _build_file_row(
                 record, record is ref, ref_phash, measured, ref_gone,
                 _other_picture(record, ref), _same_file(record, ref),
+                suggestions.get(record.file_path),
+                record.content_identifier if live_captures and record.content_identifier in live_captures else None,
             )
             for record in items_list
         ]
@@ -313,6 +339,7 @@ def serialize_groups(groups: list[Any]) -> list[dict[str, Any]]:
         result.append({
             "group_number": group_number,
             "member_count": len(items_list),
+            "handled": any(getattr(record, "group_handled", False) for record in items_list),
             "items": file_rows,
         })
 

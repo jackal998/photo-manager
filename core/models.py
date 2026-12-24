@@ -75,6 +75,10 @@ class PhotoRecord:
     content_group_id: str | None = None
     # SHA-256 of the file's bytes; None when the scan could not read the file.
     source_hash: str | None = None
+    # Apple ContentIdentifier: a Live Photo's still and video carry the same one.
+    content_identifier: str | None = None
+    # The user decided this row's whole group; the same on every row of it.
+    group_handled: bool = False
     # The classifier's reason for this row's grouping (dedup's reason string,
     # e.g. "near-duplicate (hamming=3)" or "unique"); "" when the manifest
     # predates the column or the row is ungrouped. Served to the web tree.

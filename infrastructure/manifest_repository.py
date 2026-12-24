@@ -72,10 +72,24 @@ def _connect(path: str) -> sqlite3.Connection:
     return conn
 
 _REVIEW_STATE_SQL = """
-SELECT source_path, group_id, user_decision, is_locked
+SELECT source_path, group_id, user_decision, is_locked, group_handled
 FROM   migration_manifest
 WHERE  outcome = '' AND group_id <> ''
 """
+
+# One group's rows in the review, for a decision on the whole group.
+_GROUP_ROWS_SQL = """
+SELECT source_path, user_decision, is_locked, group_handled
+FROM   migration_manifest
+WHERE  group_id = ? AND outcome = ''
+"""
+
+_SET_HANDLED_SQL = """
+UPDATE migration_manifest SET group_handled = ? WHERE group_id = ?
+"""
+
+# Paths per query: SQLite before 3.32 takes at most 999 variables.
+_PATH_CHUNK = 900
 
 _LOAD_ALL_SQL = """
 SELECT id, source_path, source_label, group_id, hamming_distance, reason,
@@ -98,7 +112,11 @@ SELECT id, source_path, source_label, group_id, hamming_distance, reason,
        -- GROUPING 20: which rows of a burst-joined group are one picture's copies.
        content_group_id,
        -- SHA-256 of the file: which rows are the same file as the group's Ref.
-       source_hash
+       source_hash,
+       -- Which files are the still and the video of one Live Photo.
+       content_identifier,
+       -- 1 = the user decided this row's whole group.
+       group_handled
 FROM   migration_manifest
 WHERE  outcome = '' AND group_id IS NOT NULL
 ORDER  BY
@@ -164,7 +182,7 @@ _MIGRATIONS = [
     ("phash_quality", "REAL"),
     # GROUPING 10 (G3) — Apple ContentIdentifier, the Live Photo pairing key.
     # Nullable, no DEFAULT: pre-G10 rows read NULL, which means "no identity
-    # recorded", the same as a non-Apple file. Nothing reads it at load time.
+    # recorded", the same as a non-Apple file.
     ("content_identifier", "TEXT"),
     # How alike a row and its group's Ref look, 0-100, measured at the end
     # of the scan (scanner/similarity.py). Nullable, no DEFAULT: rows of an
@@ -175,6 +193,9 @@ _MIGRATIONS = [
     # DEFAULT: NULL means the group was formed by content alone, which is true of
     # every older manifest. Keep best reads it to protect each picture's best copy.
     ("content_group_id", "TEXT"),
+    # 1 = the user decided the whole group. Set on every row of the group, hidden
+    # ones too. An older manifest and a new scan start with no group decided.
+    ("group_handled", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 # #433 — drop the legacy ``dest_path`` column and migrate ``action='MOVE'``
@@ -222,6 +243,8 @@ _POST_DROP_COLUMNS = (
     "similarity",
     # Same trap as #820. Keep in step with _MIGRATIONS.
     "content_group_id",
+    # Same trap as #820. Keep in step with _MIGRATIONS.
+    "group_handled",
 )
 
 _UPDATE_LOCK_SQL = f"""
@@ -374,6 +397,7 @@ def _drop_move_dest_path(conn: sqlite3.Connection) -> None:
             content_identifier TEXT,
             similarity       INTEGER,
             content_group_id TEXT,
+            group_handled    INTEGER NOT NULL DEFAULT 0,
             is_locked        INTEGER NOT NULL DEFAULT 0,
             outcome          TEXT    NOT NULL DEFAULT ''
         );
@@ -481,6 +505,8 @@ def _photo_record(
     db_similarity: int | None = None,
     db_content_group_id: str | None = None,
     db_source_hash: str | None = None,
+    db_content_identifier: str | None = None,
+    db_group_handled: int = 0,
 ) -> PhotoRecord:
     """Build a PhotoRecord, preferring cached DB metadata over filesystem reads.
 
@@ -555,6 +581,8 @@ def _photo_record(
         similarity=db_similarity,
         content_group_id=db_content_group_id,
         source_hash=db_source_hash,
+        content_identifier=db_content_identifier,
+        group_handled=bool(db_group_handled),
     )
 
 
@@ -678,6 +706,42 @@ class ManifestTxn:
             [{"locked": int(v), "path": k} for k, v in lock_states.items()],
         )
         append_changes(self._conn, self._ctx)
+
+    def groups_of(self, paths: Iterable[str], *, in_review: bool = False) -> set[str]:
+        """The group ids of the rows with these paths; ``in_review``: only the
+        rows the review shows. source_path has no index, so each query reads the
+        whole table: many paths go into one.
+        """
+        wanted = list(dict.fromkeys(paths))
+        found: set[str] = set()
+        for start in range(0, len(wanted), _PATH_CHUNK):
+            chunk = wanted[start:start + _PATH_CHUNK]
+            sql = (
+                "SELECT DISTINCT group_id FROM migration_manifest "
+                f"WHERE group_id <> '' AND source_path IN ({', '.join('?' * len(chunk))})"
+            )
+            if in_review:
+                sql += " AND outcome = ''"
+            found.update(row[0] for row in self._conn.execute(sql, chunk))
+        return found
+
+    def group_rows(self, group_id: str) -> list[tuple[str, str, bool, bool]]:
+        """``(path, decision, locked, handled)`` of the group's rows in the review."""
+        return [
+            (path, decision or "", bool(locked), bool(handled))
+            for path, decision, locked, handled in self._conn.execute(_GROUP_ROWS_SQL, (group_id,))
+        ]
+
+    def set_group_handled(self, group_ids: Iterable[str], value: bool) -> None:
+        """Remember (or forget) that the user decided these groups.
+
+        On every row, whatever its outcome: a file restored to the review later
+        must not find its group half decided. The decision log does not record it,
+        because no file's decision, lock or outcome changes.
+        """
+        self._conn.executemany(
+            _SET_HANDLED_SQL, [(int(value), group_id) for group_id in group_ids]
+        )
 
     def transition(
         self,
@@ -1041,8 +1105,8 @@ class ManifestRepository:
 
     # ------------------------------------------------------------------ load
 
-    def review_state(self, manifest_path: str) -> list[tuple[str, str, str, bool]]:
-        """``(path, group_id, decision, locked)`` of every row :meth:`load` groups.
+    def review_state(self, manifest_path: str) -> list[tuple[str, str, str, bool, bool]]:
+        """``(path, group_id, decision, locked, handled)`` of every row :meth:`load` groups.
 
         What a decision write can change, for a caller that has just loaded the
         rest and does not want to build every record again.
@@ -1052,7 +1116,10 @@ class ManifestRepository:
             rows = conn.execute(_REVIEW_STATE_SQL).fetchall()
         finally:
             conn.close()
-        return [(path, group_id, decision or "", bool(locked)) for path, group_id, decision, locked in rows]
+        return [
+            (path, group_id, decision or "", bool(locked), bool(handled))
+            for path, group_id, decision, locked, handled in rows
+        ]
 
     def load(self, manifest_path: str) -> Iterator[PhotoRecord]:
         """Yield PhotoRecords for every row in a similarity group (group_id IS NOT NULL).
@@ -1124,7 +1191,7 @@ class ManifestRepository:
                 # a post-grouping survivor-count predicate.
                 continue
             group_number += 1
-            # Taken apart by place, in the order of _LOAD_ALL_SQL: looking up 25
+            # Taken apart by place, in the order of _LOAD_ALL_SQL: looking up 27
             # names in each of 25,000 rows took a fifth of the whole load.
             for (
                 _id, source_path, _label, _gid, hamming_distance, reason,
@@ -1133,6 +1200,7 @@ class ManifestRepository:
                 pixel_width, pixel_height, phash, score,
                 exif_tag_count, gps_present, xmp_derived,
                 match_confidence, similarity, content_group_id, source_hash,
+                content_identifier, group_handled,
             ) in db_rows:
                 # A row that carries any scan metadata was already scanned;
                 # NULL shot_date then means "no EXIF date found". Only old
@@ -1169,6 +1237,8 @@ class ManifestRepository:
                         db_similarity=similarity,
                         db_content_group_id=content_group_id,
                         db_source_hash=source_hash,
+                        db_content_identifier=content_identifier,
+                        db_group_handled=group_handled,
                     )
                 except Exception as exc:  # pylint: disable=broad-exception-caught
                     logger.warning("Skipping {}: {}", source_path, exc)

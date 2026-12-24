@@ -1,0 +1,297 @@
+"""The decision for one whole group: saved by one request, shown again, taken back by Undo."""
+from __future__ import annotations
+
+import shutil
+import sqlite3
+from contextlib import closing
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.web.main import create_app
+from core.app_service import action_service
+from core.app_service.action_service import apply_best_copy, bulk_decide
+from core.app_service.review_service import load_review
+from infrastructure.manifest_repository import ManifestRepository
+from scanner.dedup import ManifestRow
+from scanner.manifest import write_manifest
+
+FILES = ("a1", "a2", "a3", "a4", "b1", "b2")
+
+
+def _row(path, action="", group="g1", score=0.5, **more):
+    return ManifestRow(source_path=str(path), source_label="s", action=action, source_hash=str(path), phash=None,
+                       hamming_distance=None, duplicate_of=None, reason="", group_id=group, score=score,
+                       file_size_bytes=1, **more)
+
+
+@pytest.fixture()
+def lib(tmp_path):
+    """Two groups: a1, a2, a3 (and a4, deleted before), and b1, b2."""
+    path = tmp_path / "m.sqlite"
+    write_manifest([_row(tmp_path / f"{name}.jpg", group="g1" if name[0] == "a" else "g2") for name in FILES], path)
+    ManifestRepository().ensure_schema(str(path))
+    lib = _Library(path, tmp_path)
+    lib.set("a4", outcome="deleted")
+    return lib
+
+
+class _Library:
+    def __init__(self, manifest, folder):
+        self.manifest, self.folder = str(manifest), folder
+        self.client = TestClient(create_app())
+
+    def path(self, name):
+        return str(self.folder / f"{name}.jpg")
+
+    def paths(self, names):
+        return [self.path(name) for name in names.split()]
+
+    def set(self, name, **values):
+        with closing(sqlite3.connect(self.manifest)) as conn, conn:
+            for column, value in values.items():
+                conn.execute(f"UPDATE migration_manifest SET {column} = ? WHERE source_path = ?",
+                             (value, self.path(name)))
+
+    def stored(self):
+        """Every row as stored: name -> (decision, locked, handled)."""
+        with closing(sqlite3.connect(self.manifest)) as conn:
+            rows = conn.execute(
+                "SELECT source_path, user_decision, is_locked, group_handled FROM migration_manifest"
+            ).fetchall()
+        names = {self.path(name): name for name in FILES}
+        return {names[path]: tuple(state) for path, *state in rows}
+
+    def decide(self, files="a1 a2 a3", delete="", lock="", confirmed=""):
+        return self.client.post("/api/action/decide-group", json={
+            "manifest_path": self.manifest, "file_paths": self.paths(files), "delete_paths": self.paths(delete),
+            "lock_paths": self.paths(lock), "confirmed_locked": self.paths(confirmed),
+        })
+
+    def undo(self, before, handled_before, **more):
+        return self.client.patch("/api/decision", json={
+            "manifest_path": self.manifest,
+            "decisions": before,
+            "handled": {"file_paths": self.paths("a1 a2 a3"), "value": handled_before},
+            **more,
+        })
+
+
+# ---------------------------------------------------------------- decide-group
+
+
+def test_one_decision_marks_clears_locks_and_leaves_a_skipped_file_alone(lib):
+    lib.set("a1", user_decision="delete")
+    lib.set("a3", user_decision="ignore")
+    assert lib.decide(delete="a2").status_code == 200
+    stored = lib.stored()
+    assert [stored[name][0] for name in ("a1", "a2", "a3")] == ["", "delete", "ignore"]
+    # A changed mind: the file marked before stays now, and is locked.
+    assert lib.decide(delete="a1", lock="a2 a3").status_code == 200
+    stored = lib.stored()
+    assert [stored[name][:2] for name in ("a1", "a2", "a3")] == [("delete", 0), ("", 1), ("", 1)]
+
+
+def test_the_whole_group_is_handled_and_no_other(lib):
+    """The deleted a4 too: restored later, it must not find its group half decided."""
+    lib.decide(delete="a2")
+    assert {name: state[2] for name, state in lib.stored().items()} == {
+        "a1": 1, "a2": 1, "a3": 1, "a4": 1, "b1": 0, "b2": 0}
+
+
+def test_keeping_all_is_a_decision_too(lib):
+    before = {name: state[:2] for name, state in lib.stored().items()}
+    assert lib.decide().json()["handled_before"] is False
+    assert {name: state[:2] for name, state in lib.stored().items()} == before
+    assert [group["handled"] for group in load_review(lib.manifest)["groups"]] == [True, False]
+    assert lib.decide().json()["handled_before"] is True
+
+
+def test_the_answer_says_how_the_files_were_and_are(lib):
+    lib.set("a1", user_decision="delete")
+    answer = lib.decide(files="a3 a1 a2", delete="a2", lock="a1").json()
+
+    def state(name, decision, locked):
+        return {"file_path": lib.path(name), "decision": decision, "locked": locked}
+
+    assert answer == {
+        "before": [state("a3", "", False), state("a1", "delete", False), state("a2", "", False)],
+        "after": [state("a3", "", False), state("a1", "", True), state("a2", "delete", False)],
+        "handled_before": False,
+    }
+
+
+@pytest.mark.parametrize("files", ["a1 a2", "a1 a2 a3 a4", "a1 a2 a3 b1", "b1 a1", "x1 x2"],
+                         ids=["one missing", "a deleted one", "one of another group", "two groups", "unknown files"])
+def test_a_group_that_is_not_as_the_window_shows_it_is_not_written(lib, files):
+    """Catches: a new scan put another photo into the group, and it is decided unseen."""
+    before = lib.stored()
+    answer = lib.decide(files=files, delete=files.split()[0])
+    assert (answer.status_code, answer.json()["detail"]) == (409, {"code": "group_changed"})
+    assert lib.stored() == before
+
+
+@pytest.mark.parametrize(("delete", "lock"), [("a1", "a1"), ("b1", ""), ("", "b1")],
+                         ids=["both ways", "delete another", "lock another"])
+def test_a_request_that_contradicts_itself_is_refused(lib, delete, lock):
+    before = lib.stored()
+    assert lib.decide(delete=delete, lock=lock).status_code == 422
+    assert lib.stored() == before
+
+
+@pytest.mark.parametrize("confirmed", ["", "a3"], ids=["none named", "one locked meanwhile"])
+def test_a_locked_file_is_not_changed_without_its_name(lib, confirmed):
+    lib.set("a2", is_locked=1)
+    lib.set("a3", is_locked=1)
+    before = lib.stored()
+    answer = lib.decide(delete="a1 a2 a3", confirmed=confirmed)
+    assert answer.status_code == 409
+    assert answer.json()["detail"] == {
+        "code": "locked_paths", "matched_total": 3,
+        "locked_paths": [path for path in lib.paths("a2 a3") if path not in lib.paths(confirmed)],
+    }
+    assert lib.stored() == before  # no mark, no "handled"
+
+
+def test_a_named_locked_file_is_changed_and_unlocked(lib):
+    lib.set("a2", is_locked=1)
+    assert lib.decide(delete="a2", confirmed="a2").status_code == 200
+    assert lib.stored()["a2"] == ("delete", 0, 1)
+
+
+def test_a_locked_file_that_is_as_wanted_needs_no_confirmation(lib):
+    """The keeper a "Keep best" locked, and a locked file marked for delete before."""
+    lib.set("a1", is_locked=1)
+    lib.set("a2", is_locked=1, user_decision="delete")
+    assert lib.decide(delete="a2 a3", lock="a1").status_code == 200
+    assert lib.decide(delete="a2 a3").status_code == 200
+    stored = lib.stored()
+    assert [stored[name] for name in ("a1", "a2", "a3")] == [("", 1, 1), ("delete", 1, 1), ("delete", 0, 1)]
+
+
+def test_a_missing_list_file_is_not_created(lib, tmp_path):
+    lib.manifest = str(tmp_path / "gone.sqlite")
+    assert lib.decide().status_code == 404
+    assert not (tmp_path / "gone.sqlite").exists()
+
+
+def test_a_list_from_before_the_mark_can_be_decided(lib):
+    """The server was just started and has not loaded this older list file yet."""
+    with closing(sqlite3.connect(lib.manifest)) as conn, conn:
+        conn.execute("ALTER TABLE migration_manifest DROP COLUMN group_handled")
+    assert lib.decide(delete="a2").status_code == 200
+    assert lib.stored()["a2"] == ("delete", 0, 1)
+
+
+def test_the_decision_is_in_the_decision_history(lib):
+    lib.decide(delete="a2")
+    [entry] = ManifestRepository().decision_log(lib.manifest)
+    assert (entry.verb, entry.source_path, entry.new_decision) == ("decide_group", lib.path("a2"), "delete")
+
+
+# ----------------------------------------------------------------------- undo
+
+
+@pytest.mark.parametrize("handled_before", [0, 1])
+def test_undo_brings_back_exactly_what_was(lib, handled_before):
+    lib.set("a1", user_decision="delete")
+    lib.set("a2", user_decision="ignore")
+    lib.set("a3", is_locked=1)
+    for name in ("a1", "a2", "a3", "a4"):
+        lib.set(name, group_handled=handled_before)
+    before = lib.stored()
+    answer = lib.decide(delete="a3", lock="a1 a2", confirmed="a3").json()
+    assert lib.stored() != before
+    locked_now = [row["file_path"] for row in answer["after"] if row["locked"]]
+    assert lib.undo(answer["before"], answer["handled_before"], confirmed_locked=locked_now).status_code == 200
+    assert lib.stored() == before
+
+
+def test_undo_of_keeping_all_only_takes_the_mark_off(lib):
+    lib.decide()
+    assert lib.undo([], False).json() == {"updated": 0}
+    assert {state[2] for state in lib.stored().values()} == {0}
+
+
+def test_a_refused_undo_leaves_the_group_handled(lib):
+    answer = lib.decide(delete="a2", lock="a1").json()
+    after = lib.stored()
+    assert lib.undo(answer["before"], False).status_code == 409  # a1 is locked now and not named
+    assert lib.stored() == after
+
+
+def test_a_decision_without_the_mark_leaves_the_group_as_it_was(lib):
+    lib.decide()
+    body = {"manifest_path": lib.manifest, "decisions": [{"file_path": lib.path("a1"), "decision": "delete"}]}
+    assert lib.client.patch("/api/decision", json=body).status_code == 200
+    assert lib.stored()["a1"] == ("delete", 0, 1)
+
+
+# ------------------------------------------------------------- what is shown
+
+
+def test_the_other_actions_answer_with_the_mark(lib, monkeypatch):
+    """Also when another window decides the group while the action runs."""
+    lib.decide()
+    answer = bulk_decide(lib.manifest, "File Name", "a2", "delete")
+    assert [group["handled"] for group in answer["groups"]] == [True, False]
+    real = action_service._after_write
+
+    def later(vm, path):
+        lib.decide(files="b1 b2")
+        return real(vm, path)
+
+    monkeypatch.setattr(action_service, "_after_write", later)
+    answer = bulk_decide(lib.manifest, "File Name", "a2", "")
+    assert [group["handled"] for group in answer["groups"]] == [True, True]
+
+
+GROUPS = {
+    "a byte copy and a near one": [
+        _row("a.jpg", score=0.9), _row("b.jpg", "EXACT", score=0.5), _row("c.jpg", "REVIEW_DUPLICATE", score=0.4)],
+    "the copy scores best": [_row("a.jpg", score=0.5), _row("b.jpg", "EXACT", score=0.9)],
+    "an unsure match": [
+        _row("a.jpg", score=0.9), _row("b.jpg", "REVIEW_DUPLICATE", score=0.5, match_confidence="low"),
+        _row("c.jpg", "EXACT", score=0.4, match_confidence="high")],
+    "a video without a score": [_row("a.heic", score=0.9), _row("a.mov", score=None), _row("b.heic", "EXACT")],
+    "no score at all": [_row("a.mov", score=None), _row("b.mov", "EXACT", score=None)],
+    "a raw keeper": [
+        _row("a.dng", score=0.9), _row("a.jpg", "EXACT", score=0.6), _row("b.jpg", "EXACT", score=0.4)],
+    "a burst": [
+        _row("1.jpg", score=0.9, content_group_id="p1"), _row("1b.jpg", "EXACT", score=0.3, content_group_id="p1"),
+        _row("2.jpg", "REVIEW_DUPLICATE", score=0.8, content_group_id="p2"),
+        _row("2b.jpg", "EXACT", score=0.7, content_group_id="p2")],
+}
+
+
+@pytest.mark.parametrize("rows", GROUPS.values(), ids=GROUPS)
+def test_the_suggestion_is_what_keep_best_writes(tmp_path, rows):
+    """Catches: the screen shows one file as the one that goes and "Keep best" marks another."""
+    path, copy = tmp_path / "m.sqlite", tmp_path / "copy.sqlite"
+    write_manifest(rows, path)
+    ManifestRepository().ensure_schema(str(path))
+    with closing(sqlite3.connect(path)) as conn, conn:  # a mark that tells a written row from one left alone
+        conn.execute("UPDATE migration_manifest SET user_decision = 'ignore'")
+    [group] = load_review(str(path))["groups"]
+    shutil.copy(path, copy)
+    apply_best_copy(str(copy), 1)
+    written = {("", True): "keep", ("delete", False): "delete", ("ignore", False): None}
+    [after] = load_review(str(copy))["groups"]
+    assert {row["file_path"]: row["suggestion"] for row in group["items"]} == {
+        row["file_path"]: written[row["user_decision"], row["is_locked"]] for row in after["items"]}
+
+
+def test_the_files_of_one_live_photo_carry_its_identifier(tmp_path):
+    """Whatever their folders. A capture without its still or without its video is none."""
+    path = tmp_path / "m.sqlite"
+    write_manifest([
+        _row("x/1.heic", content_identifier="LIVE"), _row("y/1.mov", content_identifier="LIVE"),
+        _row("y/2.heic", content_identifier="STILL ONLY"), _row("y/3.mov", content_identifier="VIDEO ONLY"),
+        _row("y/4.jpg"),
+        _row("z/5.heic", group="g2", content_identifier="APART"), _row("z/6.heic", group="g2"),
+        _row("z/5.mov", group="g3", content_identifier="APART"), _row("z/7.mov", group="g3"),
+    ], path)
+    shown = {row["file_path"]: row["live_capture"]
+             for group in load_review(str(path))["groups"] for row in group["items"]}
+    assert len(shown) == 9
+    assert {name: capture for name, capture in shown.items() if capture} == {"x/1.heic": "LIVE", "y/1.mov": "LIVE"}

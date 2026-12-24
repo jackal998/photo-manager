@@ -36,6 +36,7 @@ VERBS = frozenset({
     "bulk_lock",
     "bulk_decide",
     "apply_best_copy",
+    "decide_group",
     "execute_skip",
     "execute_delete",
     "execute_gate",

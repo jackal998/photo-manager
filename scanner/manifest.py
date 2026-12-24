@@ -45,7 +45,8 @@ CREATE TABLE IF NOT EXISTS migration_manifest (
     phash_quality    REAL,
     content_identifier TEXT,
     similarity       INTEGER,
-    content_group_id TEXT
+    content_group_id TEXT,
+    group_handled    INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_source_hash ON migration_manifest(source_hash);
 CREATE INDEX IF NOT EXISTS idx_phash       ON migration_manifest(phash);

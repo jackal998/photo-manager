@@ -10,6 +10,7 @@ Every operation in the OpenAPI document, sorted by path then method. Generated a
 |---|---|---|
 | POST | /api/action/apply-best-copy | Post Apply Best Copy |
 | POST | /api/action/bulk-decide | Post Bulk Decide |
+| POST | /api/action/decide-group | Post Decide Group |
 | PATCH | /api/decision | Patch Decision |
 | POST | /api/execute | Post Execute |
 | GET | /api/fs/browse | Fs Browse |

@@ -92,7 +92,8 @@ def _merge_roots(request: Request, roots: list[str]) -> None:
 
 @router.patch("/api/decision")
 def patch_decision(body: DecisionUpdate) -> dict:
-    """Persist user decisions for a batch of files, gated on locked rows.
+    """Persist user decisions for a batch of files, gated on locked rows, and with
+    ``handled`` whether their whole groups are decided.
 
     Plain ``def`` → FastAPI threadpool: ``set_decisions`` re-reads the
     manifest and runs an ``executemany`` UPDATE, both blocking SQLite. See #790.
@@ -126,6 +127,7 @@ def patch_decision(body: DecisionUpdate) -> dict:
             confirmed_locked=body.confirmed_locked,
             skip_locked=body.skip_locked,
             lock_after=lock_after,
+            handled=(body.handled.file_paths, body.handled.value) if body.handled else None,
         )
     except LockFlagsConflictError as exc:
         # Both lock flags: refused for every verb (B-6), 422 as the action routes.

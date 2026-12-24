@@ -2038,6 +2038,44 @@ class TestContentGroupMigration:
         assert got == [(None,)]
 
 
+class TestGroupHandledMigration:
+    """``group_handled`` remembers that the user decided a whole group. A manifest that
+    predates it and a new scan have no group decided, and a stored mark survives the
+    #433 copy-table rebuild."""
+
+    def test_an_old_manifest_opens_with_no_group_decided(self, tmp_path):
+        rows = [_row({"source_path": "/a.jpg"}), _ref_row({"source_path": "/b.jpg"})]
+        db = _make_manifest(tmp_path, rows, ddl=_DDL_PRE_820)
+        assert [r.group_handled for r in ManifestRepository().load(str(db))] == [False, False]
+        with sqlite3.connect(str(db)) as conn:
+            got = conn.execute("SELECT group_handled FROM migration_manifest").fetchall()
+        assert got == [(0,), (0,)]
+
+    def test_a_stored_mark_survives_the_rebuild(self, tmp_path):
+        ddl = _DDL_PRE_820.replace(
+            "outcome          TEXT    NOT NULL DEFAULT ''",
+            "outcome          TEXT    NOT NULL DEFAULT '',\n    dest_path        TEXT,"
+            "\n    group_handled    INTEGER NOT NULL DEFAULT 0",
+        )
+        rows = [_row({"source_path": "/a.jpg"}), _ref_row({"source_path": "/b.jpg"})]
+        rows[0]["group_handled"] = 1
+        rows[1]["group_handled"] = 0
+        db = _make_manifest(tmp_path, rows, ddl=ddl)
+        records = {r.file_path: r for r in ManifestRepository().load(str(db))}
+        assert (records["/a.jpg"].group_handled, records["/b.jpg"].group_handled) == (True, False)
+        with sqlite3.connect(str(db)) as conn:
+            info = conn.execute("PRAGMA table_info(migration_manifest)").fetchall()
+        assert "dest_path" not in {column[1] for column in info}  # the rebuild really ran
+
+    def test_a_scan_writes_the_column(self, tmp_path):
+        from scanner.manifest import write_manifest
+
+        write_manifest([], tmp_path / "scan.sqlite")
+        with sqlite3.connect(str(tmp_path / "scan.sqlite")) as conn:
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(migration_manifest)")}
+        assert "group_handled" in cols
+
+
 _DDL_WITH_OUTCOME = """
 CREATE TABLE migration_manifest (
     id               INTEGER PRIMARY KEY,
