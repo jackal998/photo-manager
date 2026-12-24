@@ -52,9 +52,9 @@ except ImportError:  # pragma: no cover - optional dependency
     Image = None  # type: ignore
 
 try:  # pragma: no cover - optional dependency
-    from pillow_heif import register_heif_opener  # type: ignore
+    from scanner import heif
 
-    register_heif_opener()
+    heif.register()
     PIL_HEIF_AVAILABLE = True
 except ImportError:  # pragma: no cover - optional dependency
     PIL_HEIF_AVAILABLE = False

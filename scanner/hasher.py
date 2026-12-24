@@ -102,8 +102,8 @@ except ImportError:
     _RAWPY_AVAILABLE = False
 
 try:
-    from pillow_heif import register_heif_opener
-    register_heif_opener()
+    from scanner import heif
+    heif.register()
     _HEIF_AVAILABLE = True
 except ImportError:
     _HEIF_AVAILABLE = False

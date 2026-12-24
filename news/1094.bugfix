@@ -1,0 +1,1 @@
+Keep the app running when a HEIC file is damaged; the scan lists the file as unreadable and goes on (#1094)
