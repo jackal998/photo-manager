@@ -136,20 +136,27 @@ def _packet(*properties: str) -> bytes:
     return (
         '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description '
         'xmlns:exif="http://ns.adobe.com/exif/1.0/" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" '
-        'xmlns:xmp="http://ns.adobe.com/xap/1.0/" ' + " ".join(properties) + "/></rdf:RDF></x:xmpmeta>"
+        'xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:xmpDM="http://ns.adobe.com/xmp/1.0/DynamicMedia/" ' + " ".join(properties) + "/></rdf:RDF></x:xmpmeta>"
     ).encode()
 
 
 @pytest.mark.parametrize("text", [
     'photoshop:City="Taipei"', 'exif:DateTimeOriginal="1985-06-12"', 'exif:GPSLatitude="25,2.0N" exif:GPSLongitude="121,33.92E"',
-], ids=["a city", "a day", "a place"])
+    'xmpDM:shotDate="1998-07-04T12:00:00"', 'xmpDM:shotLocation="Taipei"',
+], ids=["a city", "a day", "a place", "a date for video programs", "a place for video programs"])
 def test_the_photo_text_in_a_clip_comes_with_it(text):
     """Catches: the clip of a Live Photo goes with its photo, and the only copy of the
     place the user typed in goes too."""
-    full, bare = (_digest(_movie(place=place)) for place in (_packet(text), _packet('xmp:Rating="4"')))
+    full, bare = (_digest(_movie(date=0, place=place)) for place in (_packet(text), _packet('xmp:Rating="4"')))
     assert full.content == bare.content
     assert held_by(full.facts, bare.facts)
     assert not held_by(bare.facts, full.facts)
+
+
+def test_notes_around_the_photo_text_are_read_too():
+    alone, around = (_digest(_movie(date=0, place=text)) for text in (b"+25+121/", b"+25+121/" + _packet() + b"2020-05-01"))
+    assert alone.facts < around.facts
+    assert len(around.facts) == 3
 
 
 def test_the_date_in_the_photo_text_counts_before_the_header():

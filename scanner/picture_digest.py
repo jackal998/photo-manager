@@ -129,7 +129,9 @@ def picture_digest(data: bytes, opened: Image.Image | None = None) -> Fingerprin
         facts: set[Fact] = set()
         # Overlapping pieces could make a small damaged file cost minutes.
         budget = 2 * len(data) + (1 << 16)
-        for name, part in chain(_exif_facts(data, opened), _shown_as(opened), _parts(data)):
+        # The date and place come last: Pillow copies each field of a RAW, so the
+        # pieces must be known not to overlap.
+        for name, part in chain(_shown_as(opened), _parts(data), _exif_facts(data, opened)):
             if name == _FACT:
                 facts.add(part)
                 if len(facts) > FACTS_MAX:
@@ -192,9 +194,8 @@ def _shown_as(opened: Image.Image | None) -> Iterator[Part]:
         yield "note", note
 
 
-def _xmp_part(packet: bytes) -> Iterator[Part]:
-    """The properties of an XMP packet that are not plain metadata, in one order
-    and one spelling: a tool that rewrites the packet may change both."""
+def _xmp_properties(packet: bytes) -> Iterator[tuple[tuple[str, ...], str]]:
+    """``(path of the property, value)`` of everything in an XMP packet."""
     if len(packet) > _XMP_BYTES_MAX or _XMP_LONG_NAME.search(packet):
         raise ValueError("XMP too large")
     if not _XMP_WRAPPER.sub(b"", packet):
@@ -207,11 +208,19 @@ def _xmp_part(packet: bytes) -> Iterator[Part]:
     rdf = [root] if root.tag == _RDF + "RDF" else list(root)
     if len(rdf) != 1 or rdf[0].tag != _RDF + "RDF":
         raise ValueError("unknown XMP packet")
-    kept, room = [], 4 * _XMP_BYTES_MAX
+    room = 4 * _XMP_BYTES_MAX
     for path, value in _xmp_values(rdf[0], ()):
         room -= sum(map(len, path)) + len(value)
         if room < 0:
             raise ValueError("XMP too large")
+        yield path, value
+
+
+def _xmp_part(packet: bytes) -> Iterator[Part]:
+    """The properties of an XMP packet that are not plain metadata, in one order
+    and one spelling: a tool that rewrites the packet may change both."""
+    kept = []
+    for path, value in _xmp_properties(packet):
         if path and path[0].partition("}")[0][1:] in _XMP_METADATA:
             for fact in xmp_facts(path, value):
                 yield _FACT, fact
@@ -223,8 +232,8 @@ def _xmp_part(packet: bytes) -> Iterator[Part]:
 
 
 def dates_and_places(packet: bytes) -> Iterator[Fact]:
-    """Those of an XMP text that stands beside the picture or sound, not in it."""
-    return (value for kind, value in _xmp_part(packet) if kind == _FACT)
+    """Those of an XMP text of which nothing else counts, so all of its names do."""
+    return (fact for path, value in _xmp_properties(packet) if path for fact in xmp_facts(path, value))
 
 
 def _xmp_values(element: ElementTree.Element, path: tuple[str, ...]) -> Iterator[tuple[tuple[str, ...], str]]:
@@ -420,7 +429,7 @@ def _tiff_parts(data: bytes, view: memoryview) -> Iterator[Part]:
             if tag in _TIFF_DIRECTORIES or tag in _TIFF_IMAGES or tag in _TIFF_IMAGES.values():
                 numbers[tag] = struct.unpack_from(f"{order}{count}{_TIFF_POSITIONS[kind]}", data, start)
         for tag, kind, _, start, size in fields:
-            if tag in (_TIFF_XMP, _TIFF_PHOTOSHOP, _TIFF_IPTC):
+            if tag in (_TIFF_XMP, _TIFF_PHOTOSHOP) or tag in _TIFF_METADATA or (not counts and tag in _TIFF_GPS_FIELDS):
                 room -= size
                 if room < 0:
                     raise ValueError("pieces overlap")

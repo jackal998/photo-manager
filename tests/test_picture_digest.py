@@ -462,7 +462,7 @@ def _raw(
 def _two_directories_with_one_text(tag: int = 700) -> bytes:
     """Two directories name the same long text. With hundreds, a file of half a
     megabyte took most of a minute."""
-    packet = RATED + b" " * 9000 if tag == 700 else b"\x1c\x02\x19\x20\x00" + bytes(0x2000)
+    packet = RATED + b" " * 9000 if tag == 700 else b"\x1c\x02\x19\x20\x00" + bytes(0x2000) if tag == 33723 else b"last summer" * 900
     first = _directory([(330, 4, _long(26)), ], 8)
     body = b"II*\0" + _long(8) + first
     second_at = 26 + 18 * 2
@@ -557,6 +557,7 @@ class TestRaw:
         assert picture_digest(bytes(shared)) is None
         assert picture_digest(_two_directories_with_one_text()) is None
         assert picture_digest(_two_directories_with_one_text(33723)) is None
+        assert picture_digest(_two_directories_with_one_text(36867)) is None
         data = _raw((305, 2, b"another tool\0"))
         at = data.index(struct.pack("<HHI", 305, 2, 13)) + 8
         start = struct.unpack_from("<I", data, at)[0]
@@ -566,6 +567,8 @@ class TestRaw:
         b"<?xpacket" * 50_000,
         b"<rdf:RDF " * 50_000,
         RATED + b" " * (1 << 20),
+        RATED + b"hidden",
+        _xmp().replace(b"/></rdf:RDF>", b"><crs:a>1</crs:a>hidden</rdf:Description></rdf:RDF>"),
         _xmp(*(f'crs:P{n}="1"' for n in range(4000))).replace(b"camera-raw-settings", b"n" * 100_000),
         RATED.replace(b"</x:xmpmeta>", b"<rdf:RDF><rdf:Description crs:Exposure2012='1' xmlns:crs='c'/></rdf:RDF></x:xmpmeta>")
         .replace(b"<x:xmpmeta ", b'<x:xmpmeta xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '),
@@ -573,7 +576,7 @@ class TestRaw:
                        + b"</rdf:Description></rdf:RDF>"),
         _xmp().replace(b"/></rdf:RDF>", b">" + b"<exif:a>" * 400 + b"<exif:b>1</exif:b>" * 40_000 + b"</exif:a>" * 400
                        + b"</rdf:Description></rdf:RDF>"),
-    ], ids=["repeated wrapper", "repeated root", "huge", "long names", "second body", "deep paths", "deep paths of plain metadata"])
+    ], ids=["repeated wrapper", "repeated root", "huge", "text after it", "text between properties", "long names", "second body", "deep paths", "deep paths of plain metadata"])
     def test_a_packet_built_to_cost_or_to_hide_gives_none(self, packet):
         """The first four took up to half a minute or gigabytes of memory."""
         started = time.perf_counter()

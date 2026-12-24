@@ -17,12 +17,12 @@ DATE = 36867
 EXIF, PHOTOSHOP = "{http://ns.adobe.com/exif/1.0/}", "{http://ns.adobe.com/photoshop/1.0/}"
 
 
-def _exif(date: str = "", place: tuple = (), south: bool = False, tag: int = DATE, gps: dict | None = None) -> set:
+def _exif(date: str = "", place: tuple = (), south: bool = False, west: bool = False, tag: int = DATE, gps: dict | None = None) -> set:
     exif = Image.Exif()
     if date:
         exif.get_ifd(0x8769)[tag] = date
     if place:
-        exif.get_ifd(0x8825).update({1: "S" if south else "N", 2: place[0], 3: "E", 4: place[1]})
+        exif.get_ifd(0x8825).update({1: "S" if south else "N", 2: place[0], 3: "W" if west else "E", 4: place[1]})
     if gps:
         exif.get_ifd(0x8825).update(gps)
     again = Image.Exif()
@@ -56,6 +56,7 @@ def test_nothing_is_lost(going, kept):
     (_exif("2020:05:01 10:00:00"), _exif()),
     (_exif(place=HOME), _exif(place=(_degrees(0, 0, 0), _degrees(0, 0, 0)))),
     (_exif(place=HOME), _exif(place=HOME, south=True)),
+    (_exif(place=HOME), _exif(place=HOME, west=True)),
     (_exif(place=HOME), _exif(place=(HOME[0], _degrees(121, 40, 395)))),
     (_exif("2020:05:01 10:00:00"), _exif("2020:05:01 10:07:00")),
     (_exif("2020:05:01 10:00:00"), _exif("2020:05:03 10:00:00")),
@@ -80,7 +81,7 @@ def test_nothing_is_lost(going, kept):
     (set(iptc_facts(b"\x1c\x02\x1a\x00\x03TWN")), set()),
     (set(iptc_facts(b"\x1c\x02\x1b\x00\x06Taipei")), set()),
     (set(iptc_facts(b"\x1c\x02\x64\x00\x03TWN")), set()),
-], ids=["the date", "the real place, the kept one has 0, 0", "north or south", "ten kilometres away", "another minute",
+], ids=["the date", "the real place, the kept one has 0, 0", "north or south", "east or west", "ten kilometres away", "another minute",
         "another day", "a date without a day", "a city", "a date for a news agency", "a date in words",
         "only the date it was scanned", "a place that is no number", "north or south as text", "a city for a news agency",
         "the digital date for a news agency", "the digital date as text", "a date in a list", "a province in a list",
