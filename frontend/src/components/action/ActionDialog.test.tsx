@@ -823,6 +823,49 @@ describe("ActionDialog", () => {
     );
   });
 
+  // A dialog closed and opened again on the same row keeps field and pattern, so
+  // only the opening itself can ask for the count.
+  it("looks the matches up again when it is reopened with the same condition", async () => {
+    openDialog();
+    const setAction = (part: object) =>
+      act(() => useAppStore.setState((s) => ({ action: { ...s.action, ...part } })));
+    setAction({ pattern: "IMG" });
+    render(<ActionDialog />);
+    await waitFor(() => expect(previewMock).toHaveBeenCalledTimes(1));
+
+    setAction({ actionDialogOpen: false });
+    setAction({ actionDialogOpen: true, previewMatched: -1 });
+    await waitFor(() => expect(previewMock).toHaveBeenCalledTimes(2));
+  });
+
+  it("asks about the real number of files when Apply is clicked before the count is there", async () => {
+    const user = userEvent.setup();
+    openDialog();
+    previewMock.mockImplementation(async () => {
+      useAppStore.setState((s) => ({ action: { ...s.action, previewMatched: 7 } }));
+    });
+    act(() => useAppStore.setState((s) => ({ action: { ...s.action, pattern: "IMG" } })));
+    render(<ActionDialog />);
+    await user.click(screen.getByTestId(ACTION_BTN_APPLY));
+
+    expect(await screen.findByTestId(EXECUTE_ALL_DELETE_CONFIRM_YES)).toHaveTextContent(
+      "Mark 7 files for deletion"
+    );
+    expect(applyMock).not.toHaveBeenCalled();
+  });
+
+  it("does not ask to delete when the matches cannot be counted", async () => {
+    const user = userEvent.setup();
+    openDialog(); // the lookup (previewMock) leaves the count unknown
+    act(() => useAppStore.setState((s) => ({ action: { ...s.action, pattern: "IMG" } })));
+    render(<ActionDialog />);
+    await user.click(screen.getByTestId(ACTION_BTN_APPLY));
+
+    await waitFor(() => expect(previewMock).toHaveBeenCalled());
+    expect(screen.queryByTestId(EXECUTE_ALL_DELETE_CONFIRM)).not.toBeInTheDocument();
+    expect(applyMock).not.toHaveBeenCalled();
+  });
+
   // 23. Regression coverage for the stale-closure fix: doApply used to be
   // recreated only when [action] changed, so a handleApply built at mount
   // time (pattern "A") kept closing over that stale pattern even after the

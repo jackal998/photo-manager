@@ -63,10 +63,14 @@ from qa.web._invariants import (
     run_scan,
 )
 from qa.web.testid_constants import (
+    ACTION_ACTION_COMBO,
+    ACTION_BTN_APPLY,
     ACTION_DIALOG,
+    ACTION_MATCH_COUNTER,
     ACTION_REGEX_INPUT,
     ACTION_SIMPLE_TEXT,
     CTX_SET_ACTION_BY_FIELD,
+    EXECUTE_ALL_DELETE_CONFIRM_YES,
     row_file_testid,
 )
 
@@ -211,6 +215,28 @@ def run(*, base_url: str) -> None:
                 "seed would silently match more rows than the one the user "
                 "right-clicked."
             )
+
+            # Opened again on the same row, the dialog holds the same condition, so
+            # nothing changes that could ask for the count. "Delete" applied at
+            # once must still name the real number of files, never 0.
+            page.keyboard.press("Escape")
+            page.get_by_test_id(ACTION_DIALOG).wait_for(state="hidden", timeout=5_000)
+            right_click_row(page, row_testid)
+            click_context_item(page, CTX_SET_ACTION_BY_FIELD)
+            page.get_by_test_id(ACTION_DIALOG).wait_for(state="visible", timeout=10_000)
+            page.get_by_test_id(ACTION_ACTION_COMBO).select_option("delete")
+            page.get_by_test_id(ACTION_BTN_APPLY).click()
+            question = page.get_by_test_id(EXECUTE_ALL_DELETE_CONFIRM_YES)
+            question.wait_for(state="visible", timeout=10_000)
+            asked = question.inner_text()
+            assert re.search(r"\b1\b", asked), (
+                f"the delete question names the wrong number of files: {asked!r}, "
+                "expected 1"
+            )
+            page.keyboard.press("Escape")
+            question.wait_for(state="hidden", timeout=5_000)
+            counter = page.get_by_test_id(ACTION_MATCH_COUNTER).inner_text()
+            assert counter.startswith("1 "), f"the reopened dialog shows no count: {counter!r}"
 
             # The seed must not pin the control: a hand-typed pattern has to
             # survive the controlled round trip through the store.
