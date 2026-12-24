@@ -20,3 +20,4 @@ Keys the web settings route allowlists for both `GET /api/settings` and `PATCH /
 | `scan.burst_grouping` |
 | `scan.cloud_analysis_opt_in` |
 | `ui.action_dialog.recent_patterns` |
+| `ui.decide_view.keys_seen` |
