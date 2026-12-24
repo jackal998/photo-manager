@@ -1072,7 +1072,7 @@ class TestHashPoolCalibration:
         self._patch_timings(monkeypatch, 2.0, 100.0, 1.0)
         records = list(range(10_000))  # well past break-even → process
 
-        pool_type, _ = scan_runner_mod._calibrate_hash_pool(
+        pool_type = scan_runner_mod._calibrate_hash_pool(
             self._SpyBus(), self._make_config(tmp_path), records, object(), object()
         )
         assert pool_type == "process"
@@ -1087,7 +1087,7 @@ class TestHashPoolCalibration:
         self._patch_timings(monkeypatch, 2.0, 100.0, 1.0)
         records = list(range(50))  # below break-even → thread
 
-        pool_type, _ = scan_runner_mod._calibrate_hash_pool(
+        pool_type = scan_runner_mod._calibrate_hash_pool(
             self._SpyBus(), self._make_config(tmp_path), records, object(), object()
         )
         assert pool_type == "thread"
@@ -1104,10 +1104,10 @@ class TestHashPoolCalibration:
         self._patch_timings(monkeypatch, 2.0, 100.0, 1.0)  # break-even N=100
         config = self._make_config(tmp_path)
 
-        small, _ = scan_runner_mod._calibrate_hash_pool(
+        small = scan_runner_mod._calibrate_hash_pool(
             self._SpyBus(), config, list(range(50)), object(), object()
         )
-        large, _ = scan_runner_mod._calibrate_hash_pool(
+        large = scan_runner_mod._calibrate_hash_pool(
             self._SpyBus(), config, list(range(10_000)), object(), object()
         )
 
@@ -1131,7 +1131,7 @@ class TestHashPoolCalibration:
         )
         records = list(range(scan_runner_mod._CALIBRATION_MIN - 1))  # one below the floor
 
-        pool_type, _ = scan_runner_mod._calibrate_hash_pool(
+        pool_type = scan_runner_mod._calibrate_hash_pool(
             self._SpyBus(), self._make_config(tmp_path), records, object(), object()
         )
         assert pool_type == "thread"
@@ -1245,11 +1245,11 @@ class TestHashPoolCalibration:
         rates = {"thread_per_file": 2.0, "process_per_file": 1.0, "spawn": 100.0}
         config = self._make_config(tmp_path, hash_pool_rates=rates)
         # break-even N=100 from the cached rates, no measurement
-        small, _ = scan_runner_mod._calibrate_hash_pool(
+        small = scan_runner_mod._calibrate_hash_pool(
             self._SpyBus(), config, list(range(50)), object(), object()
         )
         assert small == "thread"
-        large, _ = scan_runner_mod._calibrate_hash_pool(
+        large = scan_runner_mod._calibrate_hash_pool(
             self._SpyBus(), config, list(range(10_000)), object(), object()
         )
         assert large == "process"
@@ -1270,21 +1270,15 @@ class TestHashPoolCalibration:
             scan_runner_mod, "_profile_process_pool",
             lambda cls, sample, w, *_: (100.0, 1.0)
         )
-        # #526 — stub the grouping micro-benchmark so the emitted schema is
-        # deterministic (the real one times a synthetic hash set).
-        monkeypatch.setattr(scan_runner_mod, "_profile_grouping", lambda: (1e-6, 5e-7))
         bus = self._SpyBus()
         scan_runner_mod._calibrate_hash_pool(
             bus, self._make_config(tmp_path), list(range(10_000)), object(), object()
         )
 
-        # #526 — the cache entry now carries the grouping micro-rates too.
         assert bus.rates_captured == [{
             "thread_per_file": 2.0,
             "process_per_file": 1.0,
             "spawn": 100.0,
-            "group_per_pair": 1e-6,
-            "group_bk_per_candidate": 5e-7,
         }]
 
     def test_store_hash_pool_rates_round_trips_through_settings(self, tmp_path):
@@ -1335,102 +1329,38 @@ class TestHashPoolCalibration:
             tmp_path,
             hash_pool_rates={"thread_per_file": 1.0},  # partial → invalid
         )
-        pool_type, _ = scan_runner_mod._calibrate_hash_pool(
+        pool_type = scan_runner_mod._calibrate_hash_pool(
             bus, config, list(range(10_000)), object(), object()
         )
 
         assert pool_type == "process"  # re-measured rates project to process
         assert len(bus.rates_captured) == 1, "malformed cache must trigger a fresh measurement"
 
-    # ---- #526 grouping-stage calibration -------------------------------------
-
-    def test_derive_bktree_floor_crossover_and_clamp(self):
-        """The floor is the measured brute-vs-BK crossover, clamped so a noisy
-        micro-measurement can't yield a silly value."""
-        from core.app_service.scan_runner import (
-            _GROUP_FLOOR_MAX,
-            _GROUP_FLOOR_MIN,
-            _derive_bktree_floor,
-        )
-
-        # BK cheap per unit vs brute per pair → crossover below the min → clamp.
-        assert _derive_bktree_floor(1e-6, 5e-7) == _GROUP_FLOOR_MIN
-        # Mid-range crossover passes through: 2*1e-5/1e-7 + 1 = 201.
-        assert _derive_bktree_floor(1e-7, 1e-5) == 201
-        # Huge ratio → clamp at the max.
-        assert _derive_bktree_floor(1e-8, 1e-4) == _GROUP_FLOOR_MAX
-        # Degenerate per-pair → max (never engage BK on a bad measurement).
-        assert _derive_bktree_floor(0.0, 1e-6) == _GROUP_FLOOR_MAX
-
-    def test_fresh_calibration_sets_grouping_floor(
+    def test_old_cache_entry_with_grouping_rates_is_still_used(
         self, tmp_path, monkeypatch
     ):
-        """A fresh calibration derives the BK-tree floor from the measured
-        grouping micro-rates and returns it as the second element of the tuple."""
+        """A settings entry written before the grouping rates were dropped still
+        carries ``group_per_pair`` / ``group_bk_per_candidate``. It is a valid
+        hash-pool cache hit: nothing is re-measured and the extra keys are
+        ignored."""
         import core.app_service.scan_runner as scan_runner_mod
-        from core.app_service.scan_runner import _derive_bktree_floor
-
-        monkeypatch.setattr(
-            scan_runner_mod, "_time_hash_executor",
-            lambda cls, sample, w, *_: 2.0 * len(sample)
-        )
-        monkeypatch.setattr(
-            scan_runner_mod, "_profile_process_pool",
-            lambda cls, sample, w, *_: (100.0, 1.0)
-        )
-        monkeypatch.setattr(scan_runner_mod, "_profile_grouping", lambda: (1e-7, 1e-5))
-
-        _, calibrated_floor = scan_runner_mod._calibrate_hash_pool(
-            self._SpyBus(), self._make_config(tmp_path), list(range(10_000)),
-            object(), object()
-        )
-
-        assert calibrated_floor == _derive_bktree_floor(1e-7, 1e-5)
-
-    def test_cached_group_rates_set_floor_without_measuring(
-        self, tmp_path, monkeypatch
-    ):
-        """Cache hit carrying grouping micro-rates derives the floor with no
-        re-measurement (the timing helpers would raise)."""
-        import core.app_service.scan_runner as scan_runner_mod
-        from core.app_service.scan_runner import _derive_bktree_floor
 
         def boom(*a):
             raise AssertionError("cache hit must not re-measure")
 
         monkeypatch.setattr(scan_runner_mod, "_time_hash_executor", boom)
         monkeypatch.setattr(scan_runner_mod, "_profile_process_pool", boom)
-        monkeypatch.setattr(scan_runner_mod, "_profile_grouping", boom)
         rates = {
             "thread_per_file": 2.0, "process_per_file": 1.0, "spawn": 100.0,
             "group_per_pair": 1e-7, "group_bk_per_candidate": 1e-5,
         }
-        _, calibrated_floor = scan_runner_mod._calibrate_hash_pool(
-            self._SpyBus(), self._make_config(tmp_path, hash_pool_rates=rates),
+        bus = self._SpyBus()
+        pool = scan_runner_mod._calibrate_hash_pool(
+            bus, self._make_config(tmp_path, hash_pool_rates=rates),
             list(range(10_000)), object(), object()
         )
-        assert calibrated_floor == _derive_bktree_floor(1e-7, 1e-5)
-
-    def test_legacy_cache_without_group_keys_floor_stays_none(
-        self, tmp_path, monkeypatch
-    ):
-        """A pre-#526 cache entry (hash rates only, no grouping keys) still
-        serves the hash pick, but the grouping floor falls back to None so
-        classify() uses the module default — no crash."""
-        import core.app_service.scan_runner as scan_runner_mod
-
-        def boom(*a):
-            raise AssertionError("cache hit must not re-measure")
-
-        monkeypatch.setattr(scan_runner_mod, "_time_hash_executor", boom)
-        monkeypatch.setattr(scan_runner_mod, "_profile_process_pool", boom)
-        monkeypatch.setattr(scan_runner_mod, "_profile_grouping", boom)
-        rates = {"thread_per_file": 2.0, "process_per_file": 1.0, "spawn": 100.0}
-        _, calibrated_floor = scan_runner_mod._calibrate_hash_pool(
-            self._SpyBus(), self._make_config(tmp_path, hash_pool_rates=rates),
-            list(range(10_000)), object(), object()
-        )
-        assert calibrated_floor is None
+        assert pool == "process"
+        assert bus.rates_captured == []
 
     # ---- #554 multi-device + NAS guard --------------------------------------
 
@@ -1492,7 +1422,7 @@ class TestHashPoolCalibration:
         monkeypatch.setattr(scan_runner_mod, "_time_hash_executor", lambda *a: _boom())
         monkeypatch.setattr(scan_runner_mod, "_profile_process_pool", lambda *a: _boom())
 
-        pool_type, _ = scan_runner_mod._calibrate_hash_pool(
+        pool_type = scan_runner_mod._calibrate_hash_pool(
             self._SpyBus(), self._make_config(tmp_path),
             records, object(), _cf.ProcessPoolExecutor
         )
@@ -1524,7 +1454,7 @@ class TestHashPoolCalibration:
         self._patch_timings(monkeypatch, 2.0, 100.0, 1.0)
 
         # Large enough to be past break-even → calibration picks process.
-        pool_type, _ = scan_runner_mod._calibrate_hash_pool(
+        pool_type = scan_runner_mod._calibrate_hash_pool(
             self._SpyBus(), self._make_config(tmp_path),
             list(range(10_000)), object(), object()
         )

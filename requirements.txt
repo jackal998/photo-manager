@@ -14,7 +14,7 @@ rawpy>=0.19 ; platform_system != "Windows" or python_version >= "3.9"
 imagehash>=4.3
 # Imported directly by scanner/similarity.py; already installed as a
 # dependency of imagehash, declared here because the code now names it.
-numpy>=1.26
+numpy>=2.0
 tqdm>=4.66
 # i18n catalog format
 pyyaml>=6.0

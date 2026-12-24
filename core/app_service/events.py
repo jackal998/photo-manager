@@ -57,8 +57,8 @@ class ScanProgressBus(Protocol):
     def hash_pool_measured(self, rates: dict) -> None:
         """Fresh hash-pool calibration rates (replaces ``hash_pool_measured`` signal).
 
-        Payload keys: ``thread_per_file``, ``process_per_file``, ``spawn``,
-        ``group_per_pair``, ``group_bk_per_candidate``.  The dialog caches
+        Payload keys: ``thread_per_file``, ``process_per_file``, ``spawn``.
+        The dialog caches
         this under a machine+sources fingerprint so re-scans skip
         re-measurement.
         """
