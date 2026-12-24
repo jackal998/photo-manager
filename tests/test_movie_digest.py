@@ -133,10 +133,14 @@ def test_a_file_it_cannot_read_has_no_fingerprint(data):
 
 def test_a_small_file_never_costs_much():
     """This one took more than half a minute: the blocks were listed anew for every part of the index."""
-    data = _movie(more=_box(b"stco", struct.pack(">III", 0, 1, 28)) * 30_000) + _box(b"mdat") * 900
-    started = time.perf_counter()
-    assert _digest(data) is not None
-    assert time.perf_counter() - started < 2
+    few = _movie(more=_box(b"stco", struct.pack(">III", 0, 1, 28)) * 10_000)
+    times = []
+    for data in (few, few + _box(b"mdat") * 990):
+        started = time.perf_counter()
+        assert _digest(data) is not None
+        times.append(time.perf_counter() - started)
+    # Compared with each other, so the speed of the machine does not matter.
+    assert times[1] < 8 * times[0]
 
 
 def test_the_size_of_the_pieces_does_not_matter():
