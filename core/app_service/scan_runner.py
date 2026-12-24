@@ -45,6 +45,10 @@ _CALIBRATION_MIN = 24
 # Required keys for a valid hash-pool calibration cache entry.
 _RATE_KEYS = ("thread_per_file", "process_per_file", "spawn")
 
+# Files in one exiftool request. The queue in front of exiftool holds two requests
+# per worker, so a slow exiftool holds back the readers instead of filling memory.
+_EXIF_BATCH_FILES = 500
+
 
 def _backfill_camera(results, extracts) -> None:
     """GROUPING 20: copy each extract's camera onto its result, for the burst
@@ -699,7 +703,7 @@ def _run_pipeline(
     # --- 2 + 3. Hash + EXIF (pipelined / overlapping) ---
     import queue as _queue
 
-    chunk_size = 500
+    chunk_size = _EXIF_BATCH_FILES
     skipped: list[tuple] = []  # (path, exc type, exc msg)
 
     # #561 — live ExiftoolProcess instances owned by the consumer threads.

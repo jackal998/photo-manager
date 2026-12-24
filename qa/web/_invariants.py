@@ -299,7 +299,10 @@ def wait_no_modal_overlay(page: "Page", timeout: float = 3_000) -> bool:
 
 
 def open_scan_dialog(page: "Page", *, timeout: float = 5_000) -> None:
-    """Click the main Scan button and wait for the scan dialog to appear.
+    """Click the main Scan button and wait until the scan dialog can be filled in.
+
+    The dialog shows a blank row first and puts the saved folders in when the
+    settings arrive. Text typed in that very moment is lost, so wait for both.
 
     Parameters
     ----------
@@ -308,8 +311,17 @@ def open_scan_dialog(page: "Page", *, timeout: float = 5_000) -> None:
     timeout:
         Maximum milliseconds to wait for the dialog to become visible.
     """
-    page.get_by_test_id("main-scan-button").click()
-    page.get_by_test_id("scan-dialog").wait_for(state="visible", timeout=timeout)
+    with page.expect_response(
+        lambda r: r.url.endswith("/api/settings") and r.request.method == "GET",
+        timeout=timeout,
+    ) as settings:
+        page.get_by_test_id("main-scan-button").click()
+        page.get_by_test_id("scan-dialog").wait_for(state="visible", timeout=timeout)
+    settings.value.body()  # the whole answer has arrived
+    # Two frames: the first paints the loaded rows, the second starts after it.
+    page.evaluate(
+        "() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))"
+    )
 
 
 def add_scan_source(

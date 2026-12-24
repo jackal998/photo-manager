@@ -17,6 +17,7 @@ import importlib
 import json
 import os
 import sys
+import tracemalloc
 import types
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -27,6 +28,13 @@ import pytest
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+@pytest.fixture(autouse=True)
+def _stop_tracing():
+    """An enabled snapshot starts tracemalloc and leaves it on."""
+    yield
+    tracemalloc.stop()
+
 
 def _reload_probe(monkeypatch, enabled: str | None) -> types.ModuleType:
     """Re-import memory_probe with a fresh env state for _ENABLED."""
