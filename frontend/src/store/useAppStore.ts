@@ -1597,9 +1597,11 @@ export const useAppStore = create<AppStore>()(
     },
 
     async applyBestCopy(groupNumber, opts = {}) {
-      const { confirmedLocked = [], skipLocked = false } = opts;
+      const { confirmedLocked = [], skipLocked = false, pressed } = opts;
       const manifestPath = get().manifest.path;
       if (manifestPath === null) return;
+      // A lock-dialog retry writes only into the list its group was pressed in.
+      if (pressed !== undefined && pressed.manifestPath !== manifestPath) return;
 
       // A second apply on the SAME group while the first is still in flight is
       // refused outright. The UI disables both entry points for the duration,
@@ -1626,6 +1628,7 @@ export const useAppStore = create<AppStore>()(
         ])
       );
 
+      const filePaths = pressed?.filePaths ?? [...before.keys()];
       try {
         const result = await apiApplyBestCopy({
           manifest_path: manifestPath,
@@ -1633,7 +1636,7 @@ export const useAppStore = create<AppStore>()(
           confirmed_locked: confirmedLocked,
           skip_locked: skipLocked,
           shown_state: listState(get().manifest.groups),
-          file_paths: [...before.keys()],
+          file_paths: filePaths,
         });
         if (get().manifest.path !== manifestPath) return;
         const groups = await groupsAfter(get, manifestPath, result);
@@ -1728,17 +1731,20 @@ export const useAppStore = create<AppStore>()(
         });
       } catch (err) {
         if (err instanceof ApiConflictError && err.code === "locked_paths") {
+          // Another list opened meanwhile: its lock answer is not for this one.
+          if (get().manifest.path !== manifestPath) return;
           set((state) => {
             state.execute.lockConflict = {
               paths: accumulateConfirmed(
                 confirmedLocked,
-                [...before.keys()],
+                filePaths,
                 err.lockedPaths ?? []
               ),
               op: "apply-best-copy",
-              // Retry re-runs by groupNumber, not a path list.
-              originalPaths: null,
+              // The retry sends these same files, not whatever the number holds then.
+              originalPaths: filePaths,
               groupNumber,
+              manifestPath,
             };
           });
         } else {
@@ -1909,17 +1915,8 @@ export const useAppStore = create<AppStore>()(
         );
         const restored = new Map(rows.map((row) => [row.file_path, row]));
         set((state) => {
+          // Rows are matched by path: after a write the group numbers can move.
           for (const group of state.manifest.groups) {
-            // A keep-best toast names ONE group, so the scan stops there; a
-            // toolbar-verb toast (slice TB) has groupNumber null because a
-            // ctrl/shift selection can span groups, and every group has to be
-            // walked or the rows outside the first one never come back.
-            if (
-              toast.groupNumber !== null &&
-              group.group_number !== toast.groupNumber
-            ) {
-              continue;
-            }
             for (const item of group.items) {
               const prev = restored.get(item.file_path);
               if (prev === undefined) continue;

@@ -142,6 +142,7 @@ export function LockConfirmDialog() {
     const original = lockConflict?.originalPaths ?? [];
     const pendingDecision = lockConflict?.pendingDecision ?? "";
     const groupNumber = lockConflict?.groupNumber;
+    const pressedManifest = lockConflict?.manifestPath;
     const undoable = lockConflict?.undoable;
     const relock = lockConflict?.relock;
     clearConflict();
@@ -156,8 +157,11 @@ export function LockConfirmDialog() {
         confirmedLocked: lockedPaths,
       });
     } else if (op === "apply-best-copy") {
-      if (groupNumber !== undefined) {
-        void applyBestCopy(groupNumber, { confirmedLocked: lockedPaths });
+      if (groupNumber !== undefined && pressedManifest !== undefined) {
+        void applyBestCopy(groupNumber, {
+          confirmedLocked: lockedPaths,
+          pressed: { manifestPath: pressedManifest, filePaths: original },
+        });
       }
     } else if (op === "restore") {
       void restoreToReview(original, { confirmedLocked: lockedPaths, relock });
@@ -185,6 +189,7 @@ export function LockConfirmDialog() {
     const original = lockConflict?.originalPaths ?? [];
     const pendingDecision = lockConflict?.pendingDecision ?? "";
     const groupNumber = lockConflict?.groupNumber;
+    const pressedManifest = lockConflict?.manifestPath;
     const undoable = lockConflict?.undoable;
     const relock = lockConflict?.relock;
     // Filter the original scope to exclude locked paths, then re-run.
@@ -202,8 +207,11 @@ export function LockConfirmDialog() {
     } else if (op === "apply-best-copy") {
       // Re-run by groupNumber with skipLocked:true — the service narrows the
       // write to the unlocked subset itself.
-      if (groupNumber !== undefined) {
-        void applyBestCopy(groupNumber, { skipLocked: true });
+      if (groupNumber !== undefined && pressedManifest !== undefined) {
+        void applyBestCopy(groupNumber, {
+          skipLocked: true,
+          pressed: { manifestPath: pressedManifest, filePaths: original },
+        });
       }
     } else if (op === "restore") {
       // Restore only the unlocked subset; the locked rows stay dismissed.

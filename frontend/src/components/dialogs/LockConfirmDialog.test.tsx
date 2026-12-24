@@ -52,7 +52,8 @@ function seedLockConflict(
   paths: string[] = ["/photos/a.jpg"],
   originalPaths: string[] | null = null,
   pendingDecision?: "" | "delete" | "ignore",
-  groupNumber?: number
+  groupNumber?: number,
+  manifestPath?: string
 ) {
   act(() => {
     useAppStore.setState((s) => ({
@@ -67,6 +68,7 @@ function seedLockConflict(
           originalPaths: originalPaths ?? [...paths],
           pendingDecision,
           groupNumber,
+          manifestPath,
         },
       },
     }));
@@ -372,13 +374,20 @@ describe("LockConfirmDialog", () => {
     seedLockConflict(
       "apply-best-copy",
       ["/photos/peer.jpg"],
-      null,
+      ["/photos/keeper.jpg", "/photos/peer.jpg"],
       undefined,
-      3
+      3,
+      "/data/scan.db"
     );
     render(<LockConfirmDialog />);
     await user.click(screen.getByTestId(LOCK_CONFIRM_BTN_UNLOCK_APPLY));
-    expect(applyBestCopyMock).toHaveBeenCalledWith(3, { confirmedLocked: ["/photos/peer.jpg"] });
+    expect(applyBestCopyMock).toHaveBeenCalledWith(3, {
+      confirmedLocked: ["/photos/peer.jpg"],
+      pressed: {
+        manifestPath: "/data/scan.db",
+        filePaths: ["/photos/keeper.jpg", "/photos/peer.jpg"],
+      },
+    });
     expect(executeDecisionsMock).not.toHaveBeenCalled();
     expect(removeFromListMock).not.toHaveBeenCalled();
     expect(setDecisionsMock).not.toHaveBeenCalled();
@@ -389,13 +398,20 @@ describe("LockConfirmDialog", () => {
     seedLockConflict(
       "apply-best-copy",
       ["/photos/peer.jpg"],
-      null,
+      ["/photos/keeper.jpg", "/photos/peer.jpg"],
       undefined,
-      5
+      5,
+      "/data/scan.db"
     );
     render(<LockConfirmDialog />);
     await user.click(screen.getByTestId(LOCK_CONFIRM_BTN_UNLOCKED_ONLY));
-    expect(applyBestCopyMock).toHaveBeenCalledWith(5, { skipLocked: true });
+    expect(applyBestCopyMock).toHaveBeenCalledWith(5, {
+      skipLocked: true,
+      pressed: {
+        manifestPath: "/data/scan.db",
+        filePaths: ["/photos/keeper.jpg", "/photos/peer.jpg"],
+      },
+    });
   });
 
   it("Cancel (apply-best-copy) clears lockConflict and does not call applyBestCopy", async () => {
