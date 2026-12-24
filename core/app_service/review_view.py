@@ -10,6 +10,7 @@ no display.
 
 from __future__ import annotations
 
+import functools
 import math
 import os
 import urllib.parse
@@ -155,9 +156,17 @@ def _datetime_to_iso(dt: datetime | None) -> str | None:
     return dt.isoformat()
 
 
-def _thumbnail_url(file_path: str) -> str:
-    """Build the /api/image thumbnail URL for a file path."""
-    return "/api/image?path=" + urllib.parse.quote(file_path, safe="") + "&size=512"
+@functools.lru_cache(maxsize=4096)
+def _quoted(folder: str) -> str:
+    return urllib.parse.quote(folder, safe="")
+
+
+def _thumbnail_url(folder: str, name: str) -> str:
+    """Build the /api/image thumbnail URL for the file ``folder + name``.
+
+    The two parts are quoted apart, so that a folder is quoted once for all its files.
+    """
+    return f"/api/image?path={_quoted(folder)}{urllib.parse.quote(name, safe='')}&size=512"
 
 
 def _build_file_row(
@@ -174,7 +183,8 @@ def _build_file_row(
     raw_decision = getattr(record, "user_decision", "") or ""
     file_path = str(getattr(record, "file_path", ""))
     reason: str = getattr(record, "reason", "") or ""
-    video = _is_video(file_path)
+    name = os.path.basename(file_path)
+    video = _is_video(name)
     # The verdict of a row that a burst put next to another picture's Ref is about a
     # copy of its own picture. Its relation to the Ref is only the group, so it must
     # not read as a copy of it (badge, delete confirmation).
@@ -182,7 +192,7 @@ def _build_file_row(
 
     return {
         "file_path": file_path,
-        "basename": os.path.basename(file_path),
+        "basename": name,
         "folder": getattr(record, "folder_path", ""),
         "action": action,
         "user_decision": _normalize_decision(raw_decision),
@@ -215,7 +225,7 @@ def _build_file_row(
         "creation_date": _datetime_to_iso(getattr(record, "creation_date", None)),
         "phash": getattr(record, "phash", None),
         "hamming_distance": getattr(record, "hamming_distance", None),
-        "thumbnail_url": _thumbnail_url(file_path),
+        "thumbnail_url": _thumbnail_url(file_path[: len(file_path) - len(name)], name),
         "media_type": "video" if video else "image",
         # #1047 — why the row is grouped and how sure the classifier is. The
         # burst flag is derived here from the scanner's own prefix so the web

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import stat
 
 
 def _is_relative_to(child: Path, parent: Path) -> bool:
@@ -50,6 +51,9 @@ def is_under_roots(path: str, allowed_roots: list[str]) -> bool:
     if not allowed_roots:
         return False
 
+    if place_by_name(path, allowed_roots) is not None:
+        return True
+
     try:
         resolved = Path(path).resolve()
     except (ValueError, OSError):
@@ -64,6 +68,32 @@ def is_under_roots(path: str, allowed_roots: list[str]) -> bool:
             return True
 
     return False
+
+
+def place_by_name(path: str, allowed_roots: list[str]) -> tuple[str, str] | None:
+    """The root that holds ``path``, and the rest of the path below it. None: not known.
+
+    A path below a root by name, with no link between the two, is below it after
+    resolving as well, so this answers without resolving anything. That matters on a
+    network drive: ``Path.resolve`` there is slow, once for each of some hundred
+    roots, and it keeps every other Python thread waiting for a part of that time.
+    ``os.lstat`` does not. None means that the caller has to resolve.
+    """
+    try:
+        full = os.path.abspath(path)
+        roots = {os.path.normcase(root): root for root in allowed_roots}
+        here = full
+        while os.path.normcase(here) not in roots:
+            info = os.lstat(here)
+            above = os.path.dirname(here)
+            if above == here or stat.S_ISLNK(info.st_mode) or (
+                getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            ):
+                return None
+            here = above
+    except (ValueError, OSError):
+        return None
+    return roots[os.path.normcase(here)], full[len(here):].lstrip("\\/")
 
 
 def _plain(path: str) -> str:
