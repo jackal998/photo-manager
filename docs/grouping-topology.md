@@ -36,9 +36,9 @@ Grouping runs in `scanner/dedup.py::classify` as the last pass,
   cluster to the one group it touches, and refuses to join two components that
   each hold a still.
 
-Candidate pairs come from a **BK-tree**, O(N log N), proven bit-identical to the
-brute O(N²) scan (`TestBKTreeParity`,
-[#526](https://github.com/jackal998/photo-manager/issues/526)). The BK-tree is
+Candidate pairs come from a numpy XOR-popcount scan: each record is compared with
+all later records in one vector operation
+([#526](https://github.com/jackal998/photo-manager/issues/526)). The scan is
 *candidate generation only* — it never changes the grouping verdict.
 
 The component's canonical id is **`group_id` = the lexicographically smallest
@@ -102,8 +102,8 @@ connected-component scored "adopt";** the rest were "reject-too-costly".
 
 | Model | Real-world users | Verdict | Why |
 |---|---|---|---|
-| **Connected-component / union-find** *(current)* | immich (DSU group-id rewrite) | **adopt** | Keeps bursts whole (recall); **deterministic with zero machinery** (CC partition is unique for a fixed graph); perfect BK-tree fit; lowest migration (we already are it). |
-| Agglomerative complete/avg linkage | — | reject | Splits true series; breaks determinism without extra machinery; poor BK-tree fit. |
+| **Connected-component / union-find** *(current)* | immich (DSU group-id rewrite) | **adopt** | Keeps bursts whole (recall); **deterministic with zero machinery** (CC partition is unique for a fixed graph); perfect fit for the threshold search; lowest migration (we already are it). |
+| Agglomerative complete/avg linkage | — | reject | Splits true series; breaks determinism without extra machinery; poor fit. |
 | Maximal clique / k-core / density | dupeGuru (clique-on-ref) | reject | High series-splitting; *inverts* #538 (worse under-grouping); high migration. |
 | Leader / retrieval-greedy | digiKam, FiftyOne, dupeGuru, **Czkawka (post-#1685)** | reject | Structurally kills "—", **but breaks determinism** (order/seed-dependent leader) and splits true bursts. |
 | Community (Louvain/Leiden) / density (HDBSCAN) | — | reject | Seed-dependent (breaks determinism); doesn't even address the real "—" cause; high cost. |
@@ -163,7 +163,7 @@ without the determinism break.
   keystone that makes the #538 recall fix *legible*: a reconnected near-dup reads
   `75*%` with a "97% similar to \<neighbour\>" tooltip rather than a blank "—".
 
-`group_id` semantics, the DB schema, the scoring layer, and the BK-tree are all
+`group_id` semantics, the DB schema, the scoring layer, and the candidate search are all
 **unchanged** by both follow-ups.
 
 ---
@@ -190,7 +190,7 @@ without the determinism break.
   [#539](https://github.com/jackal998/photo-manager/issues/539) (same-stem gate),
   [#540](https://github.com/jackal998/photo-manager/issues/540) (aggressive-delete safety net).
 - Code: `scanner/dedup.py` (`_assign_group_ids`, `_classify_near_duplicates`,
-  `_collect_pair_edges`, `_BKTree`), `core/app_service/review_view.py`
+  `_collect_pair_edges`, `_near_dup_neighbors`), `core/app_service/review_view.py`
   (`_pick_ref_winner`, `_file_similarity`), `core/services/auto_select.py`
   (`non_keepers_for_aggressive_delete`).
 - Prior art read during the research: immich (union-find/DSU, recall),

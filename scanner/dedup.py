@@ -43,6 +43,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Optional
 
+import numpy as np
+
 try:
     import imagehash
     _IMAGEHASH_AVAILABLE = True
@@ -360,7 +362,6 @@ def classify(
     min_phash_entropy_bits: int = 4,
     dhash_threshold: int = 10,
     min_phash_dimension: int = 128,
-    bktree_min_candidates: int | None = None,
     min_phash_quality: float = 16.0,
     burst_stacks: bool = True,
     screenshot_demotion: bool = True,
@@ -407,12 +408,6 @@ def classify(
             near-dup groups. Such files are excluded from pHash near-dup
             grouping (exact-SHA dedup still applies); images with unknown
             dimensions (video / decode failure) pass through. ``0`` disables.
-        bktree_min_candidates: #526 — candidate count at/above which near-dup
-            search uses the BK-tree instead of the brute O(N²) scan. ``None``
-            (default) uses the module floor :data:`_BKTREE_MIN_CANDIDATES`;
-            the scan worker passes a value measured by the #486 auto-pool
-            calibration so the crossover is per-machine, not baked. Trades
-            speed only — the grouping verdict is identical either way.
         min_phash_quality: pHash-quality (contrast) gate. ``hr.phash_quality``
             is the population std-dev of the 32×32 grey working image — the
             image ``imagehash.phash`` hashes. Measured on 519 real files
@@ -450,7 +445,7 @@ def classify(
     phash_edges, phash_hints, dhash_apart = _classify_phash(
         records, rows, threshold, source_priority, mean_color_threshold,
         min_phash_entropy_bits, dhash_threshold, min_phash_dimension,
-        bktree_min_candidates, min_phash_quality,
+        min_phash_quality,
         screenshot_demotion=screenshot_demotion,
     )
 
@@ -615,7 +610,6 @@ def _classify_phash(
     min_phash_entropy_bits: int = 4,
     dhash_threshold: int = 10,
     min_phash_dimension: int = 128,
-    bktree_min_candidates: int | None = None,
     min_phash_quality: float = 16.0,
     screenshot_demotion: bool = True,
 ) -> tuple[list[Edge], list[Hint]]:
@@ -679,7 +673,7 @@ def _classify_phash(
     # from classification).
     near_edges, near_hints, dhash_apart = _classify_near_duplicates(
         candidates, rows, threshold, source_priority, mean_color_threshold,
-        dhash_threshold, bktree_min_candidates,
+        dhash_threshold,
         screenshot_demotion=screenshot_demotion,
     )
     return exact_edges + near_edges, hints + near_hints, dhash_apart
@@ -1134,10 +1128,10 @@ def _mean_color_passes(a: HashResult, b: HashResult, threshold: int) -> bool:
 
 # #526 — version token for the grouping *strategy* (candidate-search structure
 # + the gates that decide a near-dup). Folded into
-# ``scan_worker.hash_pool_fingerprint`` so the #486 calibration cache (which
-# now also stores grouping micro-rates) invalidates when grouping changes.
+# ``scan_runner.hash_pool_fingerprint``, so the #486 calibration cache invalidates when
+# grouping changes.
 # BUMP whenever the candidate-search algorithm or a grouping gate changes in a
-# way that shifts cost or verdict: e.g. the BK-tree metric, the threshold
+# way that shifts cost or verdict: e.g. the distance metric, the threshold
 # defaults, or adding/removing a gate (mean-color #462, dHash #524, entropy
 # #516, dimension #523). Opaque cache-keying token; only equality matters.
 # "3" (#824): the exact tier now emits complementary edges for RAW+lossy and
@@ -1229,122 +1223,16 @@ def _mean_color_passes(a: HashResult, b: HashResult, threshold: int) -> bool:
 # shot within a minute, and all 36 of those looked at were one scene.
 GROUPING_STRATEGY_VERSION = "21"
 
-# Candidate count below which we keep the legacy O(N²) brute-force pairwise
-# scan instead of building a BK-tree.
-#
-# Measurement (scripts/bench_grouping.py, threshold=10) found NO crossover
-# where brute force wins: the BK-tree is ~5-6× faster at every N from 10 up,
-# because it replaces the brute path's per-pair ``imagehash`` subtraction
-# (numpy-backed, ~µs each) with an integer XOR popcount (``int.bit_count()``),
-# and that constant-factor win lands *before* the quadratic term even starts
-# to bite. So this threshold is NOT a performance crossover — it's only a
-# guard to skip tree allocation on trivially small inputs (≤ a few dozen
-# candidates, where the whole scan is sub-millisecond either way). The exact
-# value is immaterial to wall-clock; 16 is a conservative floor. PR #526's
-# follow-up folds an auto-calibrated structure choice into the #486
-# fingerprint cache. The two paths are proven bit-identical by
-# ``test_dedup.py::TestBKTreeParity`` — changing this constant only trades a
-# hair of micro-overhead, never the grouping verdict.
-_BKTREE_MIN_CANDIDATES = 16
+def _near_dup_neighbors(int_hashes: list[int], threshold: int):
+    """Return ``neighbors(i) -> list[int]``: the indices ``j > i`` whose pHash
+    is within ``threshold`` Hamming of record ``i``, ascending (#526)."""
+    known = np.array(int_hashes, dtype=np.uint64)
 
+    def neighbors(i: int) -> list[int]:
+        apart = np.bitwise_count(known[i + 1:] ^ known[i])
+        return (np.flatnonzero(apart <= threshold) + i + 1).tolist()
 
-class _BKTree:
-    """Minimal Burkhard-Keller tree over integer perceptual hashes (#526).
-
-    Metric is Hamming distance via XOR popcount (``int.bit_count()``,
-    Python 3.10+). Each node stores one hash value plus the list of record
-    indices that share it — equal hashes collapse onto a single node because
-    a BK-tree cannot hold two children at edge-distance 0. Children are keyed
-    by their integer edge distance to the parent.
-
-    This is *candidate generation only*: ``query`` returns every indexed
-    record within ``threshold`` Hamming of a probe, turning the O(N²)
-    all-pairs near-dup scan into ~O(N log N). The grouping verdict
-    (mean-color gate #462, dHash gate #524, source-priority ordering) is
-    unchanged and still applied per surviving pair by the caller — the tree
-    only decides *which* pairs are tested, never the outcome.
-    """
-
-    __slots__ = ("_key", "_indices", "_children")
-
-    def __init__(self, key: int, index: int) -> None:
-        self._key = key
-        self._indices: list[int] = [index]
-        self._children: dict[int, "_BKTree"] = {}
-
-    def add(self, key: int, index: int) -> None:
-        node = self
-        while True:
-            d = (node._key ^ key).bit_count()
-            if d == 0:
-                node._indices.append(index)
-                return
-            child = node._children.get(d)
-            if child is None:
-                node._children[d] = _BKTree(key, index)
-                return
-            node = child
-
-    def query(self, key: int, threshold: int) -> list[int]:
-        """Indices of every record within ``threshold`` Hamming of ``key``.
-
-        Iterative (explicit stack) so a degenerate near-linear tree can't
-        blow the recursion limit on a large library. Triangle inequality:
-        a target within ``threshold`` of the probe must sit at edge distance
-        in ``[d - threshold, d + threshold]`` from any node, so only those
-        children are visited.
-        """
-        out: list[int] = []
-        stack: list["_BKTree"] = [self]
-        while stack:
-            node = stack.pop()
-            d = (node._key ^ key).bit_count()
-            if d <= threshold:
-                out.extend(node._indices)
-            lo, hi = d - threshold, d + threshold
-            for edge, child in node._children.items():
-                if lo <= edge <= hi:
-                    stack.append(child)
-        return out
-
-
-def _near_dup_neighbors(
-    int_hashes: list[int], threshold: int, min_candidates: int | None = None
-):
-    """Return ``neighbors(i) -> iterable[int]`` yielding indices ``j > i``
-    whose pHash is within ``threshold`` Hamming of record ``i`` (#526).
-
-    Two interchangeable strategies, picked by the candidate count against
-    ``min_candidates`` (``None`` → the module floor
-    :data:`_BKTREE_MIN_CANDIDATES`; the scan worker passes a per-machine value
-    measured by the #486 calibration):
-
-    * brute force — ``range(i + 1, n)``; the caller's own
-      ``0 < distance <= threshold`` check does the filtering, identical to
-      the pre-#526 nested ``hashes[i + 1:]`` loop.
-    * BK-tree — query the tree for ``i``'s neighbours, keep those with
-      ``j > i``, return them sorted ascending so the caller visits pairs in
-      the exact ``(i, j)`` lexicographic order the brute-force loop used.
-
-    Both yield the same actionable ``j`` per ``i`` (the BK-tree merely skips
-    the out-of-threshold ``j`` the brute body would no-op on), so the
-    grouping output is bit-identical — see ``test_dedup.py::TestBKTreeParity``.
-    """
-    floor = _BKTREE_MIN_CANDIDATES if min_candidates is None else min_candidates
-    n = len(int_hashes)
-    if n < floor:
-        def brute(i: int) -> range:
-            return range(i + 1, n)
-        return brute
-
-    tree = _BKTree(int_hashes[0], 0)
-    for idx in range(1, n):
-        tree.add(int_hashes[idx], idx)
-
-    def bk(i: int) -> list[int]:
-        return sorted(j for j in tree.query(int_hashes[i], threshold) if j > i)
-
-    return bk
+    return neighbors
 
 
 def _classify_near_duplicates(
@@ -1354,7 +1242,6 @@ def _classify_near_duplicates(
     source_priority: dict[str, int],
     mean_color_threshold: int = 30,
     dhash_threshold: int = 10,
-    bktree_min_candidates: int | None = None,
     screenshot_demotion: bool = True,
 ) -> tuple[list[Edge], list[Hint]]:
     """Flag pHash pairs with hamming distance 1–threshold as REVIEW_DUPLICATE,
@@ -1384,14 +1271,11 @@ def _classify_near_duplicates(
     )
     hashes = [(hr, imagehash.hex_to_hash(hr.phash)) for hr in unclassified if hr.phash]
 
-    # #526 — candidate generation via BK-tree (large N) or brute force (small
-    # N), replacing the inner ``hashes[i + 1:]`` enumeration ONLY. Every
-    # per-pair gate below is unchanged, so the output is bit-identical to the
-    # pre-#526 O(N²) scan (proven by TestBKTreeParity). The int form feeds the
-    # tree's fast XOR-popcount metric; the authoritative recorded distance is
-    # still ``hash_a - hash_b`` (imagehash) on the surviving candidates.
+    # Candidate pairs come from one numpy XOR-popcount pass per record; every
+    # per-pair gate below is unchanged. The recorded distance is still
+    # ``hash_a - hash_b`` (imagehash) on the surviving candidates.
     int_hashes = [int(hr.phash, 16) for hr, _ in hashes]
-    neighbors = _near_dup_neighbors(int_hashes, threshold, bktree_min_candidates)
+    neighbors = _near_dup_neighbors(int_hashes, threshold)
 
     edges: list[Edge] = []
     hints: list[Hint] = []

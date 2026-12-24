@@ -42,12 +42,6 @@ _STAGE_EMIT_INTERVAL_SECONDS = 1.0
 _CALIBRATION_SAMPLE = 96
 _CALIBRATION_MIN = 24
 
-# Grouping-stage calibration (#526).
-_GROUP_CALIBRATION_SAMPLE = 256
-_GROUP_CALIBRATION_PAIRS = 4000
-_GROUP_FLOOR_MIN = 8
-_GROUP_FLOOR_MAX = 256
-
 # Required keys for a valid hash-pool calibration cache entry.
 _RATE_KEYS = ("thread_per_file", "process_per_file", "spawn")
 
@@ -178,79 +172,6 @@ def _profile_process_pool(
     return spawn, per_file
 
 
-def _profile_grouping() -> tuple[float, float]:
-    """Return ``(brute_per_pair_s, bk_per_candidate_s)`` — the two grouping
-    micro-rates the #486 calibration caches to derive the BK-tree floor (#526).
-
-    * ``brute_per_pair_s`` — one ``imagehash`` Hamming subtraction, the cost of
-      a single comparison in the pre-#526 O(N²) inner loop.
-    * ``bk_per_candidate_s`` — amortised BK-tree build + query per indexed
-      hash, the cost of the #526 candidate-generation path.
-
-    Both depend on hash *width* (64-bit) and CPU speed, not on the library's
-    actual content, so they're timed here on a synthetic clustered hash set at
-    the existing pre-hash calibration moment — no need to sequence the
-    measurement after the hash pass. Kept module-level (not a closure over
-    pipeline state) so it stays trivially unit-testable.
-    """
-    import random
-
-    import imagehash
-
-    from scanner.dedup import _BKTree
-
-    rng = random.Random(526)  # fixed seed → stable timing set (Math.random-free)
-    n = _GROUP_CALIBRATION_SAMPLE
-    ints: list[int] = []
-    objs: list = []
-    # Cluster centres + bit jitter so the BK query returns realistic neighbour
-    # sets (pure-random 64-bit hashes sit ~32 apart and would never match).
-    while len(ints) < n:
-        centre = rng.getrandbits(64)
-        for _ in range(rng.randint(1, 6)):
-            if len(ints) >= n:
-                break
-            v = centre
-            for _ in range(rng.randint(0, 7)):
-                v ^= 1 << rng.randint(0, 63)
-            ints.append(v)
-            objs.append(imagehash.hex_to_hash(format(v, "016x")))
-
-    pairs = _GROUP_CALIBRATION_PAIRS
-    start = time.perf_counter()
-    for k in range(pairs):
-        _ = objs[k % n] - objs[(k + 1) % n]
-    brute_per_pair = (time.perf_counter() - start) / pairs
-
-    threshold = 10
-    start = time.perf_counter()
-    tree = _BKTree(ints[0], 0)
-    for idx in range(1, n):
-        tree.add(ints[idx], idx)
-    for idx in range(n):
-        tree.query(ints[idx], threshold)
-    bk_per_candidate = (time.perf_counter() - start) / n
-
-    return brute_per_pair, bk_per_candidate
-
-
-def _derive_bktree_floor(brute_per_pair: float, bk_per_candidate: float) -> int:
-    """Candidate count where BK-tree starts beating brute force (#526).
-
-    Brute force costs ``brute_per_pair × N(N-1)/2``; the BK-tree costs roughly
-    ``bk_per_candidate × N``. Equating them gives the crossover
-    ``N ≈ 2 × bk_per_candidate / brute_per_pair + 1``. Clamped to
-    ``[_GROUP_FLOOR_MIN, _GROUP_FLOOR_MAX]`` so a noisy micro-measurement can't
-    push the floor to a silly value. On today's recipe BK is far cheaper per
-    unit work, so this lands at the min — confirming, from measurement rather
-    than a baked constant, that BK should engage on all but trivial inputs.
-    """
-    if brute_per_pair <= 0:
-        return _GROUP_FLOOR_MAX
-    crossover = round(2 * bk_per_candidate / brute_per_pair + 1)
-    return max(_GROUP_FLOOR_MIN, min(_GROUP_FLOOR_MAX, crossover))
-
-
 def _stratified_sample(records: list, n: int) -> list:
     """#548 — draw up to ``n`` records spread across physical devices.
 
@@ -320,10 +241,10 @@ def hash_pool_fingerprint(
 
     #526 — also folds in the hash-recipe and grouping-strategy version tokens
     (``scanner.hasher.HASH_RECIPE_VERSION`` /
-    ``scanner.dedup.GROUPING_STRATEGY_VERSION``). The cache entry now stores
-    both the hash thread/process rates AND the grouping micro-rates, so a
-    change to either recipe must invalidate the whole entry — otherwise a
-    cached calibration measured under an old recipe would mis-project. Bumping
+    ``scanner.dedup.GROUPING_STRATEGY_VERSION``). The cache entry holds the
+    hash thread/process rates, so a change to either recipe must invalidate
+    it — otherwise a cached calibration measured under an old recipe would
+    mis-project. Bumping
     either constant changes every fingerprint → universal cache miss →
     re-measure under the new recipe. (Closes the #517 breadcrumb: pre-#526 the
     key had no recipe component, so dHash being added to the 7-tuple never
@@ -467,32 +388,6 @@ def _emit_stage(
         bus.stage(tracker.stage_name, completed, total, tracker.throughput())
 
 
-def _resolve_grouping_floor(
-    bus: ScanProgressBus, rates: dict, n: int
-) -> "int | None":
-    """#526 — derive + log the BK-tree floor from grouping micro-rates.
-
-    Returns the per-machine candidate floor (passed to ``classify`` as
-    ``bktree_min_candidates``), or ``None`` when the cached rates lack
-    valid grouping keys — in which case ``classify`` uses the module
-    default and grouping still works, just without the measured crossover.
-    """
-    pp = rates.get("group_per_pair")
-    bpc = rates.get("group_bk_per_candidate")
-    if not isinstance(pp, (int, float)) or not isinstance(bpc, (int, float)):
-        return None
-    if pp <= 0 or bpc < 0:
-        return None
-    floor = _derive_bktree_floor(pp, bpc)
-    brute_proj = pp * n * (n - 1) / 2
-    bk_proj = bpc * n
-    bus.log(
-        f"  Grouping calibration → BK-tree floor {floor} candidates;"
-        f" projected to ≤{n:,}: brute≈{brute_proj:.1f}s vs BK≈{bk_proj:.2f}s"
-    )
-    return floor
-
-
 def _calibrate_hash_pool(
     bus: ScanProgressBus,
     config: ScanConfig,
@@ -500,18 +395,13 @@ def _calibrate_hash_pool(
     thread_cls,
     process_cls,
     cancel_token: _CancelToken | None = None,
-) -> "tuple[str, int | None]":
+) -> str:
     """Resolve ``hash_pool='auto'`` to 'thread' or 'process'.
-
-    Returns ``(pool_type, calibrated_bktree_floor)``.  The floor is
-    ``None`` when grouping rates aren't available in the cached rates.
 
     Mirrors ScanWorker._calibrate_hash_pool exactly, with ``self`` refs
     replaced by ``bus`` / ``config``.
     """
     from scanner.workers import device_key, is_remote_drive
-
-    calibrated_floor: "int | None" = None
 
     device_keys = {device_key(getattr(r, "path", r)) for r in records}
     if len(device_keys) >= 2 and any(
@@ -521,15 +411,7 @@ def _calibrate_hash_pool(
             "  Multi-device + NAS scan → process pool"
             " (GIL escape on shared compute > per-device thread I/O overlap; #609)"
         )
-        # #554 — still resolve grouping floor from cached rates if
-        # available, so the BK-tree calibration isn't lost on the fast
-        # path. When no cached rates exist the floor stays None and
-        # classify() uses the module default.
-        if _valid_hash_pool_rates(config.hash_pool_rates):
-            calibrated_floor = _resolve_grouping_floor(
-                bus, config.hash_pool_rates, len(records)
-            )
-        return "process", calibrated_floor
+        return "process"
 
     n = len(records)
     rates = config.hash_pool_rates
@@ -543,28 +425,23 @@ def _calibrate_hash_pool(
                 f"  Hash-pool calibration skipped ({len(sample)} files;"
                 f" need ≥{_CALIBRATION_MIN}) → pool=thread"
             )
-            return "thread", calibrated_floor
+            return "thread"
         bus.log(f"  Calibrating hash pool on {len(sample)} files…")
         # Times of a cut-short run are wrong and must not be saved, and the next
         # step must not start. The caller's hash loop ends the scan.
         cancelled = cancel_token or _CancelToken()
         thread_s = _time_hash_executor(thread_cls, sample, config.workers, cancelled)
         if cancelled():
-            return "thread", calibrated_floor
+            return "thread"
         spawn_s, process_per_file = _profile_process_pool(
             process_cls, sample, config.workers, cancelled
         )
         if cancelled():
-            return "thread", calibrated_floor
-        # #526 — measure the grouping micro-rates in the same calibration
-        # pass and cache them alongside the hash rates under one fingerprint.
-        group_per_pair, group_bk_per_candidate = _profile_grouping()
+            return "thread"
         rates = {
             "thread_per_file": thread_s / len(sample),
             "process_per_file": process_per_file,
             "spawn": spawn_s,
-            "group_per_pair": group_per_pair,
-            "group_bk_per_candidate": group_bk_per_candidate,
         }
         bus.hash_pool_measured(rates)
     else:
@@ -578,11 +455,7 @@ def _calibrate_hash_pool(
         f" (spawn {rates['spawn'] * 1000:.0f}ms +"
         f" {rates['process_per_file'] * 1000:.1f}ms/file) → pool={winner}"
     )
-    # #526 — fold the GROUPING stage into the same calibration: derive the
-    # per-machine BK-tree floor from the cached/measured micro-rates and log
-    # the projected brute-vs-BK grouping cost at this file count.
-    calibrated_floor = _resolve_grouping_floor(bus, rates, n)
-    return winner, calibrated_floor
+    return winner
 
 
 # ---------------------------------------------------------------------------
@@ -1121,9 +994,8 @@ def _run_pipeline(
 
     # #486-PR3 — resolve "auto" to thread|process.
     resolved_pool = config.hash_pool
-    calibrated_bktree_floor: "int | None" = None
     if resolved_pool == "auto":
-        resolved_pool, calibrated_bktree_floor = _calibrate_hash_pool(
+        resolved_pool = _calibrate_hash_pool(
             bus, config, records, ThreadPoolExecutor, ProcessPoolExecutor, cancel_token
         )
     bus.log(
@@ -1542,8 +1414,6 @@ def _run_pipeline(
         mean_color_threshold=config.mean_color_threshold,
         dhash_threshold=config.dhash_threshold,
         source_priority=config.source_priority,
-        # #526 — per-machine BK-tree crossover (None → classify uses module default).
-        bktree_min_candidates=calibrated_bktree_floor,
         # PR-4a — B5 (burst) and B7 (screenshot) act at classify, in every mode.
         burst_stacks=config.auto_select_rules.b5,
         screenshot_demotion=config.auto_select_rules.b7,
