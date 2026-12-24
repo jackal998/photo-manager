@@ -13,6 +13,7 @@ import pytest
 from core.services.auto_select import non_keepers_for_aggressive_delete, top_score_path_per_group
 from core.services.auto_select_rules import LEGACY_RULES
 from scanner import dedup
+from scanner.camera_moved import best_shift
 from scanner.dedup import MOVED_JOIN_REASON, classify
 from scanner.grey_store import GreyBytes
 from tests.test_dedup_exact_pixels import _hr
@@ -104,22 +105,38 @@ def _four_shots() -> list:
 
 
 def test_a_joined_shot_is_never_marked_for_delete():
-    """Catches: Keep best deletes the second shot because its group has a better one."""
+    """Catches: Keep best deletes the second shot, or the better of its two copies,
+    because the group has a better shot."""
     rows = {Path(r.source_path).name: r for r in classify(_four_shots())}
     assert len({r.group_id for r in rows.values()}) == 1
     assert rows["2.jpg"].action == ""
     assert rows["2.jpg"].reason == MOVED_JOIN_REASON
-    for name, score in {"1.jpg": 0.9, "1 smaller.jpg": 0.4, "2.jpg": 0.5, "2 smaller.jpg": 0.1}.items():
+    for name, score in {"1.jpg": 0.9, "1 smaller.jpg": 0.4, "2.jpg": 0.1, "2 smaller.jpg": 0.5}.items():
         rows[name].score = score
     scored = list(rows.values())
     keepers = top_score_path_per_group(scored)
     marked = non_keepers_for_aggressive_delete(scored, keepers, rules=LEGACY_RULES)
-    assert {Path(p).name for p in marked} == {"1 smaller.jpg", "2 smaller.jpg"}
+    assert {Path(p).name for p in marked} == {"1 smaller.jpg"}
 
 
 def test_pictures_in_one_group_already_are_not_compared_again(monkeypatch):
     """Catches: a day of look-alike photos takes minutes, every pair compared."""
     asked = []
     monkeypatch.setattr(dedup, "same_scene", lambda a, b: not asked.append(1))
-    classify(_four_shots())
-    assert len(asked) == 1
+    hashes = [(PHASH_A, DHASH_A), (PHASH_B, DHASH_B), ("fffffffc00000003", "00000000ffffffff")]
+    rows = classify([
+        _hr(f"/a/{n}.jpg", f"s{n}", phash=phash, dhash=dhash) for n, (phash, dhash) in enumerate(hashes)
+    ])
+    assert len({r.group_id for r in rows}) == 1
+    assert len(asked) == 2
+
+
+def test_only_the_shared_part_counts():
+    """Catches: the edge that left the picture is compared with the opposite edge."""
+    here, there = (
+        np.frombuffer(grey.data, np.uint8).reshape(128, 128).astype(float)
+        for grey in (_window(ROOM + THINGS), _window(ROOM + THINGS, 9, -11))
+    )
+    fit, down, right = best_shift(here, there)
+    assert (down, right) == (9, -11)
+    assert fit > 0.999
