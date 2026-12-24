@@ -35,6 +35,30 @@ export const MAIN_STATUS_DELETE_COUNT = "main-status-delete-count";
 export const MAIN_STATUS_RECLAIM = "main-status-reclaim";
 export const MAIN_STATUS_NEEDS_LOOK = "main-status-needs-look";
 export const MAIN_STATUS_HANDLED = "main-status-handled";
+export const MAIN_STATUS_DECIDE = "main-status-decide";
+export const DECIDE_VIEW = "decide-view";
+export const DECIDE_BACK = "decide-back";
+export const DECIDE_GROUP = "decide-group";
+export const DECIDE_FILES = "decide-files";
+export const DECIDE_LEFT = "decide-left";
+export const DECIDE_HANDLED = "decide-handled";
+export const DECIDE_MESSAGE = "decide-message";
+export const DECIDE_MESSAGE_UNDO = "decide-message-undo";
+export const DECIDE_ENTER = "decide-enter";
+export const DECIDE_KEEP_ALL = "decide-keep-all";
+export const DECIDE_UNDO = "decide-undo";
+export const DECIDE_CLOSE_UP_BTN = "decide-close-up-btn";
+export const DECIDE_PREVIOUS = "decide-previous";
+export const DECIDE_NEXT = "decide-next";
+export const DECIDE_KEYS_BTN = "decide-keys-btn";
+export const DECIDE_STAGE = "decide-stage";
+export const DECIDE_STRIP = "decide-strip";
+export const DECIDE_CLOSE_UP = "decide-close-up";
+export const DECIDE_KEYS_PANEL = "decide-keys-panel";
+export const DECIDE_KEYS_START = "decide-keys-start";
+export const DECIDE_SUMMARY = "decide-summary";
+export const DECIDE_SUMMARY_BACK = "decide-summary-back";
+export const DECIDE_SUMMARY_HANDLED = "decide-summary-handled";
 export const MAIN_LIST_EMPTY = "main-list-empty";
 export const MAIN_DENSITY_TOGGLE = "main-density-toggle";
 export const MAIN_DENSITY_COMFORTABLE = "main-density-comfortable";
@@ -229,6 +253,18 @@ export function groupDoneTestid(groupId: string): string {
 
 export function groupHandledTestid(groupId: string): string {
   return `group-handled-${groupId}`;
+}
+
+export function decidePictureTestid(number: number): string {
+  return `decide-picture-${number}`;
+}
+
+export function decideBandTestid(number: number): string {
+  return `decide-band-${number}`;
+}
+
+export function decideStripTestid(number: number): string {
+  return `decide-strip-${number}`;
 }
 
 export function rowDecisionTestid(groupId: string, basename: string): string {

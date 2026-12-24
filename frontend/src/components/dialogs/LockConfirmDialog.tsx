@@ -53,6 +53,7 @@ import type { Group } from "@/api/types";
 import { withoutLocked } from "@/lib/groupState";
 import { useAppStore } from "@/store/useAppStore";
 import type { DecideGroupArgs, LockConflict } from "@/store/types";
+import { useDecideView, type LockAnswer } from "@/store/decideView";
 import { useT } from "@/i18n/useT";
 import {
   LOCK_CONFIRM_BTN_CANCEL,
@@ -130,7 +131,16 @@ export function LockConfirmDialog() {
     }));
   }
 
+  // "Decide one by one" asked: it knows what the pictures showed, and it has to
+  // go on to the next group after the answer.
+  const isFromView = lockConflict?.decide?.source === "view";
+  function answerView(answer: LockAnswer) {
+    clearConflict();
+    useDecideView.getState().answerLocks(answer, lockedPaths);
+  }
+
   function handleUnlockApply() {
+    if (isFromView) return answerView("unlock");
     // Prune-context gate (#686): resolvePruneLock reads lockConflict.paths then
     // clears it — must NOT pre-clear here, or it would see an empty locked set.
     if (op === "prune") {
@@ -182,6 +192,7 @@ export function LockConfirmDialog() {
   }
 
   function handleUnlockedOnly() {
+    if (isFromView) return answerView("unlocked-only");
     if (op === "prune") {
       // Hold the locked singletons; continue pruning the unlocked buckets.
       void resolvePruneLock("unlocked-only");
@@ -234,6 +245,7 @@ export function LockConfirmDialog() {
   }
 
   function handleCancel() {
+    if (isFromView) return answerView("cancel");
     if (op === "prune") {
       // Cancel does NOT abort the prune (Qt parity; pre-request gate only: a
       // late 409's Cancel writes nothing) — it holds the locked singletons and

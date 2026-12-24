@@ -235,6 +235,19 @@ class TestPatchSettings:
             assert resp.status_code == 422, junk
         assert tmp_settings.read_text(encoding="utf-8") == before
 
+    def test_decide_view_keys_seen_round_trip_and_junk(self, client):
+        """The keys panel of "Decide one by one" opens by itself once: "seen" is
+        false when unset and stays true after the view has written it."""
+        key = "ui.decide_view.keys_seen"
+        assert client.get("/api/settings").json()[key] is False
+        assert client.patch(
+            "/api/settings", json={"updates": {key: True}}
+        ).status_code == 200
+        for junk in ("yes", 1, None):
+            resp = client.patch("/api/settings", json={"updates": {key: junk}})
+            assert resp.status_code == 422, junk
+        assert client.get("/api/settings").json()[key] is True
+
     def test_cloud_analysis_opt_in_round_trip(self, client, tmp_settings: Path):
         """scan.cloud_analysis_opt_in (privacy policy) is a boolean switch that
         defaults to false when unset, round-trips true and false through PATCH

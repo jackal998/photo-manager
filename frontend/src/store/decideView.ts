@@ -1,0 +1,395 @@
+// "Decide one by one": what the keys and buttons of the view do.
+//
+// A store of its own, so a key press in the view renders the view and nothing
+// behind it. The marks live in the app store: this one only calls decideGroup and
+// undoGroupDecision there and never writes a row itself. A decision opens the next
+// group at once and does not wait; its answer comes back to `settled`, also when
+// the view is closed by then.
+
+import { create } from "zustand";
+
+import { isUnchanged, keepAll, needsSecondEnter, orderFiles } from "@/lib/decide/choice";
+import type { Point } from "@/lib/decide/closeUp";
+import { decidedMessage } from "@/lib/decide/counts";
+import { listIndex, toDecideGroup, type ListIndex } from "@/lib/decide/listIndex";
+import { firstLeft, goNext, goPrevious, nextLeft } from "@/lib/decide/navigation";
+import { buildRequest, lockedThatWouldChange, withoutLocked } from "@/lib/decide/request";
+import {
+  CLOSED,
+  choiceIn,
+  closed,
+  forget,
+  lastShown,
+  messageOf,
+  noteOf,
+  openGroup,
+  openOrSummary,
+  openSummary,
+  remember,
+  type Session,
+} from "@/lib/decide/session";
+import { text } from "@/lib/decide/text";
+import { markOf, type Choice, type DecideGroup } from "@/lib/decide/types";
+import { isKeysPanelClosed } from "./decideKeysPanel";
+import type { GroupDecisionResult } from "./types";
+import { useAppStore } from "./useAppStore";
+
+/** Enter and A do nothing until the pictures were on the screen this long. */
+export const LOOK_FIRST_MS = 300;
+
+export type LockAnswer = "unlock" | "unlocked-only" | "cancel";
+
+/** A decision on its way, or waiting for the answer to the lock question. */
+interface Pressed {
+  key: "enter" | "keep-all";
+  groupNumber: number;
+  manifestPath: string;
+  filePaths: readonly string[];
+  /** What the key stands for; the lock question can only take away from it. */
+  wanted: Choice;
+  /** What the pictures showed before the key: Undo brings this back. */
+  shown: Choice;
+  /** The server knew a lock this window did not: the view has moved on. */
+  isLate: boolean;
+}
+
+interface SaveOptions {
+  confirmedLocked?: readonly string[];
+  unlockedOnly?: boolean;
+  lockedLeft?: number;
+}
+
+export interface DecideView {
+  session: Session;
+  /** The list goes to this group when the view has closed. */
+  returnTo: number | null;
+
+  /** Open at this group if it needs a look, or else at the first one left. */
+  open(groupNumber: number | null): void;
+  close(): void;
+  listReturned(): void;
+  /** The view says when all large pictures can be seen, and when not. */
+  picturesVisible(areVisible: boolean): void;
+  decide(key: Pressed["key"]): void;
+  undo(): void;
+  next(): void;
+  previous(): void;
+  change(changed: (choice: Choice) => Choice): void;
+  goTo(path: string): void;
+  disarm(): void;
+  setCloseUp(place: Point | null): void;
+  answerLocks(answer: LockAnswer, lockedPaths: readonly string[]): void;
+}
+
+const currentIndex = (): ListIndex => {
+  const { groups, confirmBelow } = useAppStore.getState().manifest;
+  return listIndex(groups, confirmBelow ?? "high");
+};
+
+const groupOf = (groupNumber: number | null): DecideGroup | null => {
+  const group = groupNumber === null ? undefined : currentIndex().find(groupNumber);
+  return group === undefined ? null : toDecideGroup(group);
+};
+
+/** After a decision: the next group left, starting again at the top. */
+const goOn = (session: Session, from: number): Session => {
+  const list = currentIndex();
+  return openOrSummary(session, list, nextLeft(list.order, list.isLeft, from));
+};
+
+const decideArgs = (pressed: Pressed, group: DecideGroup, options: SaveOptions = {}) => {
+  const { key, groupNumber, manifestPath, filePaths, wanted } = pressed;
+  const { unlockedOnly, ...rest } = options;
+  const request = buildRequest(group.items, wanted, { key, unlockedOnly });
+  return {
+    ...rest,
+    groupNumber,
+    deletePaths: request.delete_paths,
+    lockPaths: request.lock_paths,
+    source: "view" as const,
+    pressed: { manifestPath, filePaths },
+  };
+};
+
+export const useDecideView = create<DecideView>()((set, get) => {
+  /** Since when the pictures of the open group are visible; null: not yet. */
+  let visibleSince: number | null = null;
+  let areVisible = false;
+  /** The decision the lock question is about. */
+  let asked: Pressed | null = null;
+  /** What the pictures showed before the last decision, for its Undo. */
+  let undoable: { id: number; choice: Choice } | null = null;
+
+  const session = () => get().session;
+  const step = (change: (now: Session) => Session) => {
+    const before = session();
+    const after = change(before);
+    if (after.opening !== before.opening) {
+      visibleSince = null;
+      areVisible = false;
+    }
+    if (after !== before) set({ session: after });
+  };
+
+  const mayDecide = () =>
+    isKeysPanelClosed() &&
+    areVisible &&
+    visibleSince !== null &&
+    performance.now() - visibleSince >= LOOK_FIRST_MS;
+
+  function press(key: Pressed["key"], group: DecideGroup, wanted: Choice): void {
+    const { path } = useAppStore.getState().manifest;
+    if (path === null) return;
+    const pressed: Pressed = {
+      key,
+      groupNumber: group.group_number,
+      manifestPath: path,
+      filePaths: group.items.map((row) => row.file_path),
+      wanted,
+      shown: choiceIn(session(), group),
+      isLate: false,
+    };
+    if (lockedThatWouldChange(group.items, wanted).length === 0) {
+      save(pressed, group);
+      return;
+    }
+    // The store opens the question and saves nothing. See answerLocks.
+    asked = pressed;
+    void useAppStore.getState().decideGroup(decideArgs(pressed, group));
+  }
+
+  function save(pressed: Pressed, group: DecideGroup, options: SaveOptions = {}): void {
+    const { groupNumber, wanted, shown } = pressed;
+    const saved = options.unlockedOnly ? withoutLocked(group.items, wanted) : wanted;
+    const idBefore = useAppStore.getState().groupDecision?.id;
+    const answer = useAppStore.getState().decideGroup(decideArgs(pressed, group, options));
+    const id = useAppStore.getState().groupDecision?.id;
+    if (id !== undefined && id !== idBefore) undoable = { id, choice: shown };
+
+    step((now) => {
+      const told: Session = {
+        ...forget(now, groupNumber),
+        message: messageOf(
+          "decided",
+          decidedMessage(group, saved, options.lockedLeft),
+          orderFiles(group.items).map((row) => ({
+            row,
+            mark: markOf(saved, row.file_path),
+          }))
+        ),
+        note: null,
+      };
+      return now.isOpen && now.group === groupNumber ? goOn(told, groupNumber) : told;
+    });
+    void answer.then((result) => settled(pressed, result));
+  }
+
+  function settled(pressed: Pressed, result: GroupDecisionResult): void {
+    if (result.ok) return;
+    // Another list by now: its own message is on the screen.
+    if (pressed.manifestPath !== useAppStore.getState().manifest.path) return;
+    if (result.reason === "locked") {
+      asked = { ...pressed, isLate: true };
+      return;
+    }
+    if (result.reason === "group_changed") startAgain();
+    takeBack(pressed);
+  }
+
+  /** Not saved: say so, and bring back what the user had chosen. */
+  function takeBack({ groupNumber, shown }: Pressed): void {
+    step((now) => {
+      const group = groupOf(groupNumber);
+      if (group === null) return now;
+      // Decided again meanwhile, or chosen again: the newer one counts.
+      const isNewer = group.handled || now.remembered.has(groupNumber);
+      const told: Session = {
+        ...(isNewer ? now : remember(now, group, shown)),
+        note: null,
+        message: messageOf("failed", [text("message.save_failed", { g: groupNumber })]),
+      };
+      // "No group is left" would not be true any more.
+      return now.isOpen && now.group === null
+        ? openGroup(told, currentIndex(), groupNumber)
+        : told;
+    });
+  }
+
+  /** The list was read again: a number may stand for another group now. */
+  function startAgain(): void {
+    step((now) => {
+      const fresh: Session = { ...now, history: null, remembered: new Map() };
+      if (!now.isOpen) return fresh;
+      const list = currentIndex();
+      const stays = now.group !== null && list.isLeft(now.group);
+      return openOrSummary(
+        fresh,
+        list,
+        stays ? now.group : firstLeft(list.order, list.isLeft)
+      );
+    });
+  }
+
+  return {
+    session: CLOSED,
+    returnTo: null,
+
+    open(groupNumber) {
+      const { manifest, groupDecision } = useAppStore.getState();
+      if (manifest.path === null) return;
+      const list = currentIndex();
+      const isWanted = groupNumber !== null && list.lookOf(groupNumber) !== "none";
+      set({ returnTo: null });
+      step((now) => {
+        const known =
+          now.listPath === manifest.path ? now : { ...CLOSED, opening: now.opening };
+        // The list may have decided a group since: then this is not the last one.
+        const isLast =
+          known.message?.kind === "decided" && groupDecision?.source === "view";
+        return openOrSummary(
+          {
+            ...known,
+            isOpen: true,
+            listPath: manifest.path,
+            message: isLast ? known.message : null,
+          },
+          list,
+          isWanted ? groupNumber : firstLeft(list.order, list.isLeft)
+        );
+      });
+    },
+
+    close() {
+      set({ returnTo: lastShown(session()) });
+      step(closed);
+    },
+
+    listReturned() {
+      set({ returnTo: null });
+    },
+
+    picturesVisible(visible) {
+      areVisible = visible;
+      if (visible) visibleSince ??= performance.now();
+    },
+
+    decide(key) {
+      const group = groupOf(session().group);
+      if (group === null || !mayDecide()) return;
+      const shown = choiceIn(session(), group);
+      const wanted = key === "enter" ? shown : keepAll(group.items);
+      if (isUnchanged(group, wanted)) {
+        step((now) => goOn(forget(now, group.group_number), group.group_number));
+      } else if (key === "enter" && needsSecondEnter(group, wanted) && !session().isArmed) {
+        step((now) => ({ ...now, isArmed: true }));
+      } else {
+        press(key, group, wanted);
+      }
+    },
+
+    undo() {
+      const { groupDecision, undoGroupDecision } = useAppStore.getState();
+      if (groupDecision === null || groupDecision.undoing) return;
+      const { groupNumber, id } = groupDecision;
+      const answer = undoGroupDecision();
+      const tell = (kind: "undone" | "failed", key: string) => (now: Session) => ({
+        ...now,
+        note: null,
+        message: messageOf(kind, [text(key, { g: groupNumber })]),
+      });
+      step((now) => {
+        const group = groupOf(groupNumber);
+        if (group === null) return now;
+        const known =
+          undoable?.id === id
+            ? remember(now, group, undoable.choice)
+            : forget(now, groupNumber);
+        return tell("undone", "message.undone")(openGroup(known, currentIndex(), groupNumber));
+      });
+      void answer.then((result) => {
+        if (result.ok || result.reason === "nothing") return;
+        // "locked": the question about the locks is open, the decision holds.
+        step(tell("failed", "message.undo_failed"));
+      });
+    },
+
+    next() {
+      step((now) => {
+        if (now.group === null || now.history === null) return now;
+        const list = currentIndex();
+        const to = goNext(now.history, list.order, list.isLeft);
+        if (to) return openGroup(now, list, to.group, to.history);
+        return list.isLeft(now.group)
+          ? { ...now, isArmed: false, note: noteOf("message.last_group") }
+          : openSummary(now);
+      });
+    },
+
+    previous() {
+      step((now) => {
+        if (now.history === null) return now;
+        const last = lastShown(now);
+        // From the summary: back to the group that was open before it.
+        const to =
+          now.group !== null || last === null
+            ? goPrevious(now.history)
+            : { history: now.history, group: last };
+        return to === null
+          ? { ...now, isArmed: false, note: noteOf("message.no_earlier") }
+          : openGroup(now, currentIndex(), to.group, to.history);
+      });
+    },
+
+    change(changed) {
+      step((now) => {
+        const group = groupOf(now.group);
+        if (group === null) return now;
+        const shown = choiceIn(now, group);
+        const choice = changed(shown);
+        return choice === shown
+          ? now
+          : { ...remember(now, group, choice), isArmed: false };
+      });
+    },
+
+    goTo(path) {
+      step((now) => (now.cursor === path ? now : { ...now, cursor: path, isArmed: false }));
+    },
+
+    disarm() {
+      step((now) => (now.isArmed ? { ...now, isArmed: false } : now));
+    },
+
+    setCloseUp(place) {
+      step((now) => ({ ...now, closeUp: place }));
+    },
+
+    answerLocks(answer, lockedPaths) {
+      const pressed = asked;
+      asked = null;
+      if (pressed === null) return;
+      if (answer === "cancel") {
+        if (pressed.isLate) takeBack(pressed);
+        return;
+      }
+      const group = groupOf(pressed.groupNumber);
+      if (group === null) return;
+      if (answer === "unlock") {
+        save(pressed, group, { confirmedLocked: lockedPaths });
+        return;
+      }
+      // A lock the window had not read yet counts as one here.
+      const locked = new Set(lockedPaths);
+      const asLocked: DecideGroup = {
+        ...group,
+        items: group.items.map((row) =>
+          locked.has(row.file_path) ? { ...row, is_locked: true } : row
+        ),
+      };
+      save(pressed, asLocked, {
+        unlockedOnly: true,
+        lockedLeft: lockedThatWouldChange(asLocked.items, pressed.wanted).length,
+      });
+    },
+  };
+});

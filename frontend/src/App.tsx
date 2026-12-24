@@ -4,8 +4,9 @@
 // survives ScanDialog open/close. ScanDialog does NOT subscribe — it only
 // reads scan state from the store. See ScanDialog.tsx header comment.
 
-import { useState, useCallback, useEffect, useRef } from "react";
+import { Activity, useState, useCallback, useEffect, useRef } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
+import { useShallow } from "zustand/react/shallow";
 
 import { cn } from "./lib/utils";
 import { visibleSelection } from "./lib/rowFilter";
@@ -13,6 +14,7 @@ import { stageLabel } from "./lib/scanProgress";
 import { useAppStore } from "./store/useAppStore";
 import { useScanSSE } from "./hooks/useScanSSE";
 import { useBeforeUnloadGuard } from "./hooks/useBeforeUnloadGuard";
+import { useClickKeepsFocus } from "./hooks/useClickKeepsFocus";
 import { useDecisionShortcuts } from "./hooks/useDecisionShortcuts";
 import { useI18nStore } from "./i18n/useI18nStore";
 import { useT } from "./i18n/useT";
@@ -26,6 +28,8 @@ import { FullResViewer } from "./components/FullResViewer";
 import { ExecuteDialog } from "./components/execute/ExecuteDialog";
 import { ActionDialog } from "./components/action/ActionDialog";
 import { ContextMenu } from "./components/ContextMenu";
+import { DecideView } from "./components/decide/DecideView";
+import { useDecideView } from "./store/decideView";
 import { LockConfirmDialog } from "./components/dialogs/LockConfirmDialog";
 import { PruneConfirmDialog } from "./components/dialogs/PruneConfirmDialog";
 import { Toast } from "./components/Toast";
@@ -285,12 +289,25 @@ export default function App() {
   // Bare 'd' / 'k' decision shortcuts over the main-tree selection (#615 parity).
   useDecisionShortcuts();
 
+  // A clicked button does not take the Enter that belongs to the list.
+  useClickKeepsFocus();
+
   // ---------------------------------------------------------------------------
   // Status bar text
   // ---------------------------------------------------------------------------
 
+  const isDeciding = useDecideView((s) => s.session.isOpen);
   const scan = useAppStore((s) => s.scan);
-  const manifest = useAppStore((s) => s.manifest);
+  // Only what the sentence says: a decision changes the groups, and rendering
+  // the whole app for it would hold up the next key in "Decide one by one".
+  const manifest = useAppStore(
+    useShallow(({ manifest: { path, loading, totalGroups, totalFiles } }) => ({
+      path,
+      loading,
+      totalGroups,
+      totalFiles,
+    }))
+  );
   const noManifest = manifest.path === null && !manifest.loading;
 
   let statusText: string;
@@ -345,6 +362,9 @@ export default function App() {
   // s73_layout_scroll_and_action_seed asserts both halves.
   return (
     <div className={cn("h-screen overflow-hidden flex flex-col bg-app text-ink")}>
+      {/* Everything behind "Decide one by one". While that is open the list
+          sleeps: it keeps its place, takes no key and does not render. */}
+      <Activity mode={isDeciding ? "hidden" : "visible"}>
       {/* ------------------------------------------------------------------ */}
       {/* Menu bar (Qt MenuController parity) — canonical, above the toolbar   */}
       {/* ------------------------------------------------------------------ */}
@@ -479,6 +499,9 @@ export default function App() {
       {/* Footer status bar (#878 slice TB — components/StatusBar.tsx)         */}
       {/* ------------------------------------------------------------------ */}
       <StatusBar statusText={statusText} />
+      </Activity>
+
+      <DecideView />
 
       {/* ------------------------------------------------------------------ */}
       {/* Dialogs                                                              */}
@@ -500,8 +523,9 @@ export default function App() {
       <PruneConfirmDialog />
 
       {/* Undo toast (#878 slice G, Q5) — floats above the footer, single slot.
-          Mounted unconditionally; it renders nothing while store.toast is null. */}
-      <Toast />
+          It renders nothing while store.toast is null. "Decide one by one" has
+          its own message line, and nothing may lie on its pictures. */}
+      {!isDeciding && <Toast />}
 
       {/* ------------------------------------------------------------------ */}
       {/* Context menu — rendered at App level so it escapes scroll containers */}

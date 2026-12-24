@@ -255,6 +255,8 @@ export interface SettingsMap {
    * refused with 422; the client resolves a missing id to its default.
    */
   "scan.auto_select.rules"?: Partial<Record<string, unknown>> | null;
+  /** The keys panel of "Decide one by one" has opened by itself once. */
+  "ui.decide_view.keys_seen"?: boolean | null;
   /** GROUPING 20: the burst grouping mode; any other value is refused with 422. */
   "scan.burst_grouping"?: BurstGrouping | null;
 }

@@ -185,3 +185,27 @@ def test_patch_settings_accepts_ui_locale(tmp_path) -> None:
 
     # 200 or 422 (disk write may fail in tmp) — but NOT 400 (allowlist rejection).
     assert resp.status_code != 400, f"ui.locale was rejected by the allowlist: {resp.json()}"
+
+
+def test_decide_view_falls_back_to_the_same_english() -> None:
+    """The texts in the code of "Decide one by one" equal web.decide in en.yml.
+
+    Real failure mode: a text is corrected in one place only, and the view says
+    something else for as long as (or whenever) the catalog is not loaded."""
+    import json
+    import re
+    from pathlib import Path
+
+    source = Path(__file__).parents[1] / "frontend/src/lib/decide/english.ts"
+    pairs = re.findall(
+        r'^\s*("web\.decide\.[^"]+"):\s*("(?:[^"\\]|\\.)*"),$',
+        source.read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+    in_code = {json.loads(key): json.loads(value) for key, value in pairs}
+    in_catalog = {
+        key: value
+        for key, value in _client().get("/api/i18n/en").json()["strings"].items()
+        if key.startswith("web.decide.")
+    }
+    assert in_code == in_catalog

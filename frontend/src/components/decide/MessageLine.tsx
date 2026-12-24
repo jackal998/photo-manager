@@ -1,0 +1,107 @@
+// What just happened, in the middle of the top bar, with its Undo.
+
+import { Undo2 } from "lucide-react";
+
+import type { Message } from "@/lib/decide/session";
+import { cn } from "@/lib/utils";
+import { useDecideView } from "@/store/decideView";
+import { DECIDE_MESSAGE, DECIDE_MESSAGE_UNDO } from "@/testids";
+import { Keycap, MarkSign, Sign } from "./parts";
+import { useCanUndo } from "./useCanUndo";
+import { useDecideText } from "./useDecideText";
+
+/** Small pictures say which file was kept, up to this many files. */
+const MOST_PICTURES = 3;
+
+function SmallPictures({ message }: { message: Message }) {
+  return (
+    <span className="flex flex-shrink-0 gap-1" data-small-pictures>
+      {message.pictures.map(({ row, mark }) => (
+        <span
+          key={row.file_path}
+          className="flex h-[26px] overflow-hidden rounded-[4px] border border-[#d8c9ae]"
+        >
+          <img
+            src={row.thumbnail_url}
+            alt=""
+            draggable={false}
+            className="h-full w-[34px] bg-image-surround object-contain"
+          />
+          <span
+            className={cn(
+              "flex w-[18px] items-center justify-center text-[12px]",
+              mark === "keep" ? "bg-dec-keep-bg" : "bg-dec-delete-bg text-white"
+            )}
+          >
+            <MarkSign mark={mark} className="h-3 w-3" />
+          </span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+const ICONS = {
+  decided: <Sign of="check" />,
+  before: <Sign of="check" />,
+  undone: <Undo2 aria-hidden="true" className="h-4 w-4 flex-shrink-0 text-warm" />,
+  failed: (
+    <span aria-hidden="true" className="flex-shrink-0 font-bold text-danger-warm">
+      !
+    </span>
+  ),
+  note: null,
+};
+
+interface MessageLineProps {
+  /** Null: nothing happened yet. */
+  message: Message | null;
+  /** There is no room for them otherwise. */
+  withPictures: boolean;
+}
+
+export function MessageLine({ message, withPictures }: MessageLineProps) {
+  const { say, render } = useDecideText();
+  const undo = useDecideView((s) => s.undo);
+  const canUndo = useCanUndo();
+  const isQuiet = message === null || message.kind === "note";
+  const count = message?.pictures.length ?? 0;
+  return (
+    // The live region stays; only its words change, so they are read out.
+    <div
+      role="status"
+      data-testid={DECIDE_MESSAGE}
+      data-kind={message?.kind ?? "nothing"}
+      className={cn(
+        "flex h-9 flex-shrink-0 items-center gap-2.5 whitespace-nowrap rounded-[8px] border pl-3 pr-1.5 text-[13px]",
+        isQuiet
+          ? "border-transparent text-ink-muted"
+          : "border-[#d8c9ae] bg-white text-ink",
+        message?.kind === "failed" && "border-danger-warm"
+      )}
+    >
+      {message !== null && ICONS[message.kind]}
+      {message !== null && withPictures && count > 0 && count <= MOST_PICTURES && (
+        <SmallPictures message={message} />
+      )}
+      <span className={cn(!isQuiet && "font-semibold")}>
+        {message === null
+          ? say("message.nothing_yet")
+          : message.texts.map(render).join(" ")}
+      </span>
+      {message?.kind === "decided" && canUndo ? (
+        <button
+          type="button"
+          data-testid={DECIDE_MESSAGE_UNDO}
+          onClick={undo}
+          className="inline-flex h-[26px] items-center gap-2 rounded-[6px] border border-[#d8c9ae] bg-white pl-2.5 pr-1.5 text-[12px] hover:bg-panel-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-warm"
+        >
+          {say("button.undo")}
+          <Keycap className="h-5 min-w-5 px-[5px]">U</Keycap>
+        </button>
+      ) : (
+        <span className="w-1.5" />
+      )}
+    </div>
+  );
+}
