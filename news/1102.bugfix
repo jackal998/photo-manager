@@ -1,0 +1,1 @@
+Set Action by Field stays usable while it counts the matching files, and an early Apply is no longer lost (#1102)
