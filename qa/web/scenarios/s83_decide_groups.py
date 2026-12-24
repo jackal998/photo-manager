@@ -16,6 +16,8 @@ With "Needs your look" on:
      Cancel writes nothing; "Unlocked only" leaves the locked file as it was.
   4. No group is left: the list says so. "Handled" shows all three, each with its chip.
   5. After a reload the three groups are still handled.
+  6. Another window marks one more file. Execute then deletes nothing: it says why and
+     shows that mark, so the user sees it before a second press.
 """
 from __future__ import annotations
 
@@ -34,10 +36,13 @@ from qa.web._invariants import open_manifest_via_picker, right_click_row, run_sc
 from qa.web._pw import PWContext
 from qa.web.testid_constants import (
     CTX_APPLY_BEST_COPY,
+    EXECUTE_BTN_EXECUTE,
+    EXECUTE_DIALOG,
     LOCK_CONFIRM_BTN_CANCEL,
     LOCK_CONFIRM_BTN_UNLOCKED_ONLY,
     LOCK_CONFIRM_DIALOG,
     MAIN_EMPTY_STATE,
+    MAIN_EXECUTE_BUTTON,
     MAIN_LIST_EMPTY,
     MAIN_STATUS_HANDLED,
     MAIN_STATUS_NEEDS_LOOK,
@@ -97,7 +102,8 @@ def _shown_picture(page) -> str:
 def run(*, base_url: str) -> None:
     """Decide three groups in three ways and read the list file after each."""
     tmpdir = tempfile.mkdtemp(prefix="qa_s83_")
-    db_path = os.path.join(tmpdir, "manifest.db")
+    # Execute takes only a list below a scanned folder.
+    db_path = os.path.join(tmpdir, "pictures", "manifest.db")
     try:
         with PWContext(base_url=base_url) as ctx:
             page = ctx.new_page()
@@ -196,5 +202,27 @@ def run(*, base_url: str) -> None:
             open_manifest_via_picker(page, db_path, timeout=30_000)
             expect(page.get_by_test_id(MAIN_STATUS_HANDLED)).to_have_text("✓ Handled · 3")
             expect(page.get_by_test_id(MAIN_STATUS_NEEDS_LOOK)).to_have_text("⚑ Needs your look · 0")
+
+            # ── 6. Execute deletes only what this window shows ──────────────
+            listed = page.request.get("/api/manifest", params={"path": db_path}).json()
+            files = [row["file_path"] for group in listed["groups"] for row in group["items"]]
+            unseen = next(
+                path for path in files if _stored(db_path)[Path(path).name] == ("", 0, 1)
+            )
+            other_window = page.request.patch("/api/decision", data={
+                "manifest_path": db_path,
+                "decisions": [{"file_path": unseen, "decision": "delete"}],
+            })
+            assert other_window.ok, other_window.text()
+            page.get_by_test_id(MAIN_EXECUTE_BUTTON).click()
+            dialog = page.get_by_test_id(EXECUTE_DIALOG)
+            expect(dialog.get_by_text(Path(unseen).name)).to_have_count(0)
+            with page.expect_response(lambda r: "/api/execute" in r.url, timeout=15_000) as refused:
+                page.get_by_test_id(EXECUTE_BTN_EXECUTE).click()
+            print(f"probe_status: s83 Execute on an older list = {refused.value.status} {refused.value.text()}")
+            assert refused.value.status == 409, refused.value.text()
+            expect(dialog.get_by_role("alert")).to_contain_text("nothing was deleted")
+            expect(dialog.get_by_text(Path(unseen).name).first).to_be_visible()
+            assert all(Path(path).exists() for path in files), "a file is gone"
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)

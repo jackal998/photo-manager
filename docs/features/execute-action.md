@@ -15,6 +15,8 @@ Entries for the **Execute Action** area of the feature inventory. The index and 
     - writes an audit CSV `delete_<timestamp>.csv` under `%LOCALAPPDATA%\PhotoManager\delete_logs`. The web path writes `0` in its GroupNumber column.
     - returns the reloaded groups.
 
+    The request also carries the number of the list on the screen (`shown_state`, [frontend/src/lib/listState.ts](../../frontend/src/lib/listState.ts)). When the list file holds other marks, locks or files by then, the service deletes nothing and answers 409 `list_changed` (`R-EXEC-3`). The page reads the list again and the dialog says *"The list had changed since this window read it, so nothing was deleted. It is up to date now: look at it and try again."*
+
     Locked Delete and Skip rows stop the run first, as `R-LOCK-4` states — see [Execute Action — lock-confirm dialog](#execute-action--lock-confirm-dialog).
   - The store replaces `manifest.groups` with the response and clears the main-tree selection. It then runs the [singleton-prune offer](#singleton-prune-offer-after-destructive-ops-426). **The dialog stays open after Execute.** Finalized rows drop out of the review, so both trees now show only what is still pending.
   - **Per-file outcome ([#742](https://github.com/jackal998/photo-manager/issues/742)).** `ExecuteResultSummary` ([frontend/src/components/execute/ExecuteResultSummary.tsx](../../frontend/src/components/execute/ExecuteResultSummary.tsx)) shows two sections inside the dialog:

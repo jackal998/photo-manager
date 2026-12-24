@@ -97,6 +97,13 @@ code decides it, and which test or scenario pins it.
 - **Pins:** `tests/test_web_execute_service.py::TestExecuteDecisions::test_unscoped_execute_skips_actioned_singleton_hidden_from_review`
 - **Status:** pinned
 
+### R-EXEC-3 — Execute deletes nothing when the list file is not the list on the screen
+
+- **Rule:** Execute sends the number of the list the window shows (groups, files, marks, locks, handled). When the list file gives another number, the server changes nothing and answers 409 `list_changed`; the window then shows the list as it is now and says that nothing was deleted. A locked row that has to be confirmed is asked about first (`R-LOCK-4`). A row that changes after this check is caught by the re-check just before its file call (`R-LOCK-4`).
+- **Owning code:** `core/app_service/execute_service.py::execute_decisions`, `core/app_service/review_service.py::saved_list_state`, `frontend/src/store/useAppStore.ts::executeDecisions`
+- **Pins:** `tests/test_web_execute_routes.py::TestExecuteShownList::test_a_mark_another_window_made_stops_the_run`, `frontend/src/store/listWrites.test.ts::"deletes nothing when the file holds another mark than the window shows"`, `qa/web/scenarios/s83_decide_groups.py`
+- **Status:** pinned
+
 ## SKIP
 
 ### R-SKIP-1 — Skip now on unlocked rows sets them ignored at once and its undo restores them
@@ -277,6 +284,13 @@ code decides it, and which test or scenario pins it.
 - **Rule:** A group becomes handled when the user decides it as a whole: **Keep best · delete rest** (header button or right-click item), or **Keep all** / **Done, as marked**. The last two change no mark and no lock. The mark is saved in the list file in the same write as the decision, so it survives a reload. A single mark, a lock, a bulk verb or the Set Action dialog never sets or clears it. Undo of the decision puts back the marks, the locks and the handled state of before, and touches no row the decision did not change. **Needs your look** shows and counts the groups that need a look and are not handled; **Handled** shows and counts those that need a look and are; at most one of the two switches is on. Decisions, marks and locks for one list are sent one after the other. A decision that cannot be saved puts the group back as it was and names it in the status bar, and an Execute started before the last mark was saved waits for it and deletes nothing when it was not saved.
 - **Owning code:** `core/app_service/group_decision.py::decide_group`, `frontend/src/store/groupDecision.ts::createGroupDecisionActions`, `frontend/src/store/writeQueue.ts::inOrder`, `frontend/src/lib/needsLook.ts::groupLook`
 - **Pins:** `frontend/src/store/groupDecision.test.ts::"keeps every mark and lock as it is and only sets Handled"`, `frontend/src/store/groupDecision.test.ts::"of a group decided before keeps it handled"`, `frontend/src/store/groupDecision.test.ts::"go out in order: the second waits for the first answer"`, `frontend/src/store/groupDecision.test.ts::"puts the group back, takes the message away and names the group"`, `frontend/src/store/groupDecision.test.ts::"waits for it, and deletes nothing when it could not be saved"`, `tests/test_group_decision.py::test_the_whole_group_is_handled_and_no_other`, `tests/test_group_decision.py::test_undo_brings_back_exactly_what_was`, `frontend/src/components/StatusBar.test.tsx::"counts what is left and what is handled, and only one of the two is ever on"`, `qa/web/scenarios/s83_decide_groups.py`
+- **Status:** pinned
+
+### R-REVIEW-2 — The window shows what the list file holds plus the changes still being saved
+
+- **Rule:** The list on the screen is what the server last said about the open list, with every change that is still waiting for its answer put on top, in the order it was made. An answer, a reload or a failed save makes the picture again from these two. So when nothing is waiting, the window shows exactly what the list file holds. A failure that leaves open whether the change was saved has the list read again; when that fails too, the next change tries it again. Each change belongs to the list it was made in: once another list is open it changes nothing on the screen, asks no question and raises no toast, and when it fails the status bar says so and names the earlier list.
+- **Owning code:** `frontend/src/store/listOnScreen.ts::createListOnScreen`, `frontend/src/lib/patchGroups.ts::keepSameGroups`
+- **Pins:** `frontend/src/store/listWrites.test.ts::"ends with the window showing what the list file holds"`, `frontend/src/store/listWrites.test.ts::"keeps a delete mark on the screen when an earlier Skip answers"`, `frontend/src/store/listWrites.test.ts::"names the group whose decision could not be saved"`
 - **Status:** pinned
 
 ## LAYOUT
