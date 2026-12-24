@@ -13,7 +13,12 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { GroupRow } from "./GroupRow";
 import type { FileRow as FileRowData } from "@/api/types";
 import { useI18nStore } from "@/i18n/useI18nStore";
-import { groupKeepBestTestid, rowGroupTestid } from "@/testids";
+import {
+  groupDoneTestid,
+  groupHandledTestid,
+  groupKeepBestTestid,
+  rowGroupTestid,
+} from "@/testids";
 
 function makeItem(overrides: Partial<FileRowData> = {}): FileRowData {
   return {
@@ -168,26 +173,14 @@ describe("GroupRow keep-best button (Q5)", () => {
     expect(screen.queryByTestId(groupKeepBestTestid("3"))).toBeNull();
   });
 
-  it("is disabled while this group's apply is in flight", () => {
-    const onKeepBest = vi.fn();
-    renderRow(5, [makeItem()], { onKeepBest, keepBestPending: true });
-
-    const button = screen.getByTestId(groupKeepBestTestid("3"));
-    expect(button).toBeDisabled();
-    fireEvent.click(button);
-    // The second apply would read an ALREADY-APPLIED group as its "before",
-    // so the undo toast would snapshot the damage instead of the original.
-    expect(onKeepBest).not.toHaveBeenCalled();
-  });
-
   it("is disabled, with a reason, while the toolbar filter is active", () => {
-    // Round-2 MEDIUM: keep-best is a SERVER-side write scoped by group_number,
+    // Round-2 MEDIUM: keep-best decides the whole group,
     // so under a filter it marks rows the user cannot see while this header
     // shows the FILTERED count beside the button. Disabled rather than
     // re-scoped — picking a "best" copy from a visible subset is a different
     // and silently wrong decision.
     const onKeepBest = vi.fn();
-    renderRow(5, [makeItem()], { onKeepBest, keepBestFiltered: true });
+    renderRow(5, [makeItem()], { onKeepBest, isFiltered: true });
 
     const button = screen.getByTestId(groupKeepBestTestid("3"));
     expect(button).toBeDisabled();
@@ -208,6 +201,57 @@ describe("GroupRow keep-best button (Q5)", () => {
     expect(button).not.toHaveAttribute("title");
     fireEvent.click(button);
     expect(onKeepBest).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("GroupRow second button: Keep all / Done, as marked", () => {
+  beforeEach(() => {
+    useI18nStore.setState({ locale: "en", catalog: {} });
+  });
+  const files = (secondDecision: "" | "delete" | "ignore") => [
+    makeItem(),
+    makeItem({ file_path: "/photos/2021-trip/b.jpg", user_decision: secondDecision }),
+  ];
+
+  it("its words follow the marks, so it never promises to keep a marked file", () => {
+    const { rerender } = render(
+      <GroupRow groupNumber={3} memberCount={2} items={files("")} expanded onToggle={vi.fn()} onDone={vi.fn()} />
+    );
+    const button = screen.getByTestId(groupDoneTestid("3"));
+    expect(button).toHaveTextContent("Keep all");
+    rerender(
+      <GroupRow groupNumber={3} memberCount={2} items={files("delete")} expanded onToggle={vi.fn()} onDone={vi.fn()} />
+    );
+    expect(button).toHaveTextContent("Done, as marked");
+    // A Skip mark is not a delete mark.
+    rerender(
+      <GroupRow groupNumber={3} memberCount={2} items={files("ignore")} expanded onToggle={vi.fn()} onDone={vi.fn()} />
+    );
+    expect(button).toHaveTextContent("Keep all");
+  });
+
+  it("decides without collapsing the group", () => {
+    const onToggle = vi.fn();
+    const onDone = vi.fn();
+    renderRow(2, files(""), { onToggle, onDone });
+    const button = screen.getByTestId(groupDoneTestid("3"));
+    fireEvent.click(button);
+    fireEvent.keyDown(button, { key: "Enter" });
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(onToggle).not.toHaveBeenCalled();
+  });
+
+  it("is disabled, with a reason, while the text filter hides rows of the group", () => {
+    const onDone = vi.fn();
+    renderRow(2, files(""), { onDone, isFiltered: true });
+    const button = screen.getByTestId(groupDoneTestid("3"));
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("title", "Clear the filter to use this button");
+  });
+
+  it("shows the Handled chip only on a group the user has decided", () => {
+    renderRow(2, files(""), { isHandled: true });
+    expect(screen.getByTestId(groupHandledTestid("3"))).toHaveTextContent("✓ Handled");
   });
 });
 

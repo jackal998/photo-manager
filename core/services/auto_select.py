@@ -67,8 +67,7 @@ def build_auto_select_writes(
     write-set into the manifest's own tmp connection (closing the
     incoherence window where a crash between the manifest write and a
     separate auto-select write left keepers unlocked). The separate
-    post-write apply was removed in A5. ``action_service.apply_best_copy`` also
-    builds a keeper set for its own write; this function defines the shape.
+    post-write apply was removed in A5.
 
     The canonical stored value for "keep" is the **empty string** —
     matches what ``settable_decisions()`` returns and what the right-
@@ -122,7 +121,7 @@ def top_n_paths(
     surfaces that pick "the best copy in this group" call it:
 
     * :func:`top_score_path_per_group` (``n=1``, ``order="desc"``) — the
-      post-scan auto-select and ``POST /api/action/apply-best-copy``.
+      post-scan auto-select and "Keep best" (:func:`best_copy_plan`).
     * ``core.app_service.action_resolve.select_paths_top_n`` — the
       ``__top_n__:`` pattern behind ``POST /api/action/bulk-decide``.
 
@@ -287,7 +286,7 @@ def _raw_displaced_keepers(rows: Iterable, keepers: set[str]) -> set[str]:
     does not cover it: that row is often a genuine ``EXACT`` (a byte-identical
     sibling exists), which is exactly what makes it eligible once it stops
     being the keeper. Measured on the reviewer's trio: base delete-set ``[]`` →
-    ``['/p/A.JPG']``, and ``apply_best_copy`` wrote ``decision=delete`` on it.
+    ``['/p/A.JPG']``, and "Keep best" wrote ``decision=delete`` on it.
 
     The rule is therefore the narrowest one that reproduces the pre-#824
     outcome: **when a group's keeper is a RAW, the row that would have been
@@ -684,7 +683,7 @@ def non_keepers_for_aggressive_delete(
     alongside it (:func:`_raw_displaced_keepers`). A RAW joining a component
     via the new exact-tier complementary edge must not demote the lossy row it
     outscored into the delete set; without this, the review-time
-    ``apply_best_copy`` path wrote ``decision='delete'`` onto a JPEG export
+    "Keep best" path wrote ``decision='delete'`` onto a JPEG export
     that nothing had asked to delete before.
 
     GROUPING 20 — in a group that a burst joined, the best row of each picture is
@@ -720,8 +719,8 @@ def non_keepers_for_aggressive_delete(
 def best_copy_plan(records: Iterable) -> tuple[set[str], set[str]]:
     """Return ``(keepers, deletes)``: what "Keep best" does to ONE group.
 
-    The review shows this plan on the rows and ``action_service.apply_best_copy``
-    writes it, so the two can never differ. Every other row is left alone. Without
+    The review carries this plan on the rows (``suggestion``), and "Keep best" saves
+    it from there, so the two can never differ. Every other row is left alone. Without
     a scored row there is nothing to keep and both sets are empty.
 
     PR-3: a user-invoked best-copy keeps #517 semantics (threshold "medium"); the

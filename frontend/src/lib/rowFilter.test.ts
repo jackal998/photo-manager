@@ -158,7 +158,7 @@ describe("visibleSelectedPaths", () => {
         items: [{ ...mkRow("/b", "z.jpg"), confidence_level: "high" }],
       },
     ];
-    const kept = filterGroups(levelled, "", "high");
+    const kept = filterGroups(levelled, "", { show: "left", below: "high" });
     expect(kept.map((g) => g.group_number)).toEqual([1]);
     expect(kept[0].items).toHaveLength(2);
   });
@@ -181,9 +181,8 @@ describe("visibleSelectedPaths", () => {
       },
     ];
     const picked = ["/a/x.jpg", "/b/z.jpg"];
-    expect(visibleSelectedPaths(levelled, "", picked, "high")).toEqual([
-      "/a/x.jpg",
-    ]);
+    const left = { show: "left", below: "high" } as const;
+    expect(visibleSelectedPaths(levelled, "", picked, left)).toEqual(["/a/x.jpg"]);
   });
 });
 
@@ -227,6 +226,25 @@ describe("visibleSelection – what every bulk verb acts on (#1008)", () => {
       selection: { selectedPaths: ["/a/x.jpg", "/b/z.jpg"] },
     };
     expect(visibleSelection(state)).toEqual(["/a/x.jpg"]);
+  });
+
+  it("a group that was decided and has left the list is out of reach of every verb", () => {
+    const one = (n: number, path: string, handled: boolean): Group => ({
+      group_number: n,
+      member_count: 1,
+      items: [{ ...mkRow("/a", path), confidence_level: "medium" }],
+      handled,
+    });
+    const groups = [one(1, "x.jpg", true), one(2, "y.jpg", false)];
+    const seen = (view: { needsLookOnly?: boolean; handledOnly?: boolean }) =>
+      visibleSelection({
+        manifest: { groups, confirmBelow: "high" as const },
+        resultView: { filterText: "", ...view },
+        selection: { selectedPaths: ["/a/x.jpg", "/a/y.jpg"] },
+      });
+    expect(seen({ needsLookOnly: true })).toEqual(["/a/y.jpg"]);
+    expect(seen({ handledOnly: true })).toEqual(["/a/x.jpg"]);
+    expect(seen({})).toHaveLength(2);
   });
 
   it("does not walk the rows again while nothing it reads changed", () => {

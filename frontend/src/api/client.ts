@@ -2,9 +2,10 @@
 // Base URL is same-origin in prod; set VITE_API_BASE for dev proxy override.
 
 import type {
-  ApplyBestCopyRequest,
   BulkDecideRequest,
   BulkDecideResult,
+  DecideGroupRequest,
+  DecideGroupResult,
   DecisionValue,
   ExecuteRequest,
   ExecuteResult,
@@ -154,13 +155,18 @@ export interface PatchDecisionsResult {
 export async function patchDecisions(
   manifestPath: string,
   decisions: DecisionEntry[],
-  opts?: { confirmedLocked?: string[] }
+  opts?: {
+    confirmedLocked?: string[];
+    /** Also set "handled" on the group of these files, in the same write. */
+    handled?: { file_paths: string[]; value: boolean };
+  }
 ): Promise<PatchDecisionsResult> {
   // A6: the locked rows the user confirmed, by name. Never a boolean force.
   return patchJsonOrConflict<PatchDecisionsResult>("/api/decision", {
     manifest_path: manifestPath,
     decisions,
     confirmed_locked: opts?.confirmedLocked ?? [],
+    ...(opts?.handled === undefined ? {} : { handled: opts.handled }),
   });
 }
 
@@ -354,12 +360,10 @@ export async function bulkDecide(req: BulkDecideRequest): Promise<BulkDecideResu
   return postJsonOrConflict<BulkDecideResult>("/api/action/bulk-decide", req);
 }
 
-// POST /api/action/apply-best-copy (#744)
+// POST /api/action/decide-group
 
-export async function applyBestCopy(
-  req: ApplyBestCopyRequest
-): Promise<BulkDecideResult> {
-  return postJsonOrConflict<BulkDecideResult>("/api/action/apply-best-copy", req);
+export async function decideGroup(req: DecideGroupRequest): Promise<DecideGroupResult> {
+  return postJsonOrConflict<DecideGroupResult>("/api/action/decide-group", req);
 }
 
 // ---------------------------------------------------------------------------

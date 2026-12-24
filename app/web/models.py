@@ -252,18 +252,6 @@ class BulkDecideResult(BaseModel):
     groups_partial: bool = False
 
 
-class ApplyBestCopyRequest(BaseModel):
-    """Body for POST /api/action/apply-best-copy (#744)."""
-
-    manifest_path: str
-    group_number: int
-    confirmed_locked: list[str] = []
-    skip_locked: bool = False
-    # What the window shows: the whole list as a number, and the files of this group.
-    shown_state: int | None = None
-    file_paths: list[str] = []
-
-
 class DecideGroupRequest(BaseModel):
     """Body for POST /api/action/decide-group: the decision for one whole group."""
 

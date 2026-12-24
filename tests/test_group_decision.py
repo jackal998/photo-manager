@@ -1,7 +1,6 @@
 """The decision for one whole group: saved by one request, shown again, taken back by Undo."""
 from __future__ import annotations
 
-import shutil
 import sqlite3
 from contextlib import closing
 
@@ -10,11 +9,12 @@ from fastapi.testclient import TestClient
 
 from app.web.main import create_app
 from core.app_service import action_service
-from core.app_service.action_service import apply_best_copy, bulk_decide
+from core.app_service.action_service import bulk_decide
 from core.app_service.review_service import load_review
 from infrastructure.manifest_repository import ManifestRepository
 from scanner.dedup import ManifestRow
 from scanner.manifest import write_manifest
+from tests.keep_best import keep_best
 
 FILES = ("a1", "a2", "a3", "a4", "b1", "b2")
 
@@ -246,39 +246,42 @@ def test_the_other_actions_answer_with_the_mark(lib, monkeypatch):
     assert [group["handled"] for group in answer["groups"]] == [True, True]
 
 
+# name -> (the rows, what "Keep best" does to each: "keep" also locks, None leaves alone)
 GROUPS = {
-    "a byte copy and a near one": [
-        _row("a.jpg", score=0.9), _row("b.jpg", "EXACT", score=0.5), _row("c.jpg", "REVIEW_DUPLICATE", score=0.4)],
-    "the copy scores best": [_row("a.jpg", score=0.5), _row("b.jpg", "EXACT", score=0.9)],
-    "an unsure match": [
-        _row("a.jpg", score=0.9), _row("b.jpg", "REVIEW_DUPLICATE", score=0.5, match_confidence="low"),
-        _row("c.jpg", "EXACT", score=0.4, match_confidence="high")],
-    "a video without a score": [_row("a.heic", score=0.9), _row("a.mov", score=None), _row("b.heic", "EXACT")],
-    "no score at all": [_row("a.mov", score=None), _row("b.mov", "EXACT", score=None)],
-    "a raw keeper": [
-        _row("a.dng", score=0.9), _row("a.jpg", "EXACT", score=0.6), _row("b.jpg", "EXACT", score=0.4)],
-    "a burst": [
-        _row("1.jpg", score=0.9, content_group_id="p1"), _row("1b.jpg", "EXACT", score=0.3, content_group_id="p1"),
-        _row("2.jpg", "REVIEW_DUPLICATE", score=0.8, content_group_id="p2"),
-        _row("2b.jpg", "EXACT", score=0.7, content_group_id="p2")],
+    "a byte copy and a near one": (
+        [_row("a.jpg", score=0.9), _row("b.jpg", "EXACT", score=0.5), _row("c.jpg", "REVIEW_DUPLICATE", score=0.4)],
+        ["keep", "delete", "delete"]),
+    "the copy scores best": ([_row("a.jpg", score=0.5), _row("b.jpg", "EXACT", score=0.9)], [None, "keep"]),
+    "an unsure match": (
+        [_row("a.jpg", score=0.9), _row("b.jpg", "REVIEW_DUPLICATE", score=0.5, match_confidence="low"),
+         _row("c.jpg", "EXACT", score=0.4, match_confidence="high")],
+        ["keep", None, "delete"]),
+    "a video without a score": (
+        [_row("a.heic", score=0.9), _row("a.mov", score=None), _row("b.heic", "EXACT")], ["keep", None, "delete"]),
+    "no score at all": ([_row("a.mov", score=None), _row("b.mov", "EXACT", score=None)], [None, None]),
+    "a raw keeper": (
+        [_row("a.dng", score=0.9), _row("a.jpg", "EXACT", score=0.6), _row("b.jpg", "EXACT", score=0.4)],
+        ["keep", None, "delete"]),
+    "a burst": (
+        [_row("1.jpg", score=0.9, content_group_id="p1"), _row("1b.jpg", "EXACT", score=0.3, content_group_id="p1"),
+         _row("2.jpg", "REVIEW_DUPLICATE", score=0.8, content_group_id="p2"),
+         _row("2b.jpg", "EXACT", score=0.7, content_group_id="p2")],
+        ["keep", "delete", None, "delete"]),
 }
 
 
-@pytest.mark.parametrize("rows", GROUPS.values(), ids=GROUPS)
-def test_the_suggestion_is_what_keep_best_writes(tmp_path, rows):
-    """Catches: the screen shows one file as the one that goes and "Keep best" marks another."""
-    path, copy = tmp_path / "m.sqlite", tmp_path / "copy.sqlite"
+@pytest.mark.parametrize(("rows", "expected"), GROUPS.values(), ids=GROUPS)
+def test_keep_best_saves_what_the_rows_suggest(tmp_path, rows, expected):
+    path = tmp_path / "m.sqlite"
     write_manifest(rows, path)
-    ManifestRepository().ensure_schema(str(path))
-    with closing(sqlite3.connect(path)) as conn, conn:  # a mark that tells a written row from one left alone
-        conn.execute("UPDATE migration_manifest SET user_decision = 'ignore'")
     [group] = load_review(str(path))["groups"]
-    shutil.copy(path, copy)
-    apply_best_copy(str(copy), 1)
-    written = {("", True): "keep", ("delete", False): "delete", ("ignore", False): None}
-    [after] = load_review(str(copy))["groups"]
-    assert {row["file_path"]: row["suggestion"] for row in group["items"]} == {
-        row["file_path"]: written[row["user_decision"], row["is_locked"]] for row in after["items"]}
+    plan = dict(zip((row.source_path for row in rows), expected, strict=True))
+    assert {row["file_path"]: row["suggestion"] for row in group["items"]} == plan
+    keep_best(path)
+    stored = {"keep": ("", True), "delete": ("delete", False), None: ("", False)}
+    [after] = load_review(str(path))["groups"]
+    assert {row["file_path"]: (row["user_decision"], row["is_locked"]) for row in after["items"]} == {
+        name: stored[what] for name, what in plan.items()}
 
 
 def test_the_files_of_one_live_photo_carry_its_identifier(tmp_path):

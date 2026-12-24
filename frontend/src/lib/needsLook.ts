@@ -31,10 +31,22 @@ export function groupNeedsLook(group: Group, below: ConfirmBelow): boolean {
   return group.items.some((row) => rowNeedsLook(row, below));
 }
 
-/** The number of GROUPS (not rows) that need a look under `below`. */
-export function countNeedsLook(
+/** What a group is to the user: still to look at, decided, or never in question.
+ *  "Handled" on a group that needs no look says nothing. */
+export function groupLook(
+  group: Group,
+  below: ConfirmBelow
+): "left" | "handled" | "none" {
+  if (!groupNeedsLook(group, below)) return "none";
+  return group.handled ? "handled" : "left";
+}
+
+/** The number of GROUPS (not rows) that are left, and that are handled. */
+export function countLook(
   groups: readonly Group[],
   below: ConfirmBelow
-): number {
-  return groups.filter((group) => groupNeedsLook(group, below)).length;
+): { left: number; handled: number } {
+  const count = { left: 0, handled: 0, none: 0 };
+  for (const group of groups) count[groupLook(group, below)] += 1;
+  return { left: count.left, handled: count.handled };
 }

@@ -12,7 +12,7 @@
 //   7. Clicking Lock calls store.setLocks(targetPaths, true) and onClose.
 //   8. Clicking Unlock calls store.setLocks(targetPaths, false) and onClose.
 //   9. Clicking Open folder calls store.revealInExplorer(filePath) and onClose.
-//  10. Clicking Apply best copy calls store.applyBestCopy(groupNumber) and onClose.
+//  10. Clicking Keep best calls store.keepBest(groupNumber), asking about locks.
 //  11. Pressing Esc calls onClose.
 //  12. Clicking outside the menu calls onClose.
 //  13. Multi-target: the decision/lock verbs act on the WHOLE targetPaths set,
@@ -23,7 +23,7 @@
 //  15. (#735) Group variant: renders By-Field + Remove + Apply-best-copy
 //      (#744), hides Execute-selected/Keep/Delete/Lock/Open-folder; Remove
 //      calls removeFromList with the group's member paths (targetPaths);
-//      Apply-best-copy calls applyBestCopy(groupNumber) regardless of variant.
+//      Keep best calls keepBest(groupNumber) regardless of variant.
 //  16. (#897) The menu is placed through lib/menuPlacement from its measured
 //      size: in a short window it flips above the cursor, and when taller than
 //      the window it scrolls inside it.
@@ -86,7 +86,7 @@ describe("ContextMenu", () => {
   let setLocksMock: ReturnType<typeof vi.fn>;
   let revealMock: ReturnType<typeof vi.fn>;
   let openActionDialogMock: ReturnType<typeof vi.fn>;
-  let applyBestCopyMock: ReturnType<typeof vi.fn>;
+  let keepBestMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     setDecisionsMock = vi.fn().mockResolvedValue(undefined);
@@ -94,14 +94,14 @@ describe("ContextMenu", () => {
     setLocksMock = vi.fn().mockResolvedValue(undefined);
     revealMock = vi.fn().mockResolvedValue(undefined);
     openActionDialogMock = vi.fn();
-    applyBestCopyMock = vi.fn().mockResolvedValue(undefined);
+    keepBestMock = vi.fn().mockResolvedValue(undefined);
     useAppStore.setState({
       setDecisions: setDecisionsMock,
       removeFromList: removeFromListMock,
       setLocks: setLocksMock,
       revealInExplorer: revealMock,
       openActionDialog: openActionDialogMock,
-      applyBestCopy: applyBestCopyMock,
+      keepBest: keepBestMock,
     } as never);
   });
 
@@ -188,11 +188,11 @@ describe("ContextMenu", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it("Apply best copy calls applyBestCopy(groupNumber) and onClose", async () => {
+  it("Keep best decides the group, asking about locks, and closes", async () => {
     const user = userEvent.setup();
     const { onClose } = renderMenu();
     await user.click(screen.getByTestId(CTX_APPLY_BEST_COPY));
-    expect(applyBestCopyMock).toHaveBeenCalledWith(GROUP_NUMBER);
+    expect(keepBestMock).toHaveBeenCalledWith(GROUP_NUMBER, { askAboutLocks: true });
     expect(onClose).toHaveBeenCalledOnce();
   });
 
@@ -359,11 +359,11 @@ describe("ContextMenu", () => {
       expect(openActionDialogMock).toHaveBeenCalledWith(undefined, null);
     });
 
-    it("Apply best copy calls applyBestCopy(groupNumber) regardless of variant", async () => {
+    it("Keep best decides the group regardless of variant", async () => {
       const user = userEvent.setup();
       const { onClose } = renderMenu(false, GROUP_PATHS, { variant: "group" });
       await user.click(screen.getByTestId(CTX_APPLY_BEST_COPY));
-      expect(applyBestCopyMock).toHaveBeenCalledWith(GROUP_NUMBER);
+      expect(keepBestMock).toHaveBeenCalledWith(GROUP_NUMBER, { askAboutLocks: true });
       expect(onClose).toHaveBeenCalledOnce();
     });
   });

@@ -16,6 +16,7 @@ import {
   MAIN_DENSITY_COMPACT,
   MAIN_STATUS_BAR,
   MAIN_STATUS_DELETE_COUNT,
+  MAIN_STATUS_HANDLED,
   MAIN_STATUS_NEEDS_LOOK,
   MAIN_STATUS_RECLAIM,
   MAIN_STATUS_STRIP,
@@ -125,7 +126,7 @@ describe("StatusBar needs-look toggle (PR-3)", () => {
     localStorage.clear();
     useI18nStore.setState({ locale: "en", catalog: {} });
     useAppStore.setState({
-      resultView: { ...useAppStore.getState().resultView, needsLookOnly: false },
+      resultView: { ...useAppStore.getState().resultView, needsLookOnly: false, handledOnly: false },
     });
   });
 
@@ -146,6 +147,34 @@ describe("StatusBar needs-look toggle (PR-3)", () => {
     seed([{ ...mkRow("a.jpg"), confidence_level: "high" } as FileRow]);
     render(<StatusBar statusText="1 group · 1 file" />);
     expect(screen.getByTestId(MAIN_STATUS_NEEDS_LOOK)).toBeDisabled();
+  });
+
+  it("counts what is left and what is handled, and only one of the two is ever on", async () => {
+    seed([]);
+    const group = (n: number, handled: boolean) => ({
+      group_number: n,
+      member_count: 1,
+      items: [{ ...mkRow(`${n}.jpg`), confidence_level: "medium" } as FileRow],
+      handled,
+    });
+    act(() => {
+      useAppStore.setState((s) => {
+        s.manifest.groups = [group(1, false), group(2, false), group(3, true)];
+      });
+    });
+    render(<StatusBar statusText="3 groups" />);
+    const left = screen.getByTestId(MAIN_STATUS_NEEDS_LOOK);
+    const handled = screen.getByTestId(MAIN_STATUS_HANDLED);
+    expect(left).toHaveTextContent("2");
+    expect(handled).toHaveTextContent("✓ Handled · 1");
+
+    await userEvent.click(left);
+    await userEvent.click(handled);
+    expect(left).toHaveAttribute("aria-pressed", "false");
+    expect(handled).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(left);
+    expect(left).toHaveAttribute("aria-pressed", "true");
+    expect(handled).toHaveAttribute("aria-pressed", "false");
   });
 });
 

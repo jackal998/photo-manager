@@ -68,6 +68,11 @@ export interface FileRow {
    *  (REVIEW_DUPLICATE: pixels differ), "low", or null (unrated, ignored). The
    *  server computes it; the client never derives it from an English prefix. */
   confidence_level?: "high" | "medium" | "low" | null;
+  /** What "Keep best" does with this file; null: it leaves the file alone. */
+  suggestion?: "keep" | "delete" | null;
+  /** The same value on a still and a clip of one Live Photo capture, only when
+   *  the group holds both. */
+  live_capture?: string | null;
 }
 
 /** PR-3 — the auto-select confirm threshold: a group with a row below it needs
@@ -85,6 +90,8 @@ export interface Group {
   group_number: number;
   member_count: number;
   items: FileRow[];
+  /** The user has decided this group (Keep best, Keep all, Done as marked). */
+  handled?: boolean;
 }
 
 export interface ManifestResponse {
@@ -424,19 +431,29 @@ export interface BulkDecideResult {
 }
 
 // ---------------------------------------------------------------------------
-// POST /api/action/apply-best-copy request type (#744).
-// Response reuses BulkDecideResult — same shape (matched, affected_paths,
-// action_applied="apply_best_copy", groups).
+// POST /api/action/decide-group: one decision about a whole group
 // ---------------------------------------------------------------------------
 
-export interface ApplyBestCopyRequest {
+/** One file's mark and lock. */
+export interface RowState {
+  file_path: string;
+  decision: DecisionValue;
+  locked: boolean;
+}
+
+/** The complete wanted state: a file in neither list loses its delete mark. */
+export interface DecideGroupRequest {
   manifest_path: string;
-  group_number: number;
-  confirmed_locked?: string[];
-  // Apply to the unlocked subset only (mutually exclusive with confirmed_locked).
-  skip_locked?: boolean;
-  /** `listState` of the list shown. Without it the answer is the whole list. */
-  shown_state?: number;
   /** The files shown in this group: the server writes nothing when they are others now. */
-  file_paths?: string[];
+  file_paths: string[];
+  delete_paths: string[];
+  /** Files that end as kept and locked. */
+  lock_paths: string[];
+  confirmed_locked: string[];
+}
+
+export interface DecideGroupResult {
+  before: RowState[];
+  after: RowState[];
+  handled_before: boolean;
 }

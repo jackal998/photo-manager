@@ -854,7 +854,9 @@ FRONTEND_SRC = REPO / "frontend" / "src"
 _CONFIRMED_ALLOWLIST: dict[str, str] = {
     "api/client.ts": "the decision PATCH builder, the one place the wire key is set",
     "store/types.ts": "the setDecisions contract (opts.confirmedLocked)",
-    "store/useAppStore.ts": "setDecisions and the Undo of Keep best name their confirmed rows",
+    "store/groupDecision.ts": "a group decision and its Undo name their confirmed rows",
+    "lib/groupState.ts": "a confirmed row loses its lock on the screen as on the server",
+    "store/useAppStore.ts": "setDecisions and the Undo of a bulk verb name their confirmed rows",
     "components/dialogs/LockConfirmDialog.tsx": "Unlock & Apply names the rows the dialog showed",
     "components/action/ActionDialog.tsx": "bulk decide names the rows Unlock & Apply showed (A8)",
     "components/execute/ExecuteDialog.tsx": "types the execute re-send's confirmed rows (A8)",

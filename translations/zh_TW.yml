@@ -424,12 +424,18 @@ web:
     marked_to_delete: "⊗ {count} 個待刪除"
     reclaims: "↺ 可回收 {size}"
     needs_look: "⚑ 需要你看 · {count}"
-    needs_look_tip: "只顯示信心低於確認門檻（進階設定）的群組。再按一次顯示全部。"
+    needs_look_tip: "只顯示你還要看的群組：信心低於確認門檻（進階設定），而且尚未處理。再按一次顯示全部。"
+    handled: "✓ 已處理 · {count}"
+    handled_tip: "只顯示你已決定的群組。再按一次顯示全部。"
   # 單一插槽的復原提示（#878 slice G / Q5）。「保留最佳 · 其餘刪除」不再有確認
   # 對話框，這段文字就是使用者唯一得到的說明；鎖定那一行是按鈕的承諾：永遠不會
   # 覆蓋鎖定，而且跳過時一定要說出來。中文沒有單複數變化，兩個鍵刻意相同。
   toast:
     keep_best: "群組 {n} · 已標記 {count} 個{fileWord}待刪除"
+    # 群組標頭的「全部保留」與「依目前標記完成」。
+    group_decided: "群組 {g}：保留 {k} 個{fileWord}，{d} 個已標記為刪除。"
+    group_all_kept: "群組 {g}：{m} 個{fileWord}全部保留，沒有標記。"
+    group_none_kept: "群組 {g}：沒有保留檔案，{d} 個已標記為刪除。"
     # slice TB 的工具列批次動作共用同一個插槽。選取範圍可能跨群組，所以句子改
     # 為說出「動作」；{verb} 由 web.decision.* 帶入，與列控制項、右鍵選單同一套
     # 用語。
@@ -454,7 +460,9 @@ web:
     classify_failed: "無法檢查單一群組。"
     save_failed: "無法儲存清單檔。"
     bulk_decide_failed: "無法套用批次動作。"
-    apply_best_copy_failed: "無法套用最佳版本決策。"
+    group_not_saved: "群組 {g} 無法儲存。"
+    group_not_saved_left: "群組 {g} 無法儲存，仍需要你決定。"
+    marks_not_saved: "有一項變更無法儲存，所以沒有刪除任何檔案。請查看清單後再試一次。"
     reveal_failed: "無法開啟檔案總管。"
     already_running: "已有動作正在執行中 — 請等待它完成。"
     group_changed: "清單已在另一個視窗變更，所以這次沒有標記任何檔案。現在顯示的是最新清單。"
@@ -787,7 +795,7 @@ web:
     title_execute: "刪除範圍內有鎖定的檔案"
     title_remove: "略過範圍內有鎖定的檔案"
     title_decision: "有鎖定的列受影響"
-    title_apply_best_copy: "此群組中有鎖定的列"
+    title_decide_group: "此群組中有鎖定的列"
     title_prune: "鎖定的單一群組"
     title_restore: "鎖定的列將回到檢閱"
     body_execute: "{n} 個鎖定的{fileWord}即將被刪除（移至資源回收筒）。可解鎖並繼續，或不處理鎖定的檔案。"
@@ -795,7 +803,7 @@ web:
     body_execute_mixed: "{deleteN} 個鎖定的{deleteWord}即將被刪除（移至資源回收筒），{skipN} 個鎖定的{skipWord}即將被略過（保留在磁碟上，從本次檢閱中移出）。可解鎖並繼續，或不處理鎖定的檔案。"
     body_remove: "{n} 個鎖定的{fileWord}即將被略過（保留在磁碟上，從本次檢閱中移出）。可解鎖並略過，或僅略過未鎖定的檔案。"
     body_decision: "設定此決策將變更 {originalPathsLen} 列；其中 {n} 列已鎖定。目前尚未刪除任何項目 — 這只是將決策排入佇列。可解鎖並全部設定、僅設定未鎖定的列，或取消。"
-    body_apply_best_copy: "套用最佳版本決策到此群組將影響包含 {n} 個鎖定{rowWord}的項目。目前尚未刪除任何項目 — 這只是將保留/刪除決策排入佇列。可解鎖並全部套用、僅套用至未鎖定的列，或取消。"
+    body_decide_group: "你對此群組的決定會變更 {n} 個鎖定的{rowWord}。目前尚未刪除任何項目 — 這只會設定標記。可解鎖並全部套用、僅套用至未鎖定的列，或取消。"
     body_prune: "{n} 個鎖定的單一{groupWord}將被清除。可解鎖並清除，或將其保留在清單中。"
     body_restore: "{n} 個鎖定的{fileWord}即將回到檢閱並解除鎖定。不會刪除任何項目：還原的檔案仍保留在磁碟上。可解鎖並還原，僅還原未鎖定的檔案，或取消。"
     cancel: "取消"
@@ -935,6 +943,15 @@ web:
     # 會動到被篩選隱藏的列，而標頭顯示的卻是篩選後的數量。選擇停用而非縮小
     # 範圍 —— 只從看得見的子集挑「最佳」是另一個、而且會悄悄出錯的決定。
     keep_best_filtered: "清除篩選後才能使用保留最佳"
+    # 第二個按鈕只出現在需要看的群組；文字依標記而定。
+    keep_all: "全部保留"
+    done_as_marked: "依目前標記完成"
+    done_filtered: "清除篩選後才能使用這個按鈕"
+    # 已決定的群組在標頭顯示的標籤。
+    handled: "✓ 已處理"
+    # 狀態列的切換鈕開啟、但沒有群組可顯示時。
+    none_left: "沒有要看的群組了。"
+    none_handled: "還沒有已處理的群組。"
   delete_confirm:
     title_groups: "整個群組將被刪除"
     title_all: "刪除所有檔案？"

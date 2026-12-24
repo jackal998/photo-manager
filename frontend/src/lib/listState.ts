@@ -15,7 +15,7 @@ const TABLE = Uint32Array.from({ length: 256 }, (_, byte) => {
 export function listState(groups: readonly Group[]): number {
   const lines: string[] = [];
   for (const group of groups) {
-    lines.push(String(group.group_number));
+    lines.push(`${group.group_number}\t${group.handled ? 1 : 0}`);
     for (const row of group.items) {
       lines.push(`${row.file_path}\t${row.user_decision}\t${row.is_locked ? 1 : 0}`);
     }

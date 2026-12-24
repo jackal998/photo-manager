@@ -33,7 +33,7 @@ import type { ChangeEvent, KeyboardEvent } from "react";
 import { useT } from "@/i18n/useT";
 import { useAppStore } from "@/store/useAppStore";
 import { deleteTotals } from "@/lib/deleteTotals";
-import { visibleSelectedPaths } from "@/lib/rowFilter";
+import { lookFilter, visibleSelectedPaths } from "@/lib/rowFilter";
 import { toolbarShedPlan } from "@/lib/toolbarShed";
 import { DECISION_VOCAB } from "@/components/result/DecisionControl";
 import type { DecisionValue } from "@/api/types";
@@ -148,10 +148,8 @@ export function Toolbar({
   const setFilterText = useAppStore((s) => s.setFilterText);
   const selectedPaths = useAppStore((s) => s.selection.selectedPaths);
   const applyBulkDecision = useAppStore((s) => s.applyBulkDecision);
-  // PR-3 — the needs-look toggle narrows the visible set the label counts.
-  const needsLookOnly = useAppStore((s) => s.resultView.needsLookOnly ?? false);
-  const confirmBelow = useAppStore((s) => s.manifest.confirmBelow ?? "high");
-  const needsLookBelow = needsLookOnly ? confirmBelow : null;
+  // The two switches of the status strip narrow the visible set the label counts.
+  const look = useAppStore(lookFilter);
   // #906 — read off the whole manifest, never the filtered view: this is the
   // number Execute acts on (see lib/deleteTotals.ts).
   const groups = useAppStore((s) => s.manifest.groups);
@@ -167,9 +165,8 @@ export function Toolbar({
   // rows nobody can see (lib/rowFilter.ts).
   const selectedCount = useMemo(
     () =>
-      visibleSelectedPaths(groups, filterText, selectedPaths, needsLookBelow)
-        .length,
-    [groups, filterText, selectedPaths, needsLookBelow]
+      visibleSelectedPaths(groups, filterText, selectedPaths, look).length,
+    [groups, filterText, selectedPaths, look]
   );
 
   // Shed the manifest-open pair on a narrow strip. Measured off the strip

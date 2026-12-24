@@ -18,12 +18,13 @@
 // to "is this session worth continuing"». They count the WHOLE manifest, not
 // the filtered view (lib/deleteTotals.ts explains why).
 
+import { useMemo } from "react";
 import { useT } from "@/i18n/useT";
 import { useAppStore } from "@/store/useAppStore";
 import { describeApiError } from "@/lib/apiErrorText";
 import { formatBytes } from "@/lib/format";
 import { deleteTotals } from "@/lib/deleteTotals";
-import { countNeedsLook } from "@/lib/needsLook";
+import { countLook } from "@/lib/needsLook";
 import type { Density } from "@/lib/density";
 import {
   MAIN_DENSITY_COMFORTABLE,
@@ -33,6 +34,7 @@ import {
   MAIN_STATUS_BAR,
   MAIN_STATUS_ERROR,
   MAIN_STATUS_DELETE_COUNT,
+  MAIN_STATUS_HANDLED,
   MAIN_STATUS_NEEDS_LOOK,
   MAIN_STATUS_RECLAIM,
   MAIN_STATUS_STRIP,
@@ -68,6 +70,14 @@ function ApiErrorDetail({ raw, t }: { raw: string; t: Translate }) {
 const DENSITY_BTN =
   "h-[22px] rounded-[5px] px-[10px] text-[11px] font-semibold leading-none " +
   "focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-warm";
+
+// The two switches that narrow the list: 24px, on = the selection tint in 600.
+const SWITCH_BTN =
+  "h-[24px] flex-shrink-0 whitespace-nowrap rounded-[8px] border border-hairline-input " +
+  "px-[10px] text-[12px] leading-none text-ink disabled:opacity-40 " +
+  "focus:outline-none focus-visible:ring-2 focus-visible:ring-warm";
+const switchTone = (on: boolean) =>
+  on ? "bg-select font-semibold" : "bg-panel hover:bg-panel-hover";
 
 function DensityToggle() {
   const t = useT();
@@ -127,13 +137,16 @@ export function StatusBar({ statusText }: StatusBarProps) {
   const executeError = useAppStore((s) => s.execute.executeError);
   const executeOpen = useAppStore((s) => s.execute.executeOpen);
   const { count: deleteCount, bytes: deleteBytes } = deleteTotals(manifest.groups);
-  // PR-3 — the "Needs your look" toggle counts groups over the whole manifest,
-  // like the delete counter, so it reads the same with the filter on or off.
+  // PR-3 — both switches count groups over the whole manifest, like the delete
+  // counter, so they read the same with a filter on or off.
   const needsLookOnly = useAppStore((s) => s.resultView.needsLookOnly ?? false);
   const setNeedsLookOnly = useAppStore((s) => s.setNeedsLookOnly);
-  const needsLookCount = countNeedsLook(
-    manifest.groups,
-    manifest.confirmBelow ?? "high"
+  const handledOnly = useAppStore((s) => s.resultView.handledOnly ?? false);
+  const setHandledOnly = useAppStore((s) => s.setHandledOnly);
+  const { groups, confirmBelow } = manifest;
+  const look = useMemo(
+    () => countLook(groups, confirmBelow ?? "high"),
+    [groups, confirmBelow]
   );
 
   // Both figures render together, at zero as well, whenever a manifest is
@@ -168,23 +181,37 @@ export function StatusBar({ statusText }: StatusBarProps) {
             </span>
           </>
         )}
+        <span className="min-w-0 flex-1" />
         <button
           type="button"
           aria-pressed={needsLookOnly}
           data-testid={MAIN_STATUS_NEEDS_LOOK}
           title={t(
             "web.status.needs_look_tip",
-            "Show only the groups whose confidence is below your confirm threshold (Advanced settings). Click again to show all."
+            "Show only the groups you still have to look at: confidence below your confirm threshold (Advanced settings), not handled yet. Click again to show all."
           )}
-          disabled={needsLookCount === 0 && !needsLookOnly}
+          disabled={look.left === 0 && !needsLookOnly}
           onClick={() => setNeedsLookOnly(!needsLookOnly)}
-          className="whitespace-nowrap px-1 disabled:opacity-40"
+          className={`${SWITCH_BTN} ${switchTone(needsLookOnly)}`}
         >
           {t("web.status.needs_look", "⚑ Needs your look · {count}", {
-            count: needsLookCount,
+            count: look.left,
           })}
         </button>
-        <span className="min-w-0 flex-1" />
+        <button
+          type="button"
+          aria-pressed={handledOnly}
+          data-testid={MAIN_STATUS_HANDLED}
+          title={t(
+            "web.status.handled_tip",
+            "Show only the groups you have decided. Click again to show all."
+          )}
+          disabled={!showTotals && !handledOnly}
+          onClick={() => setHandledOnly(!handledOnly)}
+          className={`${SWITCH_BTN} ${switchTone(handledOnly)}`}
+        >
+          {t("web.status.handled", "✓ Handled · {count}", { count: look.handled })}
+        </button>
         {/* «Right-aligned, because it is a view preference and belongs
             furthest from the data.» */}
         <span className="whitespace-nowrap text-ink-hairline">

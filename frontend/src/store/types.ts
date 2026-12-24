@@ -1,7 +1,8 @@
 // Zustand store STATE + ACTIONS interface — types only, no implementation.
 // The concrete store (useAppStore) imports this and satisfies it.
 
-import type { BulkDecideResult, ConfirmBelow, DecisionValue, ExecuteResult, Group, SettingsMap, WebScanRequest } from "../api/types";
+import type { BulkDecideResult, ConfirmBelow, DecisionValue, ExecuteResult, Group, RowState, SettingsMap, WebScanRequest } from "../api/types";
+import type { WritableDraft } from "immer";
 import type { ColumnId, SortDirection } from "../lib/resultColumns";
 import type { DecisionSnapshot } from "../lib/decisionSort";
 import type { PanelId } from "../lib/panelWidths";
@@ -172,6 +173,9 @@ export interface ResultViewState {
    * filterText. Optional so the ResultTree test literals still typecheck.
    */
   needsLookOnly?: boolean;
+  /** The "Handled" switch: only groups the user has decided. The two switches
+   *  exclude each other. */
+  handledOnly?: boolean;
   /**
    * #923 — the decisions the Action sort ordered by (lib/decisionSort.ts),
    * captured when that sort was applied or last re-sorted; null whenever
@@ -193,7 +197,7 @@ export interface ResultViewState {
 // Undo toast (#878, layout slice G — open questions Q5)
 // ---------------------------------------------------------------------------
 
-/** One row's decision + lock as they were BEFORE a keep-best write. */
+/** One row's decision + lock as they were BEFORE a bulk write. */
 export interface KeepBestSnapshotRow {
   file_path: string;
   decision: DecisionValue;
@@ -201,31 +205,31 @@ export interface KeepBestSnapshotRow {
 }
 
 /**
- * The single-slot undo toast raised by "Keep best · delete rest".
+ * The single-slot undo toast.
  *
- * Q5 refused a confirm dialog — «the button does not delete anything … A
- * confirm dialog in front of a reversible, non-destructive action is the
- * classic way to teach people to dismiss dialogs without reading, which then
- * costs you at Execute, where the dialog matters» — and asked for an undo
- * toast instead. That makes the toast the ONLY safety net on a bulk write, so
- * it carries the state needed to reverse it rather than a re-run of the
- * action's inverse.
+ * Q5 refused a confirm dialog for "Keep best · delete rest" — «the button does
+ * not delete anything … A confirm dialog in front of a reversible,
+ * non-destructive action is the classic way to teach people to dismiss dialogs
+ * without reading, which then costs you at Execute, where the dialog matters» —
+ * and asked for an undo toast instead. That makes the toast the safety net on a
+ * bulk write.
  *
- * SINGLE SLOT, deliberately (the plan's "Pending owner" item 4 asks what
- * happens on a run of consecutive keep-bests): a second keep-best REPLACES
- * this object, so Undo always reverses exactly the latest action and never a
- * half-remembered stack. The alternative — queued toasts, each undoing its own
- * write — makes "which one does Undo undo?" a question the user has to answer
- * while a 6-second timer runs.
+ * SINGLE SLOT, deliberately: a second write REPLACES this object, so Undo always
+ * reverses exactly the latest action. The alternative — queued toasts, each
+ * undoing its own write — makes "which one does Undo undo?" a question the user
+ * has to answer while a 6-second timer runs.
  */
 export interface UndoToast {
   /** Monotonic; a new write gets a new id, which restarts the timer. */
   id: number;
   /**
    * Which bulk write raised it (#878 slice TB widened this from keep-best
-   * only). The two differ in what their sentence can say: keep-best names ONE
-   * group and always writes `delete`, a toolbar verb acts on a ctrl/shift
-   * selection that may span groups and writes whichever decision was pressed.
+   * only). A toolbar verb acts on a ctrl/shift selection that may span groups
+   * and writes whichever decision was pressed.
+   *
+   * "keep-best" and "group-done" (Keep all, Done as marked) are about ONE group,
+   * the one in `groupDecision`; their Undo is `undoGroupDecision`, which holds
+   * the state to restore, so their `snapshot` is empty.
    *
    * "skip-now" (#909) is the immediate Skip — the context menu's "Skip now"
    * and List → Skip Selected now — which FINALIZES `outcome='ignored'` rather
@@ -239,11 +243,12 @@ export interface UndoToast {
    */
   kind:
     | "keep-best"
+    | "group-done"
     | "bulk-decision"
     | "bulk-lock"
     | "bulk-unlock"
     | "skip-now";
-  /** The group keep-best acted on; null for a toolbar verb (see `kind`). */
+  /** The group a group decision is about; null for a toolbar verb. */
   groupNumber: number | null;
   /**
    * The decision a toolbar verb wrote — the word its sentence uses. Null for
@@ -251,8 +256,12 @@ export interface UndoToast {
    * keeper) and so has no single verb to name.
    */
   decision: DecisionValue | null;
-  /** Rows the write actually changed — the number the toast reports. */
+  /** The number the toast reports: rows the write changed; for a group
+   *  decision, the files of the group that are marked for delete after it. */
   affectedCount: number;
+  /** Group decision only: files kept, and all files of the group. */
+  keptCount?: number;
+  totalCount?: number;
   /**
    * Locked rows the write left untouched. Q5 for keep-best («it must never
    * override a lock, and it must say so when it skips one»); L5 attaches the
@@ -274,24 +283,65 @@ export interface UndoToast {
   /** True while an Undo is in flight, so the button cannot fire twice. */
   undoing: boolean;
   /**
-   * keep-best and bulk-lock (A7, #999): the rows whose lock THIS action created, i.e.
-   * `snapshot.locked === false` and `is_locked === true` after the write. Undo
-   * confirms exactly these by name. A keeper that was already locked before the
-   * action is not here, so its Undo asks again (D10 ruling (a)). Absent on the
-   * toolbar toast, which has none.
+   * bulk-lock (A7, #999): the rows whose lock THIS action created. Undo confirms
+   * exactly these by name. Absent on the toolbar toast, which has none.
    */
   actionLocked?: string[];
 }
 
 /**
- * Options for `undoKeepBest` (A7). Both are set only by LockConfirmDialog's
- * op="undo" buttons: `confirmedLocked` adds the dialog's rows to the toast's
- * `actionLocked` ("Unlock & Apply"); `excludePaths` leaves those rows out of
+ * Options for `undoBulk` and `undoGroupDecision` (A7). Both are set only by LockConfirmDialog's
+ * op="undo" buttons: `confirmedLocked` adds the dialog's rows to the locks
+ * the action itself made ("Unlock & Apply"); `excludePaths` leaves those rows out of
  * the write ("Unlocked only").
  */
-export interface UndoKeepBestOpts {
+export interface UndoOpts {
   confirmedLocked?: string[];
   excludePaths?: string[];
+}
+
+// ---------------------------------------------------------------------------
+// Decisions about a whole group
+// ---------------------------------------------------------------------------
+
+/** "view" is the full-window view, which shows its own message, not the toast. */
+export type GroupDecisionSource = "keep-best" | "keep-all" | "as-marked" | "view";
+
+export interface DecideGroupArgs {
+  groupNumber: number;
+  /** The complete wanted state: every row not named here is kept. */
+  deletePaths: readonly string[];
+  lockPaths: readonly string[];
+  source: GroupDecisionSource;
+  /** Locked rows the user agreed to change. */
+  confirmedLocked?: readonly string[];
+  /** Locked files left alone on purpose, for the message. */
+  lockedLeft?: number;
+  /** The group as it was asked about: an answer to the lock question counts only
+   *  for this list and these files. */
+  pressed?: { manifestPath: string; filePaths: readonly string[] };
+}
+
+export type GroupDecisionResult =
+  | { ok: true }
+  | {
+      ok: false;
+      /** "locked": the question is open. "nothing": there was nothing to undo. */
+      reason: "no_list" | "locked" | "group_changed" | "failed" | "nothing";
+    };
+
+/** The last decision about a group: what its Undo restores. */
+export interface GroupDecision {
+  id: number;
+  manifestPath: string;
+  groupNumber: number;
+  source: GroupDecisionSource;
+  before: RowState[];
+  after: RowState[];
+  handledBefore: boolean;
+  lockedLeft: number;
+  /** True while its Undo is on its way. */
+  undoing: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -305,7 +355,7 @@ export interface UndoKeepBestOpts {
 export interface LockConflict {
   /** The paths the server reported as locked. */
   paths: string[];
-  op: "execute" | "remove" | "prune" | "decision" | "apply-best-copy" | "restore" | "undo";
+  op: "execute" | "remove" | "prune" | "decision" | "decide-group" | "restore" | "undo";
   /**
    * The original path list that triggered the conflict.
    * - execute: all decided paths that were in scope at call time (null means
@@ -315,7 +365,7 @@ export interface LockConflict {
    *   to continue, not a re-runnable original scope.
    * - decision: the full path list passed to setDecision/setDecisions that
    *   triggered the conflict.
-   * - apply-best-copy: the files of the pressed group, sent again on retry
+   * - decide-group: the files of the pressed group, sent again on retry
    *   (see `groupNumber` and `manifestPath` below).
    * - restore: the restore path list (the Undo's skipped rows + pruned
    *   singletons) — the retry re-runs restoreToReview over it (#981).
@@ -329,13 +379,14 @@ export interface LockConflict {
    */
   pendingDecision?: DecisionValue;
   /**
-   * Set only when ``op === "apply-best-copy"`` — the group_number to re-run
-   * applyBestCopy against on "Unlock & Apply" / "Unlocked Only". Undefined
-   * for every other op.
+   * Set only when ``op === "decide-group"``: the group, the list it was pressed
+   * in, and the wanted state its two answers are built from.
    */
   groupNumber?: number;
-  /** Set only when ``op === "apply-best-copy"``: the list the group was pressed in. */
   manifestPath?: string;
+  decide?: Pick<DecideGroupArgs, "deletePaths" | "lockPaths" | "source">;
+  /** `op === "undo"`: it is the Undo of a group decision, not of a bulk verb. */
+  undoesGroup?: boolean;
   /** `op === "remove"`: the refused skip offers Undo, so its re-send must too (#1007). */
   undoable?: boolean;
   /** `op === "restore"`: the rows the re-send locks again (#1007). */
@@ -636,6 +687,9 @@ export interface AppActions {
   /** PR-3 — toggle the "Needs your look" group filter. View state only. */
   setNeedsLookOnly(on: boolean): void;
 
+  /** Toggle the "Handled" group filter; switching one on switches the other off. */
+  setHandledOnly(on: boolean): void;
+
   /** GET /api/settings and populate settings.values. */
   loadSettings(): Promise<void>;
 
@@ -839,32 +893,28 @@ export interface AppActions {
   clearActionError(): void;
 
   /**
-   * POST /api/action/apply-best-copy for one group (#744) — the review-time
-   * twin of scan-time auto-select: within the group, the top-score row
-   * becomes the keeper (decision "" + locked); every row the classifier
-   * positively identified as a duplicate gets "delete". No optimistic
-   * update — the response's authoritative `groups` replaces manifest.groups.
-   *
-   * - On success: replaces manifest.groups from the response.
-   * - On 409 locked_paths: sets execute.lockConflict (op="apply-best-copy",
-   *   groupNumber=groupNumber) so the existing LockConfirmDialog drives the
-   *   Unlock & Apply / Unlocked Only retry.
-   * - On other errors: sets manifest.error.
-   *
-   * Lock verdicts mirror applyBulkDecide: confirmedLocked names the locked
-   * delete-targets the dialog showed, unlocked in the same write; skipLocked
-   * narrows the write to the unlocked subset only. Mutually exclusive (the
-   * route 422s if both).
+   * Save one decision about a whole group and mark the group as handled. The
+   * window shows it at once; requests to one list go out one after the other.
+   * A locked row that would change opens the lock question first, and nothing is
+   * shown or saved until it is answered. When saving fails the group goes back to
+   * how it was and `manifest.error` says so.
    */
-  applyBestCopy(
-    groupNumber: number,
-    opts?: {
-      confirmedLocked?: string[];
-      skipLocked?: boolean;
-      /** The group as pressed: the lock dialog's retry sends these files, not the number's. */
-      pressed?: { manifestPath: string; filePaths: string[] };
-    }
-  ): Promise<void>;
+  decideGroup(args: DecideGroupArgs): Promise<GroupDecisionResult>;
+
+  /**
+   * "Keep best · delete rest" on one group: what `FileRow.suggestion` says.
+   * The header button leaves locked files alone (Q5); the menu item asks.
+   */
+  keepBest(groupNumber: number, opts: { askAboutLocks: boolean }): Promise<void>;
+
+  /** "Keep all" / "Done, as marked": the marks stay as they are, the group is handled. */
+  keepAsMarked(groupNumber: number): Promise<void>;
+
+  /**
+   * Take back the last group decision: marks, locks and "handled" go back to just
+   * before it. Nothing happens a second time. `opts` comes from the lock question.
+   */
+  undoGroupDecision(opts?: UndoOpts): Promise<GroupDecisionResult>;
 
   /**
    * Write `decision` onto the current ctrl/shift selection (#878 slice TB,
@@ -887,19 +937,19 @@ export interface AppActions {
    * A7 (#999): ONE PATCH /api/decision. Each restored row carries its prior
    * decision AND its prior lock (`locked`), and the request confirms only
    * `actionLocked`, the locks the action itself created. A row locked after
-   * the toast, or a keeper locked before the action (D10 (a)), is not named:
+   * the toast is not named:
    * the server answers 409, the store opens LockConfirmDialog on op "undo", and
    * the toast stays up. Cancel writes nothing.
    *
-   * `opts` is set only by that dialog: see UndoKeepBestOpts.
+   * `opts` is set only by that dialog: see UndoOpts.
    */
-  undoKeepBest(opts?: UndoKeepBestOpts): Promise<void>;
+  undoBulk(opts?: UndoOpts): Promise<void>;
 
   /**
    * Reverse the immediate Skip the current "skip-now" toast describes (#909):
    * POST /api/restore for the skipped rows plus any singletons the follow-up
    * prune took, then dismiss the toast. Same no-op and failure rules as
-   * `undoKeepBest` — a failed restore leaves the toast up.
+   * `undoBulk` — a failed restore leaves the toast up.
    */
   undoSkipNow(): Promise<void>;
 
@@ -920,6 +970,17 @@ export interface AppActions {
 }
 
 // ---------------------------------------------------------------------------
+// immer's `set`, for actions written outside create()
+// ---------------------------------------------------------------------------
+
+export type ImmerSetFn = (
+  nextStateOrUpdater:
+    | AppStore
+    | Partial<AppStore>
+    | ((state: WritableDraft<AppStore>) => void)
+) => void;
+
+// ---------------------------------------------------------------------------
 // Combined store interface
 // ---------------------------------------------------------------------------
 
@@ -934,17 +995,8 @@ export interface AppStore extends AppActions {
   action: ActionState;
   /** The single-slot undo toast, or null when nothing is showing (slice G). */
   toast: UndoToast | null;
-  /**
-   * `group_number`s with a keep-best write in flight (slice G). Both entry
-   * points disable themselves for a group listed here, and `applyBestCopy`
-   * refuses a second call for one.
-   *
-   * This is not spinner bookkeeping: a second apply on a group reads an
-   * ALREADY-APPLIED group as its "before", so without the gate a double-click
-   * snapshots the damage and Undo becomes a no-op — the one path that turns
-   * Q5's undo-instead-of-confirm bargain into no safety net at all.
-   */
-  keepBestPending: number[];
+  /** The last decision about a group: what `undoGroupDecision` takes back. */
+  groupDecision: GroupDecision | null;
 }
 
 // Re-export BulkDecideResult so callers can import from store/types.

@@ -1478,7 +1478,7 @@ def _stray_bulk_case(tmp_path: Path):
     return "/api/action/bulk-decide", body, manifest, f1
 
 
-def _stray_best_copy_case(tmp_path: Path):
+def _stray_decide_group_case(tmp_path: Path):
     f1, f2 = _make_real_files(tmp_path, 2)
     manifest = _make_manifest(tmp_path, [
         {"source_path": str(f1), "action": "REVIEW_DUPLICATE", "group_id": "g1",
@@ -1488,8 +1488,9 @@ def _stray_best_copy_case(tmp_path: Path):
          "outcome": "", "user_decision": "", "is_locked": 1, "file_size_bytes": 128,
          "score": 0.5},
     ])
-    body = {"manifest_path": str(manifest), "group_number": 1, "force_locked": True}
-    return "/api/action/apply-best-copy", body, manifest, f2
+    body = {"manifest_path": str(manifest), "file_paths": [str(f1), str(f2)],
+            "delete_paths": [str(f2)], "force_locked": True}
+    return "/api/action/decide-group", body, manifest, f2
 
 
 def _stray_execute_case(tmp_path: Path):
@@ -1548,7 +1549,7 @@ def _stray_prune_case(tmp_path: Path):
 
 _STRAY_FORCE_CASES = {
     "bulk_decide": _stray_bulk_case,
-    "apply_best_copy": _stray_best_copy_case,
+    "decide_group": _stray_decide_group_case,
     "execute": _stray_execute_case,
     "remove": _stray_remove_case,
     "restore": _stray_restore_case,

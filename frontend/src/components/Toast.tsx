@@ -22,6 +22,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/i18n/useT";
+import { isGroupToast } from "@/store/groupDecision";
 import { useAppStore } from "@/store/useAppStore";
 import { DECISION_VOCAB } from "@/components/result/DecisionControl";
 import { MAIN_TOAST, MAIN_TOAST_UNDO } from "@/testids";
@@ -33,7 +34,8 @@ export function Toast() {
   const t = useT();
   const toast = useAppStore((s) => s.toast);
   const dismissToast = useAppStore((s) => s.dismissToast);
-  const undoKeepBest = useAppStore((s) => s.undoKeepBest);
+  const undoBulk = useAppStore((s) => s.undoBulk);
+  const undoGroupDecision = useAppStore((s) => s.undoGroupDecision);
   const undoSkipNow = useAppStore((s) => s.undoSkipNow);
 
   const [paused, setPaused] = useState(false);
@@ -122,6 +124,36 @@ export function Toast() {
         DECISION_VOCAB[toast.decision ?? ""].fallback
       ),
     });
+  } else if (toast.kind === "group-done") {
+    const kept = toast.keptCount ?? 0;
+    const params = {
+      g: toast.groupNumber ?? 0,
+      k: kept,
+      m: toast.totalCount ?? 0,
+      d: toast.affectedCount,
+      fileWord:
+        kept === 1
+          ? t("web.toast.file_singular", "file")
+          : t("web.toast.file_plural", "files"),
+    };
+    message =
+      kept === toast.totalCount
+        ? t(
+            "web.toast.group_all_kept",
+            "Group {g}: all {m} {fileWord} kept, none marked.",
+            params
+          )
+        : kept === 0
+          ? t(
+              "web.toast.group_none_kept",
+              "Group {g}: no file kept, {d} marked for delete.",
+              params
+            )
+          : t(
+              "web.toast.group_decided",
+              "Group {g}: {k} {fileWord} kept, {d} marked for delete.",
+              params
+            );
   } else {
     message = t(
       "web.toast.keep_best",
@@ -129,9 +161,14 @@ export function Toast() {
       { n: toast.groupNumber ?? 0, count: toast.affectedCount, fileWord }
     );
   }
-  // A skip finalized `outcome`, so it is undone by /api/restore; the others
-  // wrote decisions or locks, undone by a decision PATCH.
-  const undo = toast.kind === "skip-now" ? undoSkipNow : undoKeepBest;
+  // A skip finalized `outcome`, so it is undone by /api/restore; a group
+  // decision also takes back "handled"; the bulk verbs wrote decisions or locks.
+  const undo =
+    toast.kind === "skip-now"
+      ? undoSkipNow
+      : isGroupToast(toast)
+        ? undoGroupDecision
+        : undoBulk;
   const lockedNote =
     toast.lockedCount > 0
       ? t(

@@ -7,7 +7,6 @@ import type { WritableDraft } from "immer";
 
 import {
   ApiConflictError,
-  applyBestCopy as apiApplyBestCopy,
   bulkDecide,
   cancelScan,
   getManifest,
@@ -40,6 +39,7 @@ import type {
   ActionState,
   AppStore,
   ExecuteState,
+  ImmerSetFn,
   KeepBestSnapshotRow,
   ManifestState,
   PreviewMode,
@@ -56,27 +56,23 @@ import { loadPanelWidths, savePanelWidths, clampPanelWidth } from "../lib/panelW
 import { loadDensity, saveDensity, type Density } from "../lib/density";
 import { visibleSelection } from "../lib/rowFilter";
 import { bulkApplyToast } from "../lib/bulkApplyToast";
+import { accumulateConfirmed } from "../lib/confirmedLocks";
 import { mergeGroups } from "../lib/mergeGroups";
 import { listState } from "../lib/listState";
 import { normalizePrunePref } from "../lib/prune";
 import type { PrunePref } from "../lib/prune";
+import {
+  createGroupDecisionActions,
+  isGroupToast,
+  withDecisionsOnTheirWay,
+} from "./groupDecision";
+import { inOrder, writesOnTheirWay } from "./writeQueue";
 import {
   ACTION_DIALOG_FIELD_OPTIONS,
   NUMERIC_FIELDS,
   rowValuesForSeed,
   seedPatternFor,
 } from "../lib/actionDialogFields";
-
-// ---------------------------------------------------------------------------
-// Type alias for immer-wrapped set function inside create()
-// ---------------------------------------------------------------------------
-
-type ImmerSetFn = (
-  nextStateOrUpdater:
-    | AppStore
-    | Partial<AppStore>
-    | ((state: WritableDraft<AppStore>) => void)
-) => void;
 
 // Monotonic sequence for bulk-decide preview ordering. Only the latest
 // preview/apply is allowed to commit its result — out-of-order responses from
@@ -115,30 +111,6 @@ async function groupsAfter(
 // replaces the toast and restarts the clock rather than inheriting the
 // remainder of the first one's.
 let _toastSeq = 0;
-
-/**
- * A8 (D7, H1): the confirmed set a 409 re-opens the lock dialog with. Rows the
- * request already confirmed (within its scope) stay confirmed, then the rows
- * locked since are added. The next Unlock & Apply re-sends all of them by name,
- * so two rows do not loop, and a row locked after the dialog opened answers a
- * second 409 that names only itself.
- */
-function accumulateConfirmed(
-  confirmed: readonly string[],
-  scope: readonly string[],
-  lockedPaths: readonly string[]
-): string[] {
-  const prior = confirmed.filter((p) => scope.includes(p));
-  const fresh = lockedPaths.filter((p) => !prior.includes(p));
-  return [...prior, ...fresh];
-}
-
-// The classifier values apply-best-copy treats as a positively-identified
-// duplicate, i.e. the rows it may write `delete` onto. Mirrors the server's
-// allowlist (core.services.auto_select.non_keepers_for_aggressive_delete) —
-// used ONLY to decide which locked rows the undo toast should report as
-// skipped, never to predict the write itself, which stays the server's call.
-const _DUPLICATE_ACTIONS = new Set(["EXACT", "REVIEW_DUPLICATE"]);
 
 // ---------------------------------------------------------------------------
 // Initial state slices
@@ -203,6 +175,7 @@ const initialResultView: ResultViewState = {
   filterText: "",
   // PR-3 — the "Needs your look" toggle. Off on every launch and every load.
   needsLookOnly: false,
+  handledOnly: false,
   // #923 — the Action sort's decision snapshot and its explicit re-sort count.
   // Never hydrated: the Action sort does not persist (F3).
   decisionSortSnapshot: null,
@@ -252,7 +225,7 @@ export const useAppStore = create<AppStore>()(
     execute: { ...initialExecute },
     action: { ...initialAction },
     toast: null,
-    keepBestPending: [],
+    groupDecision: null,
 
     // -----------------------------------------------------------------------
     // Scan actions
@@ -364,17 +337,22 @@ export const useAppStore = create<AppStore>()(
         // starts loading, that is the wrong file: drop the toast rather than
         // let its Undo write to a manifest the rows never lived in.
         state.toast = null;
+        state.groupDecision = null;
       });
       try {
         const data = await getManifest(path);
         set((state) => {
           state.manifest.path = data.manifest_path;
-          state.manifest.groups = data.groups;
+          state.manifest.groups = withDecisionsOnTheirWay(
+            data.manifest_path,
+            data.groups
+          );
           state.manifest.totalGroups = data.total_groups;
           state.manifest.totalFiles = data.total_files;
           state.manifest.confirmBelow = data.confirm_below ?? "high";
           // PR-3 — a freshly loaded manifest starts with the toggle off.
           state.resultView.needsLookOnly = false;
+          state.resultView.handledOnly = false;
           state.manifest.loading = false;
           // #923 — an Action sort survives the load (one sort state, like
           // name/size), but its snapshot described the OLD rows. Left alone,
@@ -441,7 +419,9 @@ export const useAppStore = create<AppStore>()(
       });
 
       try {
-        await patchLocks(manifestPath, [{ file_path: filePath, locked }]);
+        await inOrder(manifestPath, () =>
+          patchLocks(manifestPath, [{ file_path: filePath, locked }])
+        );
       } catch (err) {
         // Revert on failure.
         // Guard is `!== null` (not falsy) because `false` (unlocked) is a
@@ -483,10 +463,12 @@ export const useAppStore = create<AppStore>()(
       );
 
       try {
-        await patchDecisions(
-          manifestPath,
-          paths.map((p) => ({ file_path: p, decision })),
-          { confirmedLocked: opts.confirmedLocked ?? [] }
+        await inOrder(manifestPath, () =>
+          patchDecisions(
+            manifestPath,
+            paths.map((p) => ({ file_path: p, decision })),
+            { confirmedLocked: opts.confirmedLocked ?? [] }
+          )
         );
       } catch (err) {
         // Revert the optimistic apply on EVERY failure (conflict or not) —
@@ -543,9 +525,11 @@ export const useAppStore = create<AppStore>()(
       );
 
       try {
-        await patchLocks(
-          manifestPath,
-          paths.map((p) => ({ file_path: p, locked }))
+        await inOrder(manifestPath, () =>
+          patchLocks(
+            manifestPath,
+            paths.map((p) => ({ file_path: p, locked }))
+          )
         );
         return true;
       } catch (err) {
@@ -769,6 +753,16 @@ export const useAppStore = create<AppStore>()(
     setNeedsLookOnly(on: boolean) {
       set((state) => {
         state.resultView.needsLookOnly = on;
+        if (on) state.resultView.handledOnly = false;
+      });
+      get().refreshDecisionSort();
+    },
+
+    /** The "Handled" group filter. The two switches exclude each other. */
+    setHandledOnly(on: boolean) {
+      set((state) => {
+        state.resultView.handledOnly = on;
+        if (on) state.resultView.needsLookOnly = false;
       });
       get().refreshDecisionSort();
     },
@@ -896,6 +890,19 @@ export const useAppStore = create<AppStore>()(
       });
 
       try {
+        const saving = writesOnTheirWay(manifestPath);
+        if (saving !== null) {
+          // Files go by the marks the server holds, and the user agreed to the
+          // marks on the screen. When one of these could not be saved the two
+          // differ, so nothing is deleted.
+          const agreed = listState(get().manifest.groups);
+          await saving;
+          // The answers are here; let every write put its result into the list.
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          if (listState(get().manifest.groups) !== agreed) {
+            throw new Error("409 Conflict: marks_not_saved");
+          }
+        }
         const result = await postExecute({
           manifest_path: manifestPath,
           scope_paths: opts.scopePaths ?? null,
@@ -907,7 +914,10 @@ export const useAppStore = create<AppStore>()(
           state.execute.executeRunning = false;
           state.execute.executeResult = result;
           // Replace groups from the authoritative server response.
-          state.manifest.groups = result.groups;
+          state.manifest.groups = withDecisionsOnTheirWay(
+            manifestPath,
+            result.groups
+          );
           // Executed/removed rows leave the manifest — drop the stale selection.
           state.selection.selectedPaths = [];
           state.selection.anchorPath = null;
@@ -916,6 +926,7 @@ export const useAppStore = create<AppStore>()(
           if (state.toast !== null && state.toast.kind !== "skip-now") {
             state.toast = null;
           }
+          state.groupDecision = null;
         });
         // Offer / auto-run a singleton prune now the groups reflect the execute
         // (the Qt `_maybe_offer_singleton_prune` tail).
@@ -985,11 +996,13 @@ export const useAppStore = create<AppStore>()(
       });
 
       try {
-        const result = await postRemove({
-          manifest_path: manifestPath,
-          file_paths: paths,
-          confirmed_locked: confirmedLocked,
-        });
+        const result = await inOrder(manifestPath, () =>
+          postRemove({
+            manifest_path: manifestPath,
+            file_paths: paths,
+            confirmed_locked: confirmedLocked,
+          })
+        );
 
         let undoToastId: number | undefined;
         if (snapshot.length > 0) {
@@ -997,7 +1010,10 @@ export const useAppStore = create<AppStore>()(
           undoToastId = _toastSeq;
         }
         set((state) => {
-          state.manifest.groups = result.groups;
+          state.manifest.groups = withDecisionsOnTheirWay(
+            manifestPath,
+            result.groups
+          );
           // Removed rows are gone — clear any selection referencing them.
           state.selection.selectedPaths = [];
           state.selection.anchorPath = null;
@@ -1155,14 +1171,15 @@ export const useAppStore = create<AppStore>()(
       }
 
       try {
-        const result = await postPrune({
-          manifest_path: manifestPath,
-          paths,
-          confirmed_locked: confirmed,
-        });
+        const result = await inOrder(manifestPath, () =>
+          postPrune({ manifest_path: manifestPath, paths, confirmed_locked: confirmed })
+        );
 
         set((state) => {
-          state.manifest.groups = result.groups;
+          state.manifest.groups = withDecisionsOnTheirWay(
+            manifestPath,
+            result.groups
+          );
           state.execute.prunePrompt = null;
           state.execute.prunePending = null;
           // Pruned rows leave the manifest — drop the stale selection.
@@ -1314,10 +1331,9 @@ export const useAppStore = create<AppStore>()(
       });
 
       try {
-        await postSave({
-          manifest_path: manifestPath,
-          target_path: targetPath ?? null,
-        });
+        await inOrder(manifestPath, () =>
+          postSave({ manifest_path: manifestPath, target_path: targetPath ?? null })
+        );
       } catch (err) {
         set((state) => {
           state.manifest.error =
@@ -1508,16 +1524,18 @@ export const useAppStore = create<AppStore>()(
       });
 
       try {
-        const result = await bulkDecide({
-          manifest_path: manifestPath,
-          field,
-          pattern,
-          action: actionValue,
-          confirmed_locked: confirmedLocked,
-          skip_locked: skipLocked,
-          preview: false,
-          shown_state: listState(groupsBefore),
-        });
+        const result = await inOrder(manifestPath, () =>
+          bulkDecide({
+            manifest_path: manifestPath,
+            field,
+            pattern,
+            action: actionValue,
+            confirmed_locked: confirmedLocked,
+            skip_locked: skipLocked,
+            preview: false,
+            shown_state: listState(groupsBefore),
+          })
+        );
         if (get().manifest.path !== manifestPath) {
           // Another list was opened meanwhile; this answer is not about it.
           set((state) => {
@@ -1533,7 +1551,7 @@ export const useAppStore = create<AppStore>()(
           state.action.previewSample = result.affected_paths;
           state.action.previewTruncated =
             result.matched > result.affected_paths.length;
-          state.manifest.groups = groups;
+          state.manifest.groups = withDecisionsOnTheirWay(manifestPath, groups);
           // Bulk-decide may drop rows (ignore/remove) — clear the selection.
           state.selection.selectedPaths = [];
           state.selection.anchorPath = null;
@@ -1574,181 +1592,7 @@ export const useAppStore = create<AppStore>()(
       });
     },
 
-    async applyBestCopy(groupNumber, opts = {}) {
-      const { confirmedLocked = [], skipLocked = false, pressed } = opts;
-      const manifestPath = get().manifest.path;
-      if (manifestPath === null) return;
-      // A lock-dialog retry writes only into the list its group was pressed in.
-      if (pressed !== undefined && pressed.manifestPath !== manifestPath) return;
-
-      // A second apply on the SAME group while the first is still in flight is
-      // refused outright. The UI disables both entry points for the duration,
-      // so this is the belt to that braces: a double-click or an Enter repeat
-      // that slips through would otherwise snapshot a half-applied group.
-      if (get().keepBestPending.includes(groupNumber)) return;
-
-      // #718 — clear any stale error before this action has a chance to fail.
-      set((state) => {
-        state.manifest.error = null;
-        state.keepBestPending.push(groupNumber);
-      });
-
-      // Q5's undo replaces the confirm dialog, so the state it restores has to
-      // be read BEFORE the write — after it, the server's response is the only
-      // truth left and the prior decisions are gone.
-      const before = new Map(
-        (
-          get().manifest.groups.find((g) => g.group_number === groupNumber)
-            ?.items ?? []
-        ).map((row) => [
-          row.file_path,
-          { decision: row.user_decision, locked: row.is_locked },
-        ])
-      );
-
-      const filePaths = pressed?.filePaths ?? [...before.keys()];
-      try {
-        const result = await apiApplyBestCopy({
-          manifest_path: manifestPath,
-          group_number: groupNumber,
-          confirmed_locked: confirmedLocked,
-          skip_locked: skipLocked,
-          shown_state: listState(get().manifest.groups),
-          file_paths: filePaths,
-        });
-        if (get().manifest.path !== manifestPath) return;
-        const groups = await groupsAfter(get, manifestPath, result);
-
-        const affected = new Set(result.affected_paths);
-        const after =
-          groups.find((g) => g.group_number === groupNumber)?.items ?? [];
-        // What the toast reports: rows the write actually marked for deletion,
-        // and locked rows it left alone. Both are derived here rather than read
-        // off the response, which carries only `matched` (keeper + deletes, one
-        // number) and no locked count at all.
-        const deletedCount = after.filter(
-          (row) => affected.has(row.file_path) && row.user_decision === "delete"
-        ).length;
-        // Locked rows the write left alone. Counting every locked row that is
-        // not in `affected` over-reports: the group's Ref-tier passengers and
-        // its keeper are never delete-targets, so a lock on one of them was
-        // never "skipped" by anything. Count only rows the classifier
-        // positively identified as duplicates — the same allowlist the server
-        // uses to build the write-set (core.services.auto_select.
-        // non_keepers_for_aggressive_delete). Under a named confirmation those rows ARE
-        // in `affected`, so the count is correctly 0.
-        let lockedCount = 0;
-        for (const row of after) {
-          const prev = before.get(row.file_path);
-          if (prev === undefined || !prev.locked) continue;
-          if (affected.has(row.file_path)) continue;
-          if (!_DUPLICATE_ACTIONS.has(row.action)) continue;
-          lockedCount += 1;
-        }
-
-        set((state) => {
-          // The groups as the server answers them — no
-          // optimistic update (mirrors applyBulkDecide; the write mixes
-          // "" and "delete" across rows, so there is no single value to
-          // optimistically apply).
-          state.manifest.groups = groups;
-          // A write that touched nothing (every member a passenger, or every
-          // target locked) gets no toast — there is nothing to undo and
-          // nothing to report.
-          if (affected.size === 0) return;
-          // Pressing the button TWICE on one group must not cost the user the
-          // undo. The second apply reads an already-applied group, so its own
-          // "before" is the FIRST apply's result — snapshotting that would make
-          // Undo restore the damage rather than reverse it. So when the
-          // standing toast belongs to this same group, the earlier recording of
-          // each path wins and only paths it never saw are added.
-          const carried =
-            state.toast !== null && state.toast.groupNumber === groupNumber
-              ? state.toast.snapshot
-              : [];
-          const snapshot = [...carried];
-          const seen = new Set(carried.map((row) => row.file_path));
-          for (const path of affected) {
-            if (seen.has(path)) continue;
-            snapshot.push({
-              file_path: path,
-              decision: before.get(path)?.decision ?? "",
-              locked: before.get(path)?.locked ?? false,
-            });
-          }
-          // A7 (#999): the locks THIS call's write created. Derived from this
-          // call's own pre-write state (`before`) and the rows it wrote
-          // (`affected`), never from the carried snapshot: a carried row that
-          // the user locked between two applies must not be confirmed. A row
-          // already locked before this call (D10 (a)) is not in this list.
-          const lockedAfter = new Map(after.map((row) => [row.file_path, row.is_locked]));
-          const createdNow = [...affected].filter(
-            (path) =>
-              !(before.get(path)?.locked ?? false) &&
-              lockedAfter.get(path) === true
-          );
-          const priorActionLocked =
-            state.toast !== null && state.toast.groupNumber === groupNumber
-              ? (state.toast.actionLocked ?? [])
-              : [];
-          const actionLocked = Array.from(
-            new Set([...priorActionLocked, ...createdNow])
-          );
-          _toastSeq += 1;
-          state.toast = {
-            id: _toastSeq,
-            kind: "keep-best",
-            groupNumber,
-            decision: null,
-            affectedCount: deletedCount,
-            lockedCount,
-            snapshot,
-            undoing: false,
-            actionLocked,
-          };
-        });
-      } catch (err) {
-        if (err instanceof ApiConflictError && err.code === "locked_paths") {
-          // Another list opened meanwhile: its lock answer is not for this one.
-          if (get().manifest.path !== manifestPath) return;
-          set((state) => {
-            state.execute.lockConflict = {
-              paths: accumulateConfirmed(
-                confirmedLocked,
-                filePaths,
-                err.lockedPaths ?? []
-              ),
-              op: "apply-best-copy",
-              // The retry sends these same files, not whatever the number holds then.
-              originalPaths: filePaths,
-              groupNumber,
-              manifestPath,
-            };
-          });
-        } else {
-          // The numbers moved: show the list as it is now, then say so. A load
-          // that fails puts its own error there.
-          if (get().manifest.path !== manifestPath) return;
-          if (err instanceof ApiConflictError && err.code === "group_changed") {
-            await get().loadManifest(manifestPath);
-            if (get().manifest.error !== null) return;
-          }
-          set((state) => {
-            state.manifest.error =
-              err instanceof Error ? err.message : String(err);
-          });
-        }
-      } finally {
-        // In `finally`, not at the end of the happy path: a 409 opens the
-        // LockConfirmDialog whose own buttons re-run applyBestCopy, and a
-        // group left marked pending would refuse that retry forever.
-        set((state) => {
-          state.keepBestPending = state.keepBestPending.filter(
-            (n) => n !== groupNumber
-          );
-        });
-      }
-    },
+    ...createGroupDecisionActions(set as ImmerSetFn, get, () => (_toastSeq += 1)),
 
     async applyBulkDecision(decision: DecisionValue) {
       const manifestPath = get().manifest.path;
@@ -1838,10 +1682,11 @@ export const useAppStore = create<AppStore>()(
       });
     },
 
-    async undoKeepBest(opts = {}) {
+    async undoBulk(opts = {}) {
       const toast = get().toast;
       const manifestPath = get().manifest.path;
       if (toast === null || toast.undoing || manifestPath === null) return;
+      if (isGroupToast(toast)) return;
       // "Unlocked only" leaves its excluded rows exactly as they are. When
       // nothing is left to write, an empty PATCH body would be a 422, so the
       // toast is simply dismissed.
@@ -1882,14 +1727,16 @@ export const useAppStore = create<AppStore>()(
         new Set([...(toast.actionLocked ?? []), ...(opts.confirmedLocked ?? [])])
       );
       try {
-        await patchDecisions(
-          manifestPath,
-          rows.map((row) => ({
-            file_path: row.file_path,
-            decision: row.decision,
-            locked: row.locked,
-          })),
-          { confirmedLocked: confirmed }
+        await inOrder(manifestPath, () =>
+          patchDecisions(
+            manifestPath,
+            rows.map((row) => ({
+              file_path: row.file_path,
+              decision: row.decision,
+              locked: row.locked,
+            })),
+            { confirmedLocked: confirmed }
+          )
         );
         const restored = new Map(rows.map((row) => [row.file_path, row]));
         set((state) => {
@@ -1906,7 +1753,7 @@ export const useAppStore = create<AppStore>()(
         });
       } catch (err) {
         if (err instanceof ApiConflictError && err.code === "locked_paths") {
-          // A lock set after the toast (or a D10 keeper): ask, keep the toast.
+          // A lock set after the toast: ask, keep the toast.
           // As in the decision 409 (H1), rows the user already confirmed stay in
           // the reopened dialog, so the next Unlock & Apply re-sends them too.
           const priorConfirmed = (opts.confirmedLocked ?? []).filter((p) =>
@@ -1967,17 +1814,18 @@ export const useAppStore = create<AppStore>()(
         // A skip writes outcome='ignored' and clears a confirmed lock (no
         // file I/O, no CSV, no decision change), and so does POST /api/prune
         // after it, so resetting both on the same rows is the whole reversal.
-        const result = await postRestore({
-          manifest_path: manifestPath,
-          file_paths: restorePaths,
-          relock,
-        });
+        const result = await inOrder(manifestPath, () =>
+          postRestore({ manifest_path: manifestPath, file_paths: restorePaths, relock })
+        );
         set((state) => {
           // An Undo already in flight when another manifest was opened still
           // lands in the right file (it captured manifestPath), but its groups
           // must not replace the newly loaded manifest's.
           if (state.manifest.path === manifestPath) {
-            state.manifest.groups = result.groups;
+            state.manifest.groups = withDecisionsOnTheirWay(
+              manifestPath,
+              result.groups
+            );
           }
           if (state.toast?.id === toast.id) state.toast = null;
         });
@@ -1997,7 +1845,7 @@ export const useAppStore = create<AppStore>()(
           });
           return;
         }
-        // Leave the toast up on failure, as undoKeepBest does — dismissing it
+        // Leave the toast up on failure, as undoBulk does — dismissing it
         // would take the only way back with it.
         set((state) => {
           if (state.toast?.id === toast.id) state.toast.undoing = false;
@@ -2017,19 +1865,24 @@ export const useAppStore = create<AppStore>()(
       });
 
       try {
-        const result = await postRestore({
-          manifest_path: manifestPath,
-          file_paths: paths,
-          confirmed_locked: opts.confirmedLocked ?? [],
-          // The dialog said a row it named comes back unlocked.
-          relock: (opts.relock ?? []).filter(
-            (p) => !(opts.confirmedLocked ?? []).includes(p)
-          ),
-        });
+        const result = await inOrder(manifestPath, () =>
+          postRestore({
+            manifest_path: manifestPath,
+            file_paths: paths,
+            confirmed_locked: opts.confirmedLocked ?? [],
+            // The dialog said a row it named comes back unlocked.
+            relock: (opts.relock ?? []).filter(
+              (p) => !(opts.confirmedLocked ?? []).includes(p)
+            ),
+          })
+        );
         set((state) => {
           // Same guard as undoSkipNow: a manifest opened meanwhile keeps its groups.
           if (state.manifest.path === manifestPath) {
-            state.manifest.groups = result.groups;
+            state.manifest.groups = withDecisionsOnTheirWay(
+              manifestPath,
+              result.groups
+            );
           }
           // The retry restored the skipped rows, so the skip toast's Undo is spent.
           if (state.toast?.kind === "skip-now") state.toast = null;

@@ -21,8 +21,8 @@ describe("listState", () => {
     expect(
       listState([
         group(1, ["C:\\照片\\a.jpg", "delete", true], ["C:\\b.jpg", "", false]),
-        group(2, ["C:\\c.jpg", "ignore", false]),
+        { ...group(2, ["C:\\c.jpg", "ignore", false]), handled: true },
       ])
-    ).toBe(1422755840);
+    ).toBe(2814402409);
   });
 });

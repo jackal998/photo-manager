@@ -557,7 +557,7 @@ class TestSubsecTimeOriginalMigration:
 
 class TestMatchConfidenceMigration:
     """#517 — ``match_confidence`` is persisted so the review-time
-    apply_best_copy path can honour the same "low is never auto-deleted"
+    "Keep best" can honour the same "low is never auto-deleted"
     gate as scan time. A pre-existing manifest must gain the column with NULL
     on every old row (NULL is treated as not-low, the legacy behaviour), keep
     its stored values, and carry a written value through the #433 rebuild."""

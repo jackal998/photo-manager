@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 
-import { countNeedsLook, groupNeedsLook, rowNeedsLook } from "./needsLook";
+import { countLook, groupNeedsLook, rowNeedsLook } from "./needsLook";
 import type { FileRow, Group } from "@/api/types";
 
 function row(confidence_level: FileRow["confidence_level"]): FileRow {
@@ -33,13 +33,24 @@ describe("needsLook", () => {
     expect(rowNeedsLook(odd, "medium")).toBe(true);
   });
 
-  it("countNeedsLook counts groups, not rows", () => {
+  it("countLook counts groups, not rows", () => {
     const groups = [
       group(1, ["medium", "medium", "high"]),
       group(2, ["high", "high"]),
       group(3, [null, "medium"]),
     ];
-    expect(countNeedsLook(groups, "high")).toBe(2);
+    expect(countLook(groups, "high")).toEqual({ left: 2, handled: 0 });
     expect(groupNeedsLook(groups[1], "high")).toBe(false);
+  });
+
+  it("a handled group is no longer left, and one that needs no look counts nowhere", () => {
+    const groups = [
+      { ...group(1, ["medium"]), handled: true },
+      { ...group(2, ["high"]), handled: true },
+      group(3, ["low"]),
+    ];
+    expect(countLook(groups, "high")).toEqual({ left: 1, handled: 1 });
+    // The user lowers the threshold: group 1 is not in question any more.
+    expect(countLook(groups, "medium")).toEqual({ left: 1, handled: 0 });
   });
 });

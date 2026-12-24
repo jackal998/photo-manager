@@ -77,7 +77,7 @@ class RuleToggles:
 # or pixel-identical copies (GROUPING "12"); a non-identical PNG match is a hint.
 DEFAULT_RULES = RuleToggles(b3=True, b4=True, b5=True, b7=False, b8=True, b6=True)
 
-# Master behaviour before PR-4a. ``apply_best_copy`` passes this explicitly.
+# Master behaviour before PR-4a. ``best_copy_plan`` passes this explicitly.
 LEGACY_RULES = RuleToggles(b3=True, b4=True, b5=True, b7=True, b8=False, b6=False)
 
 

@@ -29,6 +29,7 @@ type Translate = (
 ) => string;
 
 const CONFLICT_RE = /^409 Conflict:\s*(\S+)\s*$/;
+const GROUP_RE = /^Group (\d+) not saved(, still left)?: ([\s\S]*)$/;
 const HTTP_RE = /^HTTP (\d+):\s*([\s\S]*)$/;
 
 /**
@@ -51,6 +52,10 @@ const ERROR_CODES: Record<string, [string, string]> = {
   list_not_loaded: [
     "web.error.list_not_loaded",
     "Your choice is saved, but the list could not be loaded again. Open it again to see it.",
+  ],
+  marks_not_saved: [
+    "web.error.marks_not_saved",
+    "A change could not be saved, so nothing was deleted. Look at the list and try again.",
   ],
   permission_denied: [
     "web.error.permission_denied",
@@ -85,11 +90,6 @@ const DETAIL_PREFIXES: [string, string, string][] = [
     "Bulk decide failed:",
     "web.error.bulk_decide_failed",
     "The bulk action could not be applied.",
-  ],
-  [
-    "Apply best copy failed:",
-    "web.error.apply_best_copy_failed",
-    "The best-copy decisions could not be applied.",
   ],
   [
     "Failed to launch Explorer:",
@@ -171,6 +171,25 @@ function codeFromDetail(detail: string): { code: string; text: string | null } |
  * bound `t` from useT(). Pure — exported for unit tests without React.
  */
 export function describeApiError(raw: string, t: Translate): ApiErrorText {
+  // The store names the group; why it failed is the detail.
+  const group = GROUP_RE.exec(raw);
+  if (group !== null) {
+    const reason = describeApiError(group[3], t);
+    return {
+      message:
+        group[2] === undefined
+          ? t("web.error.group_not_saved", "Group {g} could not be saved.", {
+              g: group[1],
+            })
+          : t(
+              "web.error.group_not_saved_left",
+              "Group {g} could not be saved. It still needs your look.",
+              { g: group[1] }
+            ),
+      detail: [reason.message, reason.detail].filter(Boolean).join(" "),
+    };
+  }
+
   const conflict = CONFLICT_RE.exec(raw);
   if (conflict !== null) {
     const [key, fallback] = ERROR_CODES[conflict[1]] ?? UNKNOWN;

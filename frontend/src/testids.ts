@@ -34,6 +34,8 @@ export const MAIN_STATUS_STRIP = "main-status-strip";
 export const MAIN_STATUS_DELETE_COUNT = "main-status-delete-count";
 export const MAIN_STATUS_RECLAIM = "main-status-reclaim";
 export const MAIN_STATUS_NEEDS_LOOK = "main-status-needs-look";
+export const MAIN_STATUS_HANDLED = "main-status-handled";
+export const MAIN_LIST_EMPTY = "main-list-empty";
 export const MAIN_DENSITY_TOGGLE = "main-density-toggle";
 export const MAIN_DENSITY_COMFORTABLE = "main-density-comfortable";
 export const MAIN_DENSITY_COMPACT = "main-density-compact";
@@ -219,6 +221,14 @@ export function rowGroupTestid(groupId: string): string {
 
 export function groupKeepBestTestid(groupId: string): string {
   return `group-keep-best-${groupId}`;
+}
+
+export function groupDoneTestid(groupId: string): string {
+  return `group-done-${groupId}`;
+}
+
+export function groupHandledTestid(groupId: string): string {
+  return `group-handled-${groupId}`;
 }
 
 export function rowDecisionTestid(groupId: string, basename: string): string {

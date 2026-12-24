@@ -194,8 +194,15 @@ delete-marked rows, through the same formatBytes the rest of the UI uses."""
 
 MAIN_STATUS_NEEDS_LOOK = "main-status-needs-look"
 """'⚑ Needs your look · N' toggle in the status strip (PR-3). Counts the
-groups under the confirm threshold over the WHOLE manifest; pressing it
-narrows the list to those groups."""
+groups under the confirm threshold that are not handled yet, over the WHOLE
+manifest; pressing it narrows the list to those groups."""
+
+MAIN_STATUS_HANDLED = "main-status-handled"
+"""'✓ Handled · N' toggle next to it: the groups the user has decided. The two
+toggles exclude each other."""
+
+MAIN_LIST_EMPTY = "main-list-empty"
+"""The sentence in the list when one of the two toggles leaves nothing to show."""
 
 MAIN_DENSITY_TOGGLE = "main-density-toggle"
 """The segmented Comfortable/Compact control at the right end of the status
@@ -964,6 +971,16 @@ def group_keep_best_testid(group_id: str) -> str:
         ``"group-keep-best-{group_id}"``
     """
     return f"group-keep-best-{group_id}"
+
+
+def group_done_testid(group_id: str) -> str:
+    """``data-testid`` of a group header's "Keep all" / "Done, as marked" button."""
+    return f"group-done-{group_id}"
+
+
+def group_handled_testid(group_id: str) -> str:
+    """``data-testid`` of the "✓ Handled" chip in a group header."""
+    return f"group-handled-{group_id}"
 
 
 def row_decision_testid(group_id: str, basename: str) -> str:
