@@ -59,6 +59,7 @@ describe("ScanProgress", () => {
       EXIFTOOL: "Reading EXIF + scoring signals",
       CLASSIFY: "Classifying duplicates",
       SCORE: "Scoring keepers",
+      SIMILARITY: "Comparing pictures",
       WRITE: "Writing manifest",
     };
     for (const [stageName, label] of Object.entries(expected)) {
