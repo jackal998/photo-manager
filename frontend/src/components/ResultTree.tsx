@@ -258,6 +258,31 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
     return paths;
   }, [vrows, orderedItemsByGroup]);
 
+  // A row keeps its element while it moves up or down. Keyed by position, the
+  // button that has the focus would be another file's after a group has left, and
+  // the Space bar would mark that one.
+  const rowKeysRef = useRef<readonly string[]>([]);
+  const rowKeys = useMemo(() => {
+    const seen = new Set<string>();
+    const keys = vrows.map((vrow, index) => {
+      const items = orderedItemsByGroup.get(vrow.groupNumber);
+      const key =
+        vrow.kind === "file"
+          ? (items?.[vrow.fileIndex]?.file_path ?? "")
+          : `group of ${items?.[0]?.file_path}`;
+      // Some lists hold a file in two rows.
+      const own = seen.has(key) ? `${key} ${index}` : key;
+      seen.add(own);
+      return own;
+    });
+    // A mark moves nothing: with the same array the rows are not measured again.
+    const old = rowKeysRef.current;
+    const isSame = keys.length === old.length && keys.every((key, i) => key === old[i]);
+    if (!isSame) rowKeysRef.current = keys;
+    return rowKeysRef.current;
+  }, [vrows, orderedItemsByGroup]);
+  const getItemKey = useCallback((index: number) => rowKeys[index] ?? index, [rowKeys]);
+
   // Virtualizer
   const scrollRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
@@ -395,6 +420,7 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
 
   const virtualizer = useVirtualizer({
     count: vrows.length,
+    getItemKey,
     getScrollElement: () => scrollRef.current,
     // Four answers, two variables — 72 / 78 / 52 / 56 (lib/rowMetrics.ts).
     // `isLast` is on the vrow already (it is what closes the group frame), so

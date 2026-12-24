@@ -10,6 +10,7 @@ import { accumulateConfirmed } from "../lib/confirmedLocks";
 import {
   asMarkedState,
   changedRows,
+  findGroup,
   keepBestState,
   lockedThatWouldChange,
   onePerFile,
@@ -28,6 +29,7 @@ import type {
   GroupDecision,
   GroupDecisionResult,
   ImmerSetFn,
+  PressedGroup,
   UndoToast,
 } from "./types";
 
@@ -71,9 +73,9 @@ export function createGroupDecisionActions(
   listOnScreen: ListOnScreen,
   nextToastId: () => number
 ): GroupDecisionActions {
-  const itemsOf = (groupNumber: number) =>
+  const itemsOf = (groupNumber: number, pressed?: PressedGroup) =>
     onePerFile(
-      get().manifest.groups.find((g) => g.group_number === groupNumber)?.items ?? []
+      findGroup(get().manifest.groups, groupNumber, pressed?.filePaths)?.items ?? []
     );
 
   /** The group is other files than the server has: show the list as it is, say so. */
@@ -89,7 +91,7 @@ export function createGroupDecisionActions(
   }
 
   async function decideGroup(args: DecideGroupArgs): Promise<GroupDecisionResult> {
-    const { groupNumber, source, pressed, confirmedLocked = [], lockedLeft = 0 } = args;
+    const { source, pressed, confirmedLocked = [], lockedLeft = 0 } = args;
     const { path: manifestPath, groups, confirmBelow } = get().manifest;
     // An answer to the lock question is only for the list it was asked in.
     if (
@@ -98,12 +100,13 @@ export function createGroupDecisionActions(
     ) {
       return { ok: false, reason: "no_list" };
     }
-    const group = groups.find((g) => g.group_number === groupNumber);
+    const group = findGroup(groups, args.groupNumber, pressed?.filePaths);
     const items = onePerFile(group?.items ?? []);
     const filePaths = items.map((row) => row.file_path);
     if (group === undefined || !sameFiles(filePaths, pressed?.filePaths ?? filePaths)) {
       return listHadChanged(manifestPath);
     }
+    const groupNumber = group.group_number;
 
     const wanted: GroupState = {
       deletePaths: [...new Set(args.deletePaths)],
@@ -224,7 +227,7 @@ export function createGroupDecisionActions(
     decideGroup,
 
     async keepBest(groupNumber, opts) {
-      const items = itemsOf(groupNumber);
+      const items = itemsOf(groupNumber, opts.pressed);
       const best = keepBestState(items);
       // Ruling Q5: the header button never overrides a lock and never opens a
       // dialog; its message counts the locked files. The menu item asks.
@@ -234,6 +237,7 @@ export function createGroupDecisionActions(
         groupNumber,
         lockedLeft: left.length,
         source: "keep-best",
+        pressed: opts.pressed,
       });
     },
 

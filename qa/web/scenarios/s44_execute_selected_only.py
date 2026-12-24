@@ -66,6 +66,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from playwright.sync_api import expect
+
 from qa.web._pw import PWContext
 from qa.web._invariants import (
     click_context_item,
@@ -333,5 +335,15 @@ def run(*, base_url: str) -> None:
                     f"{decisions_post.get(basename)!r}"
                 )
             print("probe_status: s44 confinement OK — group A deleted, group B intact")
+
+            # ── Step 12: the open dialog offers nothing more ───────────────────
+            # Group B may have group A's number by now, and it is marked delete too.
+            group_b_now = {_basename_to_group(manifest_post)[n] for n in _GROUP_B_BASENAMES}
+            print(f"probe_status: s44 group A was {group_a_id}, group B was {group_b_id}, is {group_b_now}")
+            dialog = page.get_by_test_id(EXECUTE_DIALOG)
+            expect(dialog).to_contain_text("None of the selected files is in the list any more")
+            expect(exec_btn).to_have_text("Execute")
+            expect(exec_btn).to_be_disabled()
+            assert _count_execute_rows(page) == 0, "a file outside the selection is offered"
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)

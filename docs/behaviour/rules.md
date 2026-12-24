@@ -105,6 +105,13 @@ code decides it, and which test or scenario pins it.
 - **Pins:** `tests/test_web_execute_routes.py::TestExecuteShownList::test_a_mark_another_window_made_stops_the_run`, `frontend/src/store/listWrites.test.ts::"deletes nothing when the file holds another mark than the window shows"`, `qa/web/scenarios/s83_decide_groups.py`
 - **Status:** pinned
 
+### R-EXEC-4 — Execute Action (only selected) keeps to the files it was opened with
+
+- **Rule:** Execute Action (only selected) takes the files of the selected rows' whole groups when it opens and keeps to them until it closes, whatever numbers the groups have by then. A file that leaves the list drops out. When none is left, or none was in the list, the dialog says so and both Execute buttons are disabled. It never falls back to the whole list.
+- **Owning code:** `frontend/src/store/useAppStore.ts::openExecuteDialog`, `frontend/src/components/execute/ExecuteDialog.tsx::scopedGroups`
+- **Pins:** `frontend/src/App.renumbered.test.tsx::"offers nothing more once its files are gone, although another group has their number"`, `frontend/src/App.renumbered.test.tsx::"keeps to its files when the list is read again because it had changed"`, `frontend/src/App.renumbered.test.tsx::"does not offer the whole list when no selected file is in it"`, `qa/web/scenarios/s44_execute_selected_only.py`
+- **Status:** pinned
+
 ## SKIP
 
 ### R-SKIP-1 — Skip now on unlocked rows sets them ignored at once and its undo restores them
@@ -289,19 +296,26 @@ code decides it, and which test or scenario pins it.
 
 ### R-REVIEW-2 — The window shows what the list file holds plus the changes still being saved
 
-- **Rule:** The list on the screen is what the server last said about the open list, with every change that is still waiting for its answer put on top, in the order it was made. An answer, a reload or a failed save makes the picture again from these two. So when nothing is waiting, the window shows exactly what the list file holds. A failure that leaves open whether the change was saved has the list read again; when that fails too, the next change tries it again. Each change belongs to the list it was made in: once another list is open it changes nothing on the screen, asks no question and raises no toast, and when it fails the status bar says so and names the earlier list.
+- **Rule:** The list on the screen is what the server last said about the open list, with every change that is still waiting for its answer put on top, in the order it was made. An answer, a reload or a failed save makes the picture again from these two. So when nothing is waiting, the window shows exactly what the list file holds. A failure that leaves open whether the change was saved has the list read again; when that fails too, the next change tries it again. Each change belongs to the list it was made in: once another list is open it changes nothing on the screen, asks no question and raises no toast, and when it fails the status bar says so and names the earlier list. On Windows a list opened again with other slashes or capitals is the same list.
 - **Owning code:** `frontend/src/store/listOnScreen.ts::createListOnScreen`, `frontend/src/lib/patchGroups.ts::keepSameGroups`
 - **Pins:** `frontend/src/store/listWrites.test.ts::"ends with the window showing what the list file holds"`, `frontend/src/store/listWrites.test.ts::"keeps a delete mark on the screen when an earlier Skip answers"`, `frontend/src/store/listWrites.test.ts::"names the group whose decision could not be saved"`
 - **Status:** pinned
 
-### R-REVIEW-3 — In the list, Enter opens the group in "Decide one by one" and Space collapses or expands a header
+### R-REVIEW-3 — What was opened on a group or a file acts on that one, also when the list moves
+
+- **Rule:** A group number is a place in the list and changes when a group leaves it. A context menu and the question about locked files therefore keep the files of the group they were opened on: the decision goes to the group with those files, and nothing is written when they are not one group any more. A button in the list that has the keyboard focus stays the button of its file while rows move; when its row leaves the list, it is no other row's button. **Decide one by one** follows the list in the same way: the open group with its pictures, the groups seen, the unsaved choices, Undo, a decision on its way and the group the list returns to stay with their files. When the open group itself has left or has other marks now, Enter waits until the user has seen what is shown.
+- **Owning code:** `frontend/src/lib/groupState.ts::findGroup`, `frontend/src/components/ResultTree.tsx::getItemKey`, `frontend/src/lib/decide/followList.ts::followList`
+- **Pins:** `frontend/src/App.renumbered.test.tsx::"Keep best on a file decides the group it was opened on"`, `frontend/src/App.renumbered.test.tsx::"Keep best on a group decides the group it was opened on"`, `frontend/src/App.renumbered.test.tsx::"is not another file's button afterwards"`, `frontend/src/store/groupDecision.test.ts::"decides nothing when the number is another group by now"`, `frontend/src/components/decide/DecideView.renumbered.test.tsx::"the same pictures stay, and Enter marks those files"`, `frontend/src/components/decide/DecideView.renumbered.test.tsx::"P and N go to the groups seen, and each keeps its unsaved choice"`, `frontend/src/components/decide/DecideView.renumbered.test.tsx::"the answer to the lock question is for the files it was asked about"`, `frontend/src/components/decide/DecideView.renumbered.test.tsx::"it has left the list: the next one opens, and Enter waits for a look at it"`
+- **Status:** pinned
+
+### R-REVIEW-4 — In the list, Enter opens the group in "Decide one by one" and Space collapses or expands a header
 
 - **Rule:** Enter opens **Decide one by one** at the group of the cursor's row, or at the group of the header that has the focus, collapsed or not. It does so only for a group that needs a look, handled or not, and only when the focus is on the list or nowhere, with no dialog or menu open. A held Enter opens the view once and saves nothing in it. Space collapses or expands the header at the cursor and never opens anything. A button reached with Tab keeps its own Enter and Space; a button that was only clicked with the mouse gives the focus back, so the next Enter is the list's. While the view is open the list takes no key.
 - **Owning code:** `frontend/src/components/result/useOpenDecideView.ts::useOpenDecideView`, `frontend/src/components/result/GroupRow.tsx::GroupRow`, `frontend/src/components/ResultTree.tsx::ResultTree`, `frontend/src/hooks/useClickKeepsFocus.ts::useClickKeepsFocus`
 - **Pins:** `frontend/src/App.decide.test.tsx::"Enter opens the view at the group of the row with the frame"`, `frontend/src/App.decide.test.tsx::"also when nothing has the focus; a held Enter opens it once and saves nothing"`, `frontend/src/App.decide.test.tsx::"on a header, open or collapsed, Enter opens and Space collapses"`, `frontend/src/App.decide.test.tsx::"does nothing on a group that needs no look, without a frame, and in a text field"`, `frontend/src/App.decide.test.tsx::"does not take the next Enter"`, `frontend/src/App.decide.test.tsx::"the keys of the list do nothing, and no toast lies on the pictures"`, `qa/web/scenarios/s40_results_tree_double_click.py`, `qa/web/scenarios/s84_decide_one_by_one.py`
 - **Status:** pinned
 
-### R-REVIEW-4 — In "Decide one by one" one key press decides one group, and only after its pictures were visible
+### R-REVIEW-5 — In "Decide one by one" one key press decides one group, and only after its pictures were visible
 
 - **Rule:** Nothing is marked before the user presses Enter or A, or clicks one of the two buttons. Such a press decides the open group only, and a held key never decides. It does nothing until all large pictures of the group were visible for 0.3 s, where a picture that cannot be read counts as visible. Keeping no file needs a second Enter; any other key takes the first one back. A locked file never changes without the lock question. The last clip of a kept Live Photo is not marked. While the keys panel, a question or a menu is open the view decides nothing. A decision that cannot be saved is named, and its group is undecided again with the choice it had, also when the view was closed meanwhile. Nothing is deleted from the view.
 - **Owning code:** `frontend/src/store/decideView.ts::useDecideView`, `frontend/src/components/decide/useDecideKeys.ts::useDecideKeys`, `frontend/src/lib/decide/request.ts::buildRequest`, `frontend/src/lib/decide/clips.ts::clipMarks`

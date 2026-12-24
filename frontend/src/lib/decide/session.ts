@@ -69,7 +69,8 @@ export const messageOf = (
 
 export const noteOf = (key: string): Message => messageOf("note", [text(key)]);
 
-const basisOf = (group: DecideGroup) =>
+/** What the list says about a group, without its number. */
+export const basisOf = (group: DecideGroup) =>
   [
     group.handled,
     ...group.items.map((row) => `${row.user_decision}|${row.file_path}`),

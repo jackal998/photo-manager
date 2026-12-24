@@ -59,6 +59,10 @@ export const textOf = (error: unknown) =>
 /** lib/apiErrorText.ts turns this into words. */
 export const inOtherList = (message: string) => `Other list: ${message}`;
 
+/** Windows knows one file by many spellings: C:\\x.db is c:/X.db. */
+const inOneSpelling = (list: string) =>
+  /^([a-z]:|[\\/]{2})/i.test(list) ? list.replace(/\\/g, "/").toLowerCase() : list;
+
 export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOnScreen {
   interface Waiting {
     list: string;
@@ -145,9 +149,15 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
   }
 
   async function load(
-    list: string,
+    asked: string,
     opened: (state: AppStore, data: ManifestResponse) => void
   ): Promise<void> {
+    // Go on with the spelling in use, or the writes on their way would seem to
+    // belong to another list.
+    const inUse = [get().manifest.path, ...waiting.map((write) => write.list)];
+    const list =
+      inUse.find((other) => other !== null && inOneSpelling(other) === inOneSpelling(asked)) ??
+      asked;
     loads += 1;
     const turn = loads;
     try {

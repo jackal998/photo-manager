@@ -23,6 +23,7 @@
 
 import { useEffect, useRef } from "react";
 import { useAppStore } from "@/store/useAppStore";
+import type { PressedGroup } from "@/store/types";
 import { useT } from "@/i18n/useT";
 import { resolveInitialField } from "@/lib/actionDialogFields";
 import { useMenuPlacement } from "@/hooks/useMenuPlacement";
@@ -75,6 +76,9 @@ export interface ContextMenuProps {
   /** The right-clicked row/group's group_number (#744) — Apply best-copy
    *  acts on this group, independent of variant/targetPaths. */
   groupNumber: number;
+  /** The files that group had when the menu opened: an answer may give its
+   *  number to another group while the menu is open. */
+  pressedGroup: PressedGroup;
 }
 
 export function ContextMenu({
@@ -88,6 +92,7 @@ export function ContextMenu({
   clickedCol,
   onExecuteSelected,
   groupNumber,
+  pressedGroup,
 }: ContextMenuProps) {
   const setDecisions = useAppStore((s) => s.setDecisions);
   const removeFromList = useAppStore((s) => s.removeFromList);
@@ -214,7 +219,7 @@ export function ContextMenu({
   // classifier positively identified as a duplicate gets "delete". Acts on
   // the right-clicked row/group's OWN group, not targetPaths.
   function handleApplyBestCopy() {
-    void keepBest(groupNumber, { askAboutLocks: true });
+    void keepBest(groupNumber, { askAboutLocks: true, pressed: pressedGroup });
     onClose();
   }
 

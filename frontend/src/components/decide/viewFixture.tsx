@@ -95,6 +95,19 @@ export const savedMarks = (n: number) =>
         .join("")
     : "?";
 
+/** Groups leave the list of the server, and the others get new numbers. */
+export function leaveServer(...gone: number[]): void {
+  saved = saved
+    .filter((g) => !gone.includes(g.group_number))
+    .map((g, at) => ({ ...g, group_number: at + 1 }));
+}
+export async function readAgain(): Promise<void> {
+  await act(async () => {
+    void useAppStore.getState().loadManifest(LIST);
+    await vi.advanceTimersByTimeAsync(0);
+  });
+}
+
 function decide(body: DecideGroupRequest): Response {
   const target = saved.find((g) => g.items[0].file_path === body.file_paths[0])!;
   const state = (item: FileRow) =>

@@ -206,6 +206,25 @@ describe("opening another list while an answer is on its way", () => {
     expect(store().manifest.error).toBe("Other list: 409 Conflict: locked_paths");
   });
 
+  it.each([
+    ["with other slashes and capitals", "C:\\Data\\scan.db", "c:/data/scan.db"],
+    ["on a server", "\\\\nas\\scans\\scan.db", "//NAS/scans/scan.db"],
+  ])("knows the open list when it is written %s", async (_name, first, second) => {
+    serve({ [first]: group("1") });
+    (server.lists as Map<string, SavedList>).set(second, saved(first));
+    await open(first);
+    void store().setDecisions(["/dup1"], "delete");
+    void store().loadManifest(second);
+    await settle();
+    while (server.travelling.length > 0) {
+      server.travelling[server.travelling.length - 1].step(); // the newest first
+      await settle();
+    }
+
+    expect(shownRow("/dup1").user_decision).toBe("delete");
+    expect(shown()).toBe(read(saved(first).view()));
+  });
+
   it("shows the list opened last, whichever answer comes first", async () => {
     void store().loadManifest(LIST);
     void store().loadManifest(OTHER);
