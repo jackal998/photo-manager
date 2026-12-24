@@ -1,4 +1,4 @@
-"""Web scenario s82 — the burst grouping setting and the "Joined by burst" chip.
+"""Web scenario s82 — the burst grouping setting and the "Another shot" chip.
 
 WEB-ONLY. There is no Qt driver: the desktop client was removed in #646, before
 the setting existed. Which shots join, and what stays protected from delete, is
@@ -15,7 +15,7 @@ Fixtures, made here because no sandbox file carries a camera tag:
 Phase 1 — the default:
   1. "Whole burst in one group" is selected.
   2. The three shots share one group. Its Ref carries no chip; the two others
-     carry the "Joined by burst" chip, undecided.
+     carry the "Another shot" chip, undecided.
 
 Phase 2 — "Only photos that look alike":
   3. After a page reload the choice is still selected: it was saved at once.
@@ -135,7 +135,7 @@ def run(*, base_url: str) -> None:
                 assert rows[name]["user_decision"] == "", rows[name]
             for name in _COPIES:
                 expect(_row(page, name).locator(_CHIP)).to_have_count(0)
-            expect(page.locator(_CHIP).first).to_have_text("Joined by burst")
+            expect(page.locator(_CHIP).first).to_have_text("Another shot")
 
             open_scan_dialog(page)
             page.get_by_test_id(SCAN_ADVANCED).click()

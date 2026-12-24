@@ -356,7 +356,7 @@ ALL_SCENARIOS = [
     # dialog reads the saved toggles back.
     "s81_rule_toggles",
     # WEB-ONLY (GROUPING 20) — the burst grouping setting: one camera burst is one
-    # group with "Joined by burst" chips by default, and no group after the other choice
+    # group with "Another shot" chips by default, and no group after the other choice
     # is saved, read back over a reload, and used by a second scan.
     "s82_burst_grouping",
 ]

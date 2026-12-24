@@ -539,8 +539,8 @@ web:
   # 以及徽章提示中的信心行（frontend/src/lib/reason.ts）。
   reason:
     keep_all_chip: "全部保留 · 連拍"
-    burst_joined_chip: "因連拍歸入"
-    burst_joined_tooltip: "這個畫面是因連拍而歸入群組。程式不把它視為與 Ref 相同的畫面；但群組中若有與它完全相同的副本，或程式判定與它幾乎相同的照片（例如連拍的下一張），仍可能建議刪除它。"
+    burst_joined_chip: "同場景另一張"
+    burst_joined_tooltip: "這張照片與群組中的照片屬於同一次連拍，或拍的是同一個場景，所以歸在一起。程式不把它視為與 Ref 相同的畫面；但群組中若有與它完全相同的副本，或程式判定與它幾乎相同的照片（例如連拍的下一張），仍可能建議刪除它。"
     low_confidence_chip: "低信心"
     confidence_high: "信心：高"
     confidence_medium: "信心：中"

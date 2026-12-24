@@ -183,12 +183,19 @@ class TestPlacement:
         a = _scene(1)
         assert _sim(a, a.crop((0, 60, 640, 420))) == pytest.approx(0.75, abs=0.02)
 
-    def test_a_shifted_view_beats_a_different_picture(self):
-        """Two frames 4 % apart sideways overlap but neither contains the
-        other; the search still finds most of the shared view."""
+    @pytest.mark.parametrize(
+        ("right", "down", "share"),
+        [(30, 0, 0.94), (0, -30, 0.92), (-40, 30, 0.85), (80, 0, 0.84)],
+    )
+    def test_a_moved_camera_costs_only_what_left_the_frame(self, right, down, share):
+        """Two windows of one scene, neither inside the other. The window search
+        alone has to shrink one of them and gave 0.31 to 0.64 here."""
         a = _scene(1)
-        left, right = a.crop((0, 0, 614, 480)), a.crop((26, 0, 640, 480))
-        assert _sim(left, right) > _sim(a, _scene(2)) + 0.4
+
+        def window(x: int, y: int) -> Image.Image:
+            return a.crop((60 + x, 45 + y, 560 + x, 420 + y))
+
+        assert _sim(window(0, 0), window(right, down)) == pytest.approx(share, abs=0.02)
 
     def test_plain_pictures_of_different_shapes(self):
         """Two blank pictures of one colour have nothing to correlate; the

@@ -667,8 +667,8 @@ web:
   # badge tooltip (frontend/src/lib/reason.ts).
   reason:
     keep_all_chip: "Keep all · burst"
-    burst_joined_chip: "Joined by burst"
-    burst_joined_tooltip: "A burst brought this picture into the group. The app does not see it as the same picture as the Ref, but can still suggest it for delete if the group has an identical copy of it, or a photo the app judges to be nearly the same, such as the next frame of the burst."
+    burst_joined_chip: "Another shot"
+    burst_joined_tooltip: "This picture is in the group because it is from the same burst or shows the same scene. The app does not see it as the same picture as the Ref, but can still suggest it for delete if the group has an identical copy of it, or a photo the app judges to be nearly the same, such as the next frame of the burst."
     low_confidence_chip: "Low confidence"
     confidence_high: "Confidence: high"
     confidence_medium: "Confidence: medium"
