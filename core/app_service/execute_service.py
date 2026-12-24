@@ -256,8 +256,8 @@ def execute_decisions(
             is checked against this list before any deletion or ignore.  Rows
             whose resolved path escapes all roots are collected into the
             returned ``failed`` list with reason 'outside_allowed_roots' and
-            are never deleted or ignored.  Pass None (or []) to skip the check
-            (legacy / internal callers that already validated upstream).
+            are never deleted or ignored.  An empty list allows nothing; pass
+            None to skip the check (internal callers that already validated).
         shown_state: ``review_view.list_state`` of the list the user agreed to.
             When the manifest holds another one (another window marked a file, a
             save failed), nothing is deleted. None skips the check.
@@ -291,8 +291,9 @@ def execute_decisions(
     # directing the service to delete files outside the trusted root set. A
     # locked out-of-root row is filtered exactly like an unlocked one: it is
     # not gated, not offered for unlock, and keeps its lock.
+    # No root known yet ([]) allows nothing; only None skips the check.
     refused: list[tuple[str, str]] = []
-    if allowed_roots:
+    if allowed_roots is not None:
         delete_paths, out_delete = _split_by_roots(delete_paths, allowed_roots, "delete")
         locked_delete_paths, out_locked = _split_by_roots(
             locked_delete_paths, allowed_roots, "delete"
