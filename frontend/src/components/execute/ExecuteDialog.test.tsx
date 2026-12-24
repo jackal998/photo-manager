@@ -562,6 +562,17 @@ describe("ExecuteDialog", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Server unavailable");
   });
 
+  it("says in words why nothing was deleted, not with the server's code", () => {
+    act(() => {
+      openDialog([MIXED_GROUP]);
+      useAppStore.setState((s) => ({
+        execute: { ...s.execute, executeError: "409 Conflict: list_changed" },
+      }));
+    });
+    render(<ExecuteDialog />);
+    expect(screen.getByRole("alert")).toHaveTextContent(/^The list had changed .* nothing was deleted/);
+  });
+
   // #742 — Files-Not-Found / Files-Failed-to-Delete split rendered from the
   // last executeResult, distinct from the whole-op executeError alert above.
   it("renders the Files Not Found section from executeResult.missing", () => {

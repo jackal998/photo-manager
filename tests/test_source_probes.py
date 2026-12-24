@@ -856,6 +856,8 @@ _CONFIRMED_ALLOWLIST: dict[str, str] = {
     "store/types.ts": "the setDecisions contract (opts.confirmedLocked)",
     "store/groupDecision.ts": "a group decision and its Undo name their confirmed rows",
     "lib/groupState.ts": "a confirmed row loses its lock on the screen as on the server",
+    "lib/patchGroups.ts": "the same, for a mark on single rows",
+    "test/fakeReviewServer.ts": "test only: answers the requests as the server does",
     "store/useAppStore.ts": "setDecisions and the Undo of a bulk verb name their confirmed rows",
     "components/dialogs/LockConfirmDialog.tsx": "Unlock & Apply names the rows the dialog showed",
     "components/action/ActionDialog.tsx": "bulk decide names the rows Unlock & Apply showed (A8)",

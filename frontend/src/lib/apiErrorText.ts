@@ -29,6 +29,7 @@ type Translate = (
 ) => string;
 
 const CONFLICT_RE = /^409 Conflict:\s*(\S+)\s*$/;
+const OTHER_LIST_RE = /^Other list: ([\s\S]*)$/;
 const GROUP_RE = /^Group (\d+) not saved(, still left)?: ([\s\S]*)$/;
 const HTTP_RE = /^HTTP (\d+):\s*([\s\S]*)$/;
 
@@ -48,6 +49,10 @@ const ERROR_CODES: Record<string, [string, string]> = {
   group_changed: [
     "web.error.group_changed",
     "The list had changed in another window, so nothing was marked. It is up to date now.",
+  ],
+  list_changed: [
+    "web.error.list_changed",
+    "The list had changed since this window read it, so nothing was deleted. It is up to date now: look at it and try again.",
   ],
   list_not_loaded: [
     "web.error.list_not_loaded",
@@ -172,6 +177,17 @@ function codeFromDetail(detail: string): { code: string; text: string | null } |
  * bound `t` from useT(). Pure — exported for unit tests without React.
  */
 export function describeApiError(raw: string, t: Translate): ApiErrorText {
+  const other = OTHER_LIST_RE.exec(raw);
+  if (other !== null) {
+    const reason = describeApiError(other[1], t);
+    return {
+      message: t("web.error.other_list", "In the list you had open before: {error}", {
+        error: reason.message,
+      }),
+      detail: reason.detail,
+    };
+  }
+
   // The store names the group; why it failed is the detail.
   const group = GROUP_RE.exec(raw);
   if (group !== null) {
