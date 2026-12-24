@@ -18,6 +18,7 @@ that skip the guard.
 from __future__ import annotations
 
 import functools
+import os
 from pathlib import Path
 import time
 
@@ -91,6 +92,27 @@ def validate_under_roots(
         )
 
     return resolved
+
+
+def list_key(path: str) -> str:
+    """One name for one list file, however the client writes its path. Reads no disk."""
+    return os.path.normcase(os.path.abspath(path))
+
+
+def validate_manifest(path: str, allowed_roots: list[Path], opened_lists: set[str]) -> None:
+    """Accept a list file that was opened, or one under an allowed root.
+
+    ``allowed_roots`` are the folders of the PHOTOS in the opened lists. The list
+    itself may be stored anywhere, so checking it against them alone refused to
+    execute a list kept in another folder. Only a list that ``GET /api/manifest``
+    loaded counts as opened; its photos are still checked against the roots.
+
+    Raises:
+        HTTPException(400 / 403): as :func:`validate_under_roots`.
+    """
+    if path and path.strip() and list_key(path) in opened_lists:
+        return
+    validate_under_roots(path, allowed_roots)
 
 
 def _is_relative_to(child: Path, parent: Path) -> bool:
