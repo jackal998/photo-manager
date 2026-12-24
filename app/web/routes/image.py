@@ -64,8 +64,10 @@ def get_image(
     resolved = validate_under_roots(path, allowed_roots)
 
     # -- 404: does not exist on disk -------------------------------------
-    if not resolved.exists():
-        raise HTTPException(status_code=404, detail=f"file not found: {path!r}")
+    try:
+        source = resolved.stat()  # the only one: each costs a trip to a network drive
+    except OSError as exc:
+        raise HTTPException(status_code=404, detail=f"file not found: {path!r}") from exc
 
     # -- 413: full-res OOM guard (size==0 only) --------------------------
     # Thumbnails (size > 0) are bounded by the requested tile size and are
@@ -73,10 +75,7 @@ def get_image(
     # any decode attempt so the server never loads a multi-hundred-MB RAW
     # file into RAM in one shot.
     if size == 0:
-        try:
-            file_size = resolved.stat().st_size
-        except OSError:
-            file_size = 0
+        file_size = source.st_size
         if file_size > _FULLRES_MAX_SOURCE_BYTES:
             raise HTTPException(
                 status_code=413,
@@ -93,14 +92,9 @@ def get_image(
         raise HTTPException(status_code=503, detail="image_service not initialised")
 
     # -- Source mtime for cache-key freshness (Correction #11) -----------
-    # Stat'd ONCE here and threaded through both calls below so the same
-    # source-mtime-derived cache key backs the decode AND the ETag lookup
-    # without a second stat of the source file (perf: at most one extra
-    # os.stat per request).
-    try:
-        source_mtime_ns = resolved.stat().st_mtime_ns
-    except OSError:
-        source_mtime_ns = 0
+    # Threaded through both calls below so the same source-mtime-derived cache
+    # key backs the decode AND the ETag lookup.
+    source_mtime_ns = source.st_mtime_ns
 
     # Decode runs in this handler's own threadpool thread (plain def — the
     # whole handler is off the event loop). The WIC path inside image_service

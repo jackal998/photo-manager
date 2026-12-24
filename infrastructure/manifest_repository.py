@@ -36,6 +36,7 @@ import threading
 from collections.abc import Collection, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from loguru import logger
@@ -491,8 +492,6 @@ def _photo_record(
     The file-existence check has been removed; missing files are handled at
     execute time instead (ExecuteActionDialog._delete_file).
     """
-    from datetime import datetime
-
     folder = _folder_of(source_path)
 
     # file_size_bytes — DB first, filesystem fallback
@@ -1102,7 +1101,6 @@ class ManifestRepository:
         # Fail-soft: a write failure logs a WARNING and leaves the rows.
         self.reconcile_skip_directory_rows(manifest_path)
         conn = _connect(manifest_path)
-        conn.row_factory = sqlite3.Row
         try:
             all_rows = conn.execute(_LOAD_ALL_SQL).fetchall()
         finally:
@@ -1112,7 +1110,7 @@ class ManifestRepository:
         # Orphan-skip must remain here in Python (post-grouping survivor count).
         by_group: dict[str, list] = defaultdict(list)
         for row in all_rows:
-            gid = row["group_id"]
+            gid = row[3]
             if gid:
                 by_group[gid].append(row)
 
@@ -1126,17 +1124,23 @@ class ManifestRepository:
                 # a post-grouping survivor-count predicate.
                 continue
             group_number += 1
-            for row in db_rows:
-                action: str = row["action"]
-                source_path: str = row["source_path"]
-                user_decision: str = row["user_decision"] or ""
+            # Taken apart by place, in the order of _LOAD_ALL_SQL: looking up 25
+            # names in each of 25,000 rows took a fifth of the whole load.
+            for (
+                _id, source_path, _label, _gid, hamming_distance, reason,
+                action, _executed, user_decision, is_locked,
+                file_size_bytes, shot_date, creation_date, mtime,
+                pixel_width, pixel_height, phash, score,
+                exif_tag_count, gps_present, xmp_derived,
+                match_confidence, similarity, content_group_id, source_hash,
+            ) in db_rows:
                 # A row that carries any scan metadata was already scanned;
                 # NULL shot_date then means "no EXIF date found". Only old
                 # pre-metadata rows (all three NULL) still need the EXIF read.
                 has_scan_meta = (
-                    row["file_size_bytes"] is not None
-                    or row["creation_date"] is not None
-                    or row["mtime"] is not None
+                    file_size_bytes is not None
+                    or creation_date is not None
+                    or mtime is not None
                 )
                 read_exif = action == "REVIEW_DUPLICATE" and not has_scan_meta
                 try:
@@ -1144,27 +1148,27 @@ class ManifestRepository:
                         source_path=source_path,
                         group_number=group_number,
                         is_mark=False,
-                        is_locked=bool(row["is_locked"]),
+                        is_locked=bool(is_locked),
                         action=action,
                         read_exif=read_exif,
-                        user_decision=user_decision,
-                        db_file_size=row["file_size_bytes"],
-                        db_shot_date=row["shot_date"],
-                        db_creation_date=row["creation_date"],
-                        db_mtime=row["mtime"],
-                        hamming_distance=row["hamming_distance"],
-                        db_pixel_width=row["pixel_width"],
-                        db_pixel_height=row["pixel_height"],
-                        db_phash=row["phash"],
-                        db_score=row["score"],
-                        db_exif_tag_count=row["exif_tag_count"],
-                        db_gps_present=row["gps_present"],
-                        db_xmp_derived=row["xmp_derived"],
-                        db_match_confidence=row["match_confidence"],
-                        db_reason=row["reason"],
-                        db_similarity=row["similarity"],
-                        db_content_group_id=row["content_group_id"],
-                        db_source_hash=row["source_hash"],
+                        user_decision=user_decision or "",
+                        db_file_size=file_size_bytes,
+                        db_shot_date=shot_date,
+                        db_creation_date=creation_date,
+                        db_mtime=mtime,
+                        hamming_distance=hamming_distance,
+                        db_pixel_width=pixel_width,
+                        db_pixel_height=pixel_height,
+                        db_phash=phash,
+                        db_score=score,
+                        db_exif_tag_count=exif_tag_count,
+                        db_gps_present=gps_present,
+                        db_xmp_derived=xmp_derived,
+                        db_match_confidence=match_confidence,
+                        db_reason=reason,
+                        db_similarity=similarity,
+                        db_content_group_id=content_group_id,
+                        db_source_hash=source_hash,
                     )
                 except Exception as exc:  # pylint: disable=broad-exception-caught
                     logger.warning("Skipping {}: {}", source_path, exc)

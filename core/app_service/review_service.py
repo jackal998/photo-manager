@@ -8,7 +8,9 @@ No UI imports — this module must stay headless for the FastAPI process.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterator, Mapping
+from contextlib import contextmanager
+import gc
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +40,23 @@ def _require_manifest(manifest_path: str) -> None:
         raise FileNotFoundError(f"Manifest not found: {manifest_path!r}")
 
 
+@contextmanager
+def _no_garbage_collection() -> Iterator[None]:
+    """Keep Python's cycle collector off for a short burst of new objects.
+
+    Building a large list makes some hundred thousand objects that all stay, and the
+    collector would walk them again and again: 0.2 s of 1 s for 25,000 files.
+    """
+    was_on = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if was_on:
+            gc.enable()
+
+
+@_no_garbage_collection()
 def load_review(
     manifest_path: str,
     settings: Any | None = None,
