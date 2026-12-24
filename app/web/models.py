@@ -226,6 +226,8 @@ class BulkDecideRequest(BaseModel):
     confirmed_locked: list[str] = []
     skip_locked: bool = False
     preview: bool = False
+    # What the window shows, see core.app_service.review_view.list_state.
+    shown_state: int | None = None
 
 
 class BulkDecideResult(BaseModel):
@@ -235,6 +237,9 @@ class BulkDecideResult(BaseModel):
     affected_paths: list[str]
     action_applied: str
     groups: list[Any]
+    # True: ``groups`` holds only the groups the action touched, and all others are
+    # as they were. False: it is the whole list, which replaces the one shown.
+    groups_partial: bool = False
 
 
 class ApplyBestCopyRequest(BaseModel):
@@ -244,6 +249,9 @@ class ApplyBestCopyRequest(BaseModel):
     group_number: int
     confirmed_locked: list[str] = []
     skip_locked: bool = False
+    # What the window shows: the whole list as a number, and the files of this group.
+    shown_state: int | None = None
+    file_paths: list[str] = []
 
 
 class WebScanRequest(BaseModel):

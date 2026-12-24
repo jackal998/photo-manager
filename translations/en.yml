@@ -562,6 +562,8 @@ web:
     apply_best_copy_failed: "The best-copy decisions could not be applied."
     reveal_failed: "The file manager could not be opened."
     already_running: "An action is already running — wait for it to finish."
+    group_changed: "The list had changed in another window, so nothing was marked. It is up to date now."
+    list_not_loaded: "Your choice is saved, but the list could not be loaded again. Open it again to see it."
     locked_paths: "Some of the rows in scope are locked."
     # The four `detail.code` values the 4xx/5xx routes attach
     # (_path_guard.py:56,64,73 / execute.py:386,396 / action.py:86). Without

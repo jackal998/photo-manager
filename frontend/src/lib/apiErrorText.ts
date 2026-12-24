@@ -44,6 +44,14 @@ const ERROR_CODES: Record<string, [string, string]> = {
     "web.error.already_running",
     "An action is already running — wait for it to finish.",
   ],
+  group_changed: [
+    "web.error.group_changed",
+    "The list had changed in another window, so nothing was marked. It is up to date now.",
+  ],
+  list_not_loaded: [
+    "web.error.list_not_loaded",
+    "Your choice is saved, but the list could not be loaded again. Open it again to see it.",
+  ],
   permission_denied: [
     "web.error.permission_denied",
     "This app is not allowed to reach that location.",

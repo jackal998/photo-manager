@@ -13,9 +13,9 @@ client, so this is now the single implementation and
 
 from __future__ import annotations
 
+import os
 import re as _re
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
 from core.services.auto_select import top_n_paths
@@ -100,7 +100,7 @@ def _get_record_field(rec: Any, field: str) -> str | None:
     if val is None:
         return None
     if field == "File Name":
-        return Path(str(val)).name
+        return os.path.basename(str(val))
     return str(val)
 
 

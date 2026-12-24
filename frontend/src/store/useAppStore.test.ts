@@ -11,6 +11,7 @@
 //  - saveManifest: success
 //  - revealInExplorer: 403/501 non-fatal surfaced as executeError
 
+import { listState } from "../lib/listState";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // ---------------------------------------------------------------------------
@@ -1341,6 +1342,102 @@ describe("applyBestCopy – success replaces manifest groups (no optimistic upda
     expect(manifest.groups[0].items[0].user_decision).toBe("");
     expect(manifest.groups[0].items[0].is_locked).toBe(true);
     expect(manifest.groups[0].items[1].user_decision).toBe("delete");
+  });
+
+  it("keeps the other groups when only the touched one is answered", async () => {
+    // Catches: the list shrinks to the one group the button was pressed on.
+    const other = makeGroup(2, ["/photos/c.jpg", "/photos/d.jpg"]);
+    seedManifest([makeGroup(1, ["/photos/a.jpg", "/photos/b.jpg"]), other]);
+    const after = makeGroup(1, ["/photos/a.jpg", "/photos/b.jpg"]);
+    after.items[1].user_decision = "delete";
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      ok200({
+        matched: 2,
+        affected_paths: ["/photos/a.jpg", "/photos/b.jpg"],
+        action_applied: "apply_best_copy",
+        groups: [after],
+        groups_partial: true,
+      })
+    );
+
+    await useAppStore.getState().applyBestCopy(1);
+
+    expect(useAppStore.getState().manifest.groups).toEqual([after, other]);
+  });
+
+  it("sends what it shows, and marks nothing when the group is another one now", async () => {
+    const pressed = makeGroup(1, ["/photos/a.jpg", "/photos/b.jpg"]);
+    const now = makeGroup(1, ["/photos/c.jpg", "/photos/d.jpg"]);
+    seedManifest([pressed]);
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(conflict409({ code: "group_changed" }));
+    vi.mocked(client.getManifest).mockResolvedValueOnce({
+      manifest_path: "/data/scan.db",
+      groups: [now],
+      total_groups: 1,
+      total_files: 2,
+    } as never);
+
+    await useAppStore.getState().applyBestCopy(1);
+
+    expect(fetchBody(fetchSpy, 0)).toMatchObject({
+      file_paths: ["/photos/a.jpg", "/photos/b.jpg"],
+      shown_state: listState([pressed]),
+    });
+    expect(useAppStore.getState().manifest.groups).toEqual([now]);
+    expect(useAppStore.getState().manifest.error).toContain("group_changed");
+    expect(useAppStore.getState().toast).toBeNull();
+  });
+
+  it("does not put its answer into another list opened meanwhile", async () => {
+    seedManifest([makeGroup(1, ["/photos/a.jpg", "/photos/b.jpg"])]);
+    const other = makeGroup(1, ["/other/x.jpg", "/other/y.jpg"]);
+    vi.spyOn(globalThis, "fetch").mockImplementationOnce(async () => {
+      seedManifest([other]);
+      useAppStore.setState((state) => {
+        state.manifest.path = "/data/other.db";
+      });
+      return ok200({
+        matched: 1,
+        affected_paths: ["/photos/b.jpg"],
+        action_applied: "apply_best_copy",
+        groups: [makeGroup(1, ["/photos/a.jpg", "/photos/b.jpg"])],
+      });
+    });
+
+    await useAppStore.getState().applyBestCopy(1);
+
+    expect(useAppStore.getState().manifest.groups).toEqual([other]);
+  });
+
+  it("loads the list again when the answered group is another one here", async () => {
+    // Another window removed the first group meanwhile, so the numbers moved.
+    seedManifest([
+      makeGroup(1, ["/photos/a.jpg", "/photos/b.jpg"]),
+      makeGroup(2, ["/photos/c.jpg", "/photos/d.jpg"]),
+    ]);
+    const now = makeGroup(1, ["/photos/c.jpg", "/photos/d.jpg"]);
+    now.items[1].user_decision = "delete";
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      ok200({
+        matched: 2,
+        affected_paths: ["/photos/c.jpg", "/photos/d.jpg"],
+        action_applied: "apply_best_copy",
+        groups: [now],
+        groups_partial: true,
+      })
+    );
+    vi.mocked(client.getManifest).mockResolvedValueOnce({
+      manifest_path: "/data/scan.db",
+      groups: [now],
+      total_groups: 1,
+      total_files: 2,
+    } as never);
+
+    await useAppStore.getState().applyBestCopy(1);
+
+    expect(useAppStore.getState().manifest.groups).toEqual([now]);
   });
 
   it("sends group_number in the request body", async () => {

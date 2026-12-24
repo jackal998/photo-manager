@@ -99,9 +99,9 @@ SELECT id, source_path, source_label, group_id, hamming_distance, reason,
        -- SHA-256 of the file: which rows are the same file as the group's Ref.
        source_hash
 FROM   migration_manifest
-WHERE  outcome = ''
+WHERE  outcome = '' AND group_id IS NOT NULL
 ORDER  BY
-    group_id NULLS LAST,
+    group_id,
     -- "Ref tier" first (KEEP / UNDATED / unset all render as "Ref"
     -- per core/app_service/review_view.compute_similarity), then
     -- duplicates in descending similarity: EXACT (100%) before
