@@ -43,7 +43,7 @@ from app.web.models import (
     SaveRequest,
     SaveResult,
 )
-from app.web.routes._path_guard import validate_manifest, validate_save_target, validate_under_roots
+from app.web.routes._path_guard import validate_manifest, validate_under_roots
 
 router = APIRouter()
 
@@ -406,9 +406,9 @@ def post_save(body: SaveRequest, request: Request) -> SaveResult:
     roots = _allowed_roots(request)
     validate_manifest(body.manifest_path, roots, _opened_lists(request))
 
-    # The target is written to, so it is checked too.
+    # target_path MUST also validate against allowed_roots.
     if body.target_path is not None:
-        validate_save_target(body.target_path, roots, _opened_lists(request))
+        validate_under_roots(body.target_path, roots)
 
     if not Path(body.manifest_path).is_file():
         raise HTTPException(status_code=404, detail=f"Manifest not found: {body.manifest_path!r}")

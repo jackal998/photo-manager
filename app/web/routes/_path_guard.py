@@ -115,14 +115,6 @@ def validate_manifest(path: str, allowed_roots: list[Path], opened_lists: set[st
     validate_under_roots(path, allowed_roots)
 
 
-def validate_save_target(path: str, allowed_roots: list[Path], opened_lists: set[str]) -> None:
-    """Accept a copy next to an opened list, or one under an allowed root."""
-    folders = {os.path.dirname(opened) for opened in opened_lists}
-    if path and path.strip() and os.path.dirname(list_key(path)) in folders:
-        return
-    validate_under_roots(path, allowed_roots)
-
-
 def _is_relative_to(child: Path, parent: Path) -> bool:
     """Return True if ``child`` is equal to or under ``parent``.
 

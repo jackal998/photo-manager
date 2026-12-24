@@ -196,14 +196,38 @@ class TestListStoredAwayFromItsPhotos:
         assert resp.status_code == 200, resp.text
         assert [call.args[1] for call in delete.call_args_list] == [[str(marked)]]
 
-    def test_save_as_writes_next_to_the_list_but_not_elsewhere(self, opened, tmp_path):
+    @pytest.mark.parametrize("route, files", [
+        ("remove", True), ("restore", True), ("prune", False), ("prune/candidates", False), ("save", False),
+    ])
+    def test_the_other_actions_accept_the_opened_list(self, opened, route, files):
+        client, manifest, kept, _ = opened
+        written_otherwise = str(manifest.parent / "x" / ".." / manifest.name.upper())
+        body = {"manifest_path": written_otherwise, **({"file_paths": [str(kept)]} if files else {})}
+        resp = client.post(f"/api/{route}", json=body)
+        assert resp.status_code == 200, resp.text
+
+    def test_a_copy_may_not_replace_a_file_next_to_the_list(self, opened):
         client, manifest, _, _ = opened
-        copy, elsewhere = manifest.with_name("copy.sqlite"), tmp_path / "copy.sqlite"
-        answers = [
-            client.post("/api/save", json={"manifest_path": str(manifest), "target_path": str(target)}).status_code
-            for target in (copy, elsewhere)
-        ]
-        assert (answers, copy.exists(), elsewhere.exists()) == ([200, 403], True, False)
+        notes = manifest.with_name("notes.txt")
+        notes.write_text("mine")
+        resp = client.post("/api/save", json={"manifest_path": str(manifest), "target_path": str(notes)})
+        assert (resp.status_code, notes.read_text()) == (403, "mine")
+
+    def test_a_photo_is_refused_while_no_folder_is_known(self, client, tmp_path):
+        """An empty list opens without folders; a row that arrives later is not trusted."""
+        manifest = _make_manifest(tmp_path, [])
+        assert client.get("/api/manifest", params={"path": str(manifest)}).status_code == 200
+        photo, other = _make_real_files(tmp_path)
+        with sqlite3.connect(manifest) as conn:
+            conn.executemany(
+                "INSERT INTO migration_manifest (source_path, source_label, action, group_id, user_decision)"
+                " VALUES (?, 'test', 'EXACT', 'g1', ?)", [(str(photo), "delete"), (str(other), "")],
+            )
+        conn.close()
+        with patch.object(DeleteService, "delete_to_recycle", autospec=True) as delete:
+            resp = client.post("/api/execute", json={"manifest_path": str(manifest)})
+        assert delete.call_count == 0
+        assert resp.json()["failed"] == [[str(photo), "outside_allowed_roots"]]
 
     def test_another_list_in_that_folder_is_still_refused(self, opened):
         client, manifest, _, _ = opened
