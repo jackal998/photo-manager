@@ -8,8 +8,10 @@ profile (#968). Unset, every path resolves exactly as before.
 
 from __future__ import annotations
 
+import atexit
 import os
 from pathlib import Path
+import shutil
 import tempfile
 
 DATA_DIR_ENV = "PHOTO_MANAGER_DATA_DIR"
@@ -32,12 +34,14 @@ def ensure_isolated_app_data() -> str:
     """Set the override to a fresh temp dir unless one is already set; return the active dir.
 
     The QA entry points call this before any app code runs, so a local QA
-    run cannot write into the owner's real profile by default. An override
-    the caller set explicitly is respected.
+    run cannot write into the owner's real profile by default. The folder is
+    removed when the process ends. An override the caller set explicitly is
+    respected, and never removed.
     """
     existing = app_data_override()
     if existing is not None:
         return existing
     fresh = tempfile.mkdtemp(prefix="photo-manager-qa-")
     os.environ[DATA_DIR_ENV] = fresh
+    atexit.register(shutil.rmtree, fresh, ignore_errors=True)
     return fresh

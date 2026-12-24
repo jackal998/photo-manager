@@ -59,6 +59,28 @@ def test_ensure_isolated_app_data_uses_fresh_temp_dir_when_unset(tmp_path, monke
     assert os.path.isdir(active)
 
 
+def test_the_fresh_folder_is_gone_when_the_process_ends(tmp_path):
+    import os
+    from pathlib import Path
+    import subprocess
+    import sys
+
+    env = {**os.environ, "TEMP": str(tmp_path), "TMP": str(tmp_path), "TMPDIR": str(tmp_path)}
+    env.pop("PHOTO_MANAGER_DATA_DIR", None)
+    code = (
+        "import pathlib; from infrastructure.app_data import ensure_isolated_app_data;"
+        "d = ensure_isolated_app_data(); pathlib.Path(d, 'thumb.jpg').write_bytes(b'x'); print(d)"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60,
+        cwd=Path(__file__).resolve().parents[1],
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert Path(done.stdout.strip()).parent == tmp_path
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_ensure_isolated_app_data_respects_explicit_override(tmp_path, monkeypatch):
     import os
 
