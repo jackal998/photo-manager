@@ -8,8 +8,9 @@ clusters — and the shared ``qa/sandbox/near-duplicates`` fixtures all collapse
 into ONE dedup group. So, like the Qt desktop s61/s67 drivers, we GENERATE the
 clusters: each is a random base image saved at two JPEG qualities (a guaranteed
 within-cluster near-dup pair) and regenerated until its worst pairwise pHash
-distance is under the scanner threshold. Two separately-generated bases are
-cross-distinct, so they land in two different groups.
+distance is under the scanner threshold. The month of a cluster is also the seed
+of its picture, so every run tests the same pictures: about one in a thousand
+pairs of free random bases looks alike, and the scan then rightly makes one group.
 
 Files are written under ``qa/sandbox/_disposable/`` (the isolated, regenerated
 sandbox), mirroring the desktop drivers' DESTRUCTIVE-COVERAGE GUARD home. The
@@ -61,10 +62,10 @@ def _max_pairwise_phash(base: Image.Image) -> int:
     )
 
 
-def _build_cluster_base() -> Image.Image:
+def _build_cluster_base(seed: int) -> Image.Image:
     last_worst: int | None = None
-    for _ in range(_REGEN_MAX_ATTEMPTS):
-        candidate = _build_base(np.random.default_rng())
+    for attempt in range(_REGEN_MAX_ATTEMPTS):
+        candidate = _build_base(np.random.default_rng([seed, attempt]))
         worst = _max_pairwise_phash(candidate)
         if worst <= _SCANNER_THRESHOLD:
             return candidate
@@ -83,7 +84,7 @@ def write_cluster(dest_dir: Path, names: tuple[str, str], *, exif_month: int = 1
     keeps the two clusters' timestamps apart, matching the desktop drivers.
     """
     dest_dir.mkdir(parents=True, exist_ok=True)
-    base = _build_cluster_base()
+    base = _build_cluster_base(exif_month)
     for i, (q, name) in enumerate(zip(QUALITIES, names)):
         exif = base.getexif()
         exif[36867] = f"2024:{exif_month:02d}:01 1{i}:00:00"
