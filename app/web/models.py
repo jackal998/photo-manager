@@ -43,6 +43,9 @@ class ExecuteRequest(BaseModel):
     # A8: the locked rows the user confirmed by name (no boolean force). A
     # locked row in scope that is not named answers 409 locked_paths.
     confirmed_locked: list[str] = []
+    # What the window shows, see core.app_service.review_view.list_state. When the
+    # manifest holds another list, nothing is deleted: 409 list_changed.
+    shown_state: int | None = None
 
 
 class RemoveRequest(BaseModel):
