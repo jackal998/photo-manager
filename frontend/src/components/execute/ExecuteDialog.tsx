@@ -29,6 +29,7 @@ import { useT } from "@/i18n/useT";
 import { useOverlayGeometry } from "@/hooks/useOverlayGeometry";
 
 import { useAppStore } from "@/store/useAppStore";
+import { describeApiError } from "@/lib/apiErrorText";
 import { nextSelection, type SelectionResult } from "@/lib/multiSelect";
 import { deleteFolderBuckets } from "@/lib/deleteConfirmRows";
 import {
@@ -580,7 +581,8 @@ export function ExecuteDialog() {
         {/* Error message */}
         {executeError !== null && (
           <p role="alert" className="text-sm text-danger-warm mt-1">
-            {executeError}
+            {describeApiError(executeError, t).message}{" "}
+            {describeApiError(executeError, t).detail}
           </p>
         )}
 

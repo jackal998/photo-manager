@@ -17,7 +17,7 @@ from core.app_service.lock_gate import apply_gated_writes, verdict_from_named
 from infrastructure.manifest_repository import DecisionWrite, ManifestRepository
 from infrastructure.settings import load_settings
 from app.viewmodels.main_vm import MainVM
-from core.app_service.review_view import serialize_groups
+from core.app_service.review_view import list_state, serialize_groups
 from core.services.auto_select import resolve_confirm_below
 
 # Valid stored user_decision values.
@@ -37,6 +37,19 @@ def _require_manifest(manifest_path: str) -> None:
     """
     if not Path(manifest_path).is_file():
         raise FileNotFoundError(f"Manifest not found: {manifest_path!r}")
+
+
+def _load_groups(manifest_path: str, settings: Any) -> list[Any]:
+    vm = MainVM(default_sort=settings.get("sorting.defaults", []))
+    vm.load_from_repo(ManifestRepository(), manifest_path)
+    return vm.groups
+
+
+@no_garbage_collection()
+def saved_list_state(manifest_path: str) -> int:
+    """The :func:`list_state` a window has when it shows this manifest as it is now."""
+    _require_manifest(manifest_path)
+    return list_state(_load_groups(manifest_path, load_settings()))
 
 
 @no_garbage_collection()
@@ -75,11 +88,7 @@ def load_review(
     if settings is None:
         settings = load_settings()
 
-    default_sort = settings.get("sorting.defaults", [])
-    vm = MainVM(default_sort=default_sort)
-    vm.load_from_repo(ManifestRepository(), manifest_path)
-
-    groups = serialize_groups(vm.groups)
+    groups = serialize_groups(_load_groups(manifest_path, settings))
 
     total_files = sum(g["member_count"] for g in groups)
 

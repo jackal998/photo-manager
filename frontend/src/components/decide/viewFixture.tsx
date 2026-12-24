@@ -233,6 +233,11 @@ export function setUp(): void {
 }
 
 export async function tearDown(): Promise<void> {
+  // The queue of writes outlives a test: an answer held back here, like the list
+  // read again after a failed save, would hold up every write of the next one.
+  const held = server.gates;
+  server.gates = null;
+  held?.forEach((go) => go());
   await wait(); // Pictures of the last key press may still be coming.
   vi.useRealTimers();
   vi.unstubAllGlobals();

@@ -168,7 +168,14 @@ beforeEach(() => {
     return refusal ?? serve(route, body);
   });
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(async () => {
+  // A request left waiting would hold up the next test's writes.
+  const held = gates ?? [];
+  gates = null;
+  for (const letGo of held) letGo();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  vi.restoreAllMocks();
+});
 
 // ---------------------------------------------------------------------------
 // Reading the window
@@ -289,6 +296,14 @@ describe("Keep all / Done, as marked", () => {
       delete_paths: ["/dup1"],
     });
     expect(store().toast).toMatchObject({ affectedCount: 1, keptCount: 2, totalCount: 3 });
+  });
+
+  it("counts a file marked Skip as kept: it stays on the disk", async () => {
+    const g = usual();
+    g.items[2].user_decision = "ignore";
+    open([g]);
+    await store().keepAsMarked(1);
+    expect(store().toast).toMatchObject({ affectedCount: 0, keptCount: 3, totalCount: 3 });
   });
 
   it("reports all files kept on a group with no mark", async () => {
@@ -562,8 +577,13 @@ describe("the answer to the lock question", () => {
 });
 
 describe("another list opened while a decision is on its way", () => {
-  it("stays as it is, whatever the late answer says", async () => {
-    for (const refusal of [null, json({ detail: "busy" }, 500), conflict({ code: "locked_paths", locked_paths: ["/dup1"] })]) {
+  it("stays as it is, whatever the late answer says, and a failure names the other list", async () => {
+    const cases: [Response | null, string | null][] = [
+      [null, null],
+      [json({ detail: "busy" }, 500), "HTTP 500: busy"],
+      [conflict({ code: "locked_paths", locked_paths: ["/dup1"] }), "409 Conflict: locked_paths"],
+    ];
+    for (const [refusal, reason] of cases) {
       open([usual()]);
       calls = [];
       gates = [];
@@ -575,8 +595,11 @@ describe("another list opened while a decision is on its way", () => {
       refuseNext = refusal;
       letThrough();
       await decided;
+      await new Promise((resolve) => setTimeout(resolve, 0));
       expect(shown()).toBe("best1 dup1 other1");
-      expect(store().manifest.error).toBeNull();
+      expect(store().manifest.error).toBe(
+        reason && `Other list: Group 1 not saved, still left: ${reason}`
+      );
       expect(store().execute.lockConflict).toBeNull();
       expect(store().toast).toBeNull();
     }

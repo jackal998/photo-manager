@@ -580,12 +580,14 @@ export interface AppActions {
    * confirmed_locked (A6) — the locked rows the user confirmed by name, used by
    * LockConfirmDialog's "Unlock & Apply" re-run. A second 409 for a row locked
    * after the dialog opened reopens the dialog, naming only that row.
+   *
+   * Resolves ``true`` when the marks are saved (or there was nothing to do).
    */
   setDecisions(
     paths: string[],
     decision: DecisionValue,
     opts?: { confirmedLocked?: string[] }
-  ): Promise<void>;
+  ): Promise<boolean>;
 
   /**
    * Batch variant of setLock — optimistically apply the lock to every path,

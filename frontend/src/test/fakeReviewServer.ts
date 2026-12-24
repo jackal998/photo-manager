@@ -1,0 +1,333 @@
+// A review server in memory, for tests that compare the window with what was
+// really saved. It answers the routes that read or write a list by the server's
+// own rules (core/app_service), and every request waits until the test lets it
+// go on: first it does its work, then its answer travels back.
+
+import type {
+  BulkDecideRequest,
+  DecideGroupRequest,
+  DecisionValue,
+  ExecuteRequest,
+  FileRow,
+  Group,
+  PruneRequest,
+  RemoveRequest,
+  RestoreRequest,
+  RowState,
+} from "../api/types";
+import { listState } from "../lib/listState";
+
+export interface SavedRow {
+  path: string;
+  group: string;
+  decision: DecisionValue;
+  locked: boolean;
+  suggestion: "keep" | "delete" | null;
+  outcome: "" | "ignored" | "deleted";
+}
+
+interface DecisionPatch {
+  decisions: { file_path: string; decision: DecisionValue; locked?: boolean }[];
+  confirmed_locked: string[];
+  handled?: { file_paths: string[]; value: boolean };
+}
+
+/** What goes wrong with a request, if anything. */
+export type Trouble = "refused" | "answer-lost" | null;
+
+/** One request on its way. Each `step` takes it one stage further. */
+export interface Travelling {
+  route: string;
+  list: string;
+  /** Before the server has done its work; only then can there be trouble. */
+  isGoing: boolean;
+  step(trouble?: Trouble): void;
+}
+
+class Refusal extends Error {
+  constructor(readonly detail: object) {
+    super("refused");
+  }
+}
+
+export class SavedList {
+  handled = new Set<string>();
+  deleted: string[] = [];
+
+  constructor(public rows: SavedRow[]) {}
+
+  /** What the review shows: a group with one file left is not in it. */
+  view(): Group[] {
+    const byGroup = new Map<string, SavedRow[]>();
+    for (const row of this.rows) {
+      if (row.outcome !== "") continue;
+      byGroup.set(row.group, [...(byGroup.get(row.group) ?? []), row]);
+    }
+    return [...byGroup]
+      .filter(([, rows]) => rows.length > 1)
+      .map(([name, rows], i) => ({
+        group_number: i + 1,
+        member_count: rows.length,
+        handled: this.handled.has(name),
+        items: rows.map(
+          (row) =>
+            ({
+              file_path: row.path,
+              basename: row.path.slice(1),
+              folder: "/",
+              user_decision: row.decision,
+              is_locked: row.locked,
+              suggestion: row.suggestion,
+              confidence_level: "medium",
+              file_size_bytes: 1,
+            }) as FileRow
+        ),
+      }));
+  }
+
+  private named(paths: readonly string[]): SavedRow[] {
+    return this.rows.filter((row) => paths.includes(row.path));
+  }
+
+  private refuseLocked(rows: readonly SavedRow[], confirmed: readonly string[]): void {
+    const locked = rows.filter((row) => row.locked && !confirmed.includes(row.path));
+    if (locked.length === 0) return;
+    throw new Refusal({ code: "locked_paths", locked_paths: locked.map((row) => row.path) });
+  }
+
+  private move(
+    paths: readonly string[],
+    confirmed: readonly string[],
+    from: SavedRow["outcome"],
+    to: SavedRow["outcome"],
+    relock: readonly string[] = []
+  ): string[] {
+    const rows = this.named(paths).filter((row) => row.outcome === from);
+    this.refuseLocked(rows, confirmed);
+    for (const row of rows) {
+      row.outcome = to;
+      row.locked = relock.includes(row.path);
+    }
+    return rows.map((row) => row.path);
+  }
+
+  private singletons(): SavedRow[] {
+    const shown = new Set(this.view().flatMap((g) => g.items.map((row) => row.file_path)));
+    return this.rows.filter((row) => row.outcome === "" && !shown.has(row.path));
+  }
+
+  answer(route: string, body: unknown): unknown {
+    switch (route) {
+      case "/api/manifest":
+        return { groups: this.view(), total_groups: 0, total_files: 0 };
+      case "/api/lock": {
+        const { locks } = body as { locks: { file_path: string; locked: boolean }[] };
+        for (const lock of locks) {
+          for (const row of this.named([lock.file_path])) row.locked = lock.locked;
+        }
+        return { updated: locks.length };
+      }
+      case "/api/decision":
+        return this.patchDecisions(body as DecisionPatch);
+      case "/api/action/decide-group":
+        return this.decideGroup(body as DecideGroupRequest);
+      case "/api/action/bulk-decide":
+        return this.bulkDecide(body as BulkDecideRequest);
+      case "/api/remove": {
+        const { file_paths, confirmed_locked = [] } = body as RemoveRequest;
+        const removed = this.move(file_paths, confirmed_locked, "", "ignored");
+        return { removed: removed.length, groups: this.view() };
+      }
+      case "/api/restore": {
+        const { file_paths, confirmed_locked = [], relock } = body as RestoreRequest;
+        const back = this.move(file_paths, confirmed_locked, "ignored", "", relock);
+        return { restored: back.length, groups: this.view() };
+      }
+      case "/api/prune/candidates": {
+        const pathsWhere = (test: (row: SavedRow) => boolean) =>
+          this.singletons().filter(test).map((row) => row.path);
+        return {
+          plain: pathsWhere((row) => !row.locked && row.decision === ""),
+          actioned: pathsWhere((row) => !row.locked && row.decision !== ""),
+          locked: pathsWhere((row) => row.locked),
+        };
+      }
+      case "/api/prune": {
+        const { paths = [], confirmed_locked = [] } = body as PruneRequest;
+        const alone = this.singletons().map((row) => row.path);
+        const pruned = this.move(
+          paths.filter((path) => alone.includes(path)),
+          confirmed_locked,
+          "",
+          "ignored"
+        );
+        return { pruned, locked_skipped: [], groups: this.view() };
+      }
+      case "/api/execute":
+        return this.execute(body as ExecuteRequest);
+      default:
+        throw new Error(`no such route here: ${route}`);
+    }
+  }
+
+  private patchDecisions(body: DecisionPatch): unknown {
+    this.refuseLocked(
+      this.named(body.decisions.map((d) => d.file_path)),
+      body.confirmed_locked
+    );
+    for (const d of body.decisions) {
+      for (const row of this.named([d.file_path])) {
+        row.decision = d.decision;
+        row.locked = d.locked ?? (row.locked && !body.confirmed_locked.includes(row.path));
+      }
+    }
+    for (const row of this.named(body.handled?.file_paths ?? [])) {
+      if (body.handled?.value) this.handled.add(row.group);
+      else this.handled.delete(row.group);
+    }
+    return { updated: body.decisions.length };
+  }
+
+  private decideGroup(body: DecideGroupRequest): unknown {
+    const group = this.view().find((g) =>
+      g.items.some((row) => row.file_path === body.file_paths[0])
+    );
+    const paths = group?.items.map((row) => row.file_path) ?? [];
+    if (paths.length !== body.file_paths.length || !paths.every((p) => body.file_paths.includes(p))) {
+      throw new Refusal({ code: "group_changed" });
+    }
+    const rows = this.named(paths);
+    const state = (row: SavedRow): RowState => ({
+      file_path: row.path,
+      decision: row.decision,
+      locked: row.locked,
+    });
+    const wanted = (row: SavedRow): DecisionValue =>
+      body.lock_paths.includes(row.path)
+        ? ""
+        : body.delete_paths.includes(row.path)
+          ? "delete"
+          : row.decision === "delete"
+            ? ""
+            : row.decision;
+    this.refuseLocked(
+      rows.filter((row) => wanted(row) !== row.decision),
+      body.confirmed_locked
+    );
+    const before = rows.map(state);
+    const handled_before = this.handled.has(rows[0].group);
+    for (const row of rows) {
+      const decision = wanted(row);
+      row.locked = body.lock_paths.includes(row.path) || (row.locked && decision === row.decision);
+      row.decision = decision;
+    }
+    this.handled.add(rows[0].group);
+    return { before, after: rows.map(state), handled_before };
+  }
+
+  private bulkDecide(body: BulkDecideRequest): unknown {
+    const before = this.view();
+    const { confirmed_locked = [] } = body;
+    const inView = before.flatMap((g) => g.items.map((row) => row.file_path));
+    let rows = this.named(inView.filter((path) => new RegExp(body.pattern).test(path)));
+    const locks = body.action === "__lock__";
+    const isLockVerb = locks || body.action === "__unlock__";
+    if (isLockVerb) {
+      for (const row of rows) row.locked = locks;
+    } else {
+      if (body.skip_locked === true) rows = rows.filter((row) => !row.locked);
+      this.refuseLocked(rows, confirmed_locked);
+      for (const row of rows) {
+        row.decision = body.action === "__ignore__" ? "ignore" : (body.action as DecisionValue);
+        row.locked = row.locked && !confirmed_locked.includes(row.path);
+      }
+    }
+    const written = new Set(rows.map((row) => row.path));
+    const isPartial = body.shown_state === listState(before);
+    const touched = this.view().filter((g) => g.items.some((row) => written.has(row.file_path)));
+    return {
+      matched: rows.length,
+      affected_paths: [...written],
+      action_applied: isLockVerb ? (locks ? "lock" : "unlock") : "decision",
+      groups: isPartial ? touched : this.view(),
+      groups_partial: isPartial,
+    };
+  }
+
+  private execute(body: ExecuteRequest): unknown {
+    const scope = body.scope_paths ?? null;
+    const planned = this.view()
+      .flatMap((g) => g.items)
+      .filter((row) => row.user_decision !== "")
+      .filter((row) => scope === null || scope.includes(row.file_path));
+    const rows = this.named(planned.map((row) => row.file_path));
+    this.refuseLocked(rows, body.confirmed_locked ?? []);
+    if (body.shown_state !== undefined && body.shown_state !== listState(this.view())) {
+      throw new Refusal({ code: "list_changed" });
+    }
+    for (const row of rows) {
+      row.outcome = row.decision === "delete" ? "deleted" : "ignored";
+      row.locked = false;
+      if (row.decision === "delete") this.deleted.push(row.path);
+    }
+    return {
+      success_paths: rows.filter((row) => row.outcome === "deleted").map((row) => row.path),
+      failed: [],
+      ignored: rows.filter((row) => row.outcome === "ignored").map((row) => row.path),
+      missing: [],
+      db_write_failed: [],
+      log_path: null,
+      groups: this.view(),
+    };
+  }
+}
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+
+export class FakeReviewServer {
+  /** Requests that wait for `step`, oldest first. */
+  travelling: Travelling[] = [];
+  settings: Record<string, unknown> = { "ui.prune_singletons": "never" };
+
+  constructor(readonly lists: ReadonlyMap<string, SavedList>) {}
+
+  readonly fetch: typeof globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname === "/api/settings") return json(this.settings);
+    const body = init?.body == null ? {} : JSON.parse(String(init.body));
+    const name: string = url.searchParams.get("path") ?? body.manifest_path;
+    const list = this.lists.get(name)!;
+    const trouble = await this.stage(url.pathname, name, true);
+    if (trouble === "refused") return json({ detail: "database is locked" }, 500);
+    let answer: Response;
+    try {
+      const said = list.answer(url.pathname, body) as object;
+      answer = json(url.pathname === "/api/manifest" ? { manifest_path: name, ...said } : said);
+    } catch (err) {
+      if (!(err instanceof Refusal)) throw err;
+      answer = json({ detail: err.detail }, 409);
+    }
+    if (trouble === "answer-lost") throw new TypeError("Failed to fetch");
+    await this.stage(url.pathname, name, false);
+    return answer;
+  };
+
+  private stage(route: string, list: string, isGoing: boolean): Promise<Trouble> {
+    return new Promise((resolve) => {
+      const request: Travelling = {
+        route,
+        list,
+        isGoing,
+        step: (trouble = null) => {
+          this.travelling = this.travelling.filter((other) => other !== request);
+          resolve(trouble);
+        },
+      };
+      this.travelling = [...this.travelling, request];
+    });
+  }
+}

@@ -238,6 +238,7 @@ def execute_decisions(
     recycle: bool = True,
     confirmed_locked: Collection[str] = (),
     allowed_roots: list[str] | None = None,
+    shown_state: int | None = None,
 ) -> dict[str, Any]:
     """Execute all decided rows in the manifest.
 
@@ -257,6 +258,9 @@ def execute_decisions(
             returned ``failed`` list with reason 'outside_allowed_roots' and
             are never deleted or ignored.  Pass None (or []) to skip the check
             (legacy / internal callers that already validated upstream).
+        shown_state: ``review_view.list_state`` of the list the user agreed to.
+            When the manifest holds another one (another window marked a file, a
+            save failed), nothing is deleted. None skips the check.
 
     Returns:
         Dict with keys: success_paths, failed, ignored, missing, log_path,
@@ -267,6 +271,8 @@ def execute_decisions(
         ValueError: If any locked row (decided delete or ignore) is in scope
             and not named in confirmed_locked.
             The exception's args[1] carries the list of locked paths.
+        ValueError: ``("list_changed",)`` when the manifest is not the list of
+            ``shown_state``.
     """
     _require_manifest(manifest_path)
     repo = ManifestRepository()
@@ -312,6 +318,13 @@ def execute_decisions(
     confirmed = _gate_execute(
         repo, manifest_path, safe_delete_paths + safe_ignore_paths, verdict, named
     )
+
+    # After the plan above: a mark that changes from here on is caught by the
+    # re-check of its row, and a new one is not in the plan.
+    from core.app_service.review_service import load_review, saved_list_state
+    if shown_state is not None and shown_state != saved_list_state(manifest_path):
+        logger.warning("Execute refused: the list changed since it was shown")
+        raise ValueError("list_changed")
 
     # --- Per-file delete with D7 consistency ----------------------------
     svc = DeleteService()
@@ -400,7 +413,6 @@ def execute_decisions(
             logger.warning("Failed to write delete audit log: {}", exc)
 
     # --- Reload post-execute groups -------------------------------------
-    from core.app_service.review_service import load_review
     try:
         review = load_review(manifest_path)
         groups = review["groups"]

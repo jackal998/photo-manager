@@ -27,6 +27,17 @@ describe("describeApiError", () => {
     expect(message).toBe("An action is already running — wait for it to finish.");
   });
 
+  it("says that a failure is about the list that was open before", () => {
+    const { message, detail } = describeApiError(
+      "Other list: Group 12 not saved, still left: HTTP 500: database is locked",
+      en
+    );
+    expect(message).toBe(
+      "In the list you had open before: Group 12 could not be saved. It still needs your look."
+    );
+    expect(detail).toBe("database is locked");
+  });
+
   it("splits a route's '<verb> failed: {exc}' detail into sentence + detail", () => {
     // The real shape raised by app/web/routes/execute.py.
     const { message, detail } = describeApiError(

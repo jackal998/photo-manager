@@ -284,6 +284,8 @@ export interface ExecuteRequest {
   recycle?: boolean;
   /** A8: locked rows the user confirmed by name. Never a boolean force. */
   confirmed_locked?: string[];
+  /** lib/listState.ts of the list shown. Another list in the file: 409 list_changed. */
+  shown_state?: number;
 }
 
 export interface ExecuteResult {

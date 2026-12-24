@@ -101,6 +101,7 @@ async def post_execute(body: ExecuteRequest, request: Request) -> ExecuteResult:
         403 path outside allowed roots
         404 manifest not found
         409 locked_paths (a locked row decided delete or skip is in scope and not named in confirmed_locked)
+        409 list_changed (the manifest is not the list of shown_state; nothing deleted)
         409 execute_already_running (concurrent execute in progress)
         422 on unexpected error
     """
@@ -138,6 +139,7 @@ async def post_execute(body: ExecuteRequest, request: Request) -> ExecuteResult:
                 body.recycle,
                 body.confirmed_locked,
                 [str(r) for r in roots],
+                body.shown_state,
             )
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -148,6 +150,8 @@ async def post_execute(body: ExecuteRequest, request: Request) -> ExecuteResult:
                     status_code=409,
                     detail={"code": "locked_paths", "locked_paths": args[1]},
                 ) from exc
+            if args and args[0] == "list_changed":
+                raise HTTPException(status_code=409, detail={"code": "list_changed"}) from exc
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except Exception as exc:
             raise HTTPException(status_code=422, detail=f"Execute failed: {exc}") from exc
@@ -161,6 +165,7 @@ def _run_execute(
     recycle: bool,
     confirmed_locked: list[str],
     allowed_roots: list[str],
+    shown_state: int | None,
 ) -> dict:
     """Blocking worker — runs in the default thread pool."""
     from core.app_service.execute_service import execute_decisions
@@ -170,6 +175,7 @@ def _run_execute(
         recycle=recycle,
         confirmed_locked=confirmed_locked,
         allowed_roots=allowed_roots,
+        shown_state=shown_state,
     )
 
 
