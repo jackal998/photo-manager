@@ -1548,6 +1548,7 @@ def _run_pipeline(
         burst_stacks=config.auto_select_rules.b5,
         screenshot_demotion=config.auto_select_rules.b7,
         group_bursts=config.burst_grouping == "camera_run",
+        cancelled=cancel_token,
     )
     _emit_stage(bus, classify_tracker, 1, 1, force=True)
     _report_grey_failures(

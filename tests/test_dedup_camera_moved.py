@@ -5,6 +5,7 @@ here is a window cut from a larger drawn scene.
 """
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -43,11 +44,11 @@ def _window(scene: np.ndarray, down: int = 0, right: int = 0) -> GreyBytes:
     return GreyBytes(np.clip(part + 128, 0, 255).astype(np.uint8).tobytes())
 
 
-def _grouped(grey_a, grey_b, type_a: str = "jpeg", type_b: str = "jpeg") -> bool:
+def _grouped(grey_a, grey_b, type_a: str = "jpeg", type_b: str = "jpeg", **options) -> bool:
     rows = classify([
         _hr(f"/a/one.{type_a}", "s1", phash=PHASH_A, dhash=DHASH_A, grey128=grey_a, file_type=type_a),
         _hr(f"/a/two.{type_b}", "s2", phash=PHASH_B, dhash=DHASH_B, grey128=grey_b, file_type=type_b),
-    ], screenshot_demotion=False)
+    ], screenshot_demotion=False, **options)
     groups = {Path(row.source_path).name: row.group_id for row in rows}
     assert len(groups) == 2
     return None not in groups.values() and len(set(groups.values())) == 1
@@ -56,6 +57,15 @@ def _grouped(grey_a, grey_b, type_a: str = "jpeg", type_b: str = "jpeg") -> bool
 @pytest.mark.parametrize(("down", "right"), [(0, 0), (0, 13), (-12, 0), (9, -11)])
 def test_a_small_move_of_the_camera_keeps_two_shots_together(down, right):
     assert _grouped(_window(ROOM + THINGS), _window(ROOM + THINGS, down, right))
+
+
+def test_the_burst_setting_does_not_switch_it_off():
+    assert _grouped(_window(ROOM + THINGS), _window(ROOM + THINGS, 0, 13), group_bursts=False)
+
+
+def test_a_cancelled_scan_stops_comparing():
+    """Catches: Cancel does nothing for minutes on a set of many look-alikes."""
+    assert not _grouped(_window(ROOM + THINGS), _window(ROOM + THINGS, 0, 13), cancelled=lambda: True)
 
 
 def test_a_darker_shot_is_still_the_same_scene():
@@ -117,6 +127,23 @@ def test_a_joined_shot_is_never_marked_for_delete():
     keepers = top_score_path_per_group(scored)
     marked = non_keepers_for_aggressive_delete(scored, keepers, rules=LEGACY_RULES)
     assert {Path(p).name for p in marked} == {"1 smaller.jpg"}
+
+
+def test_a_copy_keeps_its_verdict():
+    """Catches: shots seconds apart, joined by the moved camera, turn into a stack to
+    keep, and the smaller copy of one of them is no longer called a copy."""
+    here = _window(ROOM + THINGS)
+    records = [
+        _hr("/a/1.jpg", "s1", phash=PHASH_A, dhash=DHASH_A, grey128=here),
+        _hr("/a/1 export.jpg", "s2", phash=PHASH_A, dhash=DHASH_A, grey128=here, width=2000, height=1500),
+        _hr("/a/2.jpg", "s3", phash=PHASH_B, dhash=DHASH_B, grey128=_window(ROOM + THINGS, 0, 13)),
+        _hr("/a/3.jpg", "s4", phash="fffffffc00000003", dhash="00000000ffffffff", grey128=_window(ROOM + THINGS, 9, 0)),
+    ]
+    for record, second in zip(records, (0, 0, 2, 4), strict=True):
+        record.exif_date = datetime(2024, 5, 1, 12, 0, second)
+    rows = {Path(r.source_path).name: r for r in classify(records, group_bursts=False)}
+    assert len({r.group_id for r in rows.values()}) == 1
+    assert {name: r.action for name, r in rows.items()} == {"1.jpg": "", "1 export.jpg": "REVIEW_DUPLICATE", "2.jpg": "", "3.jpg": ""}
 
 
 def test_pictures_in_one_group_already_are_not_compared_again(monkeypatch):

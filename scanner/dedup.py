@@ -39,6 +39,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -49,7 +50,7 @@ except ImportError:
     _IMAGEHASH_AVAILABLE = False
 
 from scanner.facts import Fingerprint
-from scanner.camera_moved import same_scene
+from scanner.camera_moved import Scene, same_scene
 from scanner.grey_store import GREY_SIDE, GREY_SIG_BYTES, GreySig
 from scanner.thumb_store import Thumb
 from scanner.media import RAW_EXTENSIONS, is_video
@@ -272,10 +273,11 @@ class ManifestRow:
     # and groups whose Ref has none. Persisted
     # (``similarity`` column).
     similarity: int | None = None
-    # GROUPING 20: set only on the rows of a group that a burst joined. Rows
+    # GROUPING 20: set only on the rows of a group that a burst or a moved camera
+    # (GROUPING 21) joined. Rows
     # with the same value are the ones the pictures alone would have grouped (a
     # lone frame carries its own path). Persisted, so ``Keep best`` can protect
-    # the best copy of every picture in a burst, not only the group's keeper.
+    # the best copy of every picture in it, not only the group's keeper.
     content_group_id: Optional[str] = None
     # ``HashResult.picture_digest``, for auto-select at the end of the scan. NOT
     # written to the DB.
@@ -363,11 +365,15 @@ def classify(
     burst_stacks: bool = True,
     screenshot_demotion: bool = True,
     group_bursts: bool = True,
+    cancelled: Callable[[], bool] = lambda: False,
 ) -> list[ManifestRow]:
     """Assign an action to every record and return ManifestRows.
 
     ``burst_stacks`` (PR-4a B5) and ``screenshot_demotion`` (PR-4a B7) default
     to the grouping-9 behaviour; the scan passes the user's rule toggles.
+    ``cancelled`` is asked before each comparison of the slow last step; once it says
+    yes, that step ends and the caller must throw the rows away.
+
     ``group_bursts`` (GROUPING 20) is the user's burst grouping mode: on, a run of
     shots from one camera with gaps of at most ``BURST_MAX_GAP_S`` is one group;
     off, content alone groups.
@@ -471,11 +477,14 @@ def classify(
     if burst_stacks:
         _mark_burst_stacks(rows)
     burst_edges = _burst_edges(records) if group_bursts else []
-    moved_edges = _moved_edges(rows, dhash_apart, burst_edges)
-    if burst_edges or moved_edges:
-        skipped_pairs = _join_shots(rows, pair_edges, burst_edges, moved_edges)
+    if burst_edges:
+        skipped_pairs = _join_shots(rows, pair_edges, burst_edges, BURST_JOIN_REASON)
         if burst_stacks:
             _mark_burst_stacks(rows, spare_exact=True)
+    # After the burst stacks: a moved camera must not change any verdict.
+    moved_edges = _moved_edges(rows, dhash_apart, cancelled)
+    if moved_edges:
+        skipped_pairs = _join_shots(rows, pair_edges, moved_edges, MOVED_JOIN_REASON)
     for path in skipped_pairs:
         rows[path].reason += _PAIR_SKIPPED_SUFFIX
     # GROUPING 10: hints run last, so a burst reason stays first in the text.
@@ -1600,13 +1609,14 @@ def _burst_edges(records: list[HashResult]) -> list[Edge]:
 def _moved_edges(
     rows: dict[str, ManifestRow],
     dhash_apart: list[tuple[HashResult, HashResult]],
-    burst_edges: list[Edge],
+    cancelled: Callable[[], bool],
 ) -> list[Edge]:
     """GROUPING 21: an edge for a pair with a near pHash and a far dHash, when the two
     pictures show one scene with the camera moved a little (``same_scene``).
 
     A pair that is in one group already, also through another pair, is not compared.
-    Neither is a PNG: screens of one app share their frame and would all fit."""
+    Neither is a PNG: screens of one app share their frame and would all fit.
+    Stops early when ``cancelled``; the caller then throws the result away."""
     parent: dict[str, str] = {}
 
     def find(x: str) -> str:
@@ -1622,17 +1632,22 @@ def _moved_edges(
     for path, row in rows.items():
         if row.group_id is not None:
             join(row.group_id, path)
-    for a, b, _ in burst_edges:
-        join(a, b)
+    greys = {
+        str(hr.record.path): hr.grey128
+        for pair in dhash_apart for hr in pair
+        if hr.grey128 is not None and hr.record.file_type != "png"
+    }
+    # About 60 KB a picture.
+    scene = lru_cache(maxsize=1024)(lambda path: Scene(greys[path].bytes()))
     edges: list[Edge] = []
     for hr_a, hr_b in dhash_apart:
+        if cancelled():
+            break
         a, b = str(hr_a.record.path), str(hr_b.record.path)
-        if hr_a.grey128 is None or hr_b.grey128 is None or find(a) == find(b):
-            continue
-        if "png" in (hr_a.record.file_type, hr_b.record.file_type):
+        if a not in greys or b not in greys or find(a) == find(b):
             continue
         try:
-            fits = same_scene(hr_a.grey128.bytes(), hr_b.grey128.bytes())
+            fits = same_scene(scene(a), scene(b))
         except OSError:
             continue  # store read failed: counted by the store, logged by scan_runner
         if fits:
@@ -1644,40 +1659,37 @@ def _moved_edges(
 def _join_shots(
     rows: dict[str, ManifestRow],
     pair_edges: list[Edge],
-    burst_edges: list[Edge],
-    moved_edges: list[Edge],
+    shot_edges: list[Edge],
+    reason: str,
 ) -> list[str]:
-    """GROUPING 20 and 21: merge the content groups that a burst or a moved camera
-    links.
+    """GROUPING 20 and 21: merge the groups that ``shot_edges`` link (a burst, or a
+    camera that moved a little).
 
-    ``rows`` already carry their content groups. Each one goes in whole (every
-    member linked to its group's first path), so this can merge groups but
-    never split one. ``pair_edges`` are read again because a Live clip may now
-    follow a still that had no group before. In every merged group each row
-    remembers its content group in ``content_group_id``. No action or confidence
-    moves: a shot that only came in this way stays undecided.
+    ``rows`` already carry their groups. Each one goes in whole (every member linked
+    to its group's first path), so this can merge groups but never split one.
+    ``pair_edges`` are read again because a Live clip may now follow a still that had
+    no group before. In every merged group each row remembers its content group in
+    ``content_group_id``. No action or confidence moves: a shot that only came in this
+    way stays undecided and says ``reason``.
     Returns the skipped pair members, as ``_assign_group_ids`` does."""
-    content_group = {path: row.group_id or path for path, row in rows.items()}
+    content_group = {path: row.content_group_id or row.group_id or path for path, row in rows.items()}
     whole: list[Edge] = [
         (row.group_id, path, "high")
         for path, row in rows.items()
         if row.group_id is not None and row.group_id != path
     ]
-    skipped = _assign_group_ids(rows, whole + pair_edges + burst_edges + moved_edges)
+    skipped = _assign_group_ids(rows, whole + pair_edges + shot_edges)
     parts: dict[str, set[str]] = {}
     for path, row in rows.items():
         if row.group_id is not None:
             parts.setdefault(row.group_id, set()).add(content_group[path])
-    frames = {path for a, b, _ in burst_edges for path in (a, b)}
-    moved = {path for a, b, _ in moved_edges for path in (a, b)}
+    shots = {path for a, b, _ in shot_edges for path in (a, b)}
     for path, row in rows.items():
         if row.group_id is None or len(parts[row.group_id]) < 2:
             continue
         row.content_group_id = content_group[path]
-        if row.reason == "unique" and path in frames:
-            row.reason = BURST_JOIN_REASON
-        elif path in moved and row.reason in ("unique", _NO_DATE_REASON):
-            row.reason = MOVED_JOIN_REASON
+        if path in shots and row.reason in ("unique", _NO_DATE_REASON):
+            row.reason = reason
     return skipped
 
 
@@ -1707,7 +1719,7 @@ def _relabel_burst(
         row.action = ""
         row.match_confidence = "high"
         row.reason = BURST_PREFIX + f"{n} frames over {span:.0f} s"
-        if old not in ("", "unique", BURST_JOIN_REASON, MOVED_JOIN_REASON):
+        if old not in ("", "unique", BURST_JOIN_REASON):
             row.reason += f"; {old}"
 
 
