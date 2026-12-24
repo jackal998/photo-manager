@@ -139,6 +139,31 @@ def test_a_request_that_contradicts_itself_is_refused(lib, delete, lock):
     assert lib.stored() == before
 
 
+def test_a_file_named_twice_is_not_a_group(lib):
+    """Catches: the last file of a group passes as a pair and is decided alone."""
+    for name in ("a2", "a3"):
+        lib.set(name, outcome="deleted")
+    before = lib.stored()
+    assert lib.decide(files="a1 a1", delete="a1").status_code == 422
+    assert lib.stored() == before
+
+
+@pytest.mark.parametrize("marked", [1, 3], ids=["first row", "last row"])
+def test_keeping_a_file_that_the_list_holds_twice_clears_both_rows(lib, marked):
+    """Catches: "keep all" leaves a delete mark on the row it did not look at."""
+    with closing(sqlite3.connect(lib.manifest)) as conn, conn:
+        conn.execute("UPDATE migration_manifest SET source_path = ? WHERE id = 3", (lib.path("a1"),))
+        conn.execute("UPDATE migration_manifest SET user_decision = 'delete' WHERE id = ?", (marked,))
+        conn.execute("UPDATE migration_manifest SET is_locked = 1 WHERE id = ?", (4 - marked,))
+    assert lib.decide(files="a1 a2").status_code == 409  # locked on one row is locked
+    answer = lib.decide(files="a1 a2", confirmed="a1").json()
+    assert answer["before"][0] == {"file_path": lib.path("a1"), "decision": "delete", "locked": True}
+    assert answer["after"][0] == {"file_path": lib.path("a1"), "decision": "", "locked": False}
+    with closing(sqlite3.connect(lib.manifest)) as conn:
+        rows = conn.execute("SELECT user_decision, is_locked FROM migration_manifest WHERE id IN (1, 3)").fetchall()
+    assert rows == [("", 0), ("", 0)]
+
+
 @pytest.mark.parametrize("confirmed", ["", "a3"], ids=["none named", "one locked meanwhile"])
 def test_a_locked_file_is_not_changed_without_its_name(lib, confirmed):
     lib.set("a2", is_locked=1)
