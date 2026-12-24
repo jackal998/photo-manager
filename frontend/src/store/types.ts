@@ -261,7 +261,7 @@ export interface UndoToast {
   /** The number the toast reports: rows the write changed; for a group
    *  decision, the files of the group that are marked for delete after it. */
   affectedCount: number;
-  /** "undone" only: files left alone because they were changed since. */
+  /** "undone" only: files left alone because they were touched since. */
   leftCount?: number;
   /** Group decision only: files kept, and all files of the group. */
   keptCount?: number;
@@ -342,7 +342,7 @@ export type GroupDecisionResult =
 
 /** What the Undo of a group decision does. */
 export interface GroupUndo {
-  /** Files that go back, and files that stay because they were changed since. */
+  /** Files that go back, and files that stay because they were touched since. */
   restored: number;
   left: number;
   /** The group is no longer handled. */
@@ -615,14 +615,19 @@ export interface AppActions {
    * LockConfirmDialog's "Unlock & Apply" re-run. A second 409 for a row locked
    * after the dialog opened reopens the dialog, naming only that row.
    *
-   * ``opts.sending`` gets the list as the server has it when the marks go out.
+   * ``opts.sending`` gets the list as the server has it when the marks go out, and
+   * ``opts.undoId`` is the message that will offer to take them back.
    *
    * Resolves ``true`` when the marks are saved (or there was nothing to do).
    */
   setDecisions(
     paths: string[],
     decision: DecisionValue,
-    opts?: { confirmedLocked?: string[]; sending?: (groups: Group[]) => void }
+    opts?: {
+      confirmedLocked?: string[];
+      sending?: (groups: Group[]) => void;
+      undoId?: number;
+    }
   ): Promise<boolean>;
 
   /**
@@ -982,7 +987,8 @@ export interface AppActions {
   /**
    * Reverse the bulk write the current toast describes (#878 slice G, open
    * questions Q5; slice TB reuses it for the toolbar verbs), then dismiss it. Only
-   * files that still hold what it set go back (lib/undoRows.ts).
+   * files that still hold what it set, and that the user has pressed nothing on
+   * since, go back (lib/undoRows.ts).
    * No-op when there is no toast or an Undo is already in flight.
    *
    * A7 (#999): ONE PATCH /api/decision. Each restored row carries its prior

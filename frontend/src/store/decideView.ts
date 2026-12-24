@@ -36,7 +36,7 @@ import {
 import { markOf, type Choice, type DecideGroup } from "@/lib/decide/types";
 import { isKeysPanelClosed } from "./decideKeysPanel";
 import { createLooked, type Seen } from "./decideLooked";
-import { undoNow } from "./groupDecision";
+import { decidedAgain, undoNow } from "./groupDecision";
 import type { GroupDecisionResult, UndoOpts } from "./types";
 import { useAppStore } from "./useAppStore";
 
@@ -309,6 +309,8 @@ export const useDecideView = create<DecideView>()((set, get) => {
       const shown = choiceIn(session(), group);
       const wanted = key === "enter" ? shown : keepAll(group.items);
       if (isUnchanged(group, wanted)) {
+        const files = group.items.map((row) => row.file_path);
+        decidedAgain(useAppStore.getState(), group.group_number, files);
         step((now) => goOn(forget(now, group.group_number), group.group_number));
       } else if (key === "enter" && needsSecondEnter(group, wanted) && !session().isArmed) {
         step((now) => ({ ...now, isArmed: true }));
@@ -329,7 +331,7 @@ export const useDecideView = create<DecideView>()((set, get) => {
         const group = groupOfFiles(filePaths);
         if (group === null) return now;
         const groupNumber = group.group_number;
-        // The choice of before is not for files that were changed since.
+        // The choice of before is not for files that were touched since.
         const known =
           undoable?.id === id && does.left === 0
             ? remember(now, group, undoable.choice)

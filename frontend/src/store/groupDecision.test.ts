@@ -370,7 +370,7 @@ describe("Undo", () => {
     expect(read(saved)).toBe(shown());
   });
 
-  it("asks about a lock the user set afterwards; each answer does what it says", async () => {
+  it("asks about a lock that another window set afterwards; each answer does what it says", async () => {
     const lockLater = async () => {
       open([usual()]);
       await keepBest();

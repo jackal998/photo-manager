@@ -1,10 +1,11 @@
 // What an Undo writes. One rule for all of them:
 //
-//   It touches only the files its action really changed, and only where the file
-//   still holds what the action set. All others stay as they are.
+//   It touches only the files its action really changed, that still hold what the
+//   action set, and that the user has pressed nothing on since. All others stay as
+//   they are.
 //
 // So a file the user has marked again since keeps that mark, and an Undo cannot
-// bring back a delete mark that he has cleared himself.
+// bring back a delete mark on a file that he has chosen to keep himself.
 
 import type { DecisionValue, FileRow, Group, RowState } from "../api/types";
 
@@ -31,9 +32,24 @@ export interface FileChange {
 export interface Undo {
   /** The files as they go back. */
   rows: RowState[];
-  /** The files that stay as they are, because they hold something else by now. */
+  /** The files that stay as they are, because they were touched since. */
   left: string[];
 }
+
+/** What the user has pressed since the action; see store/touches.ts. */
+export interface Touched {
+  files: ReadonlySet<string>;
+  /** Those of them that only a decision for the whole group was about. */
+  decided: ReadonlySet<string>;
+  /** Some press was about files that nobody knows, so no delete mark comes back. */
+  hasUnknown: boolean;
+}
+
+export const UNTOUCHED: Touched = {
+  files: new Set(),
+  decided: new Set(),
+  hasUnknown: false,
+};
 
 /**
  * What an Undo restores is what the server had. A clearing of a delete mark that
@@ -64,14 +80,15 @@ function stillHolds(row: FileRow, after: Exclude<MadeOf, "gone">): boolean {
 }
 
 /**
- * @param touched looking again after the press: the files that held something else
+ * @param leftThen looking again after the press: the files that were left alone
  *   then. One that has left the list since cannot be compared any more: it goes back,
  *   but never to a delete mark.
  */
 export function undoOf(
   groups: readonly Group[],
   changes: readonly FileChange[],
-  touched?: ReadonlySet<string>
+  touched: Touched,
+  leftThen?: ReadonlySet<string>
 ): Undo {
   // Some lists have a file in two rows, and so has what was kept of them.
   const places = new Map<string, number>();
@@ -98,10 +115,17 @@ export function undoOf(
     const { before, after } = change;
     const place = isOnePerFile ? i : places.get(before.file_path)!;
     const isDelete = before.decision === "delete";
-    const isHeld = holds[place] ?? (after === "gone" || (touched !== undefined && !isDelete));
+    const isHeld = holds[place] ?? (after === "gone" || (leftThen !== undefined && !isDelete));
     // A delete mark comes back only when the press has shown it.
-    const isUnseen = isDelete && touched?.has(before.file_path) === true;
-    if (isHeld && !isUnseen) undo.rows.push(before);
+    const isUnseen =
+      isDelete && (touched.hasUnknown || leftThen?.has(before.file_path) === true);
+    // A decision for the group that came after the press of this Undo builds on what
+    // the window showed then. Only a delete mark must not come back under it.
+    const isBuiltOn = !isDelete && leftThen !== undefined && touched.decided.has(before.file_path);
+    const isTouched =
+      touched.files.has(before.file_path) &&
+      (!isBuiltOn || leftThen.has(before.file_path));
+    if (isHeld && !isUnseen && !isTouched) undo.rows.push(before);
     else undo.left.push(before.file_path);
   });
   return undo;
@@ -112,18 +136,23 @@ export function undoOf(
  * sent; a file that the user saw with another mark at the press gets no delete mark.
  *
  * @param changes read again each time: the server's answer can say more
+ * @param touched read again each time: the user can press on until it is sent
  */
-export function undoOnItsWay(shown: readonly Group[], changes: () => readonly FileChange[]) {
-  const atPress = changes();
+export function undoOnItsWay(
+  shown: readonly Group[],
+  changes: () => readonly FileChange[],
+  touched: () => Touched
+) {
+  const [atPress, before] = [changes(), touched()];
   // The last answer is kept: the same list is asked about several times.
-  let last = { groups: shown, made: atPress, undo: undoOf(shown, atPress) };
+  let last = { groups: shown, made: atPress, since: before, undo: undoOf(shown, atPress, before) };
   const first = last.undo;
-  const touched = new Set(first.left);
+  const leftThen = new Set(first.left);
   let sent: Undo | null = null;
   const undoFor = (groups: readonly Group[]): Undo => {
-    const made = changes();
-    if (groups !== last.groups || made !== last.made) {
-      last = { groups, made, undo: undoOf(groups, made, touched) };
+    const [made, since] = [changes(), touched()];
+    if (groups !== last.groups || made !== last.made || since !== last.since) {
+      last = { groups, made, since, undo: undoOf(groups, made, since, leftThen) };
     }
     return last.undo;
   };

@@ -8,7 +8,7 @@ import type { KeepBestSnapshotRow, UndoToast } from "../store/types";
  * The message after an Undo, when there is something to say: fewer files went back than
  * the action's message had named, or there was nothing to take back any more.
  *
- * @param left files that stay as they are, because they were changed since
+ * @param left files that stay as they are, because they were touched since
  * @param groupNumber the group that is open again, when it was a decision about one
  */
 export function undoneToast(

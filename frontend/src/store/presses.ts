@@ -14,6 +14,7 @@ import type { Group } from "../api/types";
 import { ALSO, filesNotSaved } from "../lib/apiErrorText";
 import { accumulateConfirmed } from "../lib/confirmedLocks";
 import { NOT_LOADED, textOf, type ListOnScreen, type ListWrite } from "./listOnScreen";
+import { touch } from "./touches";
 import type { AppStore, ImmerSetFn, LockConflict } from "./types";
 
 export interface Press<T> extends ListWrite<T> {
@@ -36,6 +37,12 @@ export interface Press<T> extends ListWrite<T> {
   tell?: (error: unknown) => boolean;
   /** Not the user's: it follows a press by itself and leaves its message alone. */
   isTail?: boolean;
+  /** The message that will offer its Undo. */
+  undoId?: number;
+  /** It is a decision for the whole group of `files`. */
+  isDecision?: boolean;
+  /** It takes a press back, so it is none itself for a later Undo (touches.ts). */
+  isUndo?: boolean;
 }
 
 /**
@@ -179,7 +186,8 @@ export function createPresses(
 
   async function send<T>(args: Press<T>): Promise<Outcome> {
     const mine = next();
-    const { list, sets = () => [], ask, failed, pressed, isTail = false } = args;
+    const { list, files, sets = () => [], ask, failed, pressed, isTail = false } = args;
+    if (!isTail && args.isUndo !== true && files.length > 0) touch(list, files, args);
     let mySets: ReadonlySet<string> | undefined;
     const own: Sent = { list, sets: () => (mySets ??= new Set(sets())), isLast: true };
     for (const other of [...onTheirWay, ...unsaved.map((one) => one.own)]) {
@@ -222,6 +230,11 @@ export function createPresses(
     last: () => last,
     ask(question, also) {
       next();
+      // Asked before anything was sent. The other questions are about a press that was.
+      if (question?.op === "decision" || question?.op === "decide-group") {
+        const isDecision = question.op === "decide-group";
+        touch(question.manifestPath, question.originalPaths, { isDecision });
+      }
       set((state) => {
         dropQuestion(state);
         state.execute.lockConflict = question;

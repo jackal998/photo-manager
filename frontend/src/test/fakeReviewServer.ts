@@ -300,6 +300,8 @@ export class FakeReviewServer {
   /** Requests that wait for `step`, oldest first. */
   travelling: Travelling[] = [];
   settings: Record<string, unknown> = { "ui.prune_singletons": "never" };
+  /** Called as the window sends a request; `SavedList.answer` gets the same object. */
+  onSent: (body: object) => void = () => undefined;
 
   constructor(readonly lists: ReadonlyMap<string, SavedList>) {}
 
@@ -309,6 +311,7 @@ export class FakeReviewServer {
     const body = init?.body == null ? {} : JSON.parse(String(init.body));
     const name: string = url.searchParams.get("path") ?? body.manifest_path;
     const list = this.lists.get(name)!;
+    this.onSent(body);
     const trouble = await this.stage(url.pathname, name, true);
     if (trouble === "refused") return json({ detail: "database is locked" }, 500);
     let answer: Response;

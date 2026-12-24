@@ -224,7 +224,7 @@ describe("after a decision", () => {
     await look();
     expect(savedGroup(1).items[2].user_decision).toBe("ignore");
     expect(byId(DECIDE_MESSAGE)).toHaveTextContent(
-      "Undone for group 1. Files changed since then stay as they are: 1."
+      "Undone for group 1. Files touched since then stay as they are: 1."
     );
   });
 
@@ -233,10 +233,12 @@ describe("after a decision", () => {
     press("Enter");
     await look();
     const undo = { restored: 1, left: 1, isReopened: true };
+    const { undoGroupDecision } = useAppStore.getState();
     useAppStore.setState({ undoGroupDecision: async () => ({ ok: true, undo }) });
     press("u");
     await look();
-    expect(byId(DECIDE_MESSAGE)).toHaveTextContent("Files changed since then stay as they are: 1.");
+    useAppStore.setState({ undoGroupDecision });
+    expect(byId(DECIDE_MESSAGE)).toHaveTextContent("Files touched since then stay as they are: 1.");
   });
 
   it("the group can be opened again: its marks are saved, Enter leaves them", async () => {
@@ -253,6 +255,44 @@ describe("after a decision", () => {
     await wait();
     expect(server.decided).toHaveLength(1);
     expect(openGroup()).toBe("2");
+  });
+
+  it("Enter on it once more keeps the Undo of its decision", async () => {
+    await show([group(1), group(2)]);
+    press("Enter");
+    await look();
+    press("p");
+    await look();
+    press("Enter");
+    await wait();
+    press("u");
+    await look();
+    expect(savedMarks(1)).toBe("?");
+  });
+
+  it("Enter leaves it as it is, and so does the Undo of an earlier toolbar mark", async () => {
+    await show([group(1), group(2)]);
+    press("Enter");
+    await look();
+    const marked = savedGroup(1).items.find((row) => row.user_decision === "delete")!;
+    await act(async () => {
+      useAppStore.getState().setSelection([marked.file_path]);
+      await useAppStore.getState().applyBulkDecision("");
+    });
+    press("Enter"); // group 2
+    await look();
+    press("p");
+    press("p");
+    await look();
+    expect([openGroup(), savedMarks(1)]).toEqual(["1", "kk"]);
+    press("Enter");
+    await wait();
+    // The list still offers it: a decision in the view has no message there.
+    expect(useAppStore.getState().toast?.kind).toBe("bulk-decision");
+    await act(async () => {
+      await useAppStore.getState().undoBulk();
+    });
+    expect(savedMarks(1)).toBe("kk");
   });
 
   it("a saved group can be decided anew", async () => {

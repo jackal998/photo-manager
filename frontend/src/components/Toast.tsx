@@ -184,8 +184,8 @@ export function Toast() {
   const leftCount = toast.leftCount ?? 0;
   const changedNote =
     leftCount === 1
-      ? t("web.toast.changed_since_singular", "1 file changed since stays as it is")
-      : t("web.toast.changed_since_plural", "{count} files changed since stay as they are", {
+      ? t("web.toast.changed_since_singular", "1 file touched since stays as it is")
+      : t("web.toast.changed_since_plural", "{count} files touched since stay as they are", {
           count: leftCount,
         });
   const lockedNote =

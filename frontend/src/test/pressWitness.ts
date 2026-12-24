@@ -5,6 +5,11 @@
 //     delete, each press writes at most once, and never after a newer one.
 //   - An Undo brings a delete mark back only on a file that its own action had
 //     changed, and only while the file holds what that action made of it.
+//   - An Undo names no file that the user has pressed something on after its action,
+//     up to the moment it is sent: a mark, a lock, a Skip, or a decision for the group,
+//     also when it changed nothing or failed. After Set Action, and after a decision
+//     for the group that builds on what the Undo showed, it is only sure that no
+//     delete mark comes back.
 //   - A mark that the user set last and that is not in the file has been told. So
 //     has a decision about a group, or an Undo, when it was the last press.
 
@@ -22,8 +27,22 @@ interface Seen {
   about: string;
   /** What the window showed as marked for delete right after the press. */
   deletes: ReadonlySet<string>;
-  /** Of an Undo: the press it takes back is one of these. */
+  /** Of an Undo: the message it belongs to; the press it takes back is one of these. */
+  offer?: number;
   takesBack?: readonly number[];
+}
+
+/** The user has pressed something on these files. */
+interface Touch {
+  list: string;
+  paths: ReadonlySet<string>;
+  /** After the presses before this one. */
+  at: number;
+  /** Set Action: nobody can tell for sure that it found them. */
+  isMaybe: boolean;
+  isDecision?: boolean;
+  /** It repeats the decision of this message. */
+  repeats?: number;
 }
 
 /** What a saved press made of the marks. */
@@ -90,8 +109,13 @@ export class PressWitness {
   /** What each request changed in the file, and the presses that can have sent it. */
   private changes: { by: ReadonlySet<number>; changes: Changes }[] = [];
   private lastSaved = -1;
+  /** The presses that can have sent the last request that was saved. */
+  private lastSavedBy: readonly number[] = [];
   /** By the id of the message that offers the Undo: the press it takes back is one of these. */
   private readonly offers = new Map<number, readonly number[]>();
+  private touches: Touch[] = [];
+  /** How many touches there were when a request was sent. */
+  private readonly touchesThen = new WeakMap<object, number>();
   /** A list could not be read: the window may show what is not in the file. */
   isBlind = false;
   /** Files that another window has marked. This one cannot know. */
@@ -100,6 +124,7 @@ export class PressWitness {
 
   constructor(server: FakeReviewServer) {
     server.lists.forEach((list, name) => this.watch(name, list));
+    server.onSent = (body) => void this.touchesThen.set(body, this.touches.length);
     this.stop = useAppStore.subscribe((now, before) => {
       const says = [
         [now.manifest.error, before.manifest.error],
@@ -123,6 +148,13 @@ export class PressWitness {
     this.lastShown = null;
   }
 
+  /** Just before the press; a mark tells its own files. */
+  touching(paths: readonly string[], also: Partial<Touch> = {}): void {
+    const list = useAppStore.getState().manifest.path ?? "";
+    const at = this.presses.length;
+    this.touches.push({ list, paths: new Set(paths), at, isMaybe: false, ...also });
+  }
+
   markedElsewhere(list: string, path: string): void {
     this.elsewhere.add(`${list} ${path}`);
   }
@@ -131,6 +163,7 @@ export class PressWitness {
   press<T>(kind: Kind, run: () => T, marks?: { paths: readonly string[]; value: DecisionValue }): T {
     const list = useAppStore.getState().manifest.path ?? "";
     const at = this.presses.length;
+    if (marks !== undefined) this.touching(marks.paths);
     this.presses.push({ kind: "none", list, about: "", deletes: new Set() });
     const { groupDecision: decided, toast, execute } = useAppStore.getState();
     const isAboutGroup = toast === null || !toast.kind.startsWith("bulk-");
@@ -154,9 +187,15 @@ export class PressWitness {
       list,
       about: marks ? about(marks.paths, marks.value) : "",
       deletes: new Set(deletesShown()),
+      offer,
       takesBack,
     };
     const { groupDecision } = useAppStore.getState();
+    if (kind === "group" && groupDecision?.id === decided?.id) {
+      this.touches
+        .filter((one) => one.at === at)
+        .forEach((one) => (one.repeats = decided?.id));
+    }
     if (kind === "group" && groupDecision !== null && groupDecision.id !== decided?.id) {
       this.offers.set(groupDecision.id, [at]);
     }
@@ -238,8 +277,29 @@ export class PressWitness {
       );
       const [kind, what] = kindOf(route, body);
       if (kind !== "none") this.saved(name, kind, what, changes);
+      if (kind === "undo") this.checkTouched(name, body as MarkRequest & object);
       return said;
     };
+  }
+
+  /** An Undo was saved: did it leave alone what was pressed after its action? */
+  private checkTouched(list: string, body: MarkRequest & object): void {
+    const touches = this.touches.slice(0, this.touchesThen.get(body));
+    const isOff = ({ offer, takesBack }: Seen, at: number, path: string, isDelete: boolean) =>
+      takesBack !== undefined &&
+      touches.some(
+        (one) =>
+          one.list === list &&
+          one.paths.has(path) &&
+          one.at > Math.max(...takesBack) &&
+          (isDelete || !(one.isMaybe || (one.isDecision && one.at > at))) &&
+          (one.repeats === undefined || one.repeats !== offer)
+      );
+    const undos = this.lastSavedBy;
+    for (const { file_path: path, decision } of body.decisions) {
+      if (undos.length === 0 || !undos.every((i) => isOff(this.presses[i], i, path, decision === "delete"))) continue;
+      this.wrong.push(`an Undo set ${path}, which the user had pressed something on since`);
+    }
   }
 
   private saved(list: string, kind: Kind, what: string, changes: Changes): void {
@@ -253,6 +313,7 @@ export class PressWitness {
       (kind === "action" || marked.every((path) => press.deletes.has(path)));
     const by = this.presses.flatMap((press, i) => (canBe(press, i) ? [i] : []));
     const at = by[0] ?? -1;
+    this.lastSavedBy = by;
     if (at < 0) {
       this.wrong.push(`no press since the last one saved wanted ${kind} ${what} ${marked}`);
       return;

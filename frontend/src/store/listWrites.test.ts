@@ -350,6 +350,17 @@ class RandomUser {
     return { [LIST]: rows(["1", "2", "3"]), [OTHER]: rows(["1", "9"]) };
   }
 
+  /** A press about these files that is no mark. */
+  private on<T>(paths: string[], run: () => T): T {
+    this.witness.touching(paths);
+    return run();
+  }
+
+  private decide(files: readonly string[], run: () => unknown): unknown {
+    this.witness.touching(files, { isDecision: true });
+    return this.witness.press("group", run);
+  }
+
   private mark(paths: string[], value: DecisionValue, confirmedLocked: string[] = []): unknown {
     const run = () => store().setDecisions(paths, value, { confirmedLocked });
     return this.witness.press("mark", run, { paths, value });
@@ -425,7 +436,11 @@ class RandomUser {
         if (yes) return this.mark(all, rest.pendingDecision!, paths);
         return unlocked.length > 0 && this.mark(unlocked, rest.pendingDecision!);
       }
-      if (op === "remove") return store().removeFromList(yes ? all : unlocked, yes ? paths : [], rest);
+      if (op === "remove") {
+        const names = yes ? all : unlocked;
+        this.witness.touching(names);
+        return store().removeFromList(names, yes ? paths : [], rest);
+      }
       if (op === "restore") {
         return store().restoreToReview(yes ? all : unlocked, {
           confirmedLocked: yes ? paths : [],
@@ -444,7 +459,7 @@ class RandomUser {
         pressed: { manifestPath: rest.manifestPath, filePaths: all },
         confirmedLocked: paths,
       };
-      return yes && this.witness.press("group", () => store().decideGroup(decide));
+      return yes && this.decide(all, () => store().decideGroup(decide));
     };
     return [`lock dialog ${op} ${yes ? "yes" : "unlocked only"}`, act];
   }
@@ -458,7 +473,8 @@ class RandomUser {
     const load: Press = [`load ${list}`, () => store().loadManifest(list)];
     if (manifest.groups.length === 0) return load;
     const paths = this.somePaths();
-    const n = this.pick(manifest.groups).group_number;
+    const { group_number: n, items } = this.pick(manifest.groups);
+    const files = items.map((row) => row.file_path);
     const mark = this.pick(["delete", "", "ignore"] as const);
     const verb = this.pick(["delete", "", "__ignore__", "__lock__", "__unlock__"]);
     const presses: Press[] = [
@@ -466,17 +482,20 @@ class RandomUser {
       ["lock in another window", () => this.lockInAnotherWindow()],
       [`mark ${paths} ${mark}`, () => this.mark(paths, mark)],
       [`mark ${paths[0]} delete`, () => this.mark([paths[0]], "delete")],
-      [`lock ${paths}`, () => store().setLocks(paths, true)],
-      [`unlock ${paths[0]}`, () => store().setLock(paths[0], false)],
-      [`skip ${paths}`, () => store().removeFromList(paths, [], { undoable: true })],
+      [`lock ${paths}`, () => this.on(paths, () => store().setLocks(paths, true))],
+      [`unlock ${paths[0]}`, () => this.on([paths[0]], () => store().setLock(paths[0], false))],
+      [
+        `skip ${paths}`,
+        () => this.on(paths, () => store().removeFromList(paths, [], { undoable: true })),
+      ],
       [
         `keep best ${n}`,
         () =>
-          witness.press("group", () =>
+          this.decide(files, () =>
             store().keepBest(n, { askAboutLocks: this.chance(0.5) })
           ),
       ],
-      [`as marked ${n}`, () => witness.press("group", () => store().keepAsMarked(n))],
+      [`as marked ${n}`, () => this.decide(files, () => store().keepAsMarked(n))],
       [
         `toolbar ${paths} ${mark}`,
         () => {
@@ -485,6 +504,7 @@ class RandomUser {
           const lockedPaths = locked.map((row) => row.file_path);
           const written = paths.filter((path) => !lockedPaths.includes(path));
           const run = () => store().applyBulkDecision(mark);
+          this.witness.touching(paths);
           return written.length === 0
             ? run()
             : witness.press("mark", run, { paths: written, value: mark });
@@ -502,6 +522,11 @@ class RandomUser {
             .rows.filter((row) => row.locked)
             .map((row) => row.path);
           const how = this.pick([{}, { skipLocked: true }, { confirmedLocked: names }]);
+          const dups = manifest.groups
+            .flatMap((g) => g.items.map((row) => row.file_path))
+            .filter((path) => path.startsWith("/dup"));
+          // It says which files it found, but not which ones it left out for their lock.
+          if (!("skipLocked" in how)) witness.touching(dups, { isMaybe: true });
           return witness
             .press("action", () => store().applyBulkDecide(how))
             .catch(() => undefined); // the dialog asks about the locked files

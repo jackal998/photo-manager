@@ -31,6 +31,7 @@ import {
   type Outcome,
   type Presses,
 } from "./presses";
+import { touch, touchedSince } from "./touches";
 import type {
   AppActions,
   AppStore,
@@ -164,6 +165,7 @@ export function createGroupDecisionActions(
     if (!rowsChange && wasHandled) {
       // A second press writes nothing, and the Undo of the first one stays. Its
       // message starts again, so there is time to press it.
+      decidedAgain(get(), groupNumber, filePaths);
       set((state) => {
         if (state.groupDecision?.groupNumber !== groupNumber) return;
         if (isGroupToast(state.toast) && state.toast !== null) state.toast.id = nextToastId();
@@ -192,6 +194,8 @@ export function createGroupDecisionActions(
     const outcome = await presses.send<GroupDecision>({
       list: manifestPath,
       files: filePaths,
+      undoId: id,
+      isDecision: true,
       name: () => notSavedName(groupNumber, filePaths, wasLeft),
       // With the answer: the files that are now as the window showed them. When its
       // Undo is on its way, only what that one will bring back as shown.
@@ -293,7 +297,11 @@ export function createGroupDecisionActions(
       const { id } = decision;
       const sent = lastSent?.id === id ? lastSent : { saved: decision, lost: null };
       const now = () => sent.saved ?? decision;
-      const undo = undoOnItsWay(get().manifest.groups, () => changesOf(now(), opts.excludePaths));
+      const undo = undoOnItsWay(
+        get().manifest.groups,
+        () => changesOf(now(), opts.excludePaths),
+        () => touchedSince(manifestPath, id)
+      );
       const filePaths = decision.after.map(pathOf);
       const change = (groups: Group[]) =>
         setRows(undo.of(groups).rows, { filePaths, value: now().handledBefore })(groups);
@@ -315,6 +323,7 @@ export function createGroupDecisionActions(
         list: manifestPath,
         files: filePaths,
         name: () => "Undo not saved",
+        isUndo: true,
         mustKnow: true,
         sets: (saved = decision) =>
           saved === null ? [] : withoutLost([...undo.paths(), lookAt(filePaths)], decision, saved),
@@ -385,13 +394,31 @@ function changesOf(
   });
 }
 
+/**
+ * The user decides a group as it is already: nothing is sent, but he has pressed
+ * something on its files. When that repeats the last decision, its Undo stays good.
+ */
+export function decidedAgain(
+  { manifest, groupDecision }: AppStore,
+  groupNumber: number,
+  filePaths: readonly string[]
+): void {
+  if (manifest.path === null) return;
+  const isLast = groupDecision?.groupNumber === groupNumber;
+  touch(manifest.path, filePaths, {
+    undoId: isLast ? groupDecision.id : undefined,
+    isDecision: true,
+  });
+}
+
 /** What an Undo pressed now would do, for the message that comes at once. */
 export function undoNow(
   decision: GroupDecision,
   groups: readonly Group[],
   excludePaths?: readonly string[]
 ): GroupUndo {
-  const { rows, left } = undoOf(groups, changesOf(decision, excludePaths));
+  const touched = touchedSince(decision.manifestPath, decision.id);
+  const { rows, left } = undoOf(groups, changesOf(decision, excludePaths), touched);
   return { restored: rows.length, left: left.length, isReopened: isOpenedBy(decision, groups) };
 }
 

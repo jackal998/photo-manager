@@ -180,10 +180,10 @@ describe("Toast", () => {
 
   it.each([
     [{ affectedCount: 2 }, "Undone for 2 files"],
-    [{ affectedCount: 1, leftCount: 1 }, "Undone for 1 file·1 file changed since stays as it is"],
+    [{ affectedCount: 1, leftCount: 1 }, "Undone for 1 file·1 file touched since stays as it is"],
     [
       { affectedCount: 0, leftCount: 2, groupNumber: 12 },
-      "Undone: group 12 is open again·2 files changed since stay as they are",
+      "Undone: group 12 is open again·2 files touched since stay as they are",
     ],
     [{ affectedCount: 0 }, "There is nothing left to undo"],
   ])("after an Undo says what went back and offers no other one: %o", (counts, text) => {

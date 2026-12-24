@@ -6,8 +6,15 @@ import { patchDecisions, patchLocks, postRestore } from "../api/client";
 import type { Group, RowState } from "../api/types";
 import { undoneToast } from "../lib/bulkApplyToast";
 import { lockFiles, setRows } from "../lib/patchGroups";
-import { undoOnItsWay, type FileChange, type MadeOf } from "../lib/undoRows";
+import {
+  undoOnItsWay,
+  UNTOUCHED,
+  type FileChange,
+  type MadeOf,
+  type Touched,
+} from "../lib/undoRows";
 import { aboutFiles, stoppedByLock, type Presses } from "./presses";
+import { touchedSince } from "./touches";
 import type { AppActions, AppStore, UndoToast } from "./types";
 
 type UndoActions = Pick<AppActions, "undoBulk" | "undoSkipNow" | "restoreToReview">;
@@ -24,6 +31,9 @@ function madeOf({ kind, decision }: UndoToast): MadeOf {
 const changesOf = (toast: UndoToast): FileChange[] =>
   toast.snapshot.map((before) => ({ before, after: madeOf(toast) }));
 
+const touchedAfter = (list: string, toast: UndoToast | null): Touched =>
+  toast === null ? UNTOUCHED : touchedSince(list, toast.id);
+
 const isUndoneBulk = ({ kind }: UndoToast) => kind.startsWith("bulk-");
 
 export function createUndoActions(
@@ -37,9 +47,10 @@ export function createUndoActions(
     isMine: (toast: UndoToast) => boolean,
     confirmedLocked: readonly string[] = []
   ): Promise<void> {
-    const { path: list, groups } = get().manifest;
+    const { manifest, toast } = get();
+    const { path: list, groups } = manifest;
     if (list === null) return;
-    const undo = undoOnItsWay(groups, changes);
+    const undo = undoOnItsWay(groups, changes, () => touchedAfter(list, toast));
     const setUndoing = (undoing: boolean) => (state: AppStore) => {
       if (state.toast !== null && isMine(state.toast)) state.toast.undoing = undoing;
     };
@@ -50,6 +61,7 @@ export function createUndoActions(
       list,
       files: changes().map(({ before }) => before.file_path),
       name: () => UNDO,
+      isUndo: true,
       mustKnow: true,
       // #981 — a locked dismissed row is gated like every other locked action.
       ask: (refusal) =>
@@ -99,7 +111,11 @@ export function createUndoActions(
       if (changes.length === 0) return get().dismissToast();
 
       const isLockOnly = toast.kind !== "bulk-decision";
-      const undo = undoOnItsWay(manifest.groups, () => changes);
+      const undo = undoOnItsWay(
+        manifest.groups,
+        () => changes,
+        () => touchedAfter(list, toast)
+      );
       // The Undo of a lock has no opinion on the marks, and sends none.
       const wasLocked = toast.kind === "bulk-unlock";
       const change = (groups: Group[]) => {
@@ -120,6 +136,7 @@ export function createUndoActions(
         list,
         files: undo.paths(),
         name: () => UNDO,
+        isUndo: true,
         mustKnow: true,
         sets: () => (isLockOnly ? [] : undo.paths()),
         // A lock set after the message: ask, and keep the message.

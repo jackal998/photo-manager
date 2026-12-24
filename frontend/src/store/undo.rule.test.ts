@@ -1,10 +1,10 @@
 // What an Undo, and the answer to a question, may send. An Undo touches only the
-// files that its action really changed, and only while they hold what it set
-// (lib/undoRows.ts). An answer does what its question said, to the list it was about.
+// files that its action really changed, only while they hold what it set, and only
+// when the user has pressed nothing on them since (lib/undoRows.ts). An answer does what its question said, to the list it was about.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeReviewServer, SavedList, type SavedRow } from "../test/fakeReviewServer";
-import { undoOf } from "../lib/undoRows";
+import { undoOf, UNTOUCHED } from "../lib/undoRows";
 import { useAppStore } from "./useAppStore";
 
 const LIST = "/data/scan.db";
@@ -30,10 +30,11 @@ const saved = (path: string) => list().rows.find((row) => row.path === path)!;
 const marks = (...paths: string[]) => paths.map((path) => saved(path).decision);
 const mark = (path: string, decision: "" | "delete" | "ignore") =>
   void store().setDecisions([path], decision);
-const bulkMark = (...paths: string[]) => {
+const bulk = (decision: "" | "delete", ...paths: string[]) => {
   store().setSelection(paths);
-  void store().applyBulkDecision("delete");
+  void store().applyBulkDecision(decision);
 };
+const bulkMark = (...paths: string[]) => bulk("delete", ...paths);
 const setAction = (action: string, pattern = "dup") => {
   useAppStore.setState((s) => {
     Object.assign(s.action, { field: "File Name", pattern, action });
@@ -144,15 +145,16 @@ describe("an Undo brings back no mark that the user has changed since", () => {
     expect(error()).toContain("Undo not saved");
   });
 
-  it("takes back what was hidden under another decision at the press", async () => {
+  it("a decision pressed since counts, also when that one was taken back", async () => {
     setAction("__ignore__", "dup2");
     void store().keepBest(2, { askAboutLocks: false });
-    void store().undoGroupDecision(); // the window shows no Skip: it has no answer yet
+    void store().undoGroupDecision();
     await step();
     await step();
     void store().undoBulk();
     await answerAll();
-    expect(marks("/dup2")).toEqual([""]);
+    expect(marks("/dup2")).toEqual(["ignore"]);
+    expect(store().toast).toMatchObject({ kind: "undone", affectedCount: 0, leftCount: 1 });
   });
 
   it("a mark that was never saved does not come back", async () => {
@@ -207,7 +209,7 @@ describe("an Undo brings back no mark that the user has changed since", () => {
     expect(marks("/dup1", "/dup2")).toEqual(["", ""]);
   });
 
-  it("Set Action's lock: a file unlocked since stays unlocked, and keeps its mark", async () => {
+  it("Set Action's lock: a file marked or unlocked since stays as it is", async () => {
     saved("/dup1").locked = true;
     await openList();
     await slowly(
@@ -215,9 +217,8 @@ describe("an Undo brings back no mark that the user has changed since", () => {
       () => mark("/dup1", "delete"),
       () => store().undoBulk()
     );
-    expect(saved("/dup1")).toMatchObject({ decision: "delete", locked: true });
+    expect(saved("/dup1")).toMatchObject({ decision: "delete", locked: false });
     await slowly(
-      () => store().setLocks(["/dup1"], false),
       () => setAction("__lock__", "dup1"),
       () => store().setLocks(["/dup1"], false),
       () => store().undoBulk()
@@ -263,7 +264,7 @@ describe("an Undo brings back no mark that the user has changed since", () => {
     const before = { file_path: "/twice", decision: "" as const, locked: false };
     const change = { before, after: { decision: "delete" as const, locked: false } };
     const undone = (...held: Parameters<typeof withMarks>) =>
-      undoOf(withMarks(...held), [change, change]);
+      undoOf(withMarks(...held), [change, change], UNTOUCHED);
     expect(undone("delete", "delete")).toEqual({ rows: [before, before], left: [] });
     expect(undone("", "delete").rows).toEqual([]);
     expect(undone("delete", "").rows).toEqual([]);
@@ -273,6 +274,208 @@ describe("an Undo brings back no mark that the user has changed since", () => {
     await slowly(() => bulkMark("/dup1", "/dup2"), () => store().undoBulk());
     expect(marks("/dup1", "/dup2")).toEqual(["", ""]);
     expect([store().toast, error()]).toEqual([null, null]);
+  });
+});
+
+describe("an Undo leaves alone what the user has pressed something on since", () => {
+  const TWO = ["/dup1", "/dup2"];
+  beforeEach(async () => {
+    TWO.forEach((path) => (saved(path).decision = "delete"));
+    await openList();
+  });
+  const toolbarKeep = () => bulk("", ...TWO);
+  const undoBulk = () => store().undoBulk();
+  const lock = (path: string, locked = true) => void store().setLocks([path], locked);
+  const skipOther = () => void store().setLocks(["/best3"], true);
+
+  it("Keep on a file that the toolbar's Keep had cleared already", async () => {
+    await slowly(toolbarKeep, () => mark("/dup1", ""), undoBulk);
+    expect(marks(...TWO)).toEqual(["", "delete"]);
+    expect(store().toast).toMatchObject({ kind: "undone", affectedCount: 1, leftCount: 1 });
+  });
+
+  it("a press on another file changes nothing for this one", async () => {
+    await slowly(toolbarKeep, () => mark("/best1", "delete"), skipOther, undoBulk);
+    expect(marks(...TWO, "/best1")).toEqual(["delete", "delete", "delete"]);
+    expect(store().toast).toBeNull();
+  });
+
+  it("a press before the action does not count", async () => {
+    await slowly(() => mark("/dup1", "delete"), toolbarKeep, undoBulk);
+    expect(marks(...TWO)).toEqual(["delete", "delete"]);
+  });
+
+  it("a lock, and nobody is asked about it", async () => {
+    await slowly(toolbarKeep, () => lock("/dup1"), undoBulk);
+    expect(marks(...TWO)).toEqual(["", "delete"]);
+    expect(saved("/dup1").locked).toBe(true);
+    expect(question()).toBeNull();
+  });
+
+  it("a lock of another window is still asked about", async () => {
+    await slowly(toolbarKeep);
+    saved("/dup1").locked = true;
+    await slowly(undoBulk);
+    expect(question()).toMatchObject({ op: "undo", paths: ["/dup1"] });
+  });
+
+  it("a lock that was there already", async () => {
+    await slowly(() => setAction("__lock__"), () => lock("/dup1"), undoBulk);
+    expect([saved("/dup1").locked, saved("/dup2").locked]).toEqual([true, false]);
+  });
+
+  it.each([
+    ["a mark", () => mark("/dup1", "")],
+    ["a lock", () => lock("/dup1")],
+  ])("%s pressed after the Undo, before it is sent", async (_name, press) => {
+    await slowly(toolbarKeep);
+    skipOther(); // the Undo has to wait for it
+    void undoBulk();
+    press();
+    await answerAll();
+    expect(marks(...TWO)).toEqual(["", "delete"]);
+    expect(store().toast).toMatchObject({ kind: "undone", affectedCount: 1, leftCount: 1 });
+  });
+
+  it("a decision for the group pressed after the Undo: no delete mark comes back", async () => {
+    await slowly(toolbarKeep);
+    skipOther();
+    void undoBulk();
+    keepAll();
+    await step();
+    await step();
+    while (server.travelling[0].route !== "/api/action/decide-group") await step();
+    await step("refused");
+    await answerAll();
+    expect(marks(...TWO)).toEqual(["", "delete"]);
+  });
+
+  it("but a Skip does, for that decision builds on it", async () => {
+    saved("/dup1").decision = "ignore";
+    await openList();
+    await slowly(() => bulkMark(...TWO));
+    skipOther();
+    void undoBulk();
+    void store().keepAsMarked(1); // the window shows dup1 as Skip again
+    await answerAll();
+    expect(marks("/dup1")).toEqual(["ignore"]);
+    expect(store().manifest.groups[0].items[1].user_decision).toBe("ignore");
+  });
+
+  it("a press that could not be saved", async () => {
+    await slowly(toolbarKeep);
+    mark("/dup1", "delete");
+    await step("refused");
+    await answerAll();
+    await slowly(undoBulk);
+    expect(marks(...TWO)).toEqual(["", "delete"]);
+    expect(store().toast).toMatchObject({ affectedCount: 1, leftCount: 1 });
+  });
+
+  describe("a file that the action has locked", () => {
+    const keepAndLock = () =>
+      void store().decideGroup({
+        groupNumber: 1,
+        deletePaths: [],
+        lockPaths: ["/dup1"],
+        source: "keep-all",
+      });
+
+    it("a mark, when the question about the lock gets no answer", async () => {
+      await slowly(keepAndLock, () => mark("/dup1", ""));
+      expect(question()).toMatchObject({ op: "decision", paths: ["/dup1"] });
+      await slowly(() => store().undoGroupDecision());
+      expect(saved("/dup1")).toMatchObject({ decision: "", locked: true });
+    });
+
+    it("a toolbar mark, which leaves locked files as they are", async () => {
+      await slowly(keepAndLock, () => bulk("", "/dup1"), () => store().undoGroupDecision());
+      expect(saved("/dup1")).toMatchObject({ decision: "", locked: true });
+    });
+
+    it("goes back when nothing was pressed", async () => {
+      await slowly(keepAndLock, () => store().undoGroupDecision());
+      expect(saved("/dup1")).toMatchObject({ decision: "delete", locked: false });
+    });
+  });
+
+  it("Set Action, when it finds the file and changes nothing", async () => {
+    await slowly(toolbarKeep, () => setAction("", "dup1"), undoBulk);
+    expect(marks(...TWO)).toEqual(["", "delete"]);
+  });
+
+  it("Set Action that fails: nobody knows its files, so no delete mark comes back", async () => {
+    await slowly(toolbarKeep);
+    setAction("", "dup1");
+    await step("refused");
+    await answerAll();
+    await slowly(undoBulk);
+    expect(marks(...TWO)).toEqual(["", ""]);
+    expect(store().toast).toMatchObject({ affectedCount: 0, leftCount: 2 });
+  });
+
+  it("a decision for a group: the file stays, and the group opens again", async () => {
+    await slowly(keepAll, () => mark("/dup1", ""));
+    const undo = store().undoGroupDecision();
+    await answerAll();
+    expect(await undo).toEqual({ ok: true, undo: { restored: 0, left: 1, isReopened: true } });
+    expect(marks("/dup1")).toEqual([""]);
+    expect(list().handled.has("1")).toBe(false);
+  });
+
+  it("the same decision pressed twice keeps its Undo", async () => {
+    await slowly(keepAll, keepAll, () => store().undoGroupDecision());
+    expect(marks("/dup1")).toEqual(["delete"]);
+  });
+
+  it("but it is a press on the file for the Undo of another action", async () => {
+    await slowly(keepAll);
+    saved("/dup1").decision = "delete"; // in another window
+    await openList(); // the group is handled, and its message is gone
+    await slowly(() => bulk("", "/dup1"), keepAll, undoBulk);
+    expect(marks("/dup1")).toEqual([""]);
+  });
+
+  it("a file of two rows, marked in either", () => {
+    const before = { file_path: "/twice", decision: "delete" as const, locked: false };
+    const change = { before, after: { decision: "" as const, locked: false } };
+    const groups = store()
+      .manifest.groups.slice(0, 2)
+      .map((group) => ({
+        ...group,
+        items: [{ ...group.items[1], file_path: "/twice", user_decision: "" as const }],
+      }));
+    const touched = { ...UNTOUCHED, files: new Set(["/twice"]) };
+    expect(undoOf(groups, [change, change], touched)).toEqual({ rows: [], left: ["/twice", "/twice"] });
+    expect(undoOf(groups, [change, change], UNTOUCHED).left).toEqual([]);
+  });
+
+  it("a press in another list does not count, one in this list does", async () => {
+    const other = new SavedList(["1", "2"].flatMap(rows));
+    (server.lists as Map<string, SavedList>).set("/data/other.db", other);
+    await slowly(toolbarKeep);
+    skipOther();
+    void undoBulk(); // it waits, for the list that it was pressed in
+    const waiting = server.travelling[0];
+    void store().loadManifest("/data/other.db");
+    await settle();
+    while (server.travelling.some((one) => one !== waiting)) {
+      server.travelling.find((one) => one !== waiting)!.step();
+      await settle();
+    }
+    mark("/dup1", ""); // the same path in the other list
+    void store().loadManifest(LIST);
+    await answerAll();
+    expect(marks(...TWO)).toEqual(["delete", "delete"]);
+
+    await slowly(toolbarKeep);
+    skipOther();
+    void undoBulk();
+    void store().loadManifest("/data/other.db");
+    void store().loadManifest(LIST);
+    mark("/dup2", "");
+    await answerAll();
+    expect(marks(...TWO)).toEqual(["delete", ""]);
   });
 });
 
@@ -293,17 +496,19 @@ describe("an Undo pressed before the decision it takes back is answered", () => 
     expect(list().handled.has("1")).toBe(false);
   });
 
-  it("is told as well when the group is decided again right after", async () => {
+  it("a mark pressed in between stays, also when the group is decided again right after", async () => {
     saved("/dup1").decision = "ignore";
     await openList();
     void store().keepBest(1, { askAboutLocks: false });
     mark("/dup1", "delete");
     await step("answer-lost");
     void store().undoGroupDecision();
-    void store().keepAsMarked(1); // the Undo has put the Skip back on the screen
+    void store().keepAsMarked(1);
     await answerAll();
-    expect(marks("/dup1")).toEqual([""]);
-    expect(error()).toContain("Undo not saved");
+    expect(marks("/dup1")).toEqual(["delete"]);
+    expect(store().manifest.groups[0]).toMatchObject({ handled: true });
+    expect(store().manifest.groups[0].items[1].user_decision).toBe("delete");
+    expect(error()).toBeNull();
   });
 
   it("a mark that failed under the decision is told: its Undo cannot bring it back", async () => {

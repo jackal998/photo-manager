@@ -60,6 +60,7 @@ import { lockFiles, markFiles } from "../lib/patchGroups";
 import { createGroupDecisionActions } from "./groupDecision";
 import { createListOnScreen, textOf } from "./listOnScreen";
 import { aboutFiles, createPresses, isLockRefusal, stoppedByLock } from "./presses";
+import { touch } from "./touches";
 import { createUndoActions } from "./undoActions";
 import { rowsOf, withoutUnseenDeletes } from "../lib/undoRows";
 import { inOrder, writesOnTheirWay } from "./writeQueue";
@@ -411,6 +412,7 @@ export const useAppStore = create<AppStore>()(
       const { is } = await presses.send({
         list: manifestPath,
         files: paths,
+        undoId: opts.undoId,
         sets: () => paths,
         ask: (refusal) => ask(refusal.lockedPaths ?? []),
         change,
@@ -890,9 +892,11 @@ export const useAppStore = create<AppStore>()(
       }
 
       let undoToastId: number | undefined;
+      const undoId = (_toastSeq += 1);
       const sending = presses.send({
         list: manifestPath,
         files: paths,
+        undoId,
         ask: (refusal) =>
           presses.ask({
             ...aboutFiles(manifestPath, paths, refusal.lockedPaths ?? [], confirmedLocked),
@@ -913,10 +917,9 @@ export const useAppStore = create<AppStore>()(
           // Raised only on success: a 409 wrote nothing (the service checks
           // locks before any write), so there would be nothing to undo.
           if (snapshot.length === 0) return;
-          _toastSeq += 1;
-          undoToastId = _toastSeq;
+          undoToastId = undoId;
           state.toast = {
-            id: undoToastId,
+            id: undoId,
             kind: "skip-now",
             // A selection can span groups, as with the toolbar verbs.
             groupNumber: null,
@@ -1375,6 +1378,9 @@ export const useAppStore = create<AppStore>()(
         state.action.actionError = null;
       });
 
+      const undoId = (_toastSeq += 1);
+      // The server says which files the pattern finds; not when it refuses.
+      const nameFiles = touch(manifestPath, null, { undoId });
       await presses.send({
         list: manifestPath,
         files: [],
@@ -1385,9 +1391,9 @@ export const useAppStore = create<AppStore>()(
         },
         tell: (error) =>
           tellInDialog(isLockRefusal(error) ? stoppedByLock(name) : textOf(error)),
-        send: (groups) => {
+        send: async (groups) => {
           groupsBefore = groups;
-          return bulkDecide({
+          const answer = await bulkDecide({
             manifest_path: manifestPath,
             field,
             pattern,
@@ -1397,6 +1403,8 @@ export const useAppStore = create<AppStore>()(
             preview: false,
             shown_state: listState(groups),
           });
+          nameFiles(answer.affected_paths);
+          return answer;
         },
         saved: (answer, groups) => mergeGroups(groups, answer),
         done: (state, answer) => {
@@ -1416,10 +1424,9 @@ export const useAppStore = create<AppStore>()(
             lockedCount
           );
           if (toast !== null) {
-            _toastSeq += 1;
             const seen = rowsOf(groupsSeen, toast.snapshot.map((row) => row.file_path));
             const snapshot = withoutUnseenDeletes(toast.snapshot, seen);
-            state.toast = { ...toast, snapshot, id: _toastSeq };
+            state.toast = { ...toast, snapshot, id: undoId };
           }
         },
       });
@@ -1476,20 +1483,22 @@ export const useAppStore = create<AppStore>()(
       // "N locked file(s) unchanged" line is the "visibly" half instead.
       const writable: string[] = [];
       let snapshot: KeepBestSnapshotRow[] = [];
-      let lockedCount = 0;
+      const locked: string[] = [];
       for (const path of selected) {
         const row = rowByPath.get(path);
         // Not in the manifest any more (a reload landed between the click and
         // here): not ours to write, and not a lock we skipped either.
         if (row === undefined) continue;
         if (row.locked) {
-          lockedCount += 1;
+          locked.push(path);
           continue;
         }
         writable.push(path);
         snapshot.push({ file_path: path, decision: row.decision, locked: false });
       }
 
+      const id = (_toastSeq += 1);
+      if (locked.length > 0) touch(manifestPath, locked);
       if (writable.length > 0) {
         // Through setDecisions, not a raw PATCH: it already owns the optimistic
         // apply and the revert-everything-on-failure path. Locked rows are gone
@@ -1502,21 +1511,20 @@ export const useAppStore = create<AppStore>()(
           if (groups === seen) return;
           snapshot = withoutUnseenDeletes(rowsOf(groups, writable), snapshot);
         };
-        const isSaved = await get().setDecisions(writable, decision, { sending });
+        const isSaved = await get().setDecisions(writable, decision, { sending, undoId: id });
         if (!isSaved || !listOnScreen.isOpen(manifestPath)) return;
       }
 
       set((state) => {
-        _toastSeq += 1;
         state.toast = {
-          id: _toastSeq,
+          id,
           kind: "bulk-decision",
           // A ctrl/shift selection can span groups, so there is no ONE group
           // to name — which is also what makes undo walk every group.
           groupNumber: null,
           decision,
           affectedCount: writable.length,
-          lockedCount,
+          lockedCount: locked.length,
           snapshot,
           undoing: false,
         };

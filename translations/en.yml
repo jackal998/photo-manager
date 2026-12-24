@@ -552,12 +552,12 @@ web:
     file_plural: "files"
     locked_unchanged_singular: "{count} locked file unchanged"
     locked_unchanged_plural: "{count} locked files unchanged"
-    # After an Undo that left files alone, because they were changed since.
+    # After an Undo that left files alone, because they were touched since.
     undone: "Undone for {count} {fileWord}"
     undone_group: "Undone: group {g} is open again"
     undone_none: "There is nothing left to undo"
-    changed_since_singular: "1 file changed since stays as it is"
-    changed_since_plural: "{count} files changed since stay as they are"
+    changed_since_singular: "1 file touched since stays as it is"
+    changed_since_plural: "{count} files touched since stay as they are"
     undo: "Undo"
   # Human sentences for the closed set of backend failure shapes surfaced in
   # the status bar (copy audit S2). Before this, the raw developer strings the
@@ -1240,8 +1240,8 @@ web:
       locked_singular: "{n} locked file not changed."
       locked_plural: "{n} locked files not changed."
       undone: "Undone. Group {g} is open again, as it was."
-      undone_part: "Undone for group {g}. Files changed since then stay as they are: {n}."
-      undone_none: "There is nothing left to undo in group {g}: its files were changed since."
+      undone_part: "Undone for group {g}. Files touched since then stay as they are: {n}."
+      undone_none: "There is nothing left to undo in group {g}: its files were touched since."
       decided_before: "You decided this group before."
       last_group: "This is the last group left."
       no_earlier: "There is no earlier group."
