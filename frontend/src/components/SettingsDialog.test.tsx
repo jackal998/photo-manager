@@ -71,6 +71,30 @@ describe("SettingsDialog — prune_singletons 3-value control", () => {
   });
 });
 
+// #943: a choice that was never saved means "on", in the scan too.
+describe("SettingsDialog — reader auto-tune", () => {
+  it.each([
+    [null, true],
+    [true, true],
+    [false, false],
+  ])("keeps the stored value %s as %s when something else is saved", async (stored, saved) => {
+    const user = userEvent.setup();
+    seedValues("ask");
+    act(() => {
+      useAppStore.setState((s) => ({
+        settings: {
+          ...s.settings,
+          values: { ...s.settings.values, "ui.scan_dialog.autotune_read_knee": stored },
+        },
+      }));
+    });
+    render(<SettingsDialog open onOpenChange={vi.fn()} />);
+    await user.click(screen.getByTestId(DLGE_SETTINGS_SAVE));
+
+    expect(saveSettingsMock.mock.calls[0][0]["ui.scan_dialog.autotune_read_knee"]).toBe(saved);
+  });
+});
+
 // Copy audit ST1 + ST2 — the visible labels carried the raw settings-file
 // keys ("Prune singletons (ui.prune_singletons)"), and the JSON textarea's
 // placeholder was the literal word "null", which reads as a bug.

@@ -343,3 +343,25 @@ def test_surface_fatal_is_noop_when_not_frozen(monkeypatch):
     monkeypatch.setattr(sys, "platform", "win32")
     assert not getattr(sys, "frozen", False)
     launcher._surface_fatal("boom")  # must not raise, must not block
+
+
+def test_the_window_keeps_the_layout_for_the_next_start(tmp_path, monkeypatch):
+    """pywebview's default private mode drops column widths and panel sizes on close."""
+    import types
+
+    started = {}
+    fake = types.SimpleNamespace(
+        create_window=lambda *a, **k: None, start=lambda *a, **k: started.update(k)
+    )
+    server = types.SimpleNamespace(should_exit=False)
+    monkeypatch.setitem(sys.modules, "webview", fake)
+    monkeypatch.setenv("PHOTO_MANAGER_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(launcher, "_ensure_webview2", lambda: None)
+    monkeypatch.setattr(launcher, "_wait_for_health", lambda port: True)
+    monkeypatch.setattr(
+        launcher, "_serve_uvicorn",
+        lambda port: (server, types.SimpleNamespace(join=lambda timeout: None)),
+    )
+
+    assert launcher.run_web() == 0
+    assert started == {"private_mode": False, "storage_path": str(tmp_path / "webview")}

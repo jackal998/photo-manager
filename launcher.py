@@ -170,6 +170,7 @@ def run_web(port: Optional[int] = None) -> int:
     import webview  # lazy: keeps pywebview/.NET off the plain import path.
     from loguru import logger
 
+    from infrastructure.app_data import app_data_root
     from infrastructure.logging import init_logging
 
     init_logging()
@@ -190,7 +191,9 @@ def run_web(port: Optional[int] = None) -> int:
         width=1280,
         height=800,
     )
-    webview.start()
+    # In its private mode, the default, pywebview drops the page's local storage
+    # on close, and with it the column widths, panel sizes and row density.
+    webview.start(private_mode=False, storage_path=str(app_data_root() / "webview"))
 
     # Window closed → ask uvicorn to shut down gracefully so app.web.main's
     # lifespan finally-block runs (scan-cancel + WIC executor drain) instead

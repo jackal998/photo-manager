@@ -30,3 +30,20 @@ def test_built_dist_mounts_spa(tmp_path):
     (tmp_path / "index.html").write_text("<!doctype html><title>pm</title>")
     app = create_app(frontend_dist=tmp_path)
     assert any(getattr(r, "name", None) == "spa" for r in app.routes)
+
+
+def test_the_page_is_checked_for_a_newer_version_every_time(tmp_path):
+    """After an update the browser must not open the old page from its cache."""
+    from fastapi.testclient import TestClient
+
+    (tmp_path / "index.html").write_text("<html></html>", encoding="utf-8")
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "assets" / "index-abc123.js").write_text("1", encoding="utf-8")
+    client = TestClient(create_app(frontend_dist=tmp_path))
+
+    page = client.get("/")
+    assert page.headers["cache-control"] == "no-cache"
+    again = client.get("/", headers={"If-None-Match": page.headers["etag"]})
+    assert again.status_code == 304
+    assert again.headers["cache-control"] == "no-cache"
+    assert "cache-control" not in client.get("/assets/index-abc123.js").headers

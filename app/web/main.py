@@ -15,11 +15,12 @@ import threading
 from contextlib import asynccontextmanager
 from collections.abc import AsyncGenerator
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from starlette.responses import Response
 
 from app.web.routes.action import router as action_router
 from app.web.routes.execute import router as execute_router
@@ -132,6 +133,21 @@ _DEFAULT_FRONTEND_DIST = (
 )
 
 
+class _PageFiles(StaticFiles):
+    """The built frontend. The page itself is checked for a newer version on every load.
+
+    Without a header a browser may open its cached copy for days, and after an
+    update that copy names scripts that no longer exist. The scripts and styles
+    carry a hash in their name, so they need no check.
+    """
+
+    def file_response(self, *args: Any, **kwargs: Any) -> Response:
+        response = super().file_response(*args, **kwargs)
+        if str(args[0]).endswith(".html"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 def create_app(frontend_dist: Optional[Path] = None) -> FastAPI:
     """Return a configured FastAPI application.
 
@@ -196,7 +212,7 @@ def create_app(frontend_dist: Optional[Path] = None) -> FastAPI:
     # Guarded on index.html (not just the directory) so a half-built or empty
     # dist never mounts a non-servable StaticFiles (html=True needs index.html).
     if (dist / "index.html").exists():
-        app.mount("/", StaticFiles(directory=str(dist), html=True), name="spa")
+        app.mount("/", _PageFiles(directory=str(dist), html=True), name="spa")
     elif getattr(sys, "frozen", False):
         # Frozen exe with no bundled SPA = broken release artifact. Silent
         # skip here means a WebView2 window on a blank page with no error

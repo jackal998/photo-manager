@@ -866,6 +866,24 @@ describe("ActionDialog", () => {
     expect(previewMock).toHaveBeenCalledTimes(1);
   });
 
+  it("stays open with the message when Apply fails, and does not remember the pattern", async () => {
+    const user = userEvent.setup();
+    openDialog();
+    applyMock.mockImplementation(async () => {
+      useAppStore.setState((s) => ({ action: { ...s.action, actionError: "HTTP 500" } }));
+    });
+    act(() =>
+      useAppStore.setState((s) => ({ action: { ...s.action, pattern: "IMG", action: "__ignore__" } }))
+    );
+    vi.mocked(patchSettings).mockClear();
+    render(<ActionDialog />);
+    await user.click(screen.getByTestId(ACTION_BTN_APPLY));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("HTTP 500");
+    expect(useAppStore.getState().action.actionDialogOpen).toBe(true);
+    expect(patchSettings).not.toHaveBeenCalled();
+  });
+
   it("does not ask to delete when the matches cannot be counted", async () => {
     const user = userEvent.setup();
     openDialog(); // the lookup (previewMock) leaves the count unknown
