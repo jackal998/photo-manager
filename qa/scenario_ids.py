@@ -359,6 +359,9 @@ ALL_SCENARIOS = [
     # group with "Another shot" chips by default, and no group after the other choice
     # is saved, read back over a reload, and used by a second scan.
     "s82_burst_grouping",
+    # WEB-ONLY — deciding groups in the list: Keep all, Done as marked and Keep best
+    # take a group out of "Needs your look", Undo brings it back, "Handled" shows it.
+    "s83_decide_groups",
 ]
 
 # Scenario ids that exist ONLY as qa/web/ Playwright drivers — the removed
@@ -382,4 +385,5 @@ WEB_ONLY_SCENARIOS: frozenset[str] = frozenset({
     "s80_needs_your_look",
     "s81_rule_toggles",
     "s82_burst_grouping",
+    "s83_decide_groups",
 })

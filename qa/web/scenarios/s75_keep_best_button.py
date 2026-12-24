@@ -11,7 +11,7 @@ What this scenario exists for is the three things Q5 attached to the promoted
 button, none of which a unit test can settle:
 
   1. **It never overrides a lock, with no dialog in the way.** The button
-     passes ``skip_locked``, so a locked row keeps both its decision and its
+     leaves locked rows out, so a locked row keeps both its decision and its
      lock — and, crucially, the user is NOT interrupted by the LockConfirmDialog
      the right-click item still raises. Those are two different flows through
      the same store action, and only a live run exercises the button's.
@@ -23,7 +23,7 @@ button, none of which a unit test can settle:
   3. **Undo actually reverses it.** The toast's Undo is the only way back from
      a bulk decision write. A jsdom test can prove the button dispatches; only
      a live run proves the decisions and locks come BACK — including the lock
-     apply-best-copy put on the keeper, which is the thing that would otherwise
+     Keep best put on the keeper, which is the thing that would otherwise
      refuse the undo's own write.
 
 Fixture: qa/sandbox/near-duplicates/ (5 JPEGs, one group) — the same fixture
@@ -78,6 +78,7 @@ def _collect(manifest: dict) -> dict[str, dict]:
                 "action": it.get("action", "") or "",
                 "user_decision": it.get("user_decision", "") or "",
                 "is_locked": bool(it.get("is_locked")),
+                "handled": group.get("handled"),
             }
     return out
 
@@ -128,7 +129,7 @@ def _click_keep_best(page, group_id: str) -> None:
     button = page.get_by_test_id(group_keep_best_testid(group_id))
     button.wait_for(state="visible", timeout=10_000)
     with page.expect_response(
-        lambda r: "/api/action/apply-best-copy" in r.url
+        lambda r: "/api/action/decide-group" in r.url
         and r.request.method == "POST",
         timeout=15_000,
     ):
@@ -243,10 +244,15 @@ def run(*, base_url: str) -> None:
             post = _collect(_get_manifest(base_url, db_path))
             print(f"probe_status: s75 post keep-best state = {post}")
 
+            # Keep best is a decision about the group; Undo (4.) takes that back too.
+            assert post[_EXPECTED_KEEPER]["handled"] is True, (
+                "The group is not handled after Keep best — it stays on the list "
+                "of groups to look at."
+            )
             # Q5: «it must never override a lock».
             assert post[locked_victim]["is_locked"] is True, (
                 f"Q5 — the keep-best button UNLOCKED {locked_victim}. The button "
-                "must pass skip_locked; a locked row keeps its lock."
+                "must leave locked rows out; a locked row keeps its lock."
             )
             assert post[locked_victim]["user_decision"] == "", (
                 f"Q5 — the keep-best button wrote "
@@ -347,7 +353,7 @@ def run(*, base_url: str) -> None:
                 "Undo did not restore the group to its pre-button state.\n"
                 f"  expected: {after_lock}\n  got:      {undone}"
             )
-            # In particular the keeper's lock — the one apply-best-copy CREATED,
+            # In particular the keeper's lock — the one Keep best CREATED,
             # and the one that refuses the undo's own decision write unless it
             # is forced.
             assert undone[_EXPECTED_KEEPER]["is_locked"] is False, (
