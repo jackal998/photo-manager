@@ -3,6 +3,7 @@
 Security model
 --------------
 Every client-supplied path is validated against ``app.state.allowed_roots``
+(a list file may also be one that was opened, see ``_path_guard.validate_manifest``)
 via ``validate_under_roots`` before any filesystem or SQLite operation.
 Path traversal here means arbitrary file DELETION, so the guard applies to
 EVERY path in EVERY request body — manifest_path, file_paths, scope_paths,
@@ -42,7 +43,7 @@ from app.web.models import (
     SaveRequest,
     SaveResult,
 )
-from app.web.routes._path_guard import validate_under_roots
+from app.web.routes._path_guard import validate_manifest, validate_save_target, validate_under_roots
 
 router = APIRouter()
 
@@ -62,15 +63,16 @@ def _is_windows() -> bool:
     return os.name == "nt"
 
 
-def _validate_manifest(manifest_path: str, allowed_roots: list[Path]) -> Path:
-    """Validate manifest_path against allowed_roots and return the resolved path."""
-    return validate_under_roots(manifest_path, allowed_roots)
+def _opened_lists(request: Request) -> set[str]:
+    """The list files opened since the app started."""
+    return getattr(request.app.state, "opened_lists", set())
 
 
 def _validate_execute_inputs(
     manifest_path: str,
     scope_paths: list[str] | None,
     allowed_roots: list[Path],
+    opened_lists: set[str],
 ) -> None:
     """Validate manifest + scope paths and confirm the manifest exists.
 
@@ -80,7 +82,7 @@ def _validate_execute_inputs(
     Raises the same 400/403/404 ``HTTPException``s the inline checks did; they
     propagate through the awaiting coroutine to FastAPI unchanged. See #790.
     """
-    validate_under_roots(manifest_path, allowed_roots)
+    validate_manifest(manifest_path, allowed_roots, opened_lists)
     if scope_paths is not None:
         for sp in scope_paths:
             validate_under_roots(sp, allowed_roots)
@@ -112,7 +114,7 @@ async def post_execute(body: ExecuteRequest, request: Request) -> ExecuteResult:
     # propagates through this await to FastAPI unchanged. This handler stays
     # ``async`` because it holds the asyncio execute_lock below. See #790.
     await loop.run_in_executor(
-        None, _validate_execute_inputs, body.manifest_path, body.scope_paths, roots
+        None, _validate_execute_inputs, body.manifest_path, body.scope_paths, roots, _opened_lists(request)
     )
 
     # Concurrency gate — try to acquire without blocking.
@@ -190,7 +192,7 @@ def post_remove(body: RemoveRequest, request: Request) -> RemoveResult:
         422 on unexpected error
     """
     roots = _allowed_roots(request)
-    _validate_manifest(body.manifest_path, roots)
+    validate_manifest(body.manifest_path, roots, _opened_lists(request))
 
     for fp in body.file_paths:
         validate_under_roots(fp, roots)
@@ -252,7 +254,7 @@ def post_restore(body: RestoreRequest, request: Request) -> RestoreResult:
         422 on unexpected error
     """
     roots = _allowed_roots(request)
-    _validate_manifest(body.manifest_path, roots)
+    validate_manifest(body.manifest_path, roots, _opened_lists(request))
 
     for fp in body.file_paths:
         validate_under_roots(fp, roots)
@@ -301,7 +303,7 @@ def post_prune(body: PruneRequest, request: Request) -> PruneResult:
         422 on unexpected error
     """
     roots = _allowed_roots(request)
-    _validate_manifest(body.manifest_path, roots)
+    validate_manifest(body.manifest_path, roots, _opened_lists(request))
 
     if not Path(body.manifest_path).is_file():
         raise HTTPException(status_code=404, detail=f"Manifest not found: {body.manifest_path!r}")
@@ -365,7 +367,7 @@ def post_prune_candidates(
         422 on unexpected error
     """
     roots = _allowed_roots(request)
-    _validate_manifest(body.manifest_path, roots)
+    validate_manifest(body.manifest_path, roots, _opened_lists(request))
 
     if not Path(body.manifest_path).is_file():
         raise HTTPException(status_code=404, detail=f"Manifest not found: {body.manifest_path!r}")
@@ -402,11 +404,11 @@ def post_save(body: SaveRequest, request: Request) -> SaveResult:
         422 on unexpected error
     """
     roots = _allowed_roots(request)
-    _validate_manifest(body.manifest_path, roots)
+    validate_manifest(body.manifest_path, roots, _opened_lists(request))
 
-    # target_path MUST also validate against allowed_roots.
+    # The target is written to, so it is checked too.
     if body.target_path is not None:
-        validate_under_roots(body.target_path, roots)
+        validate_save_target(body.target_path, roots, _opened_lists(request))
 
     if not Path(body.manifest_path).is_file():
         raise HTTPException(status_code=404, detail=f"Manifest not found: {body.manifest_path!r}")

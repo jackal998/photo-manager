@@ -171,6 +171,47 @@ class TestAllowedRootsGuard:
         )
 
 
+class TestListStoredAwayFromItsPhotos:
+    """The list file may lie in any folder; only its photos are bound to the roots."""
+
+    @pytest.fixture()
+    def opened(self, client, tmp_path):
+        photos, lists = tmp_path / "photos", tmp_path / "lists"
+        photos.mkdir()
+        lists.mkdir()
+        kept, marked = _make_real_files(photos)
+        rows = [
+            {"source_path": str(path), "action": "EXACT", "group_id": "g1", "user_decision": decision, "file_size_bytes": 128}
+            for path, decision in ((kept, ""), (marked, "delete"))
+        ]
+        manifest = _make_manifest(lists, rows)
+        assert client.get("/api/manifest", params={"path": str(manifest)}).status_code == 200
+        return client, manifest, kept, marked
+
+    def test_execute_deletes_the_marked_photo(self, opened):
+        client, manifest, kept, marked = opened
+        with patch.object(DeleteService, "delete_to_recycle", autospec=True) as delete:
+            delete.return_value = DeleteResult(success_paths=[str(marked)], failed=[])
+            resp = client.post("/api/execute", json={"manifest_path": str(manifest)})
+        assert resp.status_code == 200, resp.text
+        assert [call.args[1] for call in delete.call_args_list] == [[str(marked)]]
+
+    def test_save_as_writes_next_to_the_list_but_not_elsewhere(self, opened, tmp_path):
+        client, manifest, _, _ = opened
+        copy, elsewhere = manifest.with_name("copy.sqlite"), tmp_path / "copy.sqlite"
+        answers = [
+            client.post("/api/save", json={"manifest_path": str(manifest), "target_path": str(target)}).status_code
+            for target in (copy, elsewhere)
+        ]
+        assert (answers, copy.exists(), elsewhere.exists()) == ([200, 403], True, False)
+
+    def test_another_list_in_that_folder_is_still_refused(self, opened):
+        client, manifest, _, _ = opened
+        other = manifest.with_name("never-opened.sqlite")
+        other.write_bytes(manifest.read_bytes())
+        assert client.post("/api/execute", json={"manifest_path": str(other)}).status_code == 403
+
+
 # ---------------------------------------------------------------------------
 # POST /api/execute — happy path
 # ---------------------------------------------------------------------------
