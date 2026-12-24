@@ -359,7 +359,7 @@ describe("setDecision – reverts on PATCH failure", () => {
     const row = useAppStore.getState().manifest.groups[0].items[0];
     // Should have reverted to ""
     expect(row.user_decision).toBe("");
-    expect(useAppStore.getState().manifest.error).toBe("server error");
+    expect(useAppStore.getState().manifest.error).toBe("1 file not saved: server error");
   });
 });
 
@@ -538,6 +538,13 @@ function errorResponse(status: number, statusText = "Error"): Response {
     statusText,
     headers: { "Content-Type": "application/json" },
   });
+}
+
+/** The list is read again after a failure: it is as the window shows it now. */
+function serverStillHasThis(): void {
+  const { path, groups } = useAppStore.getState().manifest;
+  const list = { manifest_path: path, groups: structuredClone(groups) };
+  vi.mocked(client.getManifest).mockResolvedValueOnce(list as never);
 }
 
 /** Seed the store with a manifest so actions that check manifest.path proceed. */
@@ -1407,12 +1414,13 @@ describe("undoBulk – named confirmation (A7, #999, design 3.3)", () => {
 
   it("keeps the toast up when the undo fails, so the reversal is not lost", async () => {
     await stage();
+    serverStillHasThis();
     vi.mocked(client.patchDecisions).mockRejectedValueOnce(new Error("boom"));
 
     await useAppStore.getState().undoBulk();
 
     expect(useAppStore.getState().toast!.undoing).toBe(false);
-    expect(useAppStore.getState().manifest.error).toBe("boom");
+    expect(useAppStore.getState().manifest.error).toBe("Undo not saved: boom");
   });
 
   it("restores the rows even though their groups are now numbered differently", async () => {
@@ -1516,7 +1524,7 @@ describe("applyPrune – a late 409 locked_paths opens the prune lock gate (#100
     await useAppStore.getState().applyPrune(["/p/lock.jpg", "/p/plain.jpg"]);
 
     const { manifest, execute } = useAppStore.getState();
-    expect(execute.lockConflict).toEqual({
+    expect(execute.lockConflict).toMatchObject({
       paths: ["/p/lock.jpg"],
       op: "prune",
       originalPaths: null,
@@ -2246,7 +2254,7 @@ describe("setDecisions – one PATCH for the whole list, optimistic on all", () 
     const items = useAppStore.getState().manifest.groups[0].items;
     expect(items[0].user_decision).toBe(""); // reverted
     expect(items[1].user_decision).toBe(""); // reverted
-    expect(useAppStore.getState().manifest.error).toBe("server error");
+    expect(useAppStore.getState().manifest.error).toBe("2 files not saved: server error");
   });
 
   // #733 — a 409 locked_paths conflict reverts the optimistic apply (same as
@@ -2358,7 +2366,7 @@ describe("setLocks – one PATCH for the whole list, reverts all on failure", ()
     const items = useAppStore.getState().manifest.groups[0].items;
     expect(items[0].is_locked).toBe(false);
     expect(items[1].is_locked).toBe(false);
-    expect(useAppStore.getState().manifest.error).toBe("locks failed");
+    expect(useAppStore.getState().manifest.error).toBe("2 files not saved: locks failed");
   });
 });
 
@@ -2422,6 +2430,7 @@ describe("manifest.error clears on entry (#718)", () => {
   it("setLock failure still ends with ITS OWN error, not the stale one and not null", async () => {
     seedManifest([makeGroup(1, ["/p/lock-fail.jpg"])]);
     seedStaleError();
+    serverStillHasThis();
     vi.mocked(client.patchLocks).mockRejectedValue(new Error("new lock failure"));
 
     await useAppStore.getState().setLock("/p/lock-fail.jpg", true);
@@ -2429,7 +2438,7 @@ describe("manifest.error clears on entry (#718)", () => {
     // Clear-then-fail: the entry clear runs first, then the catch block's
     // own set — the stale message must never survive and null would wrongly
     // mean "no failure happened".
-    expect(useAppStore.getState().manifest.error).toBe("new lock failure");
+    expect(useAppStore.getState().manifest.error).toBe("1 file not saved: new lock failure");
   });
 
   it("setDecisions success clears a stale error from a previous action", async () => {
@@ -2676,12 +2685,13 @@ describe("applyBulkDecision – the toolbar's counted verbs (L5)", () => {
     // toast: pressing its Undo would PATCH the "prior" values back over rows
     // that still hold them, and the user would believe both steps worked.
     seedBulkSelection();
+    serverStillHasThis();
     vi.mocked(client.patchDecisions).mockRejectedValue(new Error("server error"));
 
     await useAppStore.getState().applyBulkDecision("delete");
 
     expect(useAppStore.getState().toast).toBeNull();
-    expect(useAppStore.getState().manifest.error).toBe("server error");
+    expect(useAppStore.getState().manifest.error).toContain("not saved: server error");
   });
 
   it("writes ONLY the selected rows the filter leaves visible", async () => {

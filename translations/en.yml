@@ -565,6 +565,8 @@ web:
     classify_failed: "The singleton groups could not be examined."
     save_failed: "The manifest could not be saved."
     bulk_decide_failed: "The bulk action could not be applied."
+    file_not_saved: "The change to 1 file could not be saved."
+    files_not_saved: "The change to {n} files could not be saved."
     group_not_saved: "Group {g} could not be saved."
     group_not_saved_left: "Group {g} could not be saved. It still needs your look."
     undo_not_saved: "Undo could not be saved."
@@ -1239,6 +1241,9 @@ web:
       save_failed_handled: "Group {g} could not be saved. The decision from before still holds."
       save_failed_gone: "A group could not be saved. It is no longer in the list."
       undo_failed: "Group {g} could not be undone. Your decision still holds."
+      save_failed_locked: "Group {g} could not be saved: a file in it is locked. It still needs your look."
+      save_failed_handled_locked: "Group {g} could not be saved: a file in it is locked. The decision from before still holds."
+      undo_failed_locked: "Group {g} could not be undone: a file in it is locked. Your decision still holds."
     top:
       back: "List"
       group: "Group {g}"

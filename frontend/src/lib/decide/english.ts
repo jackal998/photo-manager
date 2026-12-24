@@ -91,6 +91,12 @@ export const ENGLISH = {
   "web.decide.list.collapse_tip": "Collapse (Space)",
   "web.decide.list.expand_tip": "Expand (Space)",
   "web.decide.message.undo_failed": "Group {g} could not be undone. Your decision still holds.",
+  "web.decide.message.save_failed_locked":
+    "Group {g} could not be saved: a file in it is locked. It still needs your look.",
+  "web.decide.message.save_failed_handled_locked":
+    "Group {g} could not be saved: a file in it is locked. The decision from before still holds.",
+  "web.decide.message.undo_failed_locked":
+    "Group {g} could not be undone: a file in it is locked. Your decision still holds.",
   "web.decide.picture.cannot_show": "This picture cannot be shown",
 } as const;
 

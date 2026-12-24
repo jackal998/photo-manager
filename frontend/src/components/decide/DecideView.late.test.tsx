@@ -1,5 +1,5 @@
 // "Decide one by one" goes on before a save has its answer. An answer that comes
-// late may only speak about the last decision the user made for its group.
+// late may only ask while nothing was pressed since; what was not saved is told.
 
 import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -104,41 +104,55 @@ describe("a lock in the way of a decision that has a newer one", () => {
     await letThrough();
     await letThrough();
     expect([question(), savedMarks(1), openGroup()]).toEqual([null, "?", "1"]);
-    expect(screen.getByTestId(DECIDE_MESSAGE)).toHaveAttribute("data-kind", "undone");
+    expect(shownMarks(2)).toBe("kd");
+    expect(message()).toContain("Group 1 could not be saved: a file in it is locked.");
   });
 
-  /** Groups 1 and 2 are refused: 1 is asked about, 2 waits for its turn. */
-  const askAboutOneThenTwo = async () => {
+  it.each([1, 2])("goes from the screen when group %s is decided in the list", async (n) => {
+    await show([group(1), group(2), group(3)]);
+    server.refuseNext = lockedElsewhere("1-2.jpg");
+    press("Enter");
+    await look();
+    expect(question()).toContain("/p/1-2.jpg");
+    await keepAllInList(n);
+    await wait(400);
+    expect(question()).toBeNull();
+    expect(useAppStore.getState().manifest.error).toContain("Group 1 not saved");
+    expect([savedMarks(1), savedMarks(2)]).toEqual(n === 1 ? ["kk", "?"] : ["?", "kk"]);
+    if (n === 1) expect(message()).not.toContain("could not be saved");
+    else expect(message()).toContain("Group 1 could not be saved: a file in it is locked.");
+  });
+
+  it("goes from the screen for a press in the list, and the choice comes back", async () => {
+    await show([group(1, 3), group(2), group(3)]);
+    press("3");
+    expect(shownMarks(3)).toBe("kdk");
+    server.refuseNext = lockedElsewhere("1-2.jpg");
+    press("Enter");
+    await look();
+    await keepAllInList(2);
+    open(1);
+    await look();
+    expect(shownMarks(3)).toBe("kdk");
+  });
+
+  it("asks about the lock before it sends when the same key is pressed again", async () => {
     await show([group(1), group(2), group(3)]);
     server.gates = [];
     server.refuseNext = lockedElsewhere("1-2.jpg");
     press("Enter");
     await look();
     press("Enter");
-    server.refuseNext = lockedElsewhere("2-2.jpg");
-    await letThrough();
-    await letThrough();
-    server.gates = null;
+    await letAllThrough();
+    expect([question(), savedMarks(1), savedMarks(2)]).toEqual([null, "?", "kd"]);
+    press("p");
+    press("p");
+    await look();
+    expect([openGroup(), shownMarks(2)]).toEqual(["1", "kd"]);
+    const sent = server.decided.length;
+    press("Enter");
     expect(question()).toContain("/p/1-2.jpg");
-  };
-
-  it("leaves the queue when its group is decided again meanwhile", async () => {
-    await askAboutOneThenTwo();
-    await keepAllInList(2);
-    expect(question()).toContain("/p/1-2.jpg");
-    await click(LOCK_CONFIRM_BTN_UNLOCK_APPLY);
-    await wait(400);
-    expect([question(), savedMarks(1), savedMarks(2)]).toEqual([null, "kd", "kk"]);
-  });
-
-  it("goes from the screen when its group is decided again, and the next is asked", async () => {
-    await askAboutOneThenTwo();
-    await keepAllInList(1);
-    expect(question()).toBeNull();
-    await wait(400);
-    expect(question()).toContain("/p/2-2.jpg");
-    await click(LOCK_CONFIRM_BTN_UNLOCK_APPLY);
-    expect([savedMarks(1), savedMarks(2)]).toEqual(["kk", "kd"]);
+    expect(server.decided).toHaveLength(sent);
   });
 
   it("is told, not asked, while the user is asked about a newer choice", async () => {
@@ -160,8 +174,27 @@ describe("a lock in the way of a decision that has a newer one", () => {
     await click(LOCK_CONFIRM_BTN_CANCEL);
     await wait(400);
     expect([question(), savedMarks(1)]).toEqual([null, "?"]);
-    expect(message()).toContain("Group 1 could not be saved.");
+    expect(message()).toContain("Group 1 could not be saved: a file in it is locked.");
   });
+});
+
+it("two saves of one group that both fail: it opens with the last choice", async () => {
+  await show([group(1, 3), group(2)]);
+  server.gates = [];
+  server.refuseNext = broken();
+  press("Enter"); // Keep the first alone.
+  await look();
+  press("p");
+  await look();
+  press("3");
+  expect(shownMarks(3)).toBe("kdk");
+  press("Enter"); // Keep the third too.
+  server.refuseNext = broken();
+  await letAllThrough();
+  expect([question(), savedMarks(1)]).toEqual([null, "?"]);
+  open(1);
+  await look();
+  expect(shownMarks(3)).toBe("kdk");
 });
 
 describe("a late Undo", () => {
@@ -179,7 +212,7 @@ describe("a late Undo", () => {
     await wait(400);
     expect(question()).toBeNull();
     expect([savedMarks(1), savedMarks(2)]).toEqual(["kd", "kd"]);
-    expect(message()).toContain("Group 1 could not be undone. Your decision still holds.");
+    expect(message()).toContain("Group 1 could not be undone: a file in it is locked.");
   });
 
   it("that is refused after a newer decision for its own group says nothing", async () => {
@@ -248,7 +281,7 @@ describe('"could not be saved, it still needs your look"', () => {
 describe("an answer that comes when the user is in the list again", () => {
   /** Enter on group 1, back to the list, and the server knows a lock on its second file. */
   async function leaveBeforeTheAnswer(second = group(2)) {
-    await show([group(1), second]);
+    await show([group(1, 3), second]);
     server.gates = [];
     server.refuseNext = lockedElsewhere("1-2.jpg");
     press("Enter");
@@ -258,27 +291,26 @@ describe("an answer that comes when the user is in the list again", () => {
   it("asks nothing about files marked since, and their marks are what the view shows", async () => {
     await leaveBeforeTheAnswer();
     await act(async () => {
-      void useAppStore.getState().setDecisions(["/p/1-1.jpg"], "delete");
+      void useAppStore.getState().setDecisions(["/p/1-3.jpg"], "delete");
     });
     await letAllThrough();
     expect(question()).toBeNull();
     open(1);
     await look();
     expect(message()).toContain("Group 1 could not be saved");
-    expect(shownMarks(2)).toBe("dk");
+    expect(shownMarks(3)).toBe("kkd");
   });
 
-  it("waits with its question for the one the list has open", async () => {
+  it("is told, and leaves the question that the list has open alone", async () => {
     await leaveBeforeTheAnswer(group(2, [row("2-1.jpg"), row("2-2.jpg", { is_locked: true })]));
     await act(async () => void useAppStore.getState().keepBest(2, { askAboutLocks: true }));
     const about2 = question();
     await letAllThrough();
     expect(question()).toBe(about2);
+    expect(useAppStore.getState().manifest.error).toContain("Group 1 not saved, still left");
     await click(LOCK_CONFIRM_BTN_CANCEL);
     await wait(400);
-    expect(question()).toContain("/p/1-2.jpg");
-    await click(LOCK_CONFIRM_BTN_UNLOCK_APPLY);
-    expect([savedMarks(1), savedMarks(2)]).toEqual(["kd", "?"]);
+    expect([question(), savedMarks(1), savedMarks(2)]).toEqual([null, "?", "?"]);
   });
 });
 

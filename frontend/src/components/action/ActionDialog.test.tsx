@@ -508,7 +508,10 @@ describe("ActionDialog", () => {
     // Click Unlock & Apply → retry naming the row the dialog showed (A8).
     await user.click(unlockBtn);
     await waitFor(() => {
-      expect(applyMock).toHaveBeenCalledWith({ confirmedLocked: ["/photos/a.jpg"] });
+      expect(applyMock).toHaveBeenCalledWith({
+        confirmedLocked: ["/photos/a.jpg"],
+        list: "/manifests/test.db",
+      });
     });
   });
 
@@ -541,13 +544,19 @@ describe("ActionDialog", () => {
     // Round 1: B is locked, the dialog names it. Unlock & Apply sends [B].
     await user.click(await screen.findByTestId(ACTION_LOCK_CONFIRM_BTN_UNLOCK_APPLY));
     await waitFor(() => {
-      expect(applyMock).toHaveBeenNthCalledWith(2, { confirmedLocked: [B] });
+      expect(applyMock).toHaveBeenNthCalledWith(2, {
+        confirmedLocked: [B],
+        list: "/manifests/test.db",
+      });
     });
 
     // Round 2: A locked after the dialog opened; the reopened dialog keeps B.
     await user.click(await screen.findByTestId(ACTION_LOCK_CONFIRM_BTN_UNLOCK_APPLY));
     await waitFor(() => {
-      expect(applyMock).toHaveBeenNthCalledWith(3, { confirmedLocked: [B, A] });
+      expect(applyMock).toHaveBeenNthCalledWith(3, {
+        confirmedLocked: [B, A],
+        list: "/manifests/test.db",
+      });
     });
   });
 
@@ -609,8 +618,38 @@ describe("ActionDialog", () => {
     await user.click(unlockedOnlyBtn);
     await waitFor(() => {
       // lockedCount: the toast says how many locked rows were left out (#1009).
-      expect(applyMock).toHaveBeenCalledWith({ skipLocked: true, lockedCount: 1 });
+      expect(applyMock).toHaveBeenCalledWith({
+        skipLocked: true,
+        lockedCount: 1,
+        list: "/manifests/test.db",
+      });
     });
+  });
+
+  it("an answer writes nothing when another list has opened since the question", async () => {
+    const user = userEvent.setup();
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const { applyBulkDecide } = useAppStore.getInitialState();
+    applyMock.mockRejectedValueOnce(new ApiConflictError("locked_paths", ["/photos/a.jpg"], 3));
+    applyMock.mockImplementation(applyBulkDecide);
+    useAppStore.setState({ applyBulkDecide: applyMock } as never);
+    act(() => {
+      useAppStore.setState((s) => ({
+        action: { ...s.action, actionDialogOpen: true, pattern: "IMG", action: "__ignore__" },
+        manifest: { ...s.manifest, path: "/manifests/test.db" },
+      }));
+    });
+    render(<ActionDialog />);
+    await user.click(screen.getByTestId(ACTION_BTN_APPLY));
+    const unlock = await screen.findByTestId(ACTION_LOCK_CONFIRM_BTN_UNLOCK_APPLY);
+    act(() => {
+      useAppStore.setState((s) => ({ manifest: { ...s.manifest, path: "/manifests/other.db" } }));
+    });
+    fetchSpy.mockClear();
+    await user.click(unlock);
+
+    expect(await screen.findByText(/The bulk action could not be applied/)).toBeInTheDocument();
+    expect(fetchSpy.mock.calls.filter(([url]) => String(url).includes("bulk-decide"))).toEqual([]);
   });
 
   // 17. When every matched row is locked (matched_total === locked count),

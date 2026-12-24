@@ -10,7 +10,7 @@ import type { SeenHistory } from "./navigation";
 import {
   basisOf,
   openOrSummary,
-  saveFailed,
+  withoutGroup,
   withoutOldFailure,
   type Session,
 } from "./session";
@@ -96,11 +96,12 @@ function followText(value: Text, moves: Moves): Text | null {
 
 function followMessage(message: Session["message"], moves: Moves): Session["message"] {
   if (message === null) return null;
-  const texts = message.texts.map((value) => followText(value, moves));
-  // A choice that was not saved is not forgotten with its group.
-  const isUnsaved = message.texts[0]?.key === saveFailed(0).texts[0].key;
-  if (isUnsaved && texts.includes(null)) return saveFailed(null);
-  return texts.includes(null) ? null : { ...message, texts: texts as Text[] };
+  const isFailure = message.kind === "failed";
+  const texts = message.texts
+    .map((value) => followText(value, moves) ?? (isFailure ? withoutGroup(value) : null))
+    .filter((value) => value !== null);
+  const isWhole = texts.length === message.texts.length;
+  return isWhole || (isFailure && texts.length > 0) ? { ...message, texts } : null;
 }
 
 function withNewNumbers(session: Session, moves: Moves): Session {

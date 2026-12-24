@@ -8,7 +8,6 @@ import type { DecisionSnapshot } from "../lib/decisionSort";
 import type { PanelId } from "../lib/panelWidths";
 import type { Density } from "../lib/density";
 import type { PrunePref } from "../lib/prune";
-import type { Press } from "./latestDecision";
 
 // ---------------------------------------------------------------------------
 // State slices
@@ -334,8 +333,12 @@ export type GroupDecisionResult =
   | {
       ok: false;
       /** "locked": the question is open. "nothing": there was nothing to undo.
-       *  "replaced": not done, and a newer decision on the group was sent since. */
+       *  "replaced": not done, and a newer decision on the group was saved. */
       reason: "no_list" | "locked" | "group_changed" | "failed" | "nothing" | "replaced";
+      /** Of a failed one: no later press was about its files, saved or not. */
+      isLast?: boolean;
+      /** A lock stopped it, and it is not asked about. */
+      isLocked?: boolean;
     };
 
 /** The last decision about a group: what its Undo restores. */
@@ -364,6 +367,10 @@ export interface LockConflict {
   /** The paths the server reported as locked. */
   paths: string[];
   op: "execute" | "remove" | "prune" | "decision" | "decide-group" | "restore" | "undo";
+  /** The list it is about. */
+  manifestPath: string;
+  /** The error when it ends without an answer that can be used. Absent: nothing failed. */
+  notSaved?: string;
   /**
    * The original path list that triggered the conflict.
    * - execute: all decided paths that were in scope at call time (null means
@@ -374,7 +381,7 @@ export interface LockConflict {
    * - decision: the full path list passed to setDecision/setDecisions that
    *   triggered the conflict.
    * - decide-group: the files of the pressed group, sent again on retry
-   *   (see `groupNumber` and `manifestPath` below).
+   *   (see `groupNumber` below).
    * - restore: the restore path list (the Undo's skipped rows + pruned
    *   singletons) — the retry re-runs restoreToReview over it (#981).
    * Used by "Unlocked Only" to compute the filtered scope without re-hitting the
@@ -387,14 +394,13 @@ export interface LockConflict {
    */
   pendingDecision?: DecisionValue;
   /**
-   * Set only when ``op === "decide-group"``: the group, the list it was pressed
-   * in, and the wanted state its two answers are built from.
+   * Set only when ``op === "decide-group"``: the group, and the wanted state its
+   * two answers are built from.
    */
   groupNumber?: number;
-  manifestPath?: string;
-  decide?: Pick<DecideGroupArgs, "deletePaths" | "lockPaths" | "source">;
-  /** The press this is about, to know whether the user has decided again since. */
-  press?: Press;
+  decide?: { deletePaths: string[]; lockPaths: string[]; source: GroupDecisionSource };
+  /** `op === "undo"`: the toast or the group decision that is undone. */
+  undoId?: number;
   /** `op === "undo"`: it is the Undo of a group decision, not of a bulk verb. */
   undoesGroup?: boolean;
   /** `op === "remove"`: the refused skip offers Undo, so its re-send must too (#1007). */
@@ -791,8 +797,11 @@ export interface AppActions {
    * added to THAT toast's `prunedPaths` if it is still the standing toast —
    * never to a later skip's — so its Undo can restore the partners the skip
    * orphaned.
+   *
+   * `press`: the press it follows (store/presses.ts). A locked file is asked about
+   * only while that is the last one; otherwise this offers nothing.
    */
-  maybeOfferPrune(undoToastId?: number): Promise<void>;
+  maybeOfferPrune(undoToastId?: number, press?: number): Promise<void>;
 
   /**
    * POST /api/prune with an explicit `paths` set (#686) to finalize exactly those
@@ -900,6 +909,8 @@ export interface AppActions {
     skipLocked?: boolean;
     /** With skipLocked: how many locked rows it leaves out, for the toast. */
     lockedCount?: number;
+    /** An answer to the lock question: the list that was open then. */
+    list?: string | null;
   }): Promise<void>;
 
   /** Clear the actionError field. */

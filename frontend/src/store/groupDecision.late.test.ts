@@ -1,5 +1,5 @@
-// A decision made in the list whose answer comes late: it may only ask or say
-// something while it is the last decision the user made for its group.
+// A decision made in the list whose answer comes late: it may only ask while nothing
+// was pressed since, and it is told unless a later one that was saved replaced it.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeReviewServer, SavedList, type SavedRow } from "../test/fakeReviewServer";
@@ -69,11 +69,14 @@ describe("Keep best that meets a lock this window has not read", () => {
     expect(list().handled.has("1")).toBe(true);
   });
 
-  it("asks nothing after its Undo", async () => {
+  it("asks nothing after its Undo, and is told as not saved", async () => {
     void store().keepBest(1, { askAboutLocks: false });
     void store().undoGroupDecision();
     await answerAll();
     expect(question()).toBeNull();
+    expect(store().manifest.error).toBe(
+      "Group 1 not saved, still left: 409 Conflict: locked_paths"
+    );
     expect(list().handled.has("1")).toBe(false);
   });
 
@@ -98,14 +101,13 @@ describe("Keep best that meets a lock this window has not read", () => {
     expect(store().manifest.error).toContain("Group 1 not saved");
   });
 
-  it("takes its question back when the group is decided again", async () => {
+  it.each([1, 2])("is told, not asked about, once group %s is decided", async (next) => {
     void store().keepBest(1, { askAboutLocks: false });
     await answer();
     expect(question()).not.toBeNull();
-    void store().keepAsMarked(2);
-    expect(question()).not.toBeNull();
-    void store().keepAsMarked(1);
+    void store().keepAsMarked(next);
     expect(question()).toBeNull();
+    expect(store().manifest.error).toContain("Group 1 not saved");
   });
 });
 

@@ -54,6 +54,7 @@ import { findGroup, withoutLocked } from "@/lib/groupState";
 import { useAppStore } from "@/store/useAppStore";
 import type { DecideGroupArgs, LockConflict, UndoOpts } from "@/store/types";
 import { useDecideView, type LockAnswer } from "@/store/decideView";
+import { stillStands } from "@/store/presses";
 import { useT } from "@/i18n/useT";
 import {
   LOCK_CONFIRM_BTN_CANCEL,
@@ -91,9 +92,8 @@ function countExecuteFates(
 
 /** The group decision the question is about, ready to be sent again. */
 function pressedGroup(conflict: LockConflict | null): DecideGroupArgs | null {
-  const { groupNumber, manifestPath, decide, originalPaths } = conflict ?? {};
-  if (groupNumber === undefined || manifestPath === undefined) return null;
-  if (decide === undefined) return null;
+  if (conflict?.groupNumber === undefined || conflict.decide === undefined) return null;
+  const { groupNumber, manifestPath, decide, originalPaths } = conflict;
   return {
     ...decide,
     groupNumber,
@@ -137,16 +137,26 @@ export function LockConfirmDialog() {
     }));
   }
 
+  /** The files, the list or the Undo it is about are not there any more: write nothing. */
+  function isTooLate(): boolean {
+    if (lockConflict === null || stillStands(lockConflict, useAppStore.getState())) return false;
+    set((s) => ({
+      ...s,
+      manifest: { ...s.manifest, error: lockConflict.notSaved ?? null },
+      execute: { ...s.execute, lockConflict: null },
+    }));
+    return true;
+  }
+
   // "Decide one by one" asked: it knows what the pictures showed, and it has to
   // go on to the next group after the answer.
   const isFromView = lockConflict?.decide?.source === "view";
-  function answerView(answer: LockAnswer) {
-    clearConflict();
+  const answerView = (answer: LockAnswer) =>
     useDecideView.getState().answerLocks(answer, lockedPaths);
-  }
 
   function handleUnlockApply() {
     if (isFromView) return answerView("unlock");
+    if (isTooLate()) return;
     // Prune-context gate (#686): resolvePruneLock reads lockConflict.paths then
     // clears it — must NOT pre-clear here, or it would see an empty locked set.
     if (op === "prune") {
@@ -199,6 +209,7 @@ export function LockConfirmDialog() {
 
   function handleUnlockedOnly() {
     if (isFromView) return answerView("unlocked-only");
+    if (isTooLate()) return;
     if (op === "prune") {
       // Hold the locked singletons; continue pruning the unlocked buckets.
       void resolvePruneLock("unlocked-only");

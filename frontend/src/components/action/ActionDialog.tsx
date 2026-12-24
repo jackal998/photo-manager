@@ -36,6 +36,7 @@ import {
   RECENT_PATTERNS_KEY,
   type RecentPatternEntry,
 } from "@/lib/recentPatterns";
+import { describeApiError } from "@/lib/apiErrorText";
 import { buildPatternSummary } from "@/lib/patternSummary";
 import {
   ACTION_DIALOG,
@@ -136,6 +137,8 @@ export function ActionDialog() {
   // Local state for confirm dialogs
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [lockConflictPaths, setLockConflictPaths] = useState<string[]>([]);
+  /** The list the question is about: another one can open under it. */
+  const [lockConflictList, setLockConflictList] = useState<string | null>(null);
   const [lockConfirmOpen, setLockConfirmOpen] = useState(false);
   // Full matched count from the 409 (#674) — sizes the unlocked subset so the
   // "Apply to Unlocked Only" button enables/disables without a stale preview.
@@ -219,6 +222,7 @@ export function ActionDialog() {
       confirmedLocked?: string[];
       skipLocked?: boolean;
       lockedCount?: number;
+      list?: string | null;
     }) => {
       try {
         await applyBulkDecide(opts);
@@ -247,6 +251,7 @@ export function ActionDialog() {
           const prior = opts.confirmedLocked ?? [];
           const fresh = (err.lockedPaths ?? []).filter((p) => !prior.includes(p));
           setLockConflictPaths([...prior, ...fresh]);
+          setLockConflictList(useAppStore.getState().manifest.path);
           // matched_total (#674) sizes the unlocked subset; null when absent.
           setLockConfirmMatchedTotal(err.matchedTotal);
           setLockConfirmOpen(true);
@@ -291,15 +296,19 @@ export function ActionDialog() {
   // Unlock & Apply — re-run naming the locked rows this dialog showed (A8).
   const handleLockConfirmForce = useCallback(async () => {
     setLockConfirmOpen(false);
-    await doApply({ confirmedLocked: lockConflictPaths });
-  }, [doApply, lockConflictPaths]);
+    await doApply({ confirmedLocked: lockConflictPaths, list: lockConflictList });
+  }, [doApply, lockConflictPaths, lockConflictList]);
 
   // Apply to Unlocked Only — re-run applying to the unlocked subset; locked
   // rows stay locked + undecided (#674, mirrors Qt APPLY_UNLOCKED_ONLY).
   const handleLockConfirmUnlockedOnly = useCallback(async () => {
     setLockConfirmOpen(false);
-    await doApply({ skipLocked: true, lockedCount: lockConflictPaths.length });
-  }, [doApply, lockConflictPaths]);
+    await doApply({
+      skipLocked: true,
+      lockedCount: lockConflictPaths.length,
+      list: lockConflictList,
+    });
+  }, [doApply, lockConflictPaths, lockConflictList]);
 
   const handleLockConfirmCancel = useCallback(() => {
     setLockConfirmOpen(false);
@@ -639,7 +648,8 @@ export function ActionDialog() {
           {/* Error */}
           {actionError !== null && (
             <p role="alert" className="text-sm text-danger-warm mt-1">
-              {actionError}
+              {describeApiError(actionError, t).message}{" "}
+              {describeApiError(actionError, t).detail}
             </p>
           )}
 

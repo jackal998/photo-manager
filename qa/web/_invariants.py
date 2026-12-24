@@ -617,8 +617,7 @@ def _await_write(
     Notes
     -----
     A 4xx is NOT a failure here: ``PATCH /api/decision`` answers 409
-    ``locked_paths`` by design when the row is locked (#733), and s53 drives
-    exactly that.  The scenario's own assertions judge the outcome; this helper
+    ``locked_paths`` by design when the row is locked (#733).  The scenario's own assertions judge the outcome; this helper
     only guarantees the outcome is OBSERVABLE.  A 5xx is a failure, because it
     would otherwise surface downstream as an unexplained "got ''".
     """

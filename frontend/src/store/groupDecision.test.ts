@@ -474,7 +474,7 @@ describe("a decision that cannot be saved", () => {
       lockPaths: [],
       source: "keep-best",
     });
-    expect(result).toEqual({ ok: false, reason: "failed" });
+    expect(result).toMatchObject({ ok: false, reason: "failed" });
     expect(shown()).toBe("best1 dup1 other1");
     expect(store().toast).toBeNull();
     expect(store().groupDecision).toBeNull();
@@ -488,10 +488,12 @@ describe("a decision that cannot be saved", () => {
     const marked = store().setDecisions(["/other1"], "delete");
     refuseNext = json({ detail: "busy" }, 500);
     gates.shift()!();
-    await decided;
     await vi.waitFor(() => expect(gates).toHaveLength(1));
     gates.shift()!();
     await marked;
+    await vi.waitFor(() => expect(gates).toHaveLength(1)); // The list is read again.
+    gates.shift()!();
+    await decided;
     expect(shownRow("/other1").user_decision).toBe("delete");
     expect(shownRow("/dup1").user_decision).toBe("");
   });
@@ -510,7 +512,7 @@ describe("a decision that cannot be saved", () => {
     savedRow("/dup1").is_locked = true;
     await keepBest();
     expect(store().execute.lockConflict).toMatchObject({ op: "decide-group", paths: ["/dup1"] });
-    expect(shown()).toBe("best1 dup1 other1");
+    expect(shown()).toBe("best1 dup1:locked other1");
   });
 });
 

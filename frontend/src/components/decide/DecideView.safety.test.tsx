@@ -249,6 +249,7 @@ describe("saving", () => {
     await wait();
     expect(openGroup()).toBe("none");
     await letThrough();
+    await letThrough(); // The list is read again: it could have been saved.
     expect(openGroup()).toBe("1");
   });
 
@@ -272,6 +273,7 @@ describe("saving", () => {
     press("Enter");
     press("Escape");
     await letThrough();
+    await letThrough(); // The list is read again.
     expect(savedMarks(1)).toBe("?");
     act(() => useDecideView.getState().open(1));
     await look();
@@ -290,6 +292,7 @@ describe("saving", () => {
     press("Enter");
     press("Escape");
     await letThrough();
+    await letThrough(); // The list is read again.
     act(() => useDecideView.getState().open(2));
     expect(message()).toContain("Group 1 could not be saved.");
   });
@@ -333,7 +336,9 @@ describe("Undo with a lock from another window", () => {
     await undoAgainstALock();
     await click(LOCK_CONFIRM_BTN_CANCEL);
     expect(savedMarks(1)).toBe("dk");
-    expect(message()).toContain("Group 1 could not be undone. Your decision still holds.");
+    expect(message()).toContain(
+      "Group 1 could not be undone: a file in it is locked. Your decision still holds."
+    );
   });
 
   it("Unlocked only: the locked file keeps its mark, and the choice is back too", async () => {
@@ -346,7 +351,7 @@ describe("Undo with a lock from another window", () => {
   });
 });
 
-describe("two lock questions at once", () => {
+describe("two saves that both meet a lock", () => {
   /** Both groups were saved at once; the server refuses one after the other. */
   const refuseBoth = async () => {
     await show([group(1), group(2), group(3)]);
@@ -364,25 +369,23 @@ describe("two lock questions at once", () => {
   };
   const question = () => screen.getByTestId(LOCK_CONFIRM_DIALOG).textContent;
 
-  it("are asked one after the other, and each answer is for its own group", async () => {
+  it("the first is told, the question is about the last, and nothing follows it", async () => {
     await refuseBoth();
-    expect(question()).toContain("/p/1-2.jpg");
-    await click(LOCK_CONFIRM_BTN_UNLOCK_APPLY);
-    expect([savedMarks(1), savedMarks(2)]).toEqual(["kd", "?"]);
-    // Not at once: the second click of a double click would answer it unread.
-    expect(screen.queryByTestId(LOCK_CONFIRM_DIALOG)).toBeNull();
-    await wait(400);
+    expect(message()).toContain(
+      "Group 1 could not be saved: a file in it is locked. It still needs your look."
+    );
     expect(question()).toContain("/p/2-1.jpg");
     await click(LOCK_CONFIRM_BTN_UNLOCK_APPLY);
-    expect(savedMarks(2)).toBe("dk");
+    await wait(400);
+    expect(screen.queryByTestId(LOCK_CONFIRM_DIALOG)).toBeNull();
+    expect([savedMarks(1), savedMarks(2)]).toEqual(["?", "dk"]);
   });
 
-  it("Cancel on both leaves both undecided, each with its choice", async () => {
+  it("after Cancel both are told and undecided, each with its choice", async () => {
     await refuseBoth();
     await click(LOCK_CONFIRM_BTN_CANCEL);
-    await wait(400);
-    await click(LOCK_CONFIRM_BTN_CANCEL);
-    expect(message()).toContain("Group 2 could not be saved.");
+    expect(message()).toContain("Group 1 could not be saved");
+    expect(message()).toContain("Group 2 could not be saved");
     expect([savedMarks(1), savedMarks(2), savedMarks(3)]).toEqual(["?", "?", "?"]);
     press("p");
     expect([openGroup(), shownMarks(2)]).toEqual(["2", "dk"]);

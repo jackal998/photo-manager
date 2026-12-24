@@ -30,8 +30,12 @@ type Translate = (
 
 const CONFLICT_RE = /^409 Conflict:\s*(\S+)\s*$/;
 const OTHER_LIST_RE = /^Other list: ([\s\S]*)$/;
-const GROUP_RE = /^Group (\d+) not saved(, still left)?: ([\s\S]*)$/;
-const UNDO_RE = /^Undo not saved: ([\s\S]*)$/;
+/** What the store says was not saved, and why. */
+const NOT_SAVED_RE =
+  /^(?:(\d+) files?|Group (\d+)|(Undo|Set Action)) not saved(, still left)?: ([\s\S]*)$/;
+/** Between two messages about presses that were not saved. */
+export const ALSO = "\nAlso: ";
+export const filesNotSaved = (n: number) => `${n} ${n === 1 ? "file" : "files"} not saved`;
 const HTTP_RE =/^HTTP (\d+):\s*([\s\S]*)$/;
 
 /**
@@ -171,6 +175,26 @@ function codeFromDetail(detail: string): { code: string; text: string | null } |
   return null;
 }
 
+function notSavedText([, n, g, verb, isLeft]: RegExpExecArray, t: Translate): string {
+  if (n === "1") {
+    return t("web.error.file_not_saved", "The change to 1 file could not be saved.");
+  }
+  if (n !== undefined) {
+    return t("web.error.files_not_saved", "The change to {n} files could not be saved.", { n });
+  }
+  if (verb === "Undo") return t("web.error.undo_not_saved", "Undo could not be saved.");
+  if (verb !== undefined) {
+    return t("web.error.bulk_decide_failed", "The bulk action could not be applied.");
+  }
+  return isLeft === undefined
+    ? t("web.error.group_not_saved", "Group {g} could not be saved.", { g })
+    : t(
+        "web.error.group_not_saved_left",
+        "Group {g} could not be saved. It still needs your look.",
+        { g }
+      );
+}
+
 /**
  * Map `raw` onto a translated sentence + optional technical detail.
  *
@@ -189,30 +213,21 @@ export function describeApiError(raw: string, t: Translate): ApiErrorText {
     };
   }
 
-  // The store names the group; why it failed is the detail.
-  const group = GROUP_RE.exec(raw);
-  if (group !== null) {
-    const reason = describeApiError(group[3], t);
+  if (raw.includes(ALSO)) {
+    const all = raw.split(ALSO).map((one) => describeApiError(one, t));
+    const details = new Set(all.flatMap(({ detail }) => detail ?? []));
     return {
-      message:
-        group[2] === undefined
-          ? t("web.error.group_not_saved", "Group {g} could not be saved.", {
-              g: group[1],
-            })
-          : t(
-              "web.error.group_not_saved_left",
-              "Group {g} could not be saved. It still needs your look.",
-              { g: group[1] }
-            ),
-      detail: [reason.message, reason.detail].filter(Boolean).join(" "),
+      message: all.map(({ message }) => message).join(" "),
+      detail: orNull([...details].join(" ")),
     };
   }
 
-  const undo = UNDO_RE.exec(raw);
-  if (undo !== null) {
-    const reason = describeApiError(undo[1], t);
+  // Why it was not saved is the detail.
+  const what = NOT_SAVED_RE.exec(raw);
+  if (what !== null) {
+    const reason = describeApiError(what[5], t);
     return {
-      message: t("web.error.undo_not_saved", "Undo could not be saved."),
+      message: notSavedText(what, t),
       detail: [reason.message, reason.detail].filter(Boolean).join(" "),
     };
   }

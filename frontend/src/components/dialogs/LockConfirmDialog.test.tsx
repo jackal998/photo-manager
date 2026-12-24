@@ -23,6 +23,7 @@ import { render, screen, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
+import type { AppStore } from "@/store/types";
 import { useAppStore } from "@/store/useAppStore";
 import { LockConfirmDialog } from "./LockConfirmDialog";
 import {
@@ -47,15 +48,33 @@ function seedConflictExtras(extras: { undoable?: boolean; relock?: string[] }) {
   }));
 }
 
+const LIST = "/data/scan.db";
+
+/** The list is open, holds these files, and still offers the Undo with this id. */
+function seedWhatItIsAbout(path: string, files: string[], undoId: number) {
+  useAppStore.setState((s) => {
+    const known = new Set(s.manifest.groups.flatMap((g) => g.items.map((i) => i.file_path)));
+    const items = files
+      .filter((file) => !known.has(file))
+      .map((file_path) => ({ file_path, user_decision: "", is_locked: false }));
+    s.manifest.path = path;
+    s.manifest.error = null;
+    if (items.length > 0) s.manifest.groups.push({ group_number: 99, items } as never);
+    s.toast = { id: undoId } as never;
+    s.groupDecision = { id: undoId } as never;
+  });
+}
+
 function seedLockConflict(
   op: "execute" | "remove" | "decision" | "decide-group" | "prune" | "restore" | "undo",
   paths: string[] = ["/photos/a.jpg"],
   originalPaths: string[] | null = null,
   pendingDecision?: "" | "delete" | "ignore",
   groupNumber?: number,
-  manifestPath?: string
+  manifestPath = LIST
 ) {
   act(() => {
+    seedWhatItIsAbout(manifestPath, originalPaths ?? paths, 7);
     useAppStore.setState((s) => ({
       ...s,
       execute: {
@@ -69,6 +88,8 @@ function seedLockConflict(
           pendingDecision,
           groupNumber,
           manifestPath,
+          undoId: op === "undo" ? 7 : undefined,
+          notSaved: "1 file not saved: 409 Conflict: locked_paths",
         },
       },
     }));
@@ -332,6 +353,41 @@ describe("LockConfirmDialog", () => {
     await user.click(screen.getByTestId(LOCK_CONFIRM_BTN_UNLOCKED_ONLY));
     expect(setDecisionsMock).not.toHaveBeenCalled();
     expect(useAppStore.getState().execute.lockConflict).toBeNull();
+  });
+
+  // The question can have stayed open while something else changed the list.
+  it.each([
+    ["the message it would undo is another one", "undo", (s: AppStore) => {
+      s.toast = { id: 8 } as never;
+    }],
+    ["the message it would undo has gone", "undo", (s: AppStore) => {
+      s.toast = null;
+    }],
+    ["another list is open", "decision", (s: AppStore) => {
+      s.manifest.path = "/data/other.db";
+    }],
+    ["another list is open", "execute", (s: AppStore) => {
+      s.manifest.path = "/data/other.db";
+    }],
+    ["one of its files has left the list", "decision", (s: AppStore) => {
+      s.manifest.groups = [];
+    }],
+  ] as const)("writes nothing and says so when %s (%s)", async (_why, op, change) => {
+    const undoBulk = vi.fn();
+    useAppStore.setState({ undoBulk } as never);
+    const user = userEvent.setup();
+    for (const button of [LOCK_CONFIRM_BTN_UNLOCK_APPLY, LOCK_CONFIRM_BTN_UNLOCKED_ONLY]) {
+      seedLockConflict(op, ["/photos/a.jpg"], ["/photos/a.jpg", "/photos/b.jpg"], "delete");
+      const { unmount } = render(<LockConfirmDialog />);
+      act(() => useAppStore.setState(change));
+      await user.click(screen.getByTestId(button));
+      expect(useAppStore.getState().execute.lockConflict).toBeNull();
+      expect(useAppStore.getState().manifest.error).toContain("not saved");
+      unmount();
+    }
+    for (const write of [undoBulk, setDecisionsMock, executeDecisionsMock]) {
+      expect(write).not.toHaveBeenCalled();
+    }
   });
 
   it("Cancel (decision) clears lockConflict and does not call setDecisions", async () => {

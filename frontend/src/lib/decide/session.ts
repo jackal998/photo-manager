@@ -69,32 +69,46 @@ export const messageOf = (
 
 export const noteOf = (key: string): Message => messageOf("note", [text(key)]);
 
-/**
- * @param groupNumber Null: the group has left the list.
- * @param isHandled An earlier decision holds, so the group is not left to look at.
- */
-export const saveFailed = (groupNumber: number | null, isHandled = false): Message =>
-  messageOf("failed", [
-    groupNumber === null
-      ? text("message.save_failed_gone")
-      : text(isHandled ? "message.save_failed_handled" : "message.save_failed", {
-          g: groupNumber,
-        }),
-  ]);
+/** What was not saved. The first two also say why, when it was a lock. */
+const FAILED = {
+  left: ["message.save_failed", "message.save_failed_locked"],
+  handled: ["message.save_failed_handled", "message.save_failed_handled_locked"],
+  undo: ["message.undo_failed", "message.undo_failed_locked"],
+} as const;
 
-const STILL_TRUE: Readonly<Record<string, (isHandled: boolean) => boolean>> = {
-  "web.decide.message.save_failed": (isHandled) => !isHandled,
-  "web.decide.message.save_failed_handled": (isHandled) => isHandled,
-  "web.decide.message.undo_failed": (isHandled) => isHandled,
-};
+/** "left": the group still needs a look. "handled": its earlier decision holds. */
+export const failedText = (what: keyof typeof FAILED, g: number, isLocked = false): Text =>
+  text(FAILED[what][isLocked ? 1 : 0], { g });
+
+/** The group has left the list. */
+export const GONE = text("message.save_failed_gone");
+
+/** Several can fail before the user presses again: each one is told. */
+export function withFailure(session: Session, failed: Text): Session {
+  const { message } = session;
+  const others = message?.kind === "failed" ? message.texts : [];
+  const texts = [...others.filter(({ params }) => params.g !== failed.params.g), failed];
+  return { ...session, note: null, message: messageOf("failed", texts) };
+}
+
+const isAbout = (value: Text, what: keyof typeof FAILED) =>
+  FAILED[what].some((key) => value.key === text(key).key);
+
+/** Its group has gone: a choice that was not saved is not forgotten with it. */
+export const withoutGroup = (value: Text): Text | null =>
+  isAbout(value, "left") || isAbout(value, "handled") ? GONE : null;
 
 /** What a failure says about its group ends when the group is decided or undone. */
 export function withoutOldFailure(session: Session, index: ListIndex): Session {
-  if (session.message?.kind !== "failed") return session;
-  const { key, params } = session.message.texts[0];
-  const group = typeof params.g === "number" ? index.find(params.g) : undefined;
-  if (group === undefined || (STILL_TRUE[key]?.(group.handled ?? false) ?? true)) return session;
-  return { ...session, message: null };
+  const { message } = session;
+  if (message?.kind !== "failed") return session;
+  const texts = message.texts.filter((value) => {
+    const { g } = value.params;
+    const group = typeof g === "number" ? index.find(g) : undefined;
+    return group === undefined || isAbout(value, "left") !== (group.handled ?? false);
+  });
+  if (texts.length === message.texts.length) return session;
+  return { ...session, message: texts.length > 0 ? { ...message, texts } : null };
 }
 
 /** What the list says about a group, without its number. */
