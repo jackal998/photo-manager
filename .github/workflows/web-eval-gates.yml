@@ -168,8 +168,8 @@ jobs:
         run: python -m pytest tests/test_web_dom_probes.py -m web_probe -v --no-cov
 
   web-scenario-batch:
-    # Advisory: builds the frontend, builds the qa sandbox, starts uvicorn, and
-    # runs the full web scenario batch (qa.web._batch).
+    # Builds the frontend, builds the qa sandbox, and runs the full web scenario
+    # batch on several servers at once (qa.web._parallel, which runs qa.web._batch).
     # Only scenarios with status: done in scenario_map.yml run — todo/skip entries
     # degrade to SKIP so the job always finishes cleanly.
     # Blocking since the Phase 4 cutover (2026-07-24).
@@ -231,25 +231,10 @@ jobs:
         if: needs.detect-web-changes.outputs.web == 'true'
         run: python scripts/make_qa_sandbox.py
 
-      # Start the FastAPI server in the background and wait for /api/health.
-      - name: Start server
-        if: needs.detect-web-changes.outputs.web == 'true'
-        run: |
-          python -m app.web.main &
-          SERVER_PID=$!
-          echo "SERVER_PID=$SERVER_PID" >> "$GITHUB_ENV"
-          for i in $(seq 1 20); do
-            if curl -sf http://127.0.0.1:8765/api/health > /dev/null 2>&1; then
-              echo "Server ready after ${i}s"
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "Server did not become healthy within 20s" >&2
-          kill "$SERVER_PID" 2>/dev/null || true
-          exit 1
-
       # Run all web scenarios (status:done entries run; todo/skip degrade to SKIP).
+      # Three servers share the work, each with its own settings, app data and
+      # temp folder; the runner starts and stops them. Every line starts with the
+      # server's number and the seconds since it started.
       # The output is teed to web-batch.log for the promotion check below.
       # `shell: bash` runs with `-eo pipefail`, so the batch's own exit code
       # survives the pipe (tee alone always exits 0); unbuffered stdout keeps
@@ -259,7 +244,7 @@ jobs:
         shell: bash
         env:
           PYTHONUNBUFFERED: '1'
-        run: python -m qa.web._batch --base-url http://127.0.0.1:8765 2>&1 | tee web-batch.log
+        run: python -m qa.web._parallel --workers 3 2>&1 | tee web-batch.log
 
       # Soft-probe promotion detector (#890 — restores the step that went with
       # qa-batch.yml in #646). A soft probe inside a scenario prints

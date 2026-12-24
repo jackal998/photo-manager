@@ -283,11 +283,14 @@ and is registered in `qa/web/scenario_map.yml` with `status: done` and a
 (**blocking** since [PR #817](https://github.com/jackal998/photo-manager/pull/817) —
 [#773](https://github.com/jackal998/photo-manager/issues/773) step 3 removed
 `continue-on-error` from every job in that workflow).  The job builds
-the frontend, runs `scripts/make_qa_sandbox.py`, starts `uvicorn` on port 8765,
-polls `GET /api/health` for up to 20 s, then calls
-`python -m qa.web._batch --base-url http://127.0.0.1:8765`.
+the frontend, runs `scripts/make_qa_sandbox.py`, then calls
+`python -m qa.web._parallel --workers 3`. That runner deals the scenarios out to
+three servers it starts itself, each with its own port, settings, app data and
+temp folder, and removes all of it at the end. One failed share fails the run. The
+shares are fixed, so a failure can be repeated; scenarios that share files or
+settings are listed in its `KEEP_TOGETHER` and stay on one server.
 
-**Running locally** (server must already be running):
+**Running locally:**
 
 ```bash
 # One-time setup:
@@ -296,9 +299,14 @@ python -m playwright install chromium
 cd frontend && npm run build && cd ..
 python scripts/make_qa_sandbox.py
 
+# Every scenario (or the ones you name); starts its own servers:
+python -m qa.web._parallel
+
+# Or against a server you keep running, for example to look at its log.
 # Start the server in one terminal. Use qa.web.serve, not app.web.main: it
 # points app data (thumbs, transcodes, logs, delete audit CSVs) at a temp dir
-# (#968), so the QA run never writes the owner's real %LOCALAPPDATA%\PhotoManager.
+# (#968), so the QA run never writes the owner's real %LOCALAPPDATA%\PhotoManager,
+# and removes that folder when it is stopped with Ctrl+C.
 python -m qa.web.serve
 
 # Run the batch in another terminal:

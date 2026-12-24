@@ -4,7 +4,8 @@ Use this instead of ``python -m app.web.main`` before running
 ``python -m qa.web._batch``. It sets ``PHOTO_MANAGER_DATA_DIR`` to a fresh temp
 dir (unless one is already set), so the server's thumbnails, transcodes, logs
 and delete audit CSVs never reach the owner's real app-data folder. It serves
-the same factory on the same port, so the batch's default ``--base-url`` works.
+the same factory on the same port (``--port`` picks another), so the batch's
+default ``--base-url`` works.
 
 The owner's own launch (``python -m app.web.main``, ``launcher.py``) is
 unchanged and still uses the real app-data folder.
@@ -12,6 +13,7 @@ unchanged and still uses the real app-data folder.
 
 from __future__ import annotations
 
+import argparse
 from pathlib import Path
 import sys
 
@@ -24,13 +26,16 @@ from infrastructure.app_data import ensure_isolated_app_data  # noqa: E402
 def main() -> None:  # pragma: no cover - script entry; uvicorn.run needs a live server
     import uvicorn
 
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=8765)
+    port = parser.parse_args().port
     data_dir = ensure_isolated_app_data()
     print(f"qa serve: app data -> {data_dir}", flush=True)
     uvicorn.run(
         "app.web.main:create_app",
         factory=True,
         host="127.0.0.1",
-        port=8765,
+        port=port,
         reload=False,
     )
 
