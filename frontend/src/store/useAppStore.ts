@@ -82,25 +82,14 @@ type ImmerSetFn = (
 // preview/apply is allowed to commit its result — out-of-order responses from
 // superseded requests are dropped (see previewBulkDecide / applyBulkDecide).
 let _bulkDecideSeq = 0;
-// Sequence number of the preview still waiting for its response, if any.
-let _pendingPreviewSeq: number | null = null;
-// Applies still waiting for the server. The dialog's inputs stay usable during
-// one, so a preview can start and end inside it and must not end `actionRunning`.
-let _appliesInFlight = 0;
 
 /**
  * Drop the preview still in flight, because the condition it was asked for is
- * gone; its answer must not land under the new one. Returns whether there was
- * one: the caller then settles `actionRunning`, since the dropped response no
- * longer does. A running Apply is never dropped.
+ * gone; its answer must not land under the new one. A running Apply does not
+ * look at the sequence, so it is never dropped.
  */
-function dropPendingPreview(): boolean {
-  if (_pendingPreviewSeq === null || _pendingPreviewSeq !== _bulkDecideSeq) {
-    return false;
-  }
+function dropPendingPreview(): void {
   _bulkDecideSeq++;
-  _pendingPreviewSeq = null;
-  return true;
 }
 
 /**
@@ -1406,9 +1395,8 @@ export const useAppStore = create<AppStore>()(
     },
 
     setActionField(field) {
-      const dropped = dropPendingPreview();
+      dropPendingPreview();
       set((state) => {
-        if (dropped) state.action.actionRunning = _appliesInFlight > 0;
         // #893 — re-seed from the highlighted row, but never over the user's
         // own work. Qt's A1 (#347, select_dialog.py:2094-2116): replace only
         // when the box still holds the PREVIOUS field's auto-seed, or is
@@ -1441,9 +1429,8 @@ export const useAppStore = create<AppStore>()(
     },
 
     setActionPattern(pattern) {
-      const dropped = dropPendingPreview();
+      dropPendingPreview();
       set((state) => {
-        if (dropped) state.action.actionRunning = _appliesInFlight > 0;
         state.action.pattern = pattern;
         // Clear stale preview on every pattern keystroke.
         state.action.previewMatched = -1;
@@ -1470,10 +1457,8 @@ export const useAppStore = create<AppStore>()(
       // touches (adversarial-review ship-blocker: the old component-side
       // seqRef guarded an already-committed store write, i.e. did nothing).
       const seq = ++_bulkDecideSeq;
-      _pendingPreviewSeq = seq;
 
       set((state) => {
-        state.action.actionRunning = true;
         state.action.actionError = null;
       });
 
@@ -1487,9 +1472,7 @@ export const useAppStore = create<AppStore>()(
         });
 
         if (seq !== _bulkDecideSeq) return; // superseded by a newer request
-        _pendingPreviewSeq = null;
         set((state) => {
-          state.action.actionRunning = _appliesInFlight > 0;
           state.action.previewMatched = result.matched;
           // Server may return up to a bounded sample; show all returned paths.
           state.action.previewSample = result.affected_paths;
@@ -1499,9 +1482,7 @@ export const useAppStore = create<AppStore>()(
         });
       } catch (err) {
         if (seq !== _bulkDecideSeq) return; // stale error — drop
-        _pendingPreviewSeq = null;
         set((state) => {
-          state.action.actionRunning = _appliesInFlight > 0;
           state.action.actionError =
             err instanceof Error ? err.message : String(err);
         });
@@ -1520,7 +1501,6 @@ export const useAppStore = create<AppStore>()(
       // A real apply supersedes any in-flight preview (groups are about to
       // change), so bump the sequence to invalidate pending preview responses.
       _bulkDecideSeq++;
-      _appliesInFlight++;
 
       set((state) => {
         state.action.actionRunning = true;
@@ -1585,8 +1565,6 @@ export const useAppStore = create<AppStore>()(
           state.action.actionError =
             err instanceof Error ? err.message : String(err);
         });
-      } finally {
-        _appliesInFlight--;
       }
     },
 

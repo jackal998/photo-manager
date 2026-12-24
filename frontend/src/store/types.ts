@@ -445,7 +445,7 @@ export interface ActionState {
   previewTruncated: boolean;
   /** Error message from a failed bulk-decide call (non-409). Null if none. */
   actionError: string | null;
-  /** True while POST /api/action/bulk-decide is in flight. */
+  /** True while an Apply is in flight. Counting the matches (a preview) does not set it. */
   actionRunning: boolean;
   /**
    * #893 — the highlighted row's value per seedable field, captured when the
