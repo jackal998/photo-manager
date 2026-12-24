@@ -315,8 +315,8 @@ export interface LockConflict {
    *   to continue, not a re-runnable original scope.
    * - decision: the full path list passed to setDecision/setDecisions that
    *   triggered the conflict.
-   * - apply-best-copy: unused (null) — the retry re-runs by groupNumber, not
-   *   a path list (see `groupNumber` below).
+   * - apply-best-copy: the files of the pressed group, sent again on retry
+   *   (see `groupNumber` and `manifestPath` below).
    * - restore: the restore path list (the Undo's skipped rows + pruned
    *   singletons) — the retry re-runs restoreToReview over it (#981).
    * Used by "Unlocked Only" to compute the filtered scope without re-hitting the
@@ -334,6 +334,8 @@ export interface LockConflict {
    * for every other op.
    */
   groupNumber?: number;
+  /** Set only when ``op === "apply-best-copy"``: the list the group was pressed in. */
+  manifestPath?: string;
   /** `op === "remove"`: the refused skip offers Undo, so its re-send must too (#1007). */
   undoable?: boolean;
   /** `op === "restore"`: the rows the re-send locks again (#1007). */
@@ -856,7 +858,12 @@ export interface AppActions {
    */
   applyBestCopy(
     groupNumber: number,
-    opts?: { confirmedLocked?: string[]; skipLocked?: boolean }
+    opts?: {
+      confirmedLocked?: string[];
+      skipLocked?: boolean;
+      /** The group as pressed: the lock dialog's retry sends these files, not the number's. */
+      pressed?: { manifestPath: string; filePaths: string[] };
+    }
   ): Promise<void>;
 
   /**

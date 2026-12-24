@@ -1460,7 +1460,7 @@ describe("applyBestCopy – success replaces manifest groups (no optimistic upda
 });
 
 describe("applyBestCopy – 409 locked_paths sets lockConflict op=apply-best-copy with groupNumber", () => {
-  it("sets lockConflict.groupNumber (not originalPaths) for the retry", async () => {
+  it("sets lockConflict.groupNumber and the pressed files for the retry", async () => {
     const group = makeGroup(1, ["/photos/keeper.jpg", "/photos/peer.jpg"]);
     seedManifest([group]);
 
@@ -1479,7 +1479,11 @@ describe("applyBestCopy – 409 locked_paths sets lockConflict op=apply-best-cop
     expect(execute.lockConflict!.op).toBe("apply-best-copy");
     expect(execute.lockConflict!.groupNumber).toBe(1);
     expect(execute.lockConflict!.paths).toEqual(["/photos/peer.jpg"]);
-    expect(execute.lockConflict!.originalPaths).toBeNull();
+    expect(execute.lockConflict!.originalPaths).toEqual([
+      "/photos/keeper.jpg",
+      "/photos/peer.jpg",
+    ]);
+    expect(execute.lockConflict!.manifestPath).toBe("/data/scan.db");
     // manifest.groups is untouched on a conflict (no optimistic update to revert).
     expect(useAppStore.getState().manifest.groups[0].items).toHaveLength(2);
   });
@@ -1499,6 +1503,73 @@ describe("applyBestCopy – 409 locked_paths sets lockConflict op=apply-best-cop
 });
 
 // ---------------------------------------------------------------------------
+describe("applyBestCopy – a lock retry acts on the group pressed, not its number", () => {
+  it("sends the pressed files when the number now names other files", async () => {
+    seedManifest([makeGroup(1, ["/photos/a.jpg", "/photos/b.jpg"])]);
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      conflict409({
+        code: "locked_paths",
+        locked_paths: ["/photos/b.jpg"],
+        matched_total: 2,
+      })
+    );
+    await useAppStore.getState().applyBestCopy(1);
+    const { lockConflict } = useAppStore.getState().execute;
+
+    // The list is replaced while the dialog is open: number 1 is now other files.
+    seedManifest([makeGroup(1, ["/photos/c.jpg", "/photos/d.jpg"])]);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      ok200({ matched: 0, affected_paths: [], action_applied: "apply_best_copy", groups: [] })
+    );
+    await useAppStore.getState().applyBestCopy(1, {
+      confirmedLocked: ["/photos/b.jpg"],
+      pressed: {
+        manifestPath: lockConflict!.manifestPath!,
+        filePaths: lockConflict!.originalPaths!,
+      },
+    });
+
+    expect(fetchBody(fetchSpy, 0)).toMatchObject({
+      file_paths: ["/photos/a.jpg", "/photos/b.jpg"],
+    });
+  });
+
+  it("a 409 that arrives after another list opened does not open the dialog", async () => {
+    seedManifest([makeGroup(1, ["/photos/a.jpg", "/photos/b.jpg"])]);
+    vi.spyOn(globalThis, "fetch").mockImplementationOnce(async () => {
+      useAppStore.setState((state) => {
+        state.manifest.path = "/data/other.db";
+      });
+      return conflict409({
+        code: "locked_paths",
+        locked_paths: ["/photos/b.jpg"],
+        matched_total: 2,
+      });
+    });
+
+    await useAppStore.getState().applyBestCopy(1);
+
+    expect(useAppStore.getState().execute.lockConflict).toBeNull();
+  });
+
+  it("a retry for a list no longer open writes nothing", async () => {
+    seedManifest([makeGroup(1, ["/photos/a.jpg", "/photos/b.jpg"])]);
+    useAppStore.setState((state) => {
+      state.manifest.path = "/data/other.db";
+    });
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+    await useAppStore.getState().applyBestCopy(1, {
+      pressed: {
+        manifestPath: "/data/scan.db",
+        filePaths: ["/photos/a.jpg", "/photos/b.jpg"],
+      },
+    });
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
 // applyBestCopy → undo toast (#878 layout slice G, open questions Q5)
 //
 // Q5 took the confirm dialog away from this action and gave it a toast with an
@@ -1685,6 +1756,26 @@ describe("undoKeepBest – restores the snapshot and dismisses the toast", () =>
     seedManifest([makeGroup(1, ["/photos/a.jpg"])]);
     await useAppStore.getState().undoKeepBest();
     expect(client.patchDecisions).not.toHaveBeenCalled();
+  });
+});
+
+describe("undoKeepBest – matches rows by path when the group numbers moved", () => {
+  it("restores the rows even though their group is now numbered differently", async () => {
+    seedKeepBestGroup();
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      ok200(keepBestResponse())
+    );
+    await useAppStore.getState().applyBestCopy(1, { skipLocked: true });
+    // Another write renumbered the groups; the toast still says group 1.
+    useAppStore.setState((state) => {
+      state.manifest.groups[0].group_number = 2;
+    });
+    vi.mocked(client.patchDecisions).mockResolvedValue({ updated: 2 });
+
+    await useAppStore.getState().undoKeepBest();
+
+    const items = useAppStore.getState().manifest.groups[0].items;
+    expect(items.map((row) => row.user_decision)).toEqual(["", "ignore", ""]);
   });
 });
 
