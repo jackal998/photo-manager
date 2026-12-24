@@ -100,8 +100,14 @@ def test_what_says_nothing_about_when_and_where_is_no_loss(name):
     assert not set(xmp_facts(("{http://ns.adobe.com/" + name,), "2020-05-01T10:00:00"))
 
 
-def test_the_same_damaged_place_is_no_loss():
-    one, two = (_exif(place=(HOME[0], (IFDRational(0, 0),) * 3)) for _ in range(2))
+@pytest.mark.parametrize("broken", [IFDRational(0, 0), float("nan")], ids=["divided by zero", "no number"])
+def test_the_same_damaged_place_is_no_loss(broken):
+    def damaged() -> set:
+        exif = Image.Exif()
+        exif.get_ifd(0x8825).update({2: HOME[0], 4: (broken,) * 3})
+        return set(exif_facts(exif))
+
+    one, two = damaged(), damaged()
     assert one
     assert held_by(one, two)
 

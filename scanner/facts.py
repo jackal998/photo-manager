@@ -12,6 +12,7 @@ and the file stays.
 """
 from __future__ import annotations
 
+import math
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
@@ -118,7 +119,9 @@ def exif_facts(exif: Image.Exif) -> Iterator[Fact]:
         return
     try:
         lat, lon = (sum(float(part) / 60**n for n, part in enumerate(value)) for value in values)
-    except (TypeError, ValueError, ZeroDivisionError):
+        if not math.isfinite(lat + lon):
+            raise ValueError("no number")
+    except (TypeError, ValueError, ZeroDivisionError):  # x/0 is an error or no number: it depends on the version
         if not _NOTHING.fullmatch(re.sub(r"nan|[(),]", "", repr(values))):
             yield "text", repr(values)
         return
