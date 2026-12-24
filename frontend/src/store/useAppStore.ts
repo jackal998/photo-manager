@@ -54,6 +54,7 @@ import { loadPanelWidths, savePanelWidths, clampPanelWidth } from "../lib/panelW
 import { loadDensity, saveDensity, type Density } from "../lib/density";
 import { visibleSelection } from "../lib/rowFilter";
 import { bulkApplyToast } from "../lib/bulkApplyToast";
+import { mergeGroups } from "../lib/mergeGroups";
 import { normalizePrunePref } from "../lib/prune";
 import type { PrunePref } from "../lib/prune";
 import {
@@ -1515,6 +1516,9 @@ export const useAppStore = create<AppStore>()(
           skip_locked: skipLocked,
           preview: false,
         });
+        const groups =
+          mergeGroups(get().manifest.groups, result) ??
+          (await getManifest(manifestPath)).groups;
 
         set((state) => {
           state.action.actionRunning = false;
@@ -1522,8 +1526,7 @@ export const useAppStore = create<AppStore>()(
           state.action.previewSample = result.affected_paths;
           state.action.previewTruncated =
             result.matched > result.affected_paths.length;
-          // Replace groups from the authoritative server response.
-          state.manifest.groups = result.groups;
+          state.manifest.groups = groups;
           // Bulk-decide may drop rows (ignore/remove) — clear the selection.
           state.selection.selectedPaths = [];
           state.selection.anchorPath = null;
@@ -1603,10 +1606,13 @@ export const useAppStore = create<AppStore>()(
           confirmed_locked: confirmedLocked,
           skip_locked: skipLocked,
         });
+        const groups =
+          mergeGroups(get().manifest.groups, result) ??
+          (await getManifest(manifestPath)).groups;
 
         const affected = new Set(result.affected_paths);
         const after =
-          result.groups.find((g) => g.group_number === groupNumber)?.items ?? [];
+          groups.find((g) => g.group_number === groupNumber)?.items ?? [];
         // What the toast reports: rows the write actually marked for deletion,
         // and locked rows it left alone. Both are derived here rather than read
         // off the response, which carries only `matched` (keeper + deletes, one
@@ -1632,11 +1638,11 @@ export const useAppStore = create<AppStore>()(
         }
 
         set((state) => {
-          // Replace groups from the authoritative server response — no
+          // The groups as the server answers them — no
           // optimistic update (mirrors applyBulkDecide; the write mixes
           // "" and "delete" across rows, so there is no single value to
           // optimistically apply).
-          state.manifest.groups = result.groups;
+          state.manifest.groups = groups;
           // A write that touched nothing (every member a passenger, or every
           // target locked) gets no toast — there is nothing to undo and
           // nothing to report.

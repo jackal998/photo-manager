@@ -173,6 +173,7 @@ def _build_file_row(
     raw_decision = getattr(record, "user_decision", "") or ""
     file_path = str(getattr(record, "file_path", ""))
     reason: str = getattr(record, "reason", "") or ""
+    video = _is_video(file_path)
     # The verdict of a row that a burst put next to another picture's Ref is about a
     # copy of its own picture. Its relation to the Ref is only the group, so it must
     # not read as a copy of it (badge, delete confirmation).
@@ -214,7 +215,7 @@ def _build_file_row(
         "phash": getattr(record, "phash", None),
         "hamming_distance": getattr(record, "hamming_distance", None),
         "thumbnail_url": _thumbnail_url(file_path),
-        "media_type": "video" if _is_video(file_path) else "image",
+        "media_type": "video" if video else "image",
         # #1047 — why the row is grouped and how sure the classifier is. The
         # burst flag is derived here from the scanner's own prefix so the web
         # client never copies an English string.
@@ -225,7 +226,7 @@ def _build_file_row(
         "confidence_level": row_confidence_level(record),
         "keep_all": reason.startswith(BURST_PREFIX),
         # GROUPING 20. A video is never a burst frame: a Live clip came with its still.
-        "burst_joined": other_picture and not _is_video(file_path),
+        "burst_joined": other_picture and not video,
         "same_file_as_ref": same_file,
     }
 

@@ -5,6 +5,7 @@ Ported from sync_takeout.py with extensions for additional RAW formats.
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -108,7 +109,7 @@ def _magic_type(path: Path) -> Optional[str]:
 
 def is_video(path: str) -> bool:
     """True if the path's extension is a walked video format."""
-    return Path(path).suffix.lower() in VIDEO_EXTENSIONS
+    return os.path.splitext(path)[1].lower() in VIDEO_EXTENSIONS
 
 
 def get_file_type(path: Path) -> tuple[str, bool]:

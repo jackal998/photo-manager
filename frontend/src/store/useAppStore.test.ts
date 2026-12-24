@@ -1343,6 +1343,56 @@ describe("applyBestCopy – success replaces manifest groups (no optimistic upda
     expect(manifest.groups[0].items[1].user_decision).toBe("delete");
   });
 
+  it("keeps the other groups when only the touched one is answered", async () => {
+    // Catches: the list shrinks to the one group the button was pressed on.
+    const other = makeGroup(2, ["/photos/c.jpg", "/photos/d.jpg"]);
+    seedManifest([makeGroup(1, ["/photos/a.jpg", "/photos/b.jpg"]), other]);
+    const after = makeGroup(1, ["/photos/a.jpg", "/photos/b.jpg"]);
+    after.items[1].user_decision = "delete";
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      ok200({
+        matched: 2,
+        affected_paths: ["/photos/a.jpg", "/photos/b.jpg"],
+        action_applied: "apply_best_copy",
+        groups: [after],
+        groups_partial: true,
+      })
+    );
+
+    await useAppStore.getState().applyBestCopy(1);
+
+    expect(useAppStore.getState().manifest.groups).toEqual([after, other]);
+  });
+
+  it("loads the list again when the answered group is another one here", async () => {
+    // Another window removed the first group meanwhile, so the numbers moved.
+    seedManifest([
+      makeGroup(1, ["/photos/a.jpg", "/photos/b.jpg"]),
+      makeGroup(2, ["/photos/c.jpg", "/photos/d.jpg"]),
+    ]);
+    const now = makeGroup(1, ["/photos/c.jpg", "/photos/d.jpg"]);
+    now.items[1].user_decision = "delete";
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      ok200({
+        matched: 2,
+        affected_paths: ["/photos/c.jpg", "/photos/d.jpg"],
+        action_applied: "apply_best_copy",
+        groups: [now],
+        groups_partial: true,
+      })
+    );
+    vi.mocked(client.getManifest).mockResolvedValueOnce({
+      manifest_path: "/data/scan.db",
+      groups: [now],
+      total_groups: 1,
+      total_files: 2,
+    } as never);
+
+    await useAppStore.getState().applyBestCopy(1);
+
+    expect(useAppStore.getState().manifest.groups).toEqual([now]);
+  });
+
   it("sends group_number in the request body", async () => {
     seedManifest([makeGroup(1, ["/photos/a.jpg"])]);
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(

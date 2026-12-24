@@ -417,6 +417,8 @@ export interface BulkDecideResult {
   /** "decision" | "lock" | "unlock" — the action that was applied (or would be applied in preview mode). */
   action_applied: string;
   groups: Group[];
+  /** True: `groups` holds only the groups the write touched. Else it is the whole list. */
+  groups_partial?: boolean;
 }
 
 // ---------------------------------------------------------------------------

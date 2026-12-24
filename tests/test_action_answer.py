@@ -37,6 +37,14 @@ def _change(manifest, sql, *values):
         conn.execute(sql, values)
 
 
+def _shown(before, answer):
+    """The list the window shows after the answer: a partial one replaces only its own groups."""
+    if not answer["groups_partial"]:
+        return answer["groups"]
+    sent = {group["group_number"]: group for group in answer["groups"]}
+    return [sent.get(group["group_number"], group) for group in before]
+
+
 ACTIONS = {
     "delete": lambda m: bulk_decide(m, "File Name", "a2", "delete"),
     "lock": lambda m: bulk_decide(m, "File Name", "a2", "__lock__"),
@@ -48,7 +56,23 @@ ACTIONS = {
 def test_the_answer_is_what_a_full_load_shows(manifest, act):
     before = load_review(manifest)["groups"]
     answer = act(manifest)
-    assert answer["groups"] == load_review(manifest)["groups"] != before
+    assert _shown(before, answer) == load_review(manifest)["groups"] != before
+
+
+@pytest.mark.parametrize("act", ACTIONS.values(), ids=ACTIONS)
+def test_only_the_touched_group_is_sent(manifest, act):
+    """Catches: one press of "Keep best" sends 23 MB back for a list of 25,000 files."""
+    assert [group["group_number"] for group in act(manifest)["groups"]] == [1]
+
+
+@pytest.mark.parametrize("action", ["delete", "__lock__"])
+def test_a_group_that_was_so_already_is_sent_too(manifest, action):
+    """Another window made the same choice. This one still shows the old state of the
+    rows it named, so it must hear how they are."""
+    before = load_review(manifest)["groups"]
+    bulk_decide(manifest, "File Name", "a2", action)
+    answer = bulk_decide(manifest, "File Name", "a2", action)
+    assert _shown(before, answer) == load_review(manifest)["groups"] != before
 
 
 @pytest.mark.parametrize("act", ACTIONS.values(), ids=ACTIONS)

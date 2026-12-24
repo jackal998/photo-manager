@@ -235,6 +235,9 @@ class BulkDecideResult(BaseModel):
     affected_paths: list[str]
     action_applied: str
     groups: list[Any]
+    # True: ``groups`` holds only the groups the action touched, and all others are
+    # as they were. False: it is the whole list, which replaces the one shown.
+    groups_partial: bool = False
 
 
 class ApplyBestCopyRequest(BaseModel):
