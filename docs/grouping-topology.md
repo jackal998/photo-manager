@@ -21,11 +21,13 @@ Grouping runs in `scanner/dedup.py::classify` as the last pass,
 - **`duplicate_of` edges** minted by `_classify_near_duplicates` / the EXACT and
   format-duplicate passes. A pHash pair becomes an edge only after surviving the
   confirmation gates: Hamming ≤ `threshold` (default 10), dHash agreement
-  ([#524](https://github.com/jackal998/photo-manager/issues/524)) or, since GROUPING "21", a fit after
-  a small shift (`scanner/camera_moved.py`), mean-colour
+  ([#524](https://github.com/jackal998/photo-manager/issues/524)), mean-colour
   ([#462](https://github.com/jackal998/photo-manager/issues/462)), pHash entropy
   ([#516](https://github.com/jackal998/photo-manager/issues/516)), and minimum
   dimension ([#523](https://github.com/jackal998/photo-manager/issues/523)).
+- **Edges between two shots of one scene.** A burst (GROUPING "20") and, since GROUPING "21", a
+  camera that moved a little (`_moved_edges`, `scanner/camera_moved.py`) join whole content groups
+  afterwards (`_join_shots`). They give no row a verdict.
 - **pair edges** (`_collect_pair_edges`) for a Live Photo still and its video.
   GROUPING "10": a filename never creates an edge. An edge exists only when a
   video and another file of the same capture carry the same Apple
