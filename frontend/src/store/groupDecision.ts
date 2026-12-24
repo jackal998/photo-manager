@@ -15,6 +15,7 @@ import {
   keepBestState,
   lockedThatWouldChange,
   mergeRows,
+  onePerFile,
   rowsAfter,
   rowState,
   sameRow,
@@ -178,7 +179,9 @@ export function createGroupDecisionActions(
   nextToastId: () => number
 ): GroupDecisionActions {
   const itemsOf = (groupNumber: number) =>
-    get().manifest.groups.find((g) => g.group_number === groupNumber)?.items ?? [];
+    onePerFile(
+      get().manifest.groups.find((g) => g.group_number === groupNumber)?.items ?? []
+    );
 
   /** The group is other files than the server has: show the list as it is, say so. */
   async function listHadChanged(manifestPath: string): Promise<GroupDecisionResult> {
@@ -203,12 +206,16 @@ export function createGroupDecisionActions(
       return { ok: false, reason: "no_list" };
     }
     const group = groups.find((g) => g.group_number === groupNumber);
-    const filePaths = group?.items.map((row) => row.file_path) ?? [];
+    const items = onePerFile(group?.items ?? []);
+    const filePaths = items.map((row) => row.file_path);
     if (group === undefined || !sameFiles(filePaths, pressed?.filePaths ?? filePaths)) {
       return listHadChanged(manifestPath);
     }
 
-    const wanted: GroupState = { deletePaths: args.deletePaths, lockPaths: args.lockPaths };
+    const wanted: GroupState = {
+      deletePaths: [...new Set(args.deletePaths)],
+      lockPaths: [...new Set(args.lockPaths)],
+    };
     const askAboutLocks = (lockedPaths: readonly string[]): GroupDecisionResult => {
       set((state) => {
         state.execute.lockConflict = {
@@ -226,13 +233,13 @@ export function createGroupDecisionActions(
       });
       return { ok: false, reason: "locked" };
     };
-    const unasked = lockedThatWouldChange(group.items, wanted).filter(
+    const unasked = lockedThatWouldChange(items, wanted).filter(
       (path) => !confirmedLocked.includes(path)
     );
     if (unasked.length > 0) return askAboutLocks(unasked);
 
-    const before = group.items.map(rowState);
-    const after = rowsAfter(group.items, wanted, confirmedLocked);
+    const before = items.map(rowState);
+    const after = rowsAfter(items, wanted, confirmedLocked);
     const wasHandled = group.handled ?? false;
     const rowsChange = changedRows(before, after).length > 0;
     if (!rowsChange && wasHandled) {
@@ -373,7 +380,7 @@ export function createGroupDecisionActions(
       const { groups } = get().manifest;
       const group = groups[groupIndexOf(groups, filePaths[0])];
       const now: Known = {
-        rows: group?.items.map(rowState) ?? [],
+        rows: onePerFile(group?.items ?? []).map(rowState),
         handled: group?.handled ?? false,
       };
       const shown = mergeRows(now.rows, rowsBack(decision));

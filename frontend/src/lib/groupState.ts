@@ -1,6 +1,6 @@
 // What a decision about a whole group means for its rows. Pure: the store sends
 // the state to POST /api/action/decide-group and shows it before the answer.
-import type { FileRow, RowState } from "../api/types";
+import type { DecisionValue, FileRow, RowState } from "../api/types";
 
 /** The complete wanted state of a group: every row not named here is kept. */
 export interface GroupState {
@@ -30,6 +30,34 @@ export function asMarkedState(items: readonly FileRow[]): GroupState {
       .map((row) => row.file_path),
     lockPaths: [],
   };
+}
+
+// Weakest first: what counts when a list holds one file in two rows.
+const DECISIONS: readonly DecisionValue[] = ["", "ignore", "delete"];
+
+/**
+ * One row per file. Some lists hold a file in two rows; a mark or a lock on
+ * either holds for the file, as on the server.
+ */
+export function onePerFile(items: readonly FileRow[]): FileRow[] {
+  const byPath = new Map<string, FileRow>();
+  for (const row of items) {
+    const other = byPath.get(row.file_path);
+    const isStronger =
+      other !== undefined &&
+      DECISIONS.indexOf(other.user_decision) > DECISIONS.indexOf(row.user_decision);
+    byPath.set(
+      row.file_path,
+      other === undefined
+        ? row
+        : {
+            ...row,
+            user_decision: isStronger ? other.user_decision : row.user_decision,
+            is_locked: row.is_locked || other.is_locked,
+          }
+    );
+  }
+  return [...byPath.values()];
 }
 
 export function rowState(row: FileRow): RowState {

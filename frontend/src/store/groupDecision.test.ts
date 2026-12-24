@@ -77,7 +77,9 @@ function serve(route: string, body: Call["body"]): Response {
   if (route.endsWith("/api/manifest")) return json({ manifest_path: LIST, groups: saved });
   if (route.endsWith("/api/action/decide-group")) {
     const target = saved.find((g) => g.items[0].file_path === body.file_paths[0]);
-    if (target === undefined || target.items.length !== body.file_paths.length) {
+    const paths = new Set(target?.items.map((row) => row.file_path));
+    if (new Set(body.file_paths).size < body.file_paths.length) return json({}, 422);
+    if (target === undefined || paths.size !== body.file_paths.length) {
       return conflict({ code: "group_changed" });
     }
     const before = target.items.map(state);
@@ -275,6 +277,18 @@ describe("Keep all / Done, as marked", () => {
       keptCount: 2,
       totalCount: 3,
     });
+  });
+
+  it("a file the list holds in two rows is one file: named once, a mark on either row counts", async () => {
+    const g = usual();
+    g.items.push({ ...g.items[1], user_decision: "delete" });
+    open([g]);
+    await store().keepAsMarked(1);
+    expect(sent("/decide-group")[0].body).toMatchObject({
+      file_paths: ["/best1", "/dup1", "/other1"],
+      delete_paths: ["/dup1"],
+    });
+    expect(store().toast).toMatchObject({ affectedCount: 1, keptCount: 2, totalCount: 3 });
   });
 
   it("reports all files kept on a group with no mark", async () => {

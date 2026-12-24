@@ -86,6 +86,7 @@ const DETAIL_PREFIXES: [string, string, string][] = [
     "The singleton groups could not be examined.",
   ],
   ["Save failed:", "web.error.save_failed", "The manifest could not be saved."],
+  ["Decide group failed:", "web.error.save_failed", "The manifest could not be saved."],
   [
     "Bulk decide failed:",
     "web.error.bulk_decide_failed",
