@@ -210,6 +210,35 @@ describe("after a decision", () => {
     expect(byId(DECIDE_MESSAGE)).toHaveTextContent("Undone. Group 1 is open again, as it was.");
   });
 
+  it("an Undo leaves a file alone that was marked again since, and says so", async () => {
+    await show([group(1, 3), group(2)]);
+    press("2");
+    press("Enter");
+    await look();
+    const marked = savedGroup(1).items[2];
+    expect(marked.user_decision).toBe("delete");
+    await act(async () => {
+      await useAppStore.getState().setDecisions([marked.file_path], "ignore");
+    });
+    press("u");
+    await look();
+    expect(savedGroup(1).items[2].user_decision).toBe("ignore");
+    expect(byId(DECIDE_MESSAGE)).toHaveTextContent(
+      "Undone for group 1. Files changed since then stay as they are: 1."
+    );
+  });
+
+  it("says what the Undo did, also when that is less than it was at the press", async () => {
+    await show([group(1, 3), group(2)]);
+    press("Enter");
+    await look();
+    const undo = { restored: 1, left: 1, isReopened: true };
+    useAppStore.setState({ undoGroupDecision: async () => ({ ok: true, undo }) });
+    press("u");
+    await look();
+    expect(byId(DECIDE_MESSAGE)).toHaveTextContent("Files changed since then stay as they are: 1.");
+  });
+
   it("the group can be opened again: its marks are saved, Enter leaves them", async () => {
     await show([group(1), group(2), group(3)]);
     press("Enter");

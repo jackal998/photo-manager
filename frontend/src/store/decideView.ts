@@ -29,13 +29,14 @@ import {
   openOrSummary,
   openSummary,
   remember,
+  undoneText,
   withFailure,
   type Session,
 } from "@/lib/decide/session";
-import { text } from "@/lib/decide/text";
 import { markOf, type Choice, type DecideGroup } from "@/lib/decide/types";
 import { isKeysPanelClosed } from "./decideKeysPanel";
 import { createLooked, type Seen } from "./decideLooked";
+import { undoNow } from "./groupDecision";
 import type { GroupDecisionResult, UndoOpts } from "./types";
 import { useAppStore } from "./useAppStore";
 
@@ -320,29 +321,39 @@ export const useDecideView = create<DecideView>()((set, get) => {
       const { groupDecision, undoGroupDecision } = useAppStore.getState();
       if (groupDecision === null || groupDecision.undoing) return;
       const { id, manifestPath } = groupDecision;
+      const { excludePaths = [] } = opts ?? {};
       const filePaths = groupDecision.after.map((row) => row.file_path);
+      const does = undoNow(groupDecision, useAppStore.getState().manifest.groups, excludePaths);
       const answer = undoGroupDecision(opts);
       step((now) => {
         const group = groupOfFiles(filePaths);
         if (group === null) return now;
         const groupNumber = group.group_number;
+        // The choice of before is not for files that were changed since.
         const known =
-          undoable?.id === id
+          undoable?.id === id && does.left === 0
             ? remember(now, group, undoable.choice)
             : forget(now, groupNumber);
         return {
           ...openGroup(known, currentIndex(), groupNumber),
           note: null,
-          message: messageOf("undone", [text("message.undone", { g: groupNumber })]),
+          message: messageOf("undone", [undoneText(groupNumber, does, excludePaths.length)]),
         };
       });
+      const { message: said } = session();
       void answer.then((result) => {
-        if (result.ok || result.reason === "nothing" || result.reason === "replaced") return;
+        if (!result.ok && (result.reason === "nothing" || result.reason === "replaced")) return;
         if (manifestPath !== useAppStore.getState().manifest.path) return;
-        // "locked": the decision holds until the question is answered. Then this
-        // runs again with the answer.
         const g = groupOfFiles(filePaths)?.group_number;
         if (g === undefined) return;
+        if (result.ok) {
+          // A file can have changed between the press and the sending.
+          const done = undoneText(g, result.undo ?? does, excludePaths.length);
+          step((now) => (now.message === said ? { ...now, message: messageOf("undone", [done]) } : now));
+          return;
+        }
+        // "locked": the decision holds until the question is answered. Then this
+        // runs again with the answer.
         const isLocked = result.reason === "locked" || result.isLocked;
         step((now) => withFailure(now, failedText("undo", g, isLocked)));
       });

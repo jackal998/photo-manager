@@ -16,7 +16,6 @@ import {
   postPrune,
   postPruneCandidates,
   postRemove,
-  postRestore,
   postReveal,
   postSave,
   startScan,
@@ -52,16 +51,17 @@ import { loadPanelWidths, savePanelWidths, clampPanelWidth } from "../lib/panelW
 import { loadDensity, saveDensity, type Density } from "../lib/density";
 import { visibleSelection } from "../lib/rowFilter";
 import { bulkApplyToast } from "../lib/bulkApplyToast";
-import { filesNotSaved } from "../lib/apiErrorText";
-import { accumulateConfirmed, unconfirmedLocks } from "../lib/confirmedLocks";
+import { unconfirmedLocks } from "../lib/confirmedLocks";
 import { mergeGroups } from "../lib/mergeGroups";
 import { listState } from "../lib/listState";
 import { normalizePrunePref } from "../lib/prune";
 import type { PrunePref } from "../lib/prune";
-import { lockFiles, markFiles, setRows } from "../lib/patchGroups";
-import { createGroupDecisionActions, isGroupToast } from "./groupDecision";
+import { lockFiles, markFiles } from "../lib/patchGroups";
+import { createGroupDecisionActions } from "./groupDecision";
 import { createListOnScreen, textOf } from "./listOnScreen";
-import { createPresses, isLockRefusal, stoppedByLock } from "./presses";
+import { aboutFiles, createPresses, isLockRefusal, stoppedByLock } from "./presses";
+import { createUndoActions } from "./undoActions";
+import { rowsOf, withoutUnseenDeletes } from "../lib/undoRows";
 import { inOrder, writesOnTheirWay } from "./writeQueue";
 import {
   ACTION_DIALOG_FIELD_OPTIONS,
@@ -83,6 +83,8 @@ let _bulkDecideSeq = 0;
 function dropPendingPreview(): void {
   _bulkDecideSeq++;
 }
+
+const LIST_CHANGED = "409 Conflict: list_changed";
 
 // Monotonic id for the single-slot undo toast (#878 slice G). The Toast
 // component keys its 6-second timer on this, so a keep-best on a SECOND group
@@ -168,6 +170,7 @@ const initialExecute: ExecuteState = {
   lockConflict: null,
   prunePrompt: null,
   prunePending: null,
+  prunedAfterSkip: null,
   onlyPaths: null,
 };
 
@@ -199,21 +202,6 @@ const presses = createPresses(
   () => useAppStore.getState(),
   listOnScreen
 );
-
-/** The question about a press on some files, to answer it for exactly these. */
-const aboutFiles = (
-  manifestPath: string,
-  files: readonly string[],
-  lockedPaths: readonly string[],
-  confirmedLocked: readonly string[] = []
-) => ({
-  // H1: rows confirmed before stay in the reopened dialog. The server names only
-  // the others, so without this the next re-send would drop them.
-  paths: accumulateConfirmed(confirmedLocked, files, lockedPaths),
-  manifestPath,
-  originalPaths: [...files],
-  notSaved: stoppedByLock(filesNotSaved(files.length)),
-});
 
 export const useAppStore = create<AppStore>()(
   immer((set, get) => ({
@@ -426,12 +414,11 @@ export const useAppStore = create<AppStore>()(
         sets: () => paths,
         ask: (refusal) => ask(refusal.lockedPaths ?? []),
         change,
-        send: () =>
-          patchDecisions(
-            manifestPath,
-            paths.map((p) => ({ file_path: p, decision })),
-            { confirmedLocked }
-          ),
+        send: (groups) => {
+          opts.sending?.(groups);
+          const decisions = paths.map((p) => ({ file_path: p, decision }));
+          return patchDecisions(manifestPath, decisions, { confirmedLocked });
+        },
         saved: (_answer, groups) => change(groups),
       });
       return is === "saved";
@@ -788,6 +775,10 @@ export const useAppStore = create<AppStore>()(
               .map((f) => f.file_path)
           );
       const press = presses.next();
+      // Files go by the marks in the list file, and the user agreed to the marks on
+      // the screen. The server deletes nothing when the two differ.
+      const agreedGroups = get().manifest.groups;
+      const agreed = listState(agreedGroups);
 
       set((state) => {
         state.execute.executeRunning = true;
@@ -800,9 +791,7 @@ export const useAppStore = create<AppStore>()(
       });
 
       try {
-        // Files go by the marks in the list file, and the user agreed to the
-        // marks on the screen. The server deletes nothing when the two differ.
-        const agreed = listState(get().manifest.groups);
+        if (opts.agreed !== undefined && opts.agreed !== agreed) throw new Error(LIST_CHANGED);
         const saving = writesOnTheirWay(manifestPath);
         if (saving !== null) {
           await saving;
@@ -847,23 +836,29 @@ export const useAppStore = create<AppStore>()(
         const known = unconfirmedLocks(get().manifest.groups, locked, []);
         // Another window changed the list, or locked a file: show it as it is now, or
         // a re-send would be refused because the two lists differ.
+        let isRead = true;
         if (
           known.length < locked.length ||
           (err instanceof ApiConflictError && err.code === "list_changed")
         ) {
-          await listOnScreen.reread(manifestPath);
+          isRead = await listOnScreen.reread(manifestPath);
         }
-        // As for every press (presses.ts): asked about only while it is the last.
-        const mayAsk =
-          isLockRefusal(err) && presses.last() === press && listOnScreen.isOpen(manifestPath);
+        // As for every press (presses.ts): asked about only while it is the last. The
+        // answer may cover the list the user agreed to and these locks, nothing else.
+        const isLast =
+          isRead && isLockRefusal(err) && presses.last() === press && listOnScreen.isOpen(manifestPath);
+        const withLocks = listState(lockFiles(locked, true)(agreedGroups));
+        const isSame = !isLast || listState(get().manifest.groups) === withLocks;
+        const mayAsk = isLast && isSame;
         set((state) => {
           state.execute.executeRunning = false;
-          if (!mayAsk) state.execute.executeError = textOf(err);
+          if (!mayAsk) state.execute.executeError = isSame ? textOf(err) : LIST_CHANGED;
         });
         if (!mayAsk) return;
         presses.ask({
           ...aboutFiles(manifestPath, scopedPaths, locked, opts.confirmedLocked),
           op: "execute",
+          agreed: withLocks,
           notSaved: textOf(err),
         });
       }
@@ -929,9 +924,9 @@ export const useAppStore = create<AppStore>()(
             affectedCount: snapshot.length,
             lockedCount: 0,
             snapshot,
-            prunedPaths: [],
             undoing: false,
           };
+          state.execute.prunedAfterSkip = { toastId: undoToastId, rows: [] };
         },
       });
       const press = presses.last();
@@ -1082,23 +1077,14 @@ export const useAppStore = create<AppStore>()(
           // Pruned rows leave the manifest — drop the stale selection.
           state.selection.selectedPaths = [];
           state.selection.anchorPath = null;
-          // #909 — this prune is the tail of an immediate Skip whose toast is
-          // still up: its Undo has to bring these partners back as well. Only
-          // THAT skip's toast — a later skip's toast gets its own prune.
-          if (
-            owner !== null &&
-            state.toast !== null &&
-            state.toast.kind === "skip-now" &&
-            state.toast.id === owner
-          ) {
-            state.toast.prunedPaths = [
-              ...(state.toast.prunedPaths ?? []),
-              ...answer.pruned,
-            ];
-            state.toast.prunedLocked = [
-              ...(state.toast.prunedLocked ?? []),
-              ...confirmed.filter((p) => answer.pruned.includes(p)),
-            ];
+          // #909 — this prune is the tail of an immediate Skip: its Undo has to
+          // bring these partners back as well. Only THAT Skip's; a later one gets
+          // its own prune.
+          const ofSkip = state.execute.prunedAfterSkip;
+          if (ofSkip === null || ofSkip.toastId !== owner) return;
+          for (const path of answer.pruned) {
+            const locked = confirmed.includes(path);
+            ofSkip.rows.push({ file_path: path, decision: "", locked });
           }
         },
       });
@@ -1357,13 +1343,14 @@ export const useAppStore = create<AppStore>()(
     },
 
     async applyBulkDecide(opts = {}) {
-      const { confirmedLocked = [], skipLocked = false, lockedCount = 0 } = opts;
+      const { confirmedLocked = [], skipLocked = false, lockedCount = 0, asked } = opts;
       const manifestPath = get().manifest.path;
       if (manifestPath === null) return;
-      const { field, pattern, action: actionValue } = get().action;
+      const { field, pattern, action: actionValue } = asked ?? get().action;
       // #1009 — the rows as they are BEFORE the write; which of them it touches
       // is only known from the response.
       let groupsBefore: Group[] = [];
+      const groupsSeen = get().manifest.groups;
       let refusal: ApiConflictError | null = null;
       const name = "Set Action not saved";
       /** False: the dialog is closed, nobody would see it there. */
@@ -1374,7 +1361,7 @@ export const useAppStore = create<AppStore>()(
         });
         return true;
       };
-      if (opts.list !== undefined && opts.list !== manifestPath) {
+      if (asked !== undefined && asked.list !== manifestPath) {
         tellInDialog(stoppedByLock(name));
         return;
       }
@@ -1430,7 +1417,9 @@ export const useAppStore = create<AppStore>()(
           );
           if (toast !== null) {
             _toastSeq += 1;
-            state.toast = { ...toast, id: _toastSeq };
+            const seen = rowsOf(groupsSeen, toast.snapshot.map((row) => row.file_path));
+            const snapshot = withoutUnseenDeletes(toast.snapshot, seen);
+            state.toast = { ...toast, snapshot, id: _toastSeq };
           }
         },
       });
@@ -1486,7 +1475,7 @@ export const useAppStore = create<AppStore>()(
       // ruled a modal out in front of a reversible bulk decision; the toast's
       // "N locked file(s) unchanged" line is the "visibly" half instead.
       const writable: string[] = [];
-      const snapshot: KeepBestSnapshotRow[] = [];
+      let snapshot: KeepBestSnapshotRow[] = [];
       let lockedCount = 0;
       for (const path of selected) {
         const row = rowByPath.get(path);
@@ -1507,7 +1496,13 @@ export const useAppStore = create<AppStore>()(
         // by now, so its 409 branch is unreachable from here.
         // A toast offering to undo a write that never happened, or one in a list
         // that is not open any more, would be worse than no toast.
-        const isSaved = await get().setDecisions(writable, decision);
+        // Undo goes back to what the file held, not to a mark that failed meanwhile.
+        const seen = get().manifest.groups;
+        const sending = (groups: Group[]) => {
+          if (groups === seen) return;
+          snapshot = withoutUnseenDeletes(rowsOf(groups, writable), snapshot);
+        };
+        const isSaved = await get().setDecisions(writable, decision, { sending });
         if (!isSaved || !listOnScreen.isOpen(manifestPath)) return;
       }
 
@@ -1528,184 +1523,7 @@ export const useAppStore = create<AppStore>()(
       });
     },
 
-    async undoBulk(opts = {}) {
-      const toast = get().toast;
-      const manifestPath = get().manifest.path;
-      if (toast === null || toast.undoing || manifestPath === null) return;
-      if (isGroupToast(toast)) return;
-      // "Unlocked only" leaves its excluded rows exactly as they are. When
-      // nothing is left to write, an empty PATCH body would be a 422, so the
-      // toast is simply dismissed.
-      const excluded = new Set(opts.excludePaths ?? []);
-      const rows = toast.snapshot.filter((row) => !excluded.has(row.file_path));
-      if (rows.length === 0) {
-        set((state) => {
-          state.toast = null;
-        });
-        return;
-      }
-
-      // A lock verb wrote no decision, so its Undo keeps the one each row has now:
-      // the user may have changed it since (#1009).
-      const lockOnly = toast.kind === "bulk-lock" || toast.kind === "bulk-unlock";
-      const rowsBack = (groups: readonly Group[]): KeepBestSnapshotRow[] => {
-        if (!lockOnly) return rows;
-        const decisionNow = new Map(
-          groups.flatMap((g) => g.items.map((row) => [row.file_path, row.user_decision] as const))
-        );
-        return rows.map((row) => ({
-          ...row,
-          decision: decisionNow.get(row.file_path) ?? row.decision,
-        }));
-      };
-      const change = (groups: Group[]) => setRows(rowsBack(groups))(groups);
-      const filePaths = rows.map((row) => row.file_path);
-
-      // A7 (#999): ONE PATCH. Each row carries its prior decision and prior
-      // lock. The confirmed set is what the action created, plus every row the
-      // dialog's earlier rounds and this round confirmed. Anything else locked
-      // answers 409 and writes nothing.
-      const confirmed = Array.from(
-        new Set([...(toast.actionLocked ?? []), ...(opts.confirmedLocked ?? [])])
-      );
-      await presses.send({
-        list: manifestPath,
-        files: filePaths,
-        name: () => "Undo not saved",
-        sets: () => (lockOnly ? [] : filePaths),
-        // A lock set after the toast: ask, keep the toast.
-        ask: (refusal) =>
-          get().toast?.id === toast.id &&
-          presses.ask({
-            ...aboutFiles(
-              manifestPath,
-              filePaths,
-              refusal.lockedPaths ?? [],
-              opts.confirmedLocked
-            ),
-            op: "undo",
-            undoId: toast.id,
-            notSaved: stoppedByLock("Undo not saved"),
-          }),
-        // Leave the toast up on failure — dismissing it would strand the user
-        // with a bulk write they asked to reverse and no way left to reverse
-        // it. The error line under the status bar says what happened.
-        failed: (state) => {
-          if (state.toast?.id === toast.id) state.toast.undoing = false;
-        },
-        change,
-        pressed: (state) => {
-          if (state.toast !== null) state.toast.undoing = true;
-        },
-        send: (groups) =>
-          patchDecisions(
-            manifestPath,
-            rowsBack(groups).map((row) => ({
-              file_path: row.file_path,
-              decision: row.decision,
-              locked: row.locked,
-            })),
-            { confirmedLocked: confirmed }
-          ),
-        saved: (_answer, groups) => change(groups),
-        done: (state) => {
-          if (state.toast?.id === toast.id) state.toast = null;
-        },
-      });
-    },
-
-    async undoSkipNow() {
-      const toast = get().toast;
-      const manifestPath = get().manifest.path;
-      if (
-        toast === null ||
-        toast.kind !== "skip-now" ||
-        toast.undoing ||
-        manifestPath === null
-      ) {
-        return;
-      }
-
-      const restorePaths = [
-        ...toast.snapshot.map((row) => row.file_path),
-        ...(toast.prunedPaths ?? []),
-      ];
-      // #1007 — a row the lock dialog forced lost its lock with the skip (or
-      // with the prune after it). Undo puts the lock back.
-      const relock = [
-        ...toast.snapshot.filter((row) => row.locked).map((row) => row.file_path),
-        ...(toast.prunedLocked ?? []),
-      ];
-      // A skip writes outcome='ignored' and clears a confirmed lock (no
-      // file I/O, no CSV, no decision change), and so does POST /api/prune
-      // after it, so resetting both on the same rows is the whole reversal.
-      await presses.send({
-        list: manifestPath,
-        files: restorePaths,
-        name: () => "Undo not saved",
-        // #981 — a locked dismissed row. Restore is gated like every other
-        // locked action: the lock-confirm dialog owns the retry (op "restore").
-        ask: (refusal) =>
-          presses.ask({
-            ...aboutFiles(manifestPath, restorePaths, refusal.lockedPaths ?? []),
-            op: "restore",
-            notSaved: stoppedByLock("Undo not saved"),
-            relock,
-          }),
-        // Leave the toast up on failure, as undoBulk does — dismissing it
-        // would take the only way back with it.
-        failed: (state) => {
-          if (state.toast?.id === toast.id) state.toast.undoing = false;
-        },
-        pressed: (state) => {
-          if (state.toast !== null) state.toast.undoing = true;
-        },
-        send: () =>
-          postRestore({ manifest_path: manifestPath, file_paths: restorePaths, relock }),
-        saved: (answer) => answer.groups,
-        done: (state) => {
-          if (state.toast?.id === toast.id) state.toast = null;
-        },
-      });
-    },
-
-    async restoreToReview(paths, opts = {}) {
-      const manifestPath = get().manifest.path;
-      if (manifestPath === null) return;
-
-      await presses.send({
-        list: manifestPath,
-        files: paths,
-        name: () => "Undo not saved",
-        ask: (refusal) =>
-          presses.ask({
-            ...aboutFiles(
-              manifestPath,
-              paths,
-              refusal.lockedPaths ?? [],
-              opts.confirmedLocked
-            ),
-            op: "restore",
-            notSaved: stoppedByLock("Undo not saved"),
-            relock: opts.relock ?? [],
-          }),
-        send: () =>
-          postRestore({
-            manifest_path: manifestPath,
-            file_paths: paths,
-            confirmed_locked: opts.confirmedLocked ?? [],
-            // The dialog said a row it named comes back unlocked.
-            relock: (opts.relock ?? []).filter(
-              (p) => !(opts.confirmedLocked ?? []).includes(p)
-            ),
-          }),
-        saved: (answer) => answer.groups,
-        done: (state) => {
-          // The retry restored the skipped rows, so the skip toast's Undo is spent.
-          if (state.toast?.kind === "skip-now") state.toast = null;
-        },
-      });
-    },
+    ...createUndoActions(get, presses, () => (_toastSeq += 1)),
 
     dismissToast() {
       set((state) => {

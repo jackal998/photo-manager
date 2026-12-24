@@ -183,12 +183,12 @@ export function LockConfirmDialog() {
     const pendingDecision = lockConflict?.pendingDecision ?? "";
     const pressed = pressedGroup(lockConflict);
     const undoable = lockConflict?.undoable;
-    const relock = lockConflict?.relock;
+    const { relock, agreed } = lockConflict ?? {};
     clearConflict();
     if (op === "execute") {
       // A8: name the rows this dialog showed. A row locked after it opened is
       // not named, so the server answers a second 409 for it alone.
-      void executeDecisions({ scopePaths: original, confirmedLocked: lockedPaths });
+      void executeDecisions({ scopePaths: original, confirmedLocked: lockedPaths, agreed });
     } else if (op === "decision") {
       // A6: name the rows this dialog showed. A row locked after it opened is
       // not in lockedPaths, so the server answers a second 409 for it alone.
@@ -228,13 +228,13 @@ export function LockConfirmDialog() {
     const pendingDecision = lockConflict?.pendingDecision ?? "";
     const pressed = pressedGroup(lockConflict);
     const undoable = lockConflict?.undoable;
-    const relock = lockConflict?.relock;
+    const { relock, agreed } = lockConflict ?? {};
     // Filter the original scope to exclude locked paths, then re-run.
     const unlockedPaths = original.filter((p) => !lockedSet.has(p));
     clearConflict();
     if (op === "execute") {
       // Re-run execute with only the unlocked subset in scope.
-      void executeDecisions({ scopePaths: unlockedPaths });
+      void executeDecisions({ scopePaths: unlockedPaths, agreed });
     } else if (op === "decision") {
       // Re-run setDecisions with only the unlocked subset; nothing to do if
       // every original path was locked.

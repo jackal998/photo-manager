@@ -38,7 +38,7 @@ import {
 // ---------------------------------------------------------------------------
 
 /** What a refused Skip or its Undo adds to the conflict for the re-send (#1007). */
-function seedConflictExtras(extras: { undoable?: boolean; relock?: string[] }) {
+function seedConflictExtras(extras: { undoable?: boolean; relock?: string[]; agreed?: number }) {
   useAppStore.setState((s) => ({
     ...s,
     execute: {
@@ -177,6 +177,18 @@ describe("LockConfirmDialog", () => {
       confirmedLocked: lockedPaths,
     });
     expect(removeFromListMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [LOCK_CONFIRM_BTN_UNLOCK_APPLY, { scopePaths: ["/a.jpg", "/b.jpg"], confirmedLocked: ["/a.jpg"] }],
+    [LOCK_CONFIRM_BTN_UNLOCKED_ONLY, { scopePaths: ["/b.jpg"] }],
+  ])("an answer to Execute's question names the list the user agreed to: %s", async (id, sent) => {
+    const user = userEvent.setup();
+    seedLockConflict("execute", ["/a.jpg"], ["/a.jpg", "/b.jpg"]);
+    seedConflictExtras({ agreed: 77 });
+    render(<LockConfirmDialog />);
+    await user.click(screen.getByTestId(id));
+    expect(executeDecisionsMock).toHaveBeenCalledWith({ ...sent, agreed: 77 });
   });
 
   it("Unlock & Apply (remove) removes the full ORIGINAL list naming the locked rows, not just the locked subset", async () => {

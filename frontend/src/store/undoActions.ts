@@ -1,0 +1,190 @@
+// Undo of what was done to many files: a toolbar mark, Set Action, and Skip. The Undo
+// of a decision about one group is in groupDecision.ts. Which files an Undo may touch
+// is one rule for all of them: lib/undoRows.ts.
+
+import { patchDecisions, patchLocks, postRestore } from "../api/client";
+import type { Group, RowState } from "../api/types";
+import { undoneToast } from "../lib/bulkApplyToast";
+import { lockFiles, setRows } from "../lib/patchGroups";
+import { undoOnItsWay, type FileChange, type MadeOf } from "../lib/undoRows";
+import { aboutFiles, stoppedByLock, type Presses } from "./presses";
+import type { AppActions, AppStore, UndoToast } from "./types";
+
+type UndoActions = Pick<AppActions, "undoBulk" | "undoSkipNow" | "restoreToReview">;
+
+const UNDO = "Undo not saved";
+const pathOf = (row: RowState) => row.file_path;
+
+function madeOf({ kind, decision }: UndoToast): MadeOf {
+  if (kind === "skip-now") return "gone";
+  if (kind === "bulk-lock" || kind === "bulk-unlock") return { locked: kind === "bulk-lock" };
+  return { decision: decision ?? "", locked: false };
+}
+
+const changesOf = (toast: UndoToast): FileChange[] =>
+  toast.snapshot.map((before) => ({ before, after: madeOf(toast) }));
+
+const isUndoneBulk = ({ kind }: UndoToast) => kind.startsWith("bulk-");
+
+export function createUndoActions(
+  get: () => AppStore,
+  presses: Presses,
+  nextToastId: () => number
+): UndoActions {
+  /** Skipped files come back, and those that the prune after the Skip took along. */
+  async function bringBack(
+    changes: () => FileChange[],
+    isMine: (toast: UndoToast) => boolean,
+    confirmedLocked: readonly string[] = []
+  ): Promise<void> {
+    const { path: list, groups } = get().manifest;
+    if (list === null) return;
+    const undo = undoOnItsWay(groups, changes);
+    const setUndoing = (undoing: boolean) => (state: AppStore) => {
+      if (state.toast !== null && isMine(state.toast)) state.toast.undoing = undoing;
+    };
+    // A Skip and a prune write outcome='ignored' and clear a confirmed lock, so
+    // resetting both on the same rows is the whole reversal (#909, #1007).
+    const relock = () => undo.sent().rows.filter((row) => row.locked).map(pathOf);
+    await presses.send({
+      list,
+      files: changes().map(({ before }) => before.file_path),
+      name: () => UNDO,
+      mustKnow: true,
+      // #981 — a locked dismissed row is gated like every other locked action.
+      ask: (refusal) =>
+        presses.ask({
+          ...aboutFiles(
+            list,
+            undo.sent().rows.map(pathOf),
+            refusal.lockedPaths ?? [],
+            confirmedLocked
+          ),
+          op: "restore",
+          notSaved: stoppedByLock(UNDO),
+          relock: relock(),
+        }),
+      // The message stays up: it is the only way back.
+      failed: setUndoing(false),
+      pressed: setUndoing(true),
+      send: async (now) => {
+        const { rows } = undo.send(now);
+        if (rows.length === 0) return null;
+        return postRestore({
+          manifest_path: list,
+          file_paths: rows.map(pathOf),
+          ...(confirmedLocked.length > 0 ? { confirmed_locked: [...confirmedLocked] } : {}),
+          relock: relock(),
+        });
+      },
+      saved: (answer, now) => (answer === null ? now : answer.groups),
+      done: (state, answer) => {
+        if (state.toast === null || !isMine(state.toast)) return;
+        const { rows, left } = undo.sent();
+        const restored = Math.min(answer?.restored ?? 0, rows.length);
+        const others = rows.length + left.length - restored;
+        state.toast = undoneToast(nextToastId, { restored, left: others });
+      },
+    });
+  }
+
+  return {
+    async undoBulk(opts = {}) {
+      const { toast, manifest } = get();
+      const list = manifest.path;
+      if (toast === null || toast.undoing || list === null || !isUndoneBulk(toast)) return;
+      // "Unlocked only" leaves its excluded rows exactly as they are.
+      const excluded = new Set(opts.excludePaths ?? []);
+      const changes = changesOf(toast).filter(({ before }) => !excluded.has(before.file_path));
+      if (changes.length === 0) return get().dismissToast();
+
+      const isLockOnly = toast.kind !== "bulk-decision";
+      const undo = undoOnItsWay(manifest.groups, () => changes);
+      // The Undo of a lock has no opinion on the marks, and sends none.
+      const wasLocked = toast.kind === "bulk-unlock";
+      const change = (groups: Group[]) => {
+        const { rows } = undo.of(groups);
+        return (isLockOnly ? lockFiles(rows.map(pathOf), wasLocked) : setRows(rows))(groups);
+      };
+      const finish = (state: AppStore) => {
+        if (state.toast?.id !== toast.id) return;
+        const { rows, left } = undo.sent();
+        const counts = { restored: rows.length, left: left.length, named: toast.affectedCount };
+        state.toast = undoneToast(nextToastId, counts);
+      };
+      // A7 (#999): ONE PATCH. Each row carries its prior decision and prior lock.
+      // A row locked since answers 409 and nothing is written, unless the dialog
+      // confirmed it.
+      const confirmedLocked = opts.confirmedLocked ?? [];
+      await presses.send({
+        list,
+        files: undo.paths(),
+        name: () => UNDO,
+        mustKnow: true,
+        sets: () => (isLockOnly ? [] : undo.paths()),
+        // A lock set after the message: ask, and keep the message.
+        ask: (refusal) =>
+          get().toast?.id === toast.id &&
+          presses.ask({
+            ...aboutFiles(list, undo.paths(), refusal.lockedPaths ?? [], opts.confirmedLocked),
+            op: "undo",
+            undoId: toast.id,
+            notSaved: stoppedByLock(UNDO),
+          }),
+        // Leave the message up on failure: without it there is no way left to
+        // take back what the user asked to take back.
+        failed: (state) => {
+          if (state.toast?.id === toast.id) state.toast.undoing = false;
+        },
+        change,
+        pressed: (state) => {
+          if (state.toast !== null) state.toast.undoing = true;
+        },
+        send: async (groups) => {
+          const { rows } = undo.send(groups);
+          if (rows.length === 0) return;
+          if (isLockOnly) {
+            const locks = rows.map((row) => ({ file_path: row.file_path, locked: wasLocked }));
+            await patchLocks(list, locks);
+            return;
+          }
+          await patchDecisions(list, rows.map((row) => ({ ...row })), { confirmedLocked });
+        },
+        saved: (_answer, groups) => change(groups),
+        done: finish,
+        landed: finish,
+      });
+    },
+
+    async undoSkipNow() {
+      const toast = get().toast;
+      if (toast === null || toast.kind !== "skip-now" || toast.undoing) return;
+      // Read when it is sent: the prune can still be on its way at the press.
+      const pruned = (): FileChange[] => {
+        const last = get().execute.prunedAfterSkip;
+        const rows = last?.toastId === toast.id ? last.rows : [];
+        return rows.map((before) => ({ before, after: "gone" }));
+      };
+      await bringBack(
+        () => [...changesOf(toast), ...pruned()],
+        ({ id }) => id === toast.id
+      );
+    },
+
+    async restoreToReview(paths, opts = {}) {
+      const { confirmedLocked = [], relock = [] } = opts;
+      // The dialog said a row it named comes back unlocked.
+      const isRelocked = (path: string) =>
+        relock.includes(path) && !confirmedLocked.includes(path);
+      await bringBack(
+        () =>
+          paths.map((path) => ({
+            before: { file_path: path, decision: "", locked: isRelocked(path) },
+            after: "gone",
+          })),
+        ({ kind }) => kind === "skip-now",
+        confirmedLocked
+      );
+    },
+  };
+}

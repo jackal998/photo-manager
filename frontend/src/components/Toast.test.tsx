@@ -178,6 +178,21 @@ describe("Toast", () => {
     expect(undoSkipMock).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [{ affectedCount: 2 }, "Undone for 2 files"],
+    [{ affectedCount: 1, leftCount: 1 }, "Undone for 1 file·1 file changed since stays as it is"],
+    [
+      { affectedCount: 0, leftCount: 2, groupNumber: 12 },
+      "Undone: group 12 is open again·2 files changed since stay as they are",
+    ],
+    [{ affectedCount: 0 }, "There is nothing left to undo"],
+  ])("after an Undo says what went back and offers no other one: %o", (counts, text) => {
+    seedToast({ kind: "undone", groupNumber: null, ...counts });
+    render(<Toast />);
+    expect(screen.getByTestId(MAIN_TOAST).textContent).toBe(text);
+    expect(screen.queryByTestId(MAIN_TOAST_UNDO)).toBeNull();
+  });
+
   it("Undo on an immediate Skip dispatches undoSkipNow, not undoBulk", () => {
     seedToast({ kind: "skip-now", groupNumber: null, affectedCount: 1 });
     render(<Toast />);

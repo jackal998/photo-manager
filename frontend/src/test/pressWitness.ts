@@ -1,9 +1,12 @@
 // Watches a user of the store and the list files, and knows nothing about how the
-// store works. Two things must hold whatever is refused, fails or comes late:
+// store works. These must hold whatever is refused, fails or comes late:
 //
 //   - A file gets a delete mark only from a press that showed it as marked for
 //     delete, each press writes at most once, and never after a newer one.
-//   - A mark that the user set last and that is not in the file has been told.
+//   - An Undo brings a delete mark back only on a file that its own action had
+//     changed, and only while the file holds what that action made of it.
+//   - A mark that the user set last and that is not in the file has been told. So
+//     has a decision about a group, or an Undo, when it was the last press.
 
 import type { DecisionValue } from "../api/types";
 import { useAppStore } from "../store/useAppStore";
@@ -19,6 +22,21 @@ interface Seen {
   about: string;
   /** What the window showed as marked for delete right after the press. */
   deletes: ReadonlySet<string>;
+  /** Of an Undo: the press it takes back is one of these. */
+  takesBack?: readonly number[];
+}
+
+/** What a saved press made of the marks. */
+type Changes = ReadonlyMap<string, { from: DecisionValue; to: DecisionValue }>;
+
+/** The groups that the last press changed, as the window showed them right after it. */
+interface Shown {
+  kind: Kind;
+  list: string;
+  at: number;
+  groups: { handled: boolean; marks: [path: string, value: DecisionValue][] }[];
+  /** An Undo says nothing about what it leaves as it is: these marks and handled states. */
+  notAbout: ReadonlySet<string>;
 }
 
 interface Mark {
@@ -34,6 +52,12 @@ interface MarkRequest {
 }
 
 const about = (paths: readonly string[], value: string) => `${value}: ${[...paths].sort()}`;
+
+const groupsShown = (): Shown["groups"] =>
+  useAppStore.getState().manifest.groups.map((g) => ({
+    handled: g.handled ?? false,
+    marks: g.items.map((row) => [row.file_path, row.user_decision]),
+  }));
 
 const deletesShown = () =>
   useAppStore
@@ -57,7 +81,21 @@ export class PressWitness {
   /** Per list: the presses up to this one have sent all they will. */
   private readonly sent = new Map<string, number>();
   private lastMarks: Mark[] = [];
+  /** By list and file: the mark a press on that file set last. */
+  private readonly lastSet = new Map<string, DecisionValue>();
   private toldAt = -1;
+  private lastShown: Shown | null = null;
+  /** Set Action shows nothing before its answer: the window is behind until then. */
+  private setActionsOnTheirWay = 0;
+  /** What each request changed in the file, and the presses that can have sent it. */
+  private changes: { by: ReadonlySet<number>; changes: Changes }[] = [];
+  private lastSaved = -1;
+  /** By the id of the message that offers the Undo: the press it takes back is one of these. */
+  private readonly offers = new Map<number, readonly number[]>();
+  /** A list could not be read: the window may show what is not in the file. */
+  isBlind = false;
+  /** Files that another window has marked. This one cannot know. */
+  private readonly elsewhere = new Set<string>();
   readonly stop: () => void;
 
   constructor(server: FakeReviewServer) {
@@ -66,9 +104,27 @@ export class PressWitness {
       const says = [
         [now.manifest.error, before.manifest.error],
         [now.execute.lockConflict, before.execute.lockConflict],
+        [now.toast?.kind === "undone" ? now.toast.id : null, before.toast?.id ?? null],
       ];
       if (says.some(([is, was]) => is !== null && is !== was)) this.toldAt = this.presses.length;
+      // The message of a bulk write comes with its answer, and nothing else is sent
+      // before. When a toolbar mark's answer got lost, it comes after the next read.
+      const { toast } = now;
+      if (toast !== null && toast.id !== before.toast?.id && toast.kind.startsWith("bulk-")) {
+        const what = about(toast.snapshot.map((row) => row.file_path), toast.decision ?? "");
+        const marked = this.presses.map((press) => press.about).lastIndexOf(what);
+        this.offers.set(toast.id, [this.lastSaved, marked]);
+      }
     });
+  }
+
+  /** Any press at all, also one that is not told to `press`. */
+  pressing(): void {
+    this.lastShown = null;
+  }
+
+  markedElsewhere(list: string, path: string): void {
+    this.elsewhere.add(`${list} ${path}`);
   }
 
   /** The user presses; `marks`: these files get this value. */
@@ -76,18 +132,56 @@ export class PressWitness {
     const list = useAppStore.getState().manifest.path ?? "";
     const at = this.presses.length;
     this.presses.push({ kind: "none", list, about: "", deletes: new Set() });
+    const { groupDecision: decided, toast, execute } = useAppStore.getState();
+    const isAboutGroup = toast === null || !toast.kind.startsWith("bulk-");
+    const offer = isAboutGroup ? decided?.id : toast.id;
+    const takesBack = kind === "undo" && offer !== undefined ? this.offers.get(offer) : undefined;
+    const before = new Set(groupsShown().map((g) => JSON.stringify(g)));
+    const asNow = () =>
+      groupsShown().flatMap((g) =>
+        g.marks.flatMap(([path, value]) => [
+          { about: path, is: value },
+          { about: `handled ${path}`, is: g.handled },
+        ])
+      );
+    const allBefore = new Map(asNow().map((one) => [one.about, one.is]));
     const result = run();
+    const asked = useAppStore.getState().execute.lockConflict;
+    // A press that asks at once has sent nothing; its answer is a press of its own.
+    const hasAsked = asked !== null && asked !== execute.lockConflict;
     this.presses[at] = {
-      kind,
+      kind: hasAsked ? "none" : kind,
       list,
       about: marks ? about(marks.paths, marks.value) : "",
       deletes: new Set(deletesShown()),
+      takesBack,
     };
+    const { groupDecision } = useAppStore.getState();
+    if (kind === "group" && groupDecision !== null && groupDecision.id !== decided?.id) {
+      this.offers.set(groupDecision.id, [at]);
+    }
+    if (kind === "action") {
+      this.setActionsOnTheirWay += 1;
+      const finished = () => void (this.setActionsOnTheirWay -= 1);
+      Promise.resolve(result).then(finished, finished);
+    }
+    if ((kind === "group" || kind === "undo") && this.setActionsOnTheirWay === 0) {
+      const groups = groupsShown().filter((g) => !before.has(JSON.stringify(g)));
+      const others = asNow().filter((one) => allBefore.get(one.about) === one.is);
+      this.lastShown = {
+        kind,
+        list,
+        at,
+        groups,
+        notAbout: new Set(kind === "undo" ? others.map((one) => one.about) : []),
+      };
+    }
     if (marks === undefined) {
       // What else it touches is not known here: only the marks after it count.
       this.lastMarks = this.lastMarks.filter((mark) => mark.list !== list);
       return result;
     }
+    marks.paths.forEach((path) => this.lastSet.set(`${list} ${path}`, marks.value));
     const isSame = (mark: Mark) => mark.list === list && marks.paths.includes(mark.path);
     this.lastMarks = [
       ...this.lastMarks.filter((mark) => !isSame(mark)),
@@ -100,34 +194,82 @@ export class PressWitness {
   checkTold(server: FakeReviewServer): void {
     for (const { list, path, value, at } of this.lastMarks) {
       const row = server.lists.get(list)!.rows.find((r) => r.path === path)!;
+      if (this.elsewhere.has(`${list} ${path}`)) continue;
       if (row.outcome !== "" || row.decision === value || this.toldAt >= at) continue;
       this.wrong.push(`${path} is "${row.decision}", not "${value}", and nobody said so`);
+    }
+    this.checkLastPress(server);
+  }
+
+  /** The last press was about a group, or an Undo: is all it showed in the file, or told? */
+  private checkLastPress(server: FakeReviewServer): void {
+    if (this.isBlind || this.lastShown === null || this.toldAt >= this.lastShown.at) return;
+    const { kind, list, groups, notAbout } = this.lastShown;
+    const { rows, handled } = server.lists.get(list)!;
+    for (const shown of groups) {
+      for (const [path, value] of shown.marks) {
+        const row = rows.find((r) => r.path === path)!;
+        if (row.outcome !== "" || this.elsewhere.has(`${list} ${path}`)) continue;
+        // His own Skip or Keep from before, whose answer got lost: it is in the file
+        // after all, and the press after it leaves these marks alone. A decision that
+        // showed a delete mark does not.
+        const isHisOwn = row.decision === this.lastSet.get(`${list} ${path}`);
+        const isLeft = kind === "undo" || value !== "delete";
+        if (isHisOwn && row.decision !== "delete" && isLeft) continue;
+        if (row.decision !== value) {
+          if (notAbout.has(path)) continue;
+          this.wrong.push(`the last press showed ${path} as "${value}", and nobody said it is not`);
+        } else if (handled.has(row.group) !== shown.handled && !notAbout.has(`handled ${path}`)) {
+          this.wrong.push(`the last press showed ${path} as handled: ${shown.handled}`);
+        }
+      }
     }
   }
 
   private watch(name: string, list: SavedList): void {
     const answer = list.answer.bind(list);
     list.answer = (route, body) => {
-      const before = new Set(list.rows.filter((r) => r.decision === "delete").map((r) => r.path));
+      const before = new Map(list.rows.map((r) => [r.path, r.decision]));
       const said = answer(route, body); // Throws when it is refused.
-      const marked = list.rows.filter((r) => r.decision === "delete" && !before.has(r.path));
+      const changes: Changes = new Map(
+        list.rows
+          .filter((r) => r.decision !== before.get(r.path))
+          .map((r) => [r.path, { from: before.get(r.path)!, to: r.decision }])
+      );
       const [kind, what] = kindOf(route, body);
-      if (kind !== "none") this.saved(name, kind, what, marked.map((r) => r.path));
+      if (kind !== "none") this.saved(name, kind, what, changes);
       return said;
     };
   }
 
-  private saved(list: string, kind: Kind, what: string, marked: readonly string[]): void {
+  private saved(list: string, kind: Kind, what: string, changes: Changes): void {
+    const marked = [...changes].filter(([, { to }]) => to === "delete").map(([path]) => path);
     const from = this.sent.get(list) ?? 0;
-    const at = this.presses.findIndex(
-      (press, i) =>
-        i >= from &&
-        press.list === list &&
-        press.kind === kind &&
-        (kind !== "mark" || press.about === what) &&
-        (kind === "action" || marked.every((path) => press.deletes.has(path)))
-    );
-    if (at < 0) this.wrong.push(`no press since the last one saved wanted ${kind} ${what} ${marked}`);
-    else this.sent.set(list, at + 1);
+    const canBe = (press: Seen, i: number) =>
+      i >= from &&
+      press.list === list &&
+      press.kind === kind &&
+      (kind !== "mark" || press.about === what) &&
+      (kind === "action" || marked.every((path) => press.deletes.has(path)));
+    const by = this.presses.flatMap((press, i) => (canBe(press, i) ? [i] : []));
+    const at = by[0] ?? -1;
+    if (at < 0) {
+      this.wrong.push(`no press since the last one saved wanted ${kind} ${what} ${marked}`);
+      return;
+    }
+    this.sent.set(list, at + 1);
+    this.changes.push({ by: new Set(by), changes });
+    this.lastSaved = at;
+    if (kind !== "undo") return;
+    const { takesBack = [] } = this.presses[at];
+    const own = this.changes.filter((saved) => takesBack.some((press) => saved.by.has(press)));
+    for (const path of marked) {
+      const isOwn = own.some((saved) => {
+        const made = saved.changes.get(path);
+        return made?.from === "delete" && made.to === changes.get(path)!.from;
+      });
+      if (isOwn || this.isBlind || this.elsewhere.has(`${list} ${path}`)) continue;
+      this.wrong.push(`an Undo marked ${path} for delete, which its own action had not changed`);
+    }
   }
 }

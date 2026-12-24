@@ -140,6 +140,14 @@ function resetStore() {
   });
 }
 
+/** What the dialog has been asked to do, in the list that is open. */
+const asked = (pattern = "IMG", action = "__ignore__") => ({
+  list: "/manifests/test.db",
+  field: "File Name",
+  pattern,
+  action,
+});
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -405,7 +413,7 @@ describe("ActionDialog", () => {
     });
     render(<ActionDialog />);
     await user.click(screen.getByTestId(ACTION_BTN_APPLY));
-    expect(applyMock).toHaveBeenCalledWith({});
+    expect(applyMock).toHaveBeenCalledWith({ asked: asked("") });
   });
 
   // 12. Apply button disabled when manifest not loaded
@@ -472,7 +480,7 @@ describe("ActionDialog", () => {
     await user.click(screen.getByTestId(ACTION_BTN_APPLY));
     // Delete confirm dialog open — click confirm
     await user.click(screen.getByTestId(EXECUTE_ALL_DELETE_CONFIRM_YES));
-    expect(applyMock).toHaveBeenCalledWith({});
+    expect(applyMock).toHaveBeenCalledWith({ asked: asked("IMG", "delete") });
   });
 
   // 14. 409 locked_paths shows lock confirm overlay AND retries with force.
@@ -503,14 +511,14 @@ describe("ActionDialog", () => {
 
     const unlockBtn = await screen.findByTestId(ACTION_LOCK_CONFIRM_BTN_UNLOCK_APPLY);
     // First attempt was unforced.
-    expect(applyMock).toHaveBeenCalledWith({});
+    expect(applyMock).toHaveBeenCalledWith({ asked: asked() });
 
     // Click Unlock & Apply → retry naming the row the dialog showed (A8).
     await user.click(unlockBtn);
     await waitFor(() => {
       expect(applyMock).toHaveBeenCalledWith({
         confirmedLocked: ["/photos/a.jpg"],
-        list: "/manifests/test.db",
+        asked: asked(),
       });
     });
   });
@@ -546,7 +554,7 @@ describe("ActionDialog", () => {
     await waitFor(() => {
       expect(applyMock).toHaveBeenNthCalledWith(2, {
         confirmedLocked: [B],
-        list: "/manifests/test.db",
+        asked: asked(),
       });
     });
 
@@ -555,7 +563,7 @@ describe("ActionDialog", () => {
     await waitFor(() => {
       expect(applyMock).toHaveBeenNthCalledWith(3, {
         confirmedLocked: [B, A],
-        list: "/manifests/test.db",
+        asked: asked(),
       });
     });
   });
@@ -581,7 +589,7 @@ describe("ActionDialog", () => {
     await user.click(screen.getByTestId(ACTION_BTN_APPLY));
 
     expect(screen.queryByTestId(EXECUTE_ALL_DELETE_CONFIRM)).not.toBeInTheDocument();
-    expect(applyMock).toHaveBeenCalledWith({});
+    expect(applyMock).toHaveBeenCalledWith({ asked: asked() });
   });
 
   // 16. 409 lock-confirm offers "Apply to Unlocked Only" which retries with
@@ -611,7 +619,7 @@ describe("ActionDialog", () => {
     // The inline lock-confirm dialog (distinct from the execute-flow one) opens.
     const dialog = await screen.findByTestId(ACTION_LOCK_CONFIRM_DIALOG);
     expect(dialog).toBeInTheDocument();
-    expect(applyMock).toHaveBeenCalledWith({});
+    expect(applyMock).toHaveBeenCalledWith({ asked: asked() });
 
     const unlockedOnlyBtn = screen.getByTestId(ACTION_LOCK_CONFIRM_BTN_UNLOCKED_ONLY);
     expect(unlockedOnlyBtn).not.toBeDisabled(); // 2 unlocked rows
@@ -621,7 +629,7 @@ describe("ActionDialog", () => {
       expect(applyMock).toHaveBeenCalledWith({
         skipLocked: true,
         lockedCount: 1,
-        list: "/manifests/test.db",
+        asked: asked(),
       });
     });
   });
@@ -650,6 +658,52 @@ describe("ActionDialog", () => {
 
     expect(await screen.findByText(/The bulk action could not be applied/)).toBeInTheDocument();
     expect(fetchSpy.mock.calls.filter(([url]) => String(url).includes("bulk-decide"))).toEqual([]);
+  });
+
+  it("the answer does what the question said, whatever the fields say by then", async () => {
+    const user = userEvent.setup();
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const { applyBulkDecide } = useAppStore.getInitialState();
+    applyMock.mockRejectedValueOnce(new ApiConflictError("locked_paths", ["/photos/a.jpg"], 3));
+    applyMock.mockImplementation(applyBulkDecide);
+    openDialog();
+    act(() => {
+      useAppStore.setState((s) => ({
+        action: { ...s.action, pattern: "IMG", action: "__ignore__" },
+      }));
+    });
+    render(<ActionDialog />);
+    await user.click(screen.getByTestId(ACTION_BTN_APPLY));
+    const unlock = await screen.findByTestId(ACTION_LOCK_CONFIRM_BTN_UNLOCK_APPLY);
+    act(() => {
+      useAppStore.setState((s) => ({
+        action: { ...s.action, field: "Folder", pattern: ".*", action: "delete" },
+      }));
+    });
+    fetchSpy.mockClear();
+    await user.click(unlock);
+
+    const sent = fetchSpy.mock.calls.filter(([url]) => String(url).includes("bulk-decide"));
+    expect(sent).toHaveLength(1);
+    expect(JSON.parse(String(sent[0][1]?.body))).toMatchObject({
+      field: "File Name",
+      pattern: "IMG",
+      action: "__ignore__",
+      confirmed_locked: ["/photos/a.jpg"],
+    });
+  });
+
+  it("nothing can be changed in the condition or the action while it is being saved", () => {
+    openDialog();
+    act(() => {
+      useAppStore.setState((s) => ({ action: { ...s.action, actionRunning: true } }));
+    });
+    render(<ActionDialog />);
+    for (const id of [ACTION_FIELD_COMBO, ACTION_ACTION_COMBO, ACTION_RECENT_SELECT]) {
+      expect(screen.getByTestId(id)).toBeDisabled();
+    }
+    expect(screen.getByTestId(ACTION_SIMPLE_TEXT)).toBeDisabled();
+    expect(screen.getByTestId(ACTION_REGEX_INPUT)).toBeDisabled();
   });
 
   // 17. When every matched row is locked (matched_total === locked count),
@@ -971,7 +1025,7 @@ describe("ActionDialog", () => {
 
     await user.click(screen.getByTestId(ACTION_BTN_APPLY));
 
-    expect(applyMock).toHaveBeenCalledWith({});
+    expect(applyMock).toHaveBeenCalledWith({ asked: asked("B") });
     expect(patchSettings).toHaveBeenCalledWith({
       [RECENT_PATTERNS_KEY]: [["File Name", "B"]],
     });

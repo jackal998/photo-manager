@@ -247,7 +247,9 @@ export interface UndoToast {
     | "bulk-decision"
     | "bulk-lock"
     | "bulk-unlock"
-    | "skip-now";
+    | "skip-now"
+    /** What an Undo did when it left files alone. It has no Undo itself. */
+    | "undone";
   /** The group a group decision is about; null for a toolbar verb. */
   groupNumber: number | null;
   /**
@@ -259,6 +261,8 @@ export interface UndoToast {
   /** The number the toast reports: rows the write changed; for a group
    *  decision, the files of the group that are marked for delete after it. */
   affectedCount: number;
+  /** "undone" only: files left alone because they were changed since. */
+  leftCount?: number;
   /** Group decision only: files kept, and all files of the group. */
   keptCount?: number;
   totalCount?: number;
@@ -269,24 +273,10 @@ export interface UndoToast {
    * silently-but-visibly — same rule as Q5».
    */
   lockedCount: number;
-  /** Prior state of every row the write touched — what Undo restores. */
+  /** Prior state of every row the write touched. What Undo makes of it: lib/undoRows.ts. */
   snapshot: KeepBestSnapshotRow[];
-  /**
-   * skip-now only: singletons the prune that followed THIS skip finalized.
-   * Undo must restore them too — skipping one row of a pair leaves its
-   * partner a singleton, and if the prune took the partner, restoring the
-   * skipped row alone brings back a one-member group the tree never shows.
-   */
-  prunedPaths?: string[];
-  /** skip-now only: those of `prunedPaths` whose lock that prune cleared (#1007). */
-  prunedLocked?: string[];
   /** True while an Undo is in flight, so the button cannot fire twice. */
   undoing: boolean;
-  /**
-   * bulk-lock (A7, #999): the rows whose lock THIS action created. Undo confirms
-   * exactly these by name. Absent on the toolbar toast, which has none.
-   */
-  actionLocked?: string[];
 }
 
 /**
@@ -306,6 +296,14 @@ export interface UndoOpts {
 
 /** "view" is the full-window view, which shows its own message, not the toast. */
 export type GroupDecisionSource = "keep-best" | "keep-all" | "as-marked" | "view";
+
+/** What Set Action was asked to do, and in which list. */
+export interface BulkDecideQuestion {
+  list: string | null;
+  field: string;
+  pattern: string;
+  action: string;
+}
 
 /** A group as it was on the screen: which list, and which files. */
 export interface PressedGroup {
@@ -329,7 +327,8 @@ export interface DecideGroupArgs {
 }
 
 export type GroupDecisionResult =
-  | { ok: true }
+  /** `undo`: what an Undo did, when it was one. */
+  | { ok: true; undo?: GroupUndo }
   | {
       ok: false;
       /** "locked": the question is open. "nothing": there was nothing to undo.
@@ -340,6 +339,15 @@ export type GroupDecisionResult =
       /** A lock stopped it, and it is not asked about. */
       isLocked?: boolean;
     };
+
+/** What the Undo of a group decision does. */
+export interface GroupUndo {
+  /** Files that go back, and files that stay because they were changed since. */
+  restored: number;
+  left: number;
+  /** The group is no longer handled. */
+  isReopened: boolean;
+}
 
 /** The last decision about a group: what its Undo restores. */
 export interface GroupDecision {
@@ -403,6 +411,8 @@ export interface LockConflict {
   undoId?: number;
   /** `op === "undo"`: it is the Undo of a group decision, not of a bulk verb. */
   undoesGroup?: boolean;
+  /** `op === "execute"`: `listState` of the list the user agreed to, with these locks. */
+  agreed?: number;
   /** `op === "remove"`: the refused skip offers Undo, so its re-send must too (#1007). */
   undoable?: boolean;
   /** `op === "restore"`: the rows the re-send locks again (#1007). */
@@ -467,6 +477,13 @@ export interface ExecuteState {
   lockConflict: LockConflict | null;
   /** Set when the UI wants to show a prune confirmation (the "ask" path). */
   prunePrompt: PrunePrompt | null;
+  /**
+   * The files that the prune after the last undoable Skip took along, as they were.
+   * Its Undo must restore them too: skipping one row of a pair leaves its partner a
+   * singleton, and the skipped row alone would come back as a group of one, which
+   * the tree never shows. Here and not in the toast, which a newer one can replace.
+   */
+  prunedAfterSkip: { toastId: number; rows: RowState[] } | null;
   /** Set while the prune-context locked-singleton lock gate is open (D6). */
   prunePending: PrunePending | null;
   /**
@@ -598,12 +615,14 @@ export interface AppActions {
    * LockConfirmDialog's "Unlock & Apply" re-run. A second 409 for a row locked
    * after the dialog opened reopens the dialog, naming only that row.
    *
+   * ``opts.sending`` gets the list as the server has it when the marks go out.
+   *
    * Resolves ``true`` when the marks are saved (or there was nothing to do).
    */
   setDecisions(
     paths: string[],
     decision: DecisionValue,
-    opts?: { confirmedLocked?: string[] }
+    opts?: { confirmedLocked?: string[]; sending?: (groups: Group[]) => void }
   ): Promise<boolean>;
 
   /**
@@ -764,7 +783,12 @@ export interface AppActions {
    * - On 409 execute_already_running: sets executeError, clears executeRunning.
    * - On other errors: sets executeError, clears executeRunning.
    */
-  executeDecisions(opts?: { scopePaths?: string[]; confirmedLocked?: string[] }): Promise<void>;
+  executeDecisions(opts?: {
+    scopePaths?: string[];
+    confirmedLocked?: string[];
+    /** An answer to the lock question: it covers the list the user agreed to, no other. */
+    agreed?: number;
+  }): Promise<void>;
 
   /**
    * POST /api/remove for the given file paths.
@@ -794,9 +818,8 @@ export interface AppActions {
    * `undoToastId` (#909): the "skip-now" toast whose skip triggered this
    * offer. It travels with this flow (the lock gate's pending state, the
    * prompt, the applyPrune call), and whatever the flow ends up pruning is
-   * added to THAT toast's `prunedPaths` if it is still the standing toast —
-   * never to a later skip's — so its Undo can restore the partners the skip
-   * orphaned.
+   * added to `execute.prunedAfterSkip` for THAT toast, never for a later skip's,
+   * so its Undo can restore the partners the skip orphaned.
    *
    * `press`: the press it follows (store/presses.ts). A locked file is asked about
    * only while that is the last one; otherwise this offers nothing.
@@ -909,8 +932,8 @@ export interface AppActions {
     skipLocked?: boolean;
     /** With skipLocked: how many locked rows it leaves out, for the toast. */
     lockedCount?: number;
-    /** An answer to the lock question: the list that was open then. */
-    list?: string | null;
+    /** What the user asked for when the lock question came: the answer sends exactly this. */
+    asked?: BulkDecideQuestion;
   }): Promise<void>;
 
   /** Clear the actionError field. */
@@ -958,15 +981,15 @@ export interface AppActions {
 
   /**
    * Reverse the bulk write the current toast describes (#878 slice G, open
-   * questions Q5; slice TB reuses it for the toolbar verbs), then dismiss it.
+   * questions Q5; slice TB reuses it for the toolbar verbs), then dismiss it. Only
+   * files that still hold what it set go back (lib/undoRows.ts).
    * No-op when there is no toast or an Undo is already in flight.
    *
    * A7 (#999): ONE PATCH /api/decision. Each restored row carries its prior
-   * decision AND its prior lock (`locked`), and the request confirms only
-   * `actionLocked`, the locks the action itself created. A row locked after
-   * the toast is not named:
-   * the server answers 409, the store opens LockConfirmDialog on op "undo", and
-   * the toast stays up. Cancel writes nothing.
+   * decision AND its prior lock (`locked`). A row locked after the toast is not
+   * named: the server answers 409, the store opens LockConfirmDialog on op "undo", and
+   * the toast stays up. Cancel writes nothing. The Undo of a lock or an unlock
+   * sends locks only (PATCH /api/lock).
    *
    * `opts` is set only by that dialog: see UndoOpts.
    */

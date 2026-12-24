@@ -140,6 +140,7 @@ beforeEach(() => {
       lockConflict: null,
       prunePrompt: null,
       prunePending: null,
+      prunedAfterSkip: null,
       onlyPaths: null,
     },
     toast: null,
@@ -547,6 +548,17 @@ function serverStillHasThis(): void {
   vi.mocked(client.getManifest).mockResolvedValueOnce(list as never);
 }
 
+/** Read again, the list is as shown, and these files are locked. */
+function lockedElsewhere(...paths: string[]): void {
+  const { path, groups } = useAppStore.getState().manifest;
+  const now = structuredClone(groups);
+  for (const row of now.flatMap((g) => g.items)) {
+    if (paths.includes(row.file_path)) row.is_locked = true;
+  }
+  const list = { manifest_path: path, groups: now };
+  vi.mocked(client.getManifest).mockResolvedValueOnce(list as never);
+}
+
 /** Seed the store with a manifest so actions that check manifest.path proceed. */
 function seedManifest(groups: Group[] = []): void {
   useAppStore.setState((s) => ({
@@ -668,11 +680,14 @@ describe("executeDecisions – 409 locked_paths captures originalPaths and op=ex
     group.items[0].user_decision = "delete";
     group.items[1].user_decision = "delete";
     seedManifest([group]);
+    // A list of its own: a lost answer in an earlier test would have it read once more.
+    useAppStore.setState((s) => ({ manifest: { ...s.manifest, path: "/data/locked.db" } }));
 
     // Backend reports one of the paths is locked.
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
       conflict409({ code: "locked_paths", locked_paths: ["/photos/c.jpg"] })
     );
+    lockedElsewhere("/photos/c.jpg");
 
     await useAppStore.getState().executeDecisions();
 
@@ -796,7 +811,11 @@ describe("removeFromList – 409 locked_paths sets lockConflict op=remove with o
 // ---------------------------------------------------------------------------
 
 /** The JSON body of the n-th fetch call (0-based) on a fetch spy. */
-function fetchBody(spy: { mock: { calls: unknown[][] } }, n: number): unknown {
+/** The files that the last Skip's own prune took along; its Undo restores them too. */
+const prunedAfterSkip = () =>
+  useAppStore.getState().execute.prunedAfterSkip?.rows.map((row) => row.file_path);
+
+function fetchBody(spy:{ mock: { calls: unknown[][] } }, n: number): unknown {
   const init = spy.mock.calls[n][1] as { body: string };
   return JSON.parse(init.body);
 }
@@ -823,7 +842,7 @@ describe("removeFromList(undoable) – an immediate Skip raises the undo toast",
       "/p/a.jpg",
       "/p/b.jpg",
     ]);
-    expect(toast!.prunedPaths).toEqual([]);
+    expect(prunedAfterSkip()).toEqual([]);
   });
 
   it("the Execute dialog's already-confirmed Skip raises none", async () => {
@@ -868,9 +887,16 @@ describe("undoSkipNow – puts the skipped rows back in the review", () => {
           { file_path: "/p/a.jpg", decision: "", locked: false },
           { file_path: "/p/b.jpg", decision: "delete", locked: false },
         ],
-        prunedPaths,
         undoing: false,
       },
+    });
+    useAppStore.setState((state) => {
+      const rows = prunedPaths.map((path) => ({
+        file_path: path,
+        decision: "" as const,
+        locked: false,
+      }));
+      state.execute.prunedAfterSkip = { toastId: 7, rows };
     });
   }
 
@@ -1021,7 +1047,6 @@ describe("restoreToReview – the lock-confirm retry for op=restore (#981)", () 
         affectedCount: 1,
         lockedCount: 0,
         snapshot: [{ file_path: "/p/a.jpg", decision: "", locked: true }],
-        prunedPaths: [],
         undoing: false,
       },
     });
@@ -1098,7 +1123,7 @@ describe("immediate Skip + singleton prune – Undo reverses both", () => {
     await useAppStore
       .getState()
       .removeFromList(["/p/a.jpg"], [], { undoable: true });
-    expect(useAppStore.getState().toast!.prunedPaths).toEqual(["/p/b.jpg"]);
+    expect(prunedAfterSkip()).toEqual(["/p/b.jpg"]);
 
     await useAppStore.getState().undoSkipNow();
 
@@ -1143,7 +1168,7 @@ describe("immediate Skip + singleton prune – Undo reverses both", () => {
 
     const { toast } = useAppStore.getState();
     expect(toast!.kind).toBe("skip-now");
-    expect(toast!.prunedPaths).toEqual([]);
+    expect(prunedAfterSkip()).toEqual([]);
   });
 
   it("a slow prune from an earlier skip never folds into a later skip's toast", async () => {
@@ -1207,7 +1232,7 @@ describe("immediate Skip + singleton prune – Undo reverses both", () => {
 
     const { toast } = useAppStore.getState();
     expect(toast!.snapshot.map((r) => r.file_path)).toEqual(["/p/c.jpg"]);
-    expect(toast!.prunedPaths).toEqual(["/p/d.jpg"]);
+    expect(prunedAfterSkip()).toEqual(["/p/d.jpg"]);
   });
 
   it("a prune confirmed in the dialog folds into the skip that opened it", async () => {
@@ -1239,7 +1264,7 @@ describe("immediate Skip + singleton prune – Undo reverses both", () => {
     // What PruneConfirmDialog's Remove does.
     await useAppStore.getState().applyPrune(["/p/b.jpg"]);
 
-    expect(useAppStore.getState().toast!.prunedPaths).toEqual(["/p/b.jpg"]);
+    expect(prunedAfterSkip()).toEqual(["/p/b.jpg"]);
   });
 });
 
@@ -1289,7 +1314,6 @@ describe("loadManifest – a new manifest takes the undo toast with it", () => {
         affectedCount: 1,
         lockedCount: 0,
         snapshot: [{ file_path: "/p/a.jpg", decision: "", locked: false }],
-        prunedPaths: [],
         undoing: false,
       },
     });
@@ -1902,12 +1926,18 @@ describe("useAppStore action slice (bulk-decide)", () => {
         manifest: { ...s.manifest, path: "/m/test.db", groups: [group], error: null },
         action: { ...s.action, field: "File Name", pattern: "x", action },
       }));
+      const after = structuredClone(group);
+      for (const row of after.items.filter((r) => result.affected_paths.includes(r.file_path))) {
+        row.is_locked = action === "__lock__";
+        if (action === "delete") row.user_decision = "delete";
+        if (action === "__ignore__") row.user_decision = "ignore";
+      }
       vi.mocked(client.bulkDecide)
         .mockReset()
         .mockResolvedValueOnce({
           ...result,
           matched: result.affected_paths.length,
-          groups: [group],
+          groups: [after],
         } as never);
       return useAppStore.getState().applyBulkDecide(opts);
     }
@@ -1955,17 +1985,16 @@ describe("useAppStore action slice (bulk-decide)", () => {
       expect(useAppStore.getState().toast).toMatchObject({
         kind: "bulk-lock",
         affectedCount: 1,
-        actionLocked: ["/p/b.jpg"],
       });
 
-      vi.mocked(client.patchDecisions).mockReset().mockResolvedValueOnce({ updated: 1 });
+      vi.mocked(client.patchDecisions).mockReset();
+      vi.mocked(client.patchLocks).mockReset().mockResolvedValueOnce({ updated: 1 });
       await useAppStore.getState().undoBulk();
 
-      expect(client.patchDecisions).toHaveBeenCalledWith(
-        "/m/test.db",
-        [{ file_path: "/p/b.jpg", decision: "ignore", locked: false }],
-        { confirmedLocked: ["/p/b.jpg"] }
-      );
+      expect(client.patchLocks).toHaveBeenCalledWith("/m/test.db", [
+        { file_path: "/p/b.jpg", locked: false },
+      ]);
+      expect(client.patchDecisions).not.toHaveBeenCalled();
     });
 
     it("an unlock: Undo locks the rows again", async () => {
@@ -1988,14 +2017,16 @@ describe("useAppStore action slice (bulk-decide)", () => {
       useAppStore.setState((s) => {
         s.manifest.groups[0].items[0].user_decision = "ignore"; // was ""
       });
-      vi.mocked(client.patchDecisions).mockReset().mockResolvedValueOnce({ updated: 1 });
+      vi.mocked(client.patchDecisions).mockReset();
+      vi.mocked(client.patchLocks).mockReset().mockResolvedValueOnce({ updated: 1 });
       await useAppStore.getState().undoBulk();
 
-      expect(client.patchDecisions).toHaveBeenCalledWith(
-        "/m/test.db",
-        [{ file_path: "/p/a.jpg", decision: "ignore", locked: true }],
-        { confirmedLocked: [] }
-      );
+      expect(client.patchLocks).toHaveBeenCalledWith("/m/test.db", [
+        { file_path: "/p/a.jpg", locked: true },
+      ]);
+      expect(client.patchDecisions).not.toHaveBeenCalled();
+      const row = useAppStore.getState().manifest.groups[0].items[0];
+      expect(row).toMatchObject({ user_decision: "ignore", is_locked: true });
     });
 
     it("only rows whose decision changed count", async () => {
@@ -2868,7 +2899,9 @@ describe("a second 409 accumulates the confirmed rows (A8, M1)", () => {
       .mockResolvedValueOnce(conflict409({ code: "locked_paths", locked_paths: [A] }))
       .mockResolvedValueOnce(conflict409({ code: "locked_paths", locked_paths: [B] }));
 
+    lockedElsewhere(A);
     await useAppStore.getState().executeDecisions({ scopePaths: [A, B] });
+    lockedElsewhere(B);
     await useAppStore
       .getState()
       .executeDecisions({ scopePaths: [A, B], confirmedLocked: [A] });
@@ -2893,7 +2926,7 @@ describe("a second 409 accumulates the confirmed rows (A8, M1)", () => {
   });
 
   it("restore: round 1's confirmed row stays named when B locks after the dialog", async () => {
-    seedManifest([makeGroup(1, [A, B])]);
+    seedManifest([]); // both were skipped
     vi.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(conflict409({ code: "locked_paths", locked_paths: [A] }))
       .mockResolvedValueOnce(conflict409({ code: "locked_paths", locked_paths: [B] }));

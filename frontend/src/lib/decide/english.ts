@@ -26,6 +26,10 @@ export const ENGLISH = {
   "web.decide.message.locked_singular": "{n} locked file not changed.",
   "web.decide.message.locked_plural": "{n} locked files not changed.",
   "web.decide.message.undone": "Undone. Group {g} is open again, as it was.",
+  "web.decide.message.undone_part":
+    "Undone for group {g}. Files changed since then stay as they are: {n}.",
+  "web.decide.message.undone_none":
+    "There is nothing left to undo in group {g}: its files were changed since.",
   "web.decide.message.decided_before": "You decided this group before.",
   "web.decide.message.last_group": "This is the last group left.",
   "web.decide.message.no_earlier": "There is no earlier group.",

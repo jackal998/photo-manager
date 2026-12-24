@@ -12,6 +12,7 @@
 import { ApiConflictError } from "../api/client";
 import type { Group } from "../api/types";
 import { ALSO, filesNotSaved } from "../lib/apiErrorText";
+import { accumulateConfirmed } from "../lib/confirmedLocks";
 import { NOT_LOADED, textOf, type ListOnScreen, type ListWrite } from "./listOnScreen";
 import type { AppStore, ImmerSetFn, LockConflict } from "./types";
 
@@ -29,6 +30,8 @@ export interface Press<T> extends ListWrite<T> {
   ask?: (refusal: ApiConflictError) => boolean;
   /** Store changes as soon as it is known that it was not saved. */
   failed?: (state: AppStore) => void;
+  /** It was saved, and only its answer got lost. */
+  landed?: (state: AppStore) => void;
   /** Tells the failure somewhere else; false: it could not. */
   tell?: (error: unknown) => boolean;
   /** Not the user's: it follows a press by itself and leaves its message alone. */
@@ -73,6 +76,21 @@ export const isLockRefusal = (error: unknown): error is ApiConflictError =>
 
 /** For `LockConflict.notSaved`. */
 export const stoppedByLock = (name: string) => `${name}: 409 Conflict: locked_paths`;
+
+/** The question about a press on some files, to answer it for exactly these. */
+export const aboutFiles = (
+  manifestPath: string,
+  files: readonly string[],
+  lockedPaths: readonly string[],
+  confirmedLocked: readonly string[] = []
+) => ({
+  // H1: rows confirmed before stay in the reopened dialog. The server names only
+  // the others, so without this the next re-send would drop them.
+  paths: accumulateConfirmed(confirmedLocked, files, lockedPaths),
+  manifestPath,
+  originalPaths: [...files],
+  notSaved: stoppedByLock(filesNotSaved(files.length)),
+});
 
 /** Nobody has answered it: what it was about is not saved, and that is told. */
 function dropQuestion({ manifest, execute }: AppStore): void {
@@ -137,18 +155,24 @@ export function createPresses(
   }
 
   async function notSaved<T>(args: Press<T>, own: Sent, error: unknown): Promise<Outcome> {
-    const { list, change, sets = () => [] } = args;
-    // Only a refusal is sure to have saved nothing.
-    const read = error instanceof ApiConflictError ? undefined : listOnScreen.reread(list);
+    const { list, change, sets = () => [], failed, landed } = args;
+    const isRefused = error instanceof ApiConflictError;
+    const read = isRefused ? undefined : listOnScreen.reread(list);
     const left = await new Promise<readonly string[]>((settled) => {
       unsaved = [...unsaved, { own, left: sets(), settled }];
       answered(own, []);
     });
-    if (left.length === 0 && sets().length > 0) return { is: "replaced" };
-    await read;
-    const { path, groups } = get().manifest;
-    const isThere = read && change && path === list && areIn(groups, args.files);
-    if (isThere && change(groups) === groups) return { is: "saved" };
+    const isReplaced = left.length === 0 && sets().length > 0;
+    if (!isReplaced && (await read)) {
+      const { path, groups } = get().manifest;
+      const isThere = change && path === list && areIn(groups, args.files);
+      if (isThere && change(groups) === groups) {
+        if (landed) set(landed);
+        return { is: "saved" };
+      }
+    }
+    if (failed && !isRefused) set(failed);
+    if (isReplaced) return { is: "replaced" };
     tell(args, left, error);
     return { is: "failed", error, isLast: own.isLast };
   }
@@ -177,7 +201,8 @@ export function createPresses(
       answered(own, sets(answer));
       return { is: "saved" };
     } catch (error) {
-      if (failed) set(failed);
+      // Only a refusal is sure to have saved nothing; for the others see `notSaved`.
+      if (failed && error instanceof ApiConflictError) set(failed);
       if (textOf(error) === NOT_LOADED) {
         answered(own, sets());
         void listOnScreen.reread(list);

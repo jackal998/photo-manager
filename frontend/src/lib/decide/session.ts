@@ -2,6 +2,7 @@
 // groups seen, and the choices that were not saved. Pure steps from one state to
 // the next; store/decideView.ts adds saving and the outside world.
 
+import type { GroupUndo } from "@/store/types";
 import type { Point } from "./closeUp";
 import { initialChoice, orderFiles } from "./choice";
 import type { ListIndex } from "./listIndex";
@@ -79,6 +80,15 @@ const FAILED = {
 /** "left": the group still needs a look. "handled": its earlier decision holds. */
 export const failedText = (what: keyof typeof FAILED, g: number, isLocked = false): Text =>
   text(FAILED[what][isLocked ? 1 : 0], { g });
+
+/** What an Undo did. @param locked files that the user left out, for their lock */
+export function undoneText(g: number, does: GroupUndo, locked: number): Text {
+  const n = does.left + locked;
+  if (n === 0) return text("message.undone", { g });
+  return does.restored > 0 || does.isReopened
+    ? text("message.undone_part", { g, n })
+    : text("message.undone_none", { g });
+}
 
 /** The group has left the list. */
 export const GONE = text("message.save_failed_gone");

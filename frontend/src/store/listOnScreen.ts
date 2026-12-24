@@ -29,6 +29,8 @@ export interface ListWrite<T> {
   change?: Change;
   /** Store changes that belong to the press. */
   pressed?: StoreChange;
+  /** What it sends depends on the list: when a write before it got no answer, read first. */
+  mustKnow?: boolean;
   /** @param groups the list as the server has it when this request goes out */
   send: (groups: Group[]) => Promise<T>;
   /** The list after the write; null when the answer does not fit the list shown. */
@@ -49,8 +51,8 @@ export interface ListOnScreen {
     list: string,
     opened: (state: AppStore, data: ManifestResponse) => void
   ): Promise<void>;
-  /** Read the open list again; the view stays as it is. */
-  reread(list: string): Promise<void>;
+  /** Read the open list again; the view stays as it is. False: it could not be read. */
+  reread(list: string): Promise<boolean>;
   /** A request that must not wait for the writes before it, or hold up later ones. */
   besideWrites<T>(args: Omit<ListWrite<T>, "change" | "pressed">): Promise<T>;
   /** Put a failure on the screen, and say so when it is about another list. */
@@ -79,9 +81,9 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
   /** What the server last said about the open list, while a write is waiting. */
   let confirmed: Group[] = [];
   let loads = 0;
-  const rereads = new Map<string, Promise<void>>();
-  /** A write of this list may or may not have landed, and it could not be read again. */
-  let inDoubt: string | null = null;
+  const rereads = new Map<string, Promise<boolean>>();
+  /** Lists that were not read since a write that may or may not have landed. */
+  const inDoubt = new Set<string>();
 
   const isOpen = (list: string) => get().manifest.path === list;
   const waitingFor = (list: string) => waiting.filter((write) => write.list === list);
@@ -128,8 +130,16 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
     }
   }
 
+  /** Read the list after a write that got no answer. */
+  async function readAgain(list: string): Promise<Group[]> {
+    const { groups } = await getManifest(list);
+    inDoubt.delete(list);
+    if (isOpen(list)) learn(list, groups);
+    return groups;
+  }
+
   async function write<T>(args: ListWrite<T>): Promise<T> {
-    const { list, change = (groups) => groups, send, saved, done } = args;
+    const { list, change = (groups) => groups, mustKnow = false, send, saved, done } = args;
     const shown = get().manifest.groups;
     const entry: Waiting = { list, change };
     confirmed = serverHas(list);
@@ -137,16 +147,23 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
     show(change(shown), args.pressed);
     return inOrder(list, async () => {
       try {
-        const answer = await send(isOpen(list) ? serverHas(list) : shown);
+        const known =
+          mustKnow && inDoubt.has(list)
+            ? await readAgain(list)
+            : isOpen(list)
+              ? serverHas(list)
+              : shown;
+        const answer = await send(known);
         const groups = isOpen(list)
           ? (saved(answer, serverHas(list)) ?? (await groupsAgain(list)))
           : undefined;
         settle(entry, groups, (state) => done?.(state, answer));
-        if (inDoubt === list) void reread(list);
+        if (inDoubt.has(list)) void reread(list);
         return answer;
       } catch (error) {
         settle(entry, withLocksOf(error, serverHas(list)));
-        if (inDoubt === list) void reread(list);
+        if (inDoubt.has(list)) void reread(list);
+        if (!(error instanceof ApiConflictError)) inDoubt.add(list);
         throw error;
       }
     });
@@ -172,7 +189,7 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
         if (turn !== loads) return;
         const { manifest_path: path, groups } = data;
         const isOther = !isOpen(path);
-        inDoubt = null;
+        inDoubt.delete(path);
         confirmed = groups;
         show(withWaiting(path, groups), (state) => {
           state.manifest.path = path;
@@ -185,22 +202,21 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
     }
   }
 
-  function reread(list: string): Promise<void> {
+  function reread(list: string): Promise<boolean> {
     const waits = rereads.get(list); // it will see it all
     if (waits !== undefined) return waits;
     const read = inOrder(list, async () => {
       await Promise.resolve(); // `rereads` has it first
       rereads.delete(list);
-      if (!isOpen(list)) return;
+      if (!isOpen(list)) return false;
       try {
-        const { groups } = await getManifest(list);
-        if (!isOpen(list)) return;
-        inDoubt = null;
-        learn(list, groups);
+        await readAgain(list);
+        return isOpen(list);
       } catch {
         // The next write tries again. What led here is on the screen already, and
         // Execute compares the list with the file before it deletes anything.
-        inDoubt = list;
+        inDoubt.add(list);
+        return false;
       }
     });
     rereads.set(list, read);
@@ -221,7 +237,7 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
       if (wasBusy || isBusy() || tasksStarted() !== started) void reread(list);
       return answer;
     } catch (error) {
-      if (inDoubt === list || !(error instanceof ApiConflictError)) void reread(list);
+      if (inDoubt.has(list) || !(error instanceof ApiConflictError)) void reread(list);
       throw error;
     }
   }

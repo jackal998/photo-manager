@@ -5,8 +5,8 @@
 // answer is the truth, for the rows and for what Undo restores.
 
 import { ApiConflictError, decideGroup as postDecideGroup, patchDecisions } from "../api/client";
-import type { RowState } from "../api/types";
-import { accumulateConfirmed } from "../lib/confirmedLocks";
+import type { Group, RowState } from "../api/types";
+import { undoneToast } from "../lib/bulkApplyToast";
 import {
   asMarkedState,
   changedRows,
@@ -21,14 +21,23 @@ import {
 } from "../lib/groupState";
 import { groupNeedsLook } from "../lib/needsLook";
 import { decideGroupOf, setRows } from "../lib/patchGroups";
+import { undoOf, undoOnItsWay, withoutUnseenDeletes, type FileChange } from "../lib/undoRows";
 import type { ListOnScreen } from "./listOnScreen";
-import { isLockRefusal, lookAt, stoppedByLock, type Outcome, type Presses } from "./presses";
+import {
+  aboutFiles,
+  isLockRefusal,
+  lookAt,
+  stoppedByLock,
+  type Outcome,
+  type Presses,
+} from "./presses";
 import type {
   AppActions,
   AppStore,
   DecideGroupArgs,
   GroupDecision,
   GroupDecisionResult,
+  GroupUndo,
   ImmerSetFn,
   PressedGroup,
   UndoToast,
@@ -39,8 +48,11 @@ type GroupDecisionActions = Pick<
   "decideGroup" | "keepBest" | "keepAsMarked" | "undoGroupDecision"
 >;
 
-/** The last decision as the server saved it; null inside while it is not saved. */
-let lastSent: { id: number; saved: GroupDecision | null } | null = null;
+/**
+ * The last decision as the server saved it; `saved` is null while it is not saved.
+ * `lost`: why its answer never came, while nobody knows whether it was saved.
+ */
+let lastSent: { id: number; saved: GroupDecision | null; lost: unknown } | null = null;
 
 function decisionToast(decision: GroupDecision, id: number): UndoToast {
   const deletes = decision.after.filter((row) => row.decision === "delete").length;
@@ -127,11 +139,9 @@ export function createGroupDecisionActions(
     };
     const askAboutLocks = (lockedPaths: readonly string[]) =>
       presses.ask({
-        paths: accumulateConfirmed(confirmedLocked, filePaths, lockedPaths),
+        ...aboutFiles(manifestPath, filePaths, lockedPaths, confirmedLocked),
         op: "decide-group",
-        manifestPath,
         notSaved: stoppedByLock(`Group ${groupNumber} not saved`),
-        originalPaths: [...filePaths],
         groupNumber,
         decide: {
           deletePaths: [...wanted.deletePaths],
@@ -177,22 +187,31 @@ export function createGroupDecisionActions(
     // Nothing the user can see changes: nothing to report and nothing to undo.
     const isReported = rowsChange || wasLeft;
     const shownAs = new Map(after.map((row) => [row.file_path, row.decision]));
-    const sent: NonNullable<typeof lastSent> = { id, saved: null };
+    const sent: NonNullable<typeof lastSent> = { id, saved: null, lost: null };
     if (isReported) lastSent = sent;
     const outcome = await presses.send<GroupDecision>({
       list: manifestPath,
       files: filePaths,
       name: () => notSavedName(groupNumber, filePaths, wasLeft),
-      // With the answer: the files that are now as the window showed them.
-      sets: (saved = decision) => [
-        ...saved.after.filter((row) => shownAs.get(row.file_path) === row.decision).map(pathOf),
-        lookAt(filePaths),
-      ],
+      // With the answer: the files that are now as the window showed them. When its
+      // Undo is on its way, only what that one will bring back as shown.
+      sets: (saved = decision) => {
+        const { groupDecision } = get();
+        const isUndoing = groupDecision?.id === id && groupDecision.undoing;
+        const set = saved.after.filter((row) => shownAs.get(row.file_path) === row.decision);
+        const all = [...set.map(pathOf), lookAt(filePaths)];
+        return isUndoing ? withoutLost(all, decision, saved) : all;
+      },
       ask: (refusal) => askAboutLocks(refusal.lockedPaths ?? []),
       failed: (state) => {
         if (state.groupDecision?.id !== id) return;
         state.groupDecision = null;
         if (isGroupToast(state.toast)) state.toast = null;
+      },
+      // Its Undo stays offered, for what the window showed.
+      landed: () => {
+        sent.saved = decision;
+        sent.lost = null;
       },
       change: decideGroupOf(filePaths[0], wanted, confirmedLocked),
       pressed: (state) => {
@@ -208,12 +227,16 @@ export function createGroupDecisionActions(
           delete_paths: [...wanted.deletePaths],
           lock_paths: [...wanted.lockPaths],
           confirmed_locked: [...confirmedLocked],
+        }).catch((error: unknown) => {
+          if (!(error instanceof ApiConflictError)) sent.lost = error;
+          throw error;
         });
         sent.saved = {
           ...decision,
           before: withoutUnseenDeletes(saved.before, before),
           after: saved.after,
-          handledBefore: saved.handled_before,
+          // The window had not shown it handled: then its Undo opens it again.
+          handledBefore: saved.handled_before && wasHandled,
         };
         return sent.saved;
       },
@@ -268,57 +291,63 @@ export function createGroupDecisionActions(
         return { ok: false, reason: "nothing" };
       }
       const { id } = decision;
-      const excluded = new Set(opts.excludePaths ?? []);
-      const rowsBack = (d: GroupDecision) =>
-        changedRows(d.before, d.after).filter((row) => !excluded.has(row.file_path));
-
-      const filePaths = decision.after.map((row) => row.file_path);
-      const takeBack = (d: GroupDecision) =>
-        setRows(rowsBack(d), { filePaths, value: d.handledBefore });
+      const sent = lastSent?.id === id ? lastSent : { saved: decision, lost: null };
+      const now = () => sent.saved ?? decision;
+      const undo = undoOnItsWay(get().manifest.groups, () => changesOf(now(), opts.excludePaths));
+      const filePaths = decision.after.map(pathOf);
+      const change = (groups: Group[]) =>
+        setRows(undo.of(groups).rows, { filePaths, value: now().handledBefore })(groups);
+      let isReopened = false;
       /** A newer decision has its own message and its own Undo. */
       const finish = (state: AppStore, isDone: boolean) => {
         if (state.groupDecision?.id !== id) return;
         state.groupDecision = isDone ? null : { ...state.groupDecision, undoing: false };
         if (!isGroupToast(state.toast) || state.toast === null) return;
-        if (isDone) state.toast = null;
+        const { rows, left } = undo.sent();
+        const reopened = isReopened ? decision.groupNumber : null;
+        const counts = { restored: rows.length, left: left.length };
+        if (isDone) state.toast = undoneToast(nextToastId, counts, reopened);
         else state.toast.undoing = false;
       };
 
       const confirmed = opts.confirmedLocked ?? [];
-      const sent = lastSent?.id === id ? lastSent : { saved: decision };
       const outcome = await presses.send<GroupDecision | null>({
         list: manifestPath,
         files: filePaths,
         name: () => "Undo not saved",
+        mustKnow: true,
         sets: (saved = decision) =>
-          saved === null ? [] : [...rowsBack(saved).map(pathOf), lookAt(filePaths)],
-        ask: (refusal) => {
-          if (get().groupDecision?.id !== id) return false;
-          const rowPaths = rowsBack(sent.saved ?? decision).map(pathOf);
-          return presses.ask({
-            paths: accumulateConfirmed(confirmed, rowPaths, refusal.lockedPaths ?? []),
+          saved === null ? [] : withoutLost([...undo.paths(), lookAt(filePaths)], decision, saved),
+        ask: (refusal) =>
+          get().groupDecision?.id === id &&
+          presses.ask({
+            ...aboutFiles(manifestPath, undo.paths(), refusal.lockedPaths ?? [], confirmed),
             op: "undo",
-            manifestPath,
             notSaved: stoppedByLock("Undo not saved"),
-            originalPaths: rowPaths,
             undoId: id,
             undoesGroup: true,
-          });
-        },
+          }),
         // The message stays: without it nothing on the screen could take the
         // decision back.
         failed: (state) => finish(state, false),
-        change: takeBack(decision),
+        change,
         pressed: (state) => {
           if (state.groupDecision !== null) state.groupDecision.undoing = true;
           if (isGroupToast(state.toast) && state.toast !== null) state.toast.undoing = true;
         },
-        send: async () => {
+        send: async (groups) => {
           // The decision went out before its Undo, so its answer is here by now.
-          const { saved } = sent;
-          // It was never saved, and that is told.
+          const { saved, lost } = sent;
+          // Nobody knows yet what there is to take back.
+          if (lost !== null) throw lost;
+          // It was refused, and that is told.
           if (saved === null) return null;
-          const rows = rowsBack(saved);
+          const { rows } = undo.send(groups);
+          isReopened = isOpenedBy(saved, groups);
+          // Of a group that a Skip took out of the list, only the file knows it.
+          const isThere = groupOf(groups, filePaths) !== undefined;
+          const mayReopen = isReopened || (!isThere && !saved.handledBefore);
+          if (rows.length === 0 && !mayReopen) return saved;
           await patchDecisions(
             manifestPath,
             rows.map((row) => ({ ...row })),
@@ -329,13 +358,64 @@ export function createGroupDecisionActions(
           );
           return saved;
         },
-        saved: (saved, all) => (saved === null ? all : takeBack(saved)(all)),
+        saved: (saved, all) => (saved === null ? all : change(all)),
         done: (state) => finish(state, true),
+        landed: (state) => finish(state, true),
       });
       if (outcome.is === "saved" && sent.saved === null) return { ok: false, reason: "nothing" };
-      return resultOf(outcome);
+      const { rows, left } = undo.sent();
+      return outcome.is === "saved"
+        ? { ok: true, undo: { restored: rows.length, left: left.length, isReopened } }
+        : resultOf(outcome);
     },
   };
+}
+
+/** What the decision made of each file; the shared rule says what its Undo touches. */
+function changesOf(
+  { before, after }: GroupDecision,
+  excludePaths: readonly string[] = []
+): FileChange[] {
+  const made = new Map(after.map((row) => [row.file_path, row]));
+  return before.flatMap((row) => {
+    const now = made.get(row.file_path);
+    return now === undefined || excludePaths.includes(row.file_path)
+      ? []
+      : [{ before: row, after: { decision: now.decision, locked: now.locked } }];
+  });
+}
+
+/** What an Undo pressed now would do, for the message that comes at once. */
+export function undoNow(
+  decision: GroupDecision,
+  groups: readonly Group[],
+  excludePaths?: readonly string[]
+): GroupUndo {
+  const { rows, left } = undoOf(groups, changesOf(decision, excludePaths));
+  return { restored: rows.length, left: left.length, isReopened: isOpenedBy(decision, groups) };
+}
+
+/** The group of these files. Some of them can have been skipped since. */
+function groupOf(groups: readonly Group[], filePaths: readonly string[]): Group | undefined {
+  const paths = new Set(filePaths);
+  return groups.find((group) => group.items.some((row) => paths.has(row.file_path)));
+}
+
+function isOpenedBy({ after, handledBefore }: GroupDecision, groups: readonly Group[]): boolean {
+  return !handledBefore && groupOf(groups, after.map(pathOf))?.handled === true;
+}
+
+/**
+ * `set` without what was on its way when the group was decided and did not get there.
+ * An Undo goes back to the group without it, so it has to be told as not saved.
+ */
+function withoutLost(set: string[], shown: GroupDecision, saved: GroupDecision): string[] {
+  const marks = new Map(shown.before.map((row) => [row.file_path, row.decision]));
+  const lost = saved.before
+    .filter((row) => marks.get(row.file_path) !== row.decision)
+    .map(pathOf);
+  if (shown.handledBefore !== saved.handledBefore) lost.push(lookAt(shown.after.map(pathOf)));
+  return set.filter((one) => !lost.includes(one));
 }
 
 const pathOf = (row: RowState) => row.file_path;
@@ -347,19 +427,6 @@ function resultOf(outcome: Outcome): GroupDecisionResult {
     return { ok: false, reason: "failed", isLast, isLocked: isLockRefusal(error) };
   }
   return { ok: false, reason: outcome.is === "asked" ? "locked" : "replaced" };
-}
-
-/**
- * What Undo brings back. The clearing of a delete mark can have failed just before
- * the decision; the user has seen the file without it, so it must not come back.
- */
-function withoutUnseenDeletes(saved: RowState[], seen: readonly RowState[]): RowState[] {
-  const seenAs = new Map(seen.map((row) => [row.file_path, row.decision]));
-  return saved.map((row) =>
-    row.decision === "delete"
-      ? { ...row, decision: seenAs.get(row.file_path) ?? row.decision }
-      : row
-  );
 }
 
 /**
