@@ -13,11 +13,12 @@ The measure works on a small copy of each picture (a :class:`Signature`,
    difference and reaches zero at :data:`OPPOSITE_COLOUR`. So the same view
    re-toned or re-exposed keeps most of its credit, and a different thing in
    the same place keeps little.
-3. **Placement.** One picture may be a crop of the other or slightly
-   shifted. The measure is taken with the pictures laid over each other
-   full-frame (when their shapes agree) and at the best cross-correlation
-   window in each direction; the credit is scaled by the share of the wider
-   picture the overlap covers, and the highest result is the answer.
+3. **Placement.** One picture may be a crop of the other, or the camera
+   moved a little between the two. The measure is taken with the pictures
+   laid over each other full-frame and at their best shift (both only when
+   their shapes agree), and at the best cross-correlation window in each
+   direction; the credit is scaled by the share of the wider picture the
+   overlap covers, and the highest result is the answer.
 
 :func:`percent` turns the number into the label a row shows: 100 only for
 byte-identical files, at most :data:`SHOWN_CAP` for everything else.
@@ -31,6 +32,8 @@ from functools import cached_property
 
 import numpy as np
 from PIL import Image
+
+from scanner.camera_moved import best_shift
 
 SIGNATURE_SIDE = 256
 GLANCE_SIDE = 64
@@ -286,6 +289,25 @@ def _same_shape(a: Signature, b: Signature) -> bool:
     return abs(a.size[1] / a.size[0] - b.size[1] / b.size[0]) / (b.size[1] / b.size[0]) < 0.005
 
 
+def _measure_shifted(a: Signature, b: Signature) -> float:
+    """Credit of the part both pictures show at their best shift, times the share
+    of the picture that part covers. For two pictures of one shape."""
+    size = _fit(a.size, _SEARCH_SIDE)
+    grey_a, grey_b = (np.asarray(sig._grey.resize(size, Image.BOX), dtype=np.float64) for sig in (a, b))
+    _, down, right = best_shift(grey_a, grey_b)
+    if down == right == 0:
+        return 0.0  # the full-frame placement measures this one
+    width, height = size
+    x, y = right / width, down / height
+
+    def shared(sig: Signature, x: float, y: float) -> Signature:
+        w, h = sig.size
+        box = (max(x, 0) * w, max(y, 0) * h, min(1 + x, 1) * w, min(1 + y, 1) * h)
+        return Signature(sig._colour.crop(tuple(round(side) for side in box)))
+
+    return _measure(shared(a, x, y), shared(b, -x, -y), _FULL_FRAME) * (1 - abs(x)) * (1 - abs(y))
+
+
 def similarity(a: Signature, b: Signature) -> float:
     """How alike ``a`` and ``b`` look, 0 (nothing in common) to 1."""
     results: list[float] = []
@@ -294,6 +316,7 @@ def similarity(a: Signature, b: Signature) -> float:
         results.append(_measure(a, b, _FULL_FRAME))
         if results[0] >= _CAP_VALUE:
             return results[0]
+        results.append(_measure_shifted(a, b))
     for cont, inner in ((a, b), (b, a)):
         for box in _placements(cont, inner):
             if box == _FULL_FRAME:

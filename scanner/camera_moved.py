@@ -13,9 +13,9 @@ import numpy as np
 from scanner.grey_store import GREY_SIDE
 
 _SIDE = 64
-# The largest shift, in pixels of 64: about a fifth of the picture.
-_REACH = 12
 _BLUR = 3
+# The largest shift, as a share of the picture.
+_REACH = 3 / 16
 
 # Correlation of the parts that lie over each other. Measured on two libraries of 17,000
 # and 26,000 pictures, for pairs with a near pHash and a far dHash: these limits take two
@@ -24,14 +24,11 @@ _BLUR = 3
 _LIGHT_MIN = 0.70
 _EDGES_MIN = 0.40
 
-_SIZE = 2 * _SIDE  # room for the shift: nothing wraps around
-_SHIFTS = np.r_[0:_REACH + 1, _SIZE - _REACH:_SIZE]
-
 
 def same_scene(grey_a: bytes, grey_b: bytes) -> bool:
     """``grey_a`` and ``grey_b`` are grey signatures (:mod:`scanner.grey_store`)."""
     a, b = _picture(grey_a), _picture(grey_b)
-    return _best_fit(a, b) >= _LIGHT_MIN and _best_fit(_edges(a), _edges(b)) >= _EDGES_MIN
+    return best_shift(a, b)[0] >= _LIGHT_MIN and best_shift(_edges(a), _edges(b))[0] >= _EDGES_MIN
 
 
 def _picture(grey: bytes) -> np.ndarray:
@@ -48,23 +45,35 @@ def _edges(picture: np.ndarray) -> np.ndarray:
     return picture - window[:_SIDE, :_SIDE] / (width * width)
 
 
-def _spectrum(picture: np.ndarray) -> np.ndarray:
-    return np.fft.rfft2(picture, (_SIZE, _SIZE))
+def best_shift(a: np.ndarray, b: np.ndarray) -> tuple[float, int, int]:
+    """``(fit, down, right)`` of the shift at which ``b`` fits best on ``a``, both grey
+    pictures of one size. The fit is the correlation over the shared part only; pixel
+    ``(y, x)`` of ``b`` lies on ``(y + down, x + right)`` of ``a``."""
+    size = tuple(2 * side for side in a.shape)  # room for the shift: nothing wraps around
+    down, right = (_shifts(side) for side in a.shape)
 
+    def spectrum(picture: np.ndarray) -> np.ndarray:
+        return np.fft.rfft2(picture, size)
 
-def _best_fit(a: np.ndarray, b: np.ndarray) -> float:
-    """The highest correlation over all shifts, each taken over the shared part only."""
     a, b = a - a.mean(), b - b.mean()
-    ones = _spectrum(np.ones_like(a))
-    fa, fb = _spectrum(a), _spectrum(b)
+    ones = spectrum(np.ones_like(a))
+    fa, fb = spectrum(a), spectrum(b)
     sums = np.stack([
         ones * ones.conj(),
         fa * fb.conj(),
         fa * ones.conj(), ones * fb.conj(),
-        _spectrum(a * a) * ones.conj(), ones * _spectrum(b * b).conj(),
+        spectrum(a * a) * ones.conj(), ones * spectrum(b * b).conj(),
     ])
-    n, ab, sum_a, sum_b, sum_a2, sum_b2 = np.fft.irfft2(sums, (_SIZE, _SIZE))[:, _SHIFTS][:, :, _SHIFTS]
+    n, ab, sum_a, sum_b, sum_a2, sum_b2 = np.fft.irfft2(sums, size)[:, down][:, :, right]
     # The floor of 1 keeps a flat part from dividing by zero; it then fits nothing.
     spread_a = np.maximum(sum_a2 - sum_a * sum_a / n, 1)
     spread_b = np.maximum(sum_b2 - sum_b * sum_b / n, 1)
-    return float(((ab - sum_a * sum_b / n) / np.sqrt(spread_a * spread_b)).max())
+    fit = (ab - sum_a * sum_b / n) / np.sqrt(spread_a * spread_b)
+    row, column = np.unravel_index(np.argmax(fit), fit.shape)
+    return float(fit[row, column]), int(down[row]), int(right[column])
+
+
+def _shifts(side: int) -> np.ndarray:
+    """Every shift looked at; a negative one also counts from the end, as an index does."""
+    reach = round(side * _REACH)
+    return np.r_[0:reach + 1, -reach:0]
