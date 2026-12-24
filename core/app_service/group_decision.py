@@ -15,6 +15,10 @@ from core.app_service.lock_gate import apply_gated_writes, verdict_from_named
 from infrastructure.manifest_repository import DecisionWrite, ManifestRepository, ManifestTxn
 
 
+# Weakest first: what counts when a list holds one file in two rows.
+_DECISIONS = ("", "ignore", "delete")
+
+
 def _group_now(tx: ManifestTxn, file_paths: Collection[str]) -> tuple[str, dict[str, dict[str, Any]], bool]:
     """``(group id, its files as they are now by path, handled)``.
 
@@ -26,11 +30,14 @@ def _group_now(tx: ManifestTxn, file_paths: Collection[str]) -> tuple[str, dict[
         raise ValueError("group_changed")
     group_id = group_ids.pop()
     rows = tx.group_rows(group_id)
-    # Old manifests store "keep" for what is "" everywhere else (#425).
-    state = {
-        path: {"file_path": path, "decision": "" if decision == "keep" else decision, "locked": locked}
-        for path, decision, locked, _ in rows
-    }
+    state: dict[str, dict[str, Any]] = {}
+    for path, decision, locked, _ in rows:
+        # Old manifests store "keep" for what is "" everywhere else (#425).
+        decision = "" if decision == "keep" else decision
+        if path in state:  # a mark or a lock on either row holds for the file
+            decision = max(decision, state[path]["decision"], key=_DECISIONS.index)
+            locked = locked or state[path]["locked"]
+        state[path] = {"file_path": path, "decision": decision, "locked": locked}
     if state.keys() != set(file_paths):
         raise ValueError("group_changed")
     return group_id, state, any(handled for *_, handled in rows)
@@ -83,10 +90,13 @@ def decide_group(
         ValueError("group_changed"): the group holds other files than ``file_paths`` now.
         ValueError("locked_paths", [...], matched_total): a locked file would change
             and is not named in ``confirmed_locked``.
-        ValueError: ``delete_paths`` and ``lock_paths`` overlap or name other files.
+        ValueError: ``delete_paths`` and ``lock_paths`` overlap or name other files, or
+            ``file_paths`` names a file twice.
     """
     if not Path(manifest_path).is_file():  # sqlite would create the file
         raise FileNotFoundError(f"Manifest not found: {manifest_path!r}")
+    if len(set(file_paths)) != len(file_paths):
+        raise ValueError("file_paths names a file twice")
     deletes, locks = set(delete_paths), set(lock_paths)
     if deletes & locks:
         raise ValueError("a file cannot be in both delete_paths and lock_paths")

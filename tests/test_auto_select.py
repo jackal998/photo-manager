@@ -1198,3 +1198,38 @@ class TestIdenticalToKeeper:
             aggressive=True, confirm_below="medium", rules=DEFAULT_RULES,
         )
         assert trace == {"/copy.jpg": "B1:keep", "/original.jpg": "B3:delete"}
+
+
+class TestBestCopyPlan:
+    def test_the_short_way_gives_the_same_plan(self):
+        """Catches: "Keep best" marks another file for delete because a group looked plain."""
+        import random
+        from types import SimpleNamespace
+
+        from core.services.auto_select import _full_best_copy_plan, _plain_best_copy_plan, best_copy_plan
+
+        rng = random.Random(20261225)
+        short = full = 0
+        for _ in range(20_000):
+            # Few names, scores and hashes, so ties, repeated paths and equal files are common.
+            burst = rng.random() < 0.3
+            group = [
+                SimpleNamespace(
+                    file_path=f"/{rng.choice('abcde')}.{rng.choice(['jpg', 'JPG', 'heic', 'dng', 'tif', 'mov'])}",
+                    score=rng.choice([None, 0.0, 0.3, 0.3, 0.9, 0.9]),
+                    action=rng.choice(["", "KEEP", "UNDATED", "EXACT", "REVIEW_DUPLICATE"]),
+                    match_confidence=rng.choice([None, "low", "medium", "high"]),
+                    content_group_id=rng.choice([None, "p1", "p2"]) if burst else None,
+                    source_hash=rng.choice([None, "h1", "h2"]),
+                    content_identifier=rng.choice([None, "C1"]),
+                    shot_date=rng.choice([None, "2024-01-01T00:00:00"]),
+                )
+                for _ in range(rng.randint(1, 6))
+            ]
+            expected = _full_best_copy_plan(group)
+            assert best_copy_plan(group) == expected, group
+            if _plain_best_copy_plan(group) is None:
+                full += 1
+            else:
+                short += 1
+        assert min(short, full) > 5_000  # both ways were really taken

@@ -733,6 +733,38 @@ def best_copy_plan(records: Iterable) -> tuple[set[str], set[str]]:
             a manifest row under other names, so they are adapted here. All are of
             one group, hence the constant ``group_id``.
     """
+    records = list(records)
+    plan = _plain_best_copy_plan(records)
+    return _full_best_copy_plan(records) if plan is None else plan
+
+
+def _plain_best_copy_plan(records: list) -> tuple[set[str], set[str]] | None:
+    """The plan of a group no special rule applies to, None for any other group.
+
+    The review asks for the plan of every group it shows, and most are like this.
+    Only a burst and a RAW keeper protect further rows (:func:`_protected_rows`), and
+    a row that is no copy goes only by its file hash, which the plan does not use.
+    ``test_the_short_way_gives_the_same_plan`` compares it with the full way.
+    """
+    if any(getattr(rec, "content_group_id", None) is not None for rec in records):
+        return None
+    scored = [rec for rec in records if rec.score is not None]
+    if not scored:
+        return set(), set()
+    keeper = min(scored, key=lambda rec: (-rec.score, rec.file_path)).file_path
+    if _is_raw_path(keeper):
+        return None
+    return {keeper}, {
+        rec.file_path
+        for rec in scored
+        if rec.file_path != keeper
+        and getattr(rec, "action", "") in _DUPLICATE_ACTIONS
+        and getattr(rec, "match_confidence", None) != "low"
+    }
+
+
+def _full_best_copy_plan(records: list) -> tuple[set[str], set[str]]:
+    """The plan through the rules that the scan uses too."""
     rows = [
         SimpleNamespace(
             group_id="g",

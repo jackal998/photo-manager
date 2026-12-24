@@ -158,7 +158,8 @@ async def post_decide_group(body: DecideGroupRequest) -> DecideGroupResult:
         409 locked_paths (a locked file would change and is not named in
             confirmed_locked) — same detail shape as bulk-decide's 409
         409 group_changed (the group holds other files now than file_paths)
-        422 delete_paths and lock_paths overlap or name other files, or other error
+        422 delete_paths and lock_paths overlap or name other files, file_paths
+            names a file twice, or other error
         Nothing is written unless the answer is 200.
     """
     try:
