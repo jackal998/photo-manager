@@ -12,7 +12,7 @@ Classification rules:
   pHash hamming == 0, all RAW            → "" all (same, #824)
   pHash hamming 1–threshold AND dHash agrees → REVIEW_DUPLICATE (#524 gate)
   the same with dHash apart, but the pictures fit after a small shift
-                                         → REVIEW_DUPLICATE (GROUPING 21)
+                                         → one group, no verdict (GROUPING 21)
   pHash near-dup, shot times disagree or both PNG → REVIEW_DUPLICATE, confidence
                                             low (dedup-core research 2026-11-05 class B)
   no EXIF date                           → UNDATED
@@ -321,24 +321,6 @@ def _dhash_vote(a: HashResult, b: HashResult, dhash_threshold: int) -> str:
     return "agree" if distance <= dhash_threshold else "disagree"
 
 
-def _structure_vote(a: HashResult, b: HashResult, dhash_threshold: int) -> str:
-    """:func:`_dhash_vote`, with a second look at a ``"disagree"`` (GROUPING 21).
-
-    dHash also disagrees when the camera moved a little between two shots of one
-    scene. ``same_scene`` allows for that. It is not asked for a PNG: screens of
-    one app share their frame, and would all fit each other.
-    """
-    vote = _dhash_vote(a, b, dhash_threshold)
-    if vote != "disagree" or a.grey128 is None or b.grey128 is None:
-        return vote
-    if "png" in (a.record.file_type, b.record.file_type):
-        return vote
-    try:
-        return "agree" if same_scene(a.grey128.bytes(), b.grey128.bytes()) else vote
-    except OSError:
-        return vote  # store read failed: counted by the store, logged by scan_runner
-
-
 def _screenshot_pair(a: HashResult, b: HashResult) -> bool:
     """dedup-core research 2026-11-05 class B — both files are PNG.
 
@@ -459,7 +441,7 @@ def classify(
     # union-find edges (#538 — a true transitive closure, decoupled from
     # classification so a genuine near-dup is never orphaned; #824 — plus the
     # complementary edges for exact buckets that get no dedup decision).
-    phash_edges, phash_hints = _classify_phash(
+    phash_edges, phash_hints, dhash_apart = _classify_phash(
         records, rows, threshold, source_priority, mean_color_threshold,
         min_phash_entropy_bits, dhash_threshold, min_phash_dimension,
         bktree_min_candidates, min_phash_quality,
@@ -472,7 +454,7 @@ def classify(
         if key in rows:
             continue
         if hr.exif_date is None:
-            rows[key] = _make_row(hr, "UNDATED", reason="no EXIF DateTimeOriginal")
+            rows[key] = _make_row(hr, "UNDATED", reason=_NO_DATE_REASON)
         else:
             rows[key] = _make_row(hr, "", reason="unique")
 
@@ -489,8 +471,9 @@ def classify(
     if burst_stacks:
         _mark_burst_stacks(rows)
     burst_edges = _burst_edges(records) if group_bursts else []
-    if burst_edges:
-        skipped_pairs = _join_bursts(rows, pair_edges, burst_edges)
+    moved_edges = _moved_edges(rows, dhash_apart, burst_edges)
+    if burst_edges or moved_edges:
+        skipped_pairs = _join_shots(rows, pair_edges, burst_edges, moved_edges)
         if burst_stacks:
             _mark_burst_stacks(rows, spare_exact=True)
     for path in skipped_pairs:
@@ -685,12 +668,12 @@ def _classify_phash(
     # Near-duplicate scan: compare all pairs with hamming distance ≤ threshold.
     # Returns the union-find edges (#538 — a true transitive closure, decoupled
     # from classification).
-    near_edges, near_hints = _classify_near_duplicates(
+    near_edges, near_hints, dhash_apart = _classify_near_duplicates(
         candidates, rows, threshold, source_priority, mean_color_threshold,
         dhash_threshold, bktree_min_candidates,
         screenshot_demotion=screenshot_demotion,
     )
-    return exact_edges + near_edges, hints + near_hints
+    return exact_edges + near_edges, hints + near_hints, dhash_apart
 
 
 # Pixel-identity gate for an EXACT format duplicate (pHash 0, different bytes).
@@ -951,7 +934,7 @@ def _format_verdict(
     pHash, pixels differ), never an EXACT one."""
     if not _gates_pass(keeper, duplicate, mean_color_threshold, dhash_threshold):
         return None
-    vote = _structure_vote(keeper, duplicate, dhash_threshold)
+    vote = _dhash_vote(keeper, duplicate, dhash_threshold)
     # EXACT means pixel-identical, not just pHash 0: pHash is greyscale, so
     # a colour grade, a resize or the next frame of a burst also hashes 0.
     same_pixels = _pixels_identical(keeper, duplicate)
@@ -1122,7 +1105,7 @@ def _gates_pass(
     or a mono edit (owner decision 2026-11-09, blind round 2 case C016). Mean
     colour decides only the pHash-only fallback, where no second structural
     signal exists."""
-    vote = _structure_vote(a, b, dhash_threshold)
+    vote = _dhash_vote(a, b, dhash_threshold)
     if vote == "disagree":
         return False
     return vote == "agree" or _mean_color_passes(a, b, mean_color_threshold)
@@ -1227,11 +1210,12 @@ def _mean_color_passes(a: HashResult, b: HashResult, threshold: int) -> bool:
 # 4 groups where a larger dated PNG was the duplicate of a smaller undated JPEG.
 # "20": burst grouping (owner decision 2026-12-23). In the default mode a run of
 # shots from one camera (make and model) with gaps of at most BURST_MAX_GAP_S is
-# one group, whatever the pictures show (``_burst_edges``, ``_join_bursts``). It
+# one group, whatever the pictures show (``_burst_edges``, ``_join_shots``). It
 # joins groups and never makes a row a duplicate. The other mode is GROUPING 19.
 # Measured on a 20,761-shot library: 0 unrelated in about 70 judged pairs.
 # "21": a near pHash pair whose dHash disagrees is one scene after all when the two
-# pictures fit after a small shift (``_structure_vote``, scanner/camera_moved.py).
+# pictures fit after a small shift (``_moved_edges``, scanner/camera_moved.py). Like a
+# burst it joins groups and never makes a row a duplicate.
 # Found on 19,177 files never used before: of 391 near pairs left apart, 216 were
 # shot within a minute, and all 36 of those looked at were one scene.
 GROUPING_STRATEGY_VERSION = "21"
@@ -1381,7 +1365,7 @@ def _classify_near_duplicates(
     that a later high pair could have flagged.
     """
     if not _IMAGEHASH_AVAILABLE:
-        return [], []
+        return [], [], []
 
     # GROUPING 6: iterate in path order, so the first pair that flags a row (and
     # therefore its duplicate_of / reason) does not depend on record order.
@@ -1402,6 +1386,7 @@ def _classify_near_duplicates(
 
     edges: list[Edge] = []
     hints: list[Hint] = []
+    dhash_apart: list[tuple[HashResult, HashResult]] = []
     for i, (hr_a, hash_a) in enumerate(hashes):
         # hr_a may already be classified — it still serves as a comparator so
         # transitively-similar files connect into one component.
@@ -1414,8 +1399,10 @@ def _classify_near_duplicates(
             # independent dHash must also agree (or be unavailable). A
             # "disagree" verdict means the two scenes only collided on the
             # coarse pHash → not a real near-dup → no edge, no classification.
-            vote = _structure_vote(hr_a, hr_b, dhash_threshold)
+            # The pair gets a second look at the end (``_moved_edges``).
+            vote = _dhash_vote(hr_a, hr_b, dhash_threshold)
             if vote == "disagree":
+                dhash_apart.append((hr_a, hr_b))
                 continue
             # #462 mean-colour gate, GROUPING 16: read only for the pHash-only
             # fallback (dHash unavailable). Two agreeing structures are one
@@ -1465,7 +1452,7 @@ def _classify_near_duplicates(
                            f"{ordered[0].record.path.name}",
                     match_confidence=confidence,
                 )
-    return edges, hints
+    return edges, hints, dhash_apart
 
 
 def _edge_confidence(vote: str, note: Optional[str]) -> str:
@@ -1526,6 +1513,9 @@ BURST_PREFIX = "burst stack (keep all): "
 BURST_JOIN_REASON = (
     f"same burst (one camera, shots at most {BURST_MAX_GAP_S} s apart)"
 )
+_NO_DATE_REASON = "no EXIF DateTimeOriginal"
+# The same as the burst reason, for two shots of one scene with the camera moved a little.
+MOVED_JOIN_REASON = "same scene, the camera moved a little"
 # GROUPING 10 (G7) — appended to an unjoined pair member whose cluster would
 # have bridged two groups that content kept apart.
 _PAIR_SKIPPED_SUFFIX = "; pair link skipped: its stills are in different groups"
@@ -1607,17 +1597,65 @@ def _burst_edges(records: list[HashResult]) -> list[Edge]:
     return edges
 
 
-def _join_bursts(
-    rows: dict[str, ManifestRow], pair_edges: list[Edge], burst_edges: list[Edge]
+def _moved_edges(
+    rows: dict[str, ManifestRow],
+    dhash_apart: list[tuple[HashResult, HashResult]],
+    burst_edges: list[Edge],
+) -> list[Edge]:
+    """GROUPING 21: an edge for a pair with a near pHash and a far dHash, when the two
+    pictures show one scene with the camera moved a little (``same_scene``).
+
+    A pair that is in one group already, also through another pair, is not compared.
+    Neither is a PNG: screens of one app share their frame and would all fit."""
+    parent: dict[str, str] = {}
+
+    def find(x: str) -> str:
+        while x in parent:
+            x = parent[x]
+        return x
+
+    def join(a: str, b: str) -> None:
+        a, b = find(a), find(b)
+        if a != b:
+            parent[b] = a
+
+    for path, row in rows.items():
+        if row.group_id is not None:
+            join(row.group_id, path)
+    for a, b, _ in burst_edges:
+        join(a, b)
+    edges: list[Edge] = []
+    for hr_a, hr_b in dhash_apart:
+        a, b = str(hr_a.record.path), str(hr_b.record.path)
+        if hr_a.grey128 is None or hr_b.grey128 is None or find(a) == find(b):
+            continue
+        if "png" in (hr_a.record.file_type, hr_b.record.file_type):
+            continue
+        try:
+            fits = same_scene(hr_a.grey128.bytes(), hr_b.grey128.bytes())
+        except OSError:
+            continue  # store read failed: counted by the store, logged by scan_runner
+        if fits:
+            join(a, b)
+            edges.append((a, b, "high"))
+    return edges
+
+
+def _join_shots(
+    rows: dict[str, ManifestRow],
+    pair_edges: list[Edge],
+    burst_edges: list[Edge],
+    moved_edges: list[Edge],
 ) -> list[str]:
-    """GROUPING 20: merge the content groups that the burst edges link.
+    """GROUPING 20 and 21: merge the content groups that a burst or a moved camera
+    links.
 
     ``rows`` already carry their content groups. Each one goes in whole (every
-    member linked to its group's first path), so a burst can merge groups but
+    member linked to its group's first path), so this can merge groups but
     never split one. ``pair_edges`` are read again because a Live clip may now
     follow a still that had no group before. In every merged group each row
     remembers its content group in ``content_group_id``. No action or confidence
-    moves: a frame that only the burst brought in stays undecided.
+    moves: a shot that only came in this way stays undecided.
     Returns the skipped pair members, as ``_assign_group_ids`` does."""
     content_group = {path: row.group_id or path for path, row in rows.items()}
     whole: list[Edge] = [
@@ -1625,18 +1663,21 @@ def _join_bursts(
         for path, row in rows.items()
         if row.group_id is not None and row.group_id != path
     ]
-    skipped = _assign_group_ids(rows, whole + pair_edges + burst_edges)
+    skipped = _assign_group_ids(rows, whole + pair_edges + burst_edges + moved_edges)
     parts: dict[str, set[str]] = {}
     for path, row in rows.items():
         if row.group_id is not None:
             parts.setdefault(row.group_id, set()).add(content_group[path])
     frames = {path for a, b, _ in burst_edges for path in (a, b)}
+    moved = {path for a, b, _ in moved_edges for path in (a, b)}
     for path, row in rows.items():
         if row.group_id is None or len(parts[row.group_id]) < 2:
             continue
         row.content_group_id = content_group[path]
-        if path in frames and row.reason == "unique":
+        if row.reason == "unique" and path in frames:
             row.reason = BURST_JOIN_REASON
+        elif path in moved and row.reason in ("unique", _NO_DATE_REASON):
+            row.reason = MOVED_JOIN_REASON
     return skipped
 
 
@@ -1666,7 +1707,7 @@ def _relabel_burst(
         row.action = ""
         row.match_confidence = "high"
         row.reason = BURST_PREFIX + f"{n} frames over {span:.0f} s"
-        if old not in ("", "unique", BURST_JOIN_REASON):
+        if old not in ("", "unique", BURST_JOIN_REASON, MOVED_JOIN_REASON):
             row.reason += f"; {old}"
 
 

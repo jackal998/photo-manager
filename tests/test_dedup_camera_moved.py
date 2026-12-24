@@ -10,7 +10,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from scanner.dedup import classify
+from core.services.auto_select import non_keepers_for_aggressive_delete, top_score_path_per_group
+from core.services.auto_select_rules import LEGACY_RULES
+from scanner import dedup
+from scanner.dedup import MOVED_JOIN_REASON, classify
 from scanner.grey_store import GreyBytes
 from tests.test_dedup_exact_pixels import _hr
 
@@ -39,11 +42,11 @@ def _window(scene: np.ndarray, down: int = 0, right: int = 0) -> GreyBytes:
     return GreyBytes(np.clip(part + 128, 0, 255).astype(np.uint8).tobytes())
 
 
-def _grouped(grey_a: GreyBytes | None, grey_b: GreyBytes | None, file_type: str = "jpeg") -> bool:
+def _grouped(grey_a, grey_b, type_a: str = "jpeg", type_b: str = "jpeg") -> bool:
     rows = classify([
-        _hr(f"/a/one.{file_type}", "s1", phash=PHASH_A, dhash=DHASH_A, grey128=grey_a, file_type=file_type),
-        _hr(f"/a/two.{file_type}", "s2", phash=PHASH_B, dhash=DHASH_B, grey128=grey_b, file_type=file_type),
-    ])
+        _hr(f"/a/one.{type_a}", "s1", phash=PHASH_A, dhash=DHASH_A, grey128=grey_a, file_type=type_a),
+        _hr(f"/a/two.{type_b}", "s2", phash=PHASH_B, dhash=DHASH_B, grey128=grey_b, file_type=type_b),
+    ], screenshot_demotion=False)
     groups = {Path(row.source_path).name: row.group_id for row in rows}
     assert len(groups) == 2
     return None not in groups.values() and len(set(groups.values())) == 1
@@ -68,12 +71,55 @@ def test_the_same_things_in_another_place_are_another_picture():
     assert not _grouped(_window(ROOM + THINGS), _window(THINGS - ROOM * 1.5))
 
 
-def test_screens_of_one_app_stay_apart():
+@pytest.mark.parametrize("types", [("png", "png"), ("png", "jpeg"), ("jpeg", "png")])
+def test_screens_of_one_app_stay_apart(types):
     """Their frame is the same on every screen, so they would all fit each other."""
-    assert not _grouped(_window(ROOM + THINGS), _window(ROOM + THINGS, 0, 5), file_type="png")
+    assert not _grouped(_window(ROOM + THINGS), _window(ROOM + THINGS, 0, 5), *types)
 
 
 @pytest.mark.parametrize("other", [None, GreyBytes(bytes([90]) * 128 * 128)], ids=["no small picture", "one flat colour"])
 def test_a_picture_that_cannot_be_compared_joins_nothing(other):
     assert not _grouped(_window(ROOM + THINGS), other)
     assert not _grouped(other, other)
+
+
+class _BrokenStore:
+    def bytes(self) -> bytes:
+        raise OSError("disk gone")
+
+
+def test_a_small_picture_that_cannot_be_read_joins_nothing():
+    assert not _grouped(_window(ROOM + THINGS), _BrokenStore())
+
+
+def _four_shots() -> list:
+    """Two copies of one shot, and two of the next one with the camera moved."""
+    here, there = _window(ROOM + THINGS), _window(ROOM + THINGS, 0, 13)
+    return [
+        _hr("/a/1.jpg", "s1", phash=PHASH_A, dhash=DHASH_A, grey128=here),
+        _hr("/a/1 smaller.jpg", "s2", phash=PHASH_A, dhash=DHASH_A, grey128=here, width=2000, height=1500),
+        _hr("/a/2.jpg", "s3", phash=PHASH_B, dhash=DHASH_B, grey128=there),
+        _hr("/a/2 smaller.jpg", "s4", phash=PHASH_B, dhash=DHASH_B, grey128=there, width=2000, height=1500),
+    ]
+
+
+def test_a_joined_shot_is_never_marked_for_delete():
+    """Catches: Keep best deletes the second shot because its group has a better one."""
+    rows = {Path(r.source_path).name: r for r in classify(_four_shots())}
+    assert len({r.group_id for r in rows.values()}) == 1
+    assert rows["2.jpg"].action == ""
+    assert rows["2.jpg"].reason == MOVED_JOIN_REASON
+    for name, score in {"1.jpg": 0.9, "1 smaller.jpg": 0.4, "2.jpg": 0.5, "2 smaller.jpg": 0.1}.items():
+        rows[name].score = score
+    scored = list(rows.values())
+    keepers = top_score_path_per_group(scored)
+    marked = non_keepers_for_aggressive_delete(scored, keepers, rules=LEGACY_RULES)
+    assert {Path(p).name for p in marked} == {"1 smaller.jpg", "2 smaller.jpg"}
+
+
+def test_pictures_in_one_group_already_are_not_compared_again(monkeypatch):
+    """Catches: a day of look-alike photos takes minutes, every pair compared."""
+    asked = []
+    monkeypatch.setattr(dedup, "same_scene", lambda a, b: not asked.append(1))
+    classify(_four_shots())
+    assert len(asked) == 1
