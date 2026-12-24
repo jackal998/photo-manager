@@ -97,6 +97,7 @@ Each entry lives in its Area file under [`features/`](features/). The table belo
 | [Scan grouping — same-moment bursts become a stack](features/scan.md#scan-grouping--same-moment-bursts-become-a-stack) | Scan |
 | [Scan walk — recycle-bin / system folders are never walked](features/scan.md#scan-walk--recycle-bin--system-folders-are-never-walked) | Scan |
 | [Scan walk — skip-on-error traversal](features/scan.md#scan-walk--skip-on-error-traversal) | Scan |
+| [Scan — a damaged HEIC is skipped, not fatal](features/scan.md#scan--a-damaged-heic-is-skipped-not-fatal) | Scan |
 | [Set Action dialog — dual-section Simple + Regex view](features/set-action-dialog.md#set-action-dialog--dual-section-simple--regex-view) | Set Action dialog |
 | [Set Action dialog — geometry persistence](features/set-action-dialog.md#set-action-dialog--geometry-persistence) | Set Action dialog |
 | [Set Action dialog — live preview + validation](features/set-action-dialog.md#set-action-dialog--live-preview--validation) | Set Action dialog |
