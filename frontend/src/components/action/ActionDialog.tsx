@@ -222,6 +222,8 @@ export function ActionDialog() {
     }) => {
       try {
         await applyBulkDecide(opts);
+        // It failed: nothing was applied, and the message is only shown in here.
+        if (useAppStore.getState().action.actionError !== null) return;
         // Recent patterns (#741 sub-item B): record AFTER a successful apply
         // (mirrors Qt's A9/#347 ordering — a pattern that never actually
         // applied should never enter Recent). Numeric fields are excluded:

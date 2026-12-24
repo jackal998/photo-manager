@@ -268,6 +268,19 @@ def run(*, base_url: str) -> None:
                 "#893 — editing the regex line did not stick; the seed must be "
                 "a starting value, not a lock."
             )
+
+            # A failed Apply (#942): the dialog stays open and says so.
+            page.route(
+                "**/api/action/bulk-decide",
+                lambda route: route.continue_()
+                if route.request.post_data_json["preview"]
+                else route.fulfill(status=500, body="broken on purpose"),
+            )
+            page.get_by_test_id(ACTION_ACTION_COMBO).select_option("__ignore__")
+            page.get_by_test_id(ACTION_BTN_APPLY).click()
+            dialog = page.get_by_test_id(ACTION_DIALOG)
+            dialog.get_by_role("alert").wait_for(state="visible", timeout=5_000)
+            assert dialog.is_visible(), "#942: a failed Apply closed the dialog"
     finally:
         import shutil
 

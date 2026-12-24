@@ -45,7 +45,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
 
   // Local editable copies of the three keys.
   const [prunePref, setPrunePref] = useState<PrunePref>("ask");
-  const [autotuneReadKnee, setAutotuneReadKnee] = useState<boolean>(false);
+  const [autotuneReadKnee, setAutotuneReadKnee] = useState<boolean>(true);
   // sorting.defaults is unknown shape — edit as a JSON string.
   const [sortingDefaultsRaw, setSortingDefaultsRaw] = useState<string>("");
   const [sortingError, setSortingError] = useState<string | null>(null);
@@ -62,7 +62,8 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
     if (!open) return;
     const v = settings.values;
     setPrunePref(normalizePrunePref(v["ui.prune_singletons"]));
-    setAutotuneReadKnee(Boolean(v["ui.scan_dialog.autotune_read_knee"]));
+    // Never saved means on, as in the Scan dialog.
+    setAutotuneReadKnee(v["ui.scan_dialog.autotune_read_knee"] !== false);
     setSortingDefaultsRaw(
       v["sorting.defaults"] !== null
         ? JSON.stringify(v["sorting.defaults"], null, 2)
