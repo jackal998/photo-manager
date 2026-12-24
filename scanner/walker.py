@@ -105,6 +105,9 @@ class FileRecord:
     misnamed: bool = False   # True if magic bytes differ from file extension
     # Modification time of the very bytes the hash pass read; None until then.
     mtime_ns: int | None = None
+    # What the system says this file is, whatever path led to it: its number and when
+    # it was created. Taken with ``mtime_ns``, from the open file.
+    file_id: tuple[int, int] | None = None
 
 
 def scan_sources(

@@ -11,6 +11,7 @@ from typing import Optional
 
 import pytest
 
+from scanner.facts import Fingerprint
 from core.services.auto_select import top_score_path_per_group
 
 
@@ -658,9 +659,10 @@ class TestRuleToggles:
 
 
 def _live_row(path, group, score, *, action="", cid=None, confidence="high"):
-    return _Row(
-        path, group, score,
-        match_confidence=confidence, action=action, content_identifier=cid,
+    # Clips of one capture are copies of one file unless a test says otherwise.
+    return _File(
+        path, group, score, match_confidence=confidence, action=action,
+        content_identifier=cid, source_hash=path[-4:],
     )
 
 
@@ -922,14 +924,182 @@ class TestLiveVideoRule:
         assert "/b/IMG_1.MOV" not in deletes
 
 
+    def test_a_clip_goes_only_when_the_same_clip_stays(self):
+        """Catches: the photo of a copy goes and takes a clip with it that plays
+        something else than the clip that stays."""
+        from core.services.auto_select_rules import DEFAULT_RULES
+
+        rows = _live_scene()
+        rows[2].source_hash = "another clip"
+        deletes, trace = _live_plan(rows, DEFAULT_RULES)
+        assert deletes == {"/b/IMG_1.HEIC"}
+        assert trace.get("/b/IMG_1.MOV") != "B6:delete"
+        # Same sound and picture, the time told in UTC: the same clip.
+        for row in rows:
+            row.picture_digest = Fingerprint(b"clip", frozenset()) if row.source_path.endswith("MOV") else None
+        rows[2].shot_date = "2024-01-01T02:00:00"
+        assert "/b/IMG_1.MOV" in _live_plan(rows, DEFAULT_RULES)[0]
+        # The clip that stays was stripped of the place.
+        for row in rows:
+            if row.source_path == "/b/IMG_1.MOV":
+                row.picture_digest = Fingerprint(b"clip", frozenset({("lat", 25.0), ("lon", 121.5)}))
+        assert "/b/IMG_1.MOV" not in _live_plan(rows, DEFAULT_RULES)[0]
+
+
 @dataclass
 class _File(_Row):
     """A row with what the scan knows about the file itself."""
 
     source_hash: str = ""
-    picture_digest: bytes | None = None
+    picture_digest: Any = None  # bytes stand for a fingerprint without a date or place
     shot_date: str | None = "2024-01-01T10:00:00"
     file_size_bytes: int | None = 1_000_000
+    pixel_width: int | None = None
+    pixel_height: int | None = None
+    gps_present: int = 0
+    exif_tag_count: int | None = 3
+    duplicate_of: str | None = None
+
+    def __post_init__(self) -> None:
+        if isinstance(self.picture_digest, bytes):
+            self.picture_digest = Fingerprint(self.picture_digest, frozenset())
+
+
+class TestUnprovenCopies:
+    """The scan calls a file an exact copy after comparing small grey pictures. Only
+    the same picture data may be marked. Every "stays" case was a file the scan of a
+    real library marked, or would have."""
+
+    def _plan(self, *rows: _File, level: str = "medium", **rules: bool) -> tuple[int, set[str], set[str]]:
+        from dataclasses import replace
+
+        from core.services.auto_select import doubt_unproven_copies, groups_needing_look, plan_auto_select
+        from core.services.auto_select_rules import DEFAULT_RULES
+
+        given = {"confirm_below": level, "rules": replace(DEFAULT_RULES, **rules)}
+        doubted = doubt_unproven_copies(rows, **given)
+        self.stamped, deletes = plan_auto_select(rows, aggressive=True, doubted=doubted, **given)
+        return len(doubted), deletes, groups_needing_look(rows, level)
+
+    def _pair(self, **copy) -> list[_File]:
+        same = {"match_confidence": "high", "picture_digest": b"same"}
+        return [
+            _File("/kept.jpg", "g1", 0.9, source_hash="k", **same),
+            _File("/copy.jpg", "g1", 0.5, **{"action": "EXACT", "source_hash": "c", **same, **copy}),
+        ]
+
+    @pytest.mark.parametrize("copy", [
+        {},
+        {"shot_date": None},
+        {"source_hash": "k", "picture_digest": None, "shot_date": "2020-01-01T00:00:00", "exif_tag_count": None},
+    ], ids=["only metadata differs", "without a date", "same bytes"])
+    def test_a_proven_copy_goes(self, copy):
+        assert self._plan(*self._pair(**copy)) == (0, {"/copy.jpg"}, set())
+
+    @pytest.mark.parametrize("copy", [
+        {"picture_digest": b"other"},
+        {"picture_digest": None},
+        {"shot_date": "2024-01-01T18:00:00"},
+        {"gps_present": 1},
+        {"file_size_bytes": 9_000_000},
+        {"exif_tag_count": None},
+        {"picture_digest": Fingerprint(b"same", frozenset({("text", "Taipei")}))},
+    ], ids=["other colours or quality", "damaged", "another time", "the only place", "holds more", "metadata not read",
+            "a fact the kept one lacks"])
+    def test_anything_else_stays_and_asks_for_a_look(self, copy):
+        """The better file is still suggested: it carries the stamp."""
+        assert self._plan(*self._pair(**copy)) == (1, set(), {"g1"})
+        assert self.stamped == {"/kept.jpg"}
+
+    def test_no_file_is_suggested_when_a_similar_one_is_uncertain_too(self):
+        kept, copy = self._pair(picture_digest=b"other")
+        similar = _File("/similar.jpg", "g1", 0.4, action="REVIEW_DUPLICATE", match_confidence="low")
+        self._plan(kept, copy, similar)
+        assert self.stamped == set()
+
+    def test_what_the_kept_file_holds_more_does_not_matter(self):
+        kept, copy = self._pair()
+        kept.picture_digest = Fingerprint(b"same", frozenset({("text", "Taipei")}))
+        assert self._plan(kept, copy)[1] == {"/copy.jpg"}
+
+    def test_it_goes_only_when_the_user_lets_similar_photos_go(self):
+        """B8 off at Medium marks similar photos. At High it does not, so an unproven
+        copy must not slip through as an exact one."""
+        assert self._plan(*self._pair(picture_digest=b"other"), b8=False)[1] == {"/copy.jpg"}
+        assert self._plan(*self._pair(picture_digest=b"other"), b8=False, level="high")[1] == set()
+
+    def test_the_twin_must_be_a_file_that_stays(self):
+        first, second = self._pair(picture_digest=b"other")
+        third = _File("/third.jpg", "g1", 0.4, action="EXACT", match_confidence="high", picture_digest=b"other")
+        assert self._plan(first, second, third) == (2, set(), {"g1"})
+
+    @pytest.mark.parametrize(("fingerprint", "look"), [(b"same", set()), (b"other", {"g1"})])
+    def test_a_kept_copy_that_differs_from_its_original_asks_for_a_look(self, fingerprint, look):
+        """Catches: the group counts as settled, while two different files stay in it."""
+        copy, original = self._pair(action="", picture_digest=fingerprint)
+        copy.action, copy.duplicate_of = "EXACT", original.source_path
+        _, deletes, needs_look = self._plan(copy, original)
+        assert needs_look == look
+        assert deletes == (set() if look else {original.source_path})
+
+    def test_a_twin_that_stays_but_is_no_keeper_counts(self):
+        """The copy belongs to the second picture of the group, which stays too."""
+        first, second = self._pair(picture_digest=b"other")
+        original = _File("/original.jpg", "g1", 0.6, action="REVIEW_DUPLICATE", match_confidence="high", picture_digest=b"other")
+        assert self._plan(first, second, original)[:2] == (0, {"/copy.jpg"})
+
+
+class TestReducedCopyCandidates:
+    """Which files are worth decoding. Every "not" case is a file whose loss the
+    comparison of the two pictures could not see."""
+
+    LARGE = {"pixel_width": 4000, "pixel_height": 3000, "file_size_bytes": 3_000_000}
+    SMALL = {"pixel_width": 1280, "pixel_height": 960, "file_size_bytes": 200_000}
+
+    def _pairs(self, copy: dict, kept: dict, *more: _File, names=("/copy.jpg", "/kept.jpg")) -> list[tuple[str, str]]:
+        from core.services.auto_select import reduced_copy_candidates
+
+        rows = [
+            _File(names[0], "g1", 0.2, **{**self.SMALL, "action": "REVIEW_DUPLICATE", "shot_date": None, **copy}),
+            _File(names[1], "g1", 0.9, **{**self.LARGE, "action": "", **kept}),
+            *more,
+        ]
+        return [(a.source_path, b.source_path) for a, b in reduced_copy_candidates(rows[::-1])]
+
+    def test_an_undated_smaller_file_beside_a_dated_larger_one(self):
+        assert self._pairs({}, {}) == [("/copy.jpg", "/kept.jpg")]
+
+    @pytest.mark.parametrize(("copy", "kept"), [
+        ({"shot_date": "2024-01-01T10:00:00"}, {}),
+        ({}, {"shot_date": None}),
+        ({"pixel_width": 4000, "pixel_height": 3000}, {}),
+        ({"file_size_bytes": 3_000_001}, {}),
+        ({"pixel_width": None}, {}),
+        ({"file_size_bytes": None}, {}),
+        ({"action": ""}, {}),
+        ({"action": "EXACT"}, {}),
+    ], ids=["copy dated", "kept undated", "as many pixels", "more bytes", "unknown size", "unknown bytes",
+            "an original", "already exact"])
+    def test_not_worth_a_look(self, copy, kept):
+        assert self._pairs(copy, kept) == []
+
+    @pytest.mark.parametrize("names", [("/copy.mp4", "/kept.jpg"), ("/copy.dng", "/kept.jpg"), ("/copy.jpg", "/kept.dng")])
+    def test_videos_and_raw_files_are_left_alone(self, names):
+        assert self._pairs({}, {}, names=names) == []
+
+    def test_a_photo_with_its_own_live_video_is_left_alone(self):
+        clip = _File("/copy.mov", "g1", None, action="", content_identifier="live")
+        assert self._pairs({"content_identifier": "live"}, {}, clip) == []
+
+    def test_only_a_file_that_stays_counts(self):
+        """Compared with a file that is deleted too, both would be gone."""
+        goes = _File("/large-but-goes.jpg", "g1", 0.5, action="EXACT", **{**self.LARGE, "pixel_width": 5000})
+        assert self._pairs({}, {}, goes) == [("/copy.jpg", "/kept.jpg")]
+        assert self._pairs({}, {"pixel_width": 1000, "pixel_height": 900}, goes) == []
+
+    def test_in_a_burst_the_copy_is_compared_with_its_own_frame(self):
+        other = _File("/a-other-frame.jpg", "g1", 0.95, action="", content_group_id="c2", **self.LARGE)
+        assert self._pairs({"content_group_id": "c1"}, {"content_group_id": "c1"}, other) == [("/copy.jpg", "/kept.jpg")]
 
 
 class TestIdenticalToKeeper:

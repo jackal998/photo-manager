@@ -38,10 +38,10 @@ const RULE_SPECS: readonly RuleSpec[] = [
     id: "B3",
     testid: SCAN_RULE_B3,
     label: "web.scan.rule_b3_label",
-    labelDefault: "Exact copies: mark the extra copies for delete",
+    labelDefault: "Copies of the same picture: mark the extra copies for delete",
     help: "web.scan.rule_b3_off",
     helpDefault:
-      "When off, exact copies are left undecided. Used by Also mark all other files for delete.",
+      "A copy is an identical file, or one that differs only in its metadata. When off, copies are left undecided. Used by Also mark all other files for delete.",
     aggressiveOnly: true,
   },
   {
@@ -88,7 +88,7 @@ const RULE_SPECS: readonly RuleSpec[] = [
     id: "B8",
     testid: SCAN_RULE_B8,
     label: "web.scan.rule_b8_label",
-    labelDefault: "People and pets: delete only exact copies",
+    labelDefault: "Similar photos: never mark for delete, only copies of the same picture",
     help: "web.scan.rule_b8_off",
     helpDefault:
       "When off, a near-duplicate can be marked for delete at the Medium threshold. Used by Also mark all other files for delete.",

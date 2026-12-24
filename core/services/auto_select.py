@@ -31,10 +31,11 @@ from collections import defaultdict
 from itertools import groupby
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Iterable
+from typing import Collection, Iterable
 
 from core.services.auto_select_rules import LEGACY_RULES, RuleToggles
 from core.services.live_photo import content_identifier, live_photo_stills
+from scanner.facts import held_by
 from scanner.media import RAW_EXTENSIONS, is_video
 
 # #824 — extensions the scanner types as ``raw``. This is
@@ -361,19 +362,80 @@ def _same_picture(row: object, keeper: object) -> bool:
     """True when ``row`` holds nothing that ``keeper`` does not hold too.
 
     Either the two files have the same bytes, or everything in them except their
-    metadata is the same (``picture_digest``), they were taken at the same known
-    time, and ``row`` is not notably larger. A row without these fields never
-    matches."""
+    metadata is the same (``picture_digest``), the metadata of ``row`` was read,
+    every date and place in it is in ``keeper`` too, and ``row`` is not notably
+    larger. "Has a place" would not do: some apps hand out a file with place 0, 0.
+    Without an ``exif_tag_count`` nothing was read (no exiftool, or it failed on
+    this file), so "no date, no place" would be a guess. Two videos may name their
+    time differently: one in local time, one in UTC, or by its end. A row without
+    these fields never matches."""
     source_hash = getattr(row, "source_hash", None)
     if source_hash and source_hash == getattr(keeper, "source_hash", None):
         return True
-    digest = getattr(row, "picture_digest", None)
-    if digest is None or digest != getattr(keeper, "picture_digest", None):
+    going = getattr(row, "picture_digest", None)
+    kept_one = getattr(keeper, "picture_digest", None)
+    if going is None or kept_one is None or going.content != kept_one.content:
         return False
-    if not row.shot_date or row.shot_date != keeper.shot_date:
+    if not held_by(kept_one.facts, going.facts):
+        return False
+    if getattr(row, "exif_tag_count", None) is None:
+        return False
+    if row.shot_date and row.shot_date != keeper.shot_date:
+        if not (keeper.shot_date and is_video(row.source_path)):
+            return False
+    if getattr(row, "gps_present", 0) and not getattr(keeper, "gps_present", 0):
         return False
     size, kept = row.file_size_bytes, keeper.file_size_bytes
     return size is not None and kept is not None and size <= kept + TWIN_EXTRA_BYTES_MAX
+
+
+def _dated_or_same_bytes(row: object, keeper: object) -> bool:
+    """An original without a known date goes only for a byte copy."""
+    return bool(getattr(row, "shot_date", None)) or row.source_hash == keeper.source_hash
+
+
+def _without_a_twin(rows: list, deletes: set[str]) -> set[str]:
+    """Paths in ``deletes`` that no file staying in their group equals.
+
+    Taking them out only adds files that stay, so what is left keeps its twin."""
+    staying: dict[str, list] = defaultdict(list)
+    for row in rows:
+        if row.group_id is not None and row.source_path not in deletes:
+            staying[row.group_id].append(row)
+    return {
+        row.source_path
+        for row in rows
+        if row.source_path in deletes
+        and not any(_same_picture(row, kept) for kept in staying[row.group_id])
+    }
+
+
+def doubt_unproven_copies(
+    rows: list, *, confirm_below: str, rules: RuleToggles = LEGACY_RULES
+) -> set[str]:
+    """Lower the confidence of every ``EXACT`` row that would be marked for delete
+    although no file that stays is the same picture, and of a kept one that is not
+    the same picture as its original. Return their paths.
+
+    ``EXACT`` rests on reduced grey pictures and mean colours. Two colourings of
+    one old photo pass that, and so does a file saved again at a lower quality:
+    the kept one may be the worse. At ``"low"`` a row is never marked and its group
+    is one that needs a look. Nothing is doubted when the user lets similar photos be
+    marked (B8 off at "medium"): an unproven copy is at least a similar photo."""
+    if not rules.b8 and confirm_below == "medium":
+        return set()
+    keepers = top_score_path_per_group(rows)
+    base, _ = _aggressive_sets(rows, keepers, confirm_below=confirm_below, rules=rules)
+    unproven = _without_a_twin(rows, base)
+    originals = {row.source_path: row for row in rows if row.source_path not in base}
+    for row in rows:
+        original = originals.get(getattr(row, "duplicate_of", None))
+        if row.source_path in keepers and original and not _same_picture(original, row):
+            unproven.add(row.source_path)
+    doubted = [r for r in rows if r.source_path in unproven and r.action == "EXACT"]
+    for row in doubted:
+        row.match_confidence = "low"
+    return {row.source_path for row in doubted}
 
 
 def identical_to_keeper(
@@ -402,8 +464,59 @@ def identical_to_keeper(
         and row.source_path not in keepers
         and row.source_path not in live_videos
         and row.group_id not in needs_look
-        and any(_same_picture(row, kept) for kept in kept_by_group.get(row.group_id, ()))
+        and any(
+            _same_picture(row, kept) and _dated_or_same_bytes(row, kept)
+            for kept in kept_by_group.get(row.group_id, ())
+        )
     }
+
+
+def _area(row: object) -> int:
+    return (getattr(row, "pixel_width", None) or 0) * (getattr(row, "pixel_height", None) or 0)
+
+
+def reduced_copy_candidates(rows: list) -> list[tuple]:
+    """Return ``(copy, kept)`` for every row that may be a reduced copy of a file
+    that stays: an undated near duplicate beside a dated file with more pixels and
+    more bytes. Only a look at both pictures can confirm it.
+
+    Left out are videos, RAW files, and a photo with its own Live video, whose
+    motion the kept file may lack."""
+    keepers, _ = _protected_rows(rows, top_score_path_per_group(rows))
+    live_photos = {photo for photos in live_photo_stills(rows).values() for photo in photos}
+    kept_by_group: dict[str, list] = defaultdict(list)
+    for row in rows:
+        if (
+            row.group_id is not None
+            and row.source_path in keepers
+            and row.shot_date
+            and not is_video(row.source_path)
+            and not _is_raw_path(row.source_path)
+        ):
+            kept_by_group[row.group_id].append(row)
+    pairs = []
+    for row in rows:
+        if (
+            row.action != "REVIEW_DUPLICATE"
+            or row.shot_date
+            or row.source_path in keepers
+            or row.source_path in live_photos
+            or is_video(row.source_path)
+            or _is_raw_path(row.source_path)
+        ):
+            continue
+        larger = [
+            kept
+            for kept in kept_by_group.get(row.group_id, ())
+            if _area(kept) > _area(row) > 0
+            and (kept.file_size_bytes or 0) > (row.file_size_bytes or 0) > 0
+        ]
+        # In a burst the content group names the picture the copy belongs to.
+        content = getattr(row, "content_group_id", None)
+        same_picture = [kept for kept in larger if content and kept.content_group_id == content]
+        if same_picture or larger:
+            pairs.append((row, (same_picture or larger)[0]))
+    return pairs
 
 
 def _delete_blocker(
@@ -499,11 +612,13 @@ def _aggressive_sets(
     *,
     confirm_below: str,
     rules: RuleToggles,
+    same_clip_only: bool = False,
 ) -> tuple[set[str], set[str]]:
     """Return ``(base, followers)``: the chain's deletes and the B6 followers.
 
     ``base`` is the rule chain of :func:`_delete_blocker` alone. ``followers``
     is empty unless ``rules.b6`` is on, so with B6 off the delete set is v1's.
+    With ``same_clip_only`` (the scan) a video follows only when the same clip stays.
     """
     keepers, raw_protected = _protected_rows(rows, keepers)
     twins = identical_to_keeper(rows, keepers, confirm_below=confirm_below)
@@ -516,6 +631,8 @@ def _aggressive_sets(
     followers: set[str] = set()
     if rules.b6:
         followers = _live_video_followers(rows, base, keepers, rules=rules)
+    if same_clip_only:
+        followers -= _without_a_twin(rows, base | followers)
     return base, followers
 
 
@@ -597,6 +714,7 @@ def plan_auto_select(
     aggressive: bool,
     confirm_below: str,
     rules: RuleToggles = LEGACY_RULES,
+    doubted: Collection[str] = (),
 ) -> tuple[set[str], set[str]]:
     """Return ``(stamped, deletes)`` for the post-scan auto-select pass.
 
@@ -605,16 +723,23 @@ def plan_auto_select(
     with a below-threshold row gets no stamp; it is shown under "Needs your
     look" instead.
 
+    A row in ``doubted`` looks the same as the kept file but is not proven to be:
+    it does not hold back the stamp. The user still decides about it, and the
+    stamp shows which of the two is the better file. A doubted keeper gets none: the
+    stamp would replace its level, and with it the group's "Needs your look".
+
     Delete protection uses every group's top scorer, stamped or not, so the
     unstamped keeper of an uncertain group is never a delete candidate. In
     aggressive mode, deletes are the eligible rows of :func:`non_keepers_for_
-    aggressive_delete` (the threshold excludes below rows). No mode sets a
-    lock. Pure: no I/O.
+    aggressive_delete` (the threshold excludes below rows), less a Live video
+    whose clip would be lost. The scan calls :func:`doubt_unproven_copies` first.
+    No mode sets a lock. Pure: no I/O.
 
     Args:
         rows: ``ManifestRow``-shaped objects.
         aggressive: Whether the aggressive delete set is wanted.
         confirm_below: ``"high"`` or ``"medium"``; the threshold.
+        doubted: What :func:`doubt_unproven_copies` returned.
 
     Returns:
         ``(stamped, deletes)`` — ``stamped`` are the keeper paths to stamp
@@ -623,17 +748,22 @@ def plan_auto_select(
     """
     rows = list(rows)
     keepers = top_score_path_per_group(rows)
-    needs_look = groups_needing_look(rows, confirm_below)
+    needs_look = groups_needing_look(
+        (row for row in rows if row.source_path not in doubted), confirm_below
+    )
     stamped = {
         row.source_path
         for row in rows
-        if row.source_path in keepers and row.group_id not in needs_look
+        if row.source_path in keepers
+        and row.group_id not in needs_look
+        and row.source_path not in doubted
     }
     deletes: set[str] = set()
     if aggressive:
-        deletes = non_keepers_for_aggressive_delete(
-            rows, keepers, confirm_below=confirm_below, rules=rules
+        base, followers = _aggressive_sets(
+            rows, keepers, confirm_below=confirm_below, rules=rules, same_clip_only=True
         )
+        deletes = base | followers
     return stamped, deletes
 
 
@@ -677,7 +807,7 @@ def rule_trace(
         elif blocker in ("B3", "B4", "B8"):
             trace[row.source_path] = f"{blocker}:spared"
     _, followers = _aggressive_sets(
-        rows, keepers, confirm_below=confirm_below, rules=rules
+        rows, keepers, confirm_below=confirm_below, rules=rules, same_clip_only=True
     )
     for path in followers:
         trace[path] = "B6:delete"

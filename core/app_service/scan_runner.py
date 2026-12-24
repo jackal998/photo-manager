@@ -700,6 +700,7 @@ def _run_pipeline(
         as_completed,
     )
     from collections import OrderedDict
+    from scanner.repeats import without_repeats
     from scanner.walker import scan_sources
     from scanner.hasher import (
         HashFailure,
@@ -720,6 +721,7 @@ def _run_pipeline(
     from scanner.manifest import write_manifest, print_summary
     from scanner.scoring import apply_scoring_to_rows
     from core.app_service.similarity_pass import apply_similarity_to_rows
+    from core.app_service.small_copy_pass import name_reduced_copies
     from scanner.workers import device_key, hash_workers_for_root
     from scanner.autotune import (
         ReadKneeRamp,
@@ -1470,7 +1472,13 @@ def _run_pipeline(
         bus.failed("Scan cancelled.")
         return
 
-    hash_results = [r for r in hash_results if r is not None]
+    found = [r for r in hash_results if r is not None]
+    hash_results = without_repeats(found)
+    if len(found) > len(hash_results):
+        bus.log(
+            f"  {len(found) - len(hash_results):,} files were found twice, because two"
+            " folders lead to the same place. Each counts once."
+        )
     grey_put_failures = grey_store.failures
     _report_grey_failures(bus, grey_put_failures, "could not be stored")
 
@@ -1569,17 +1577,38 @@ def _run_pipeline(
         from collections import Counter
 
         from core.services.auto_select import (
+            doubt_unproven_copies,
             groups_needing_look,
             plan_auto_select,
             rule_trace,
         )
         confirm_below = config.auto_select_confirm_below
+        looked_at, confirmed = name_reduced_copies(
+            rows,
+            cancel_token,
+            lambda count: bus.log(f"Comparing {count:,} smaller copies without a date in full detail…"),
+        )
+        if looked_at:
+            bus.log(f"  {confirmed:,} of {looked_at:,} look like a smaller copy; they stay for you to decide.")
+        if cancel_token():
+            logger.warning("Scan cancelled by user during auto-select pass")
+            bus.failed("Scan cancelled.")
+            return
+        doubted = doubt_unproven_copies(
+            rows, confirm_below=confirm_below, rules=config.auto_select_rules
+        )
+        if doubted:
+            bus.log(
+                f"{len(doubted):,} file(s) look the same as a kept file but are not proven"
+                " to be; they stay for you to decide."
+            )
         look_groups = groups_needing_look(rows, confirm_below)
         stamped, deletes = plan_auto_select(
             rows,
             aggressive=config.auto_select_aggressive_delete,
             confirm_below=confirm_below,
             rules=config.auto_select_rules,
+            doubted=doubted,
         )
         # Traced before the KEEP stamp below rewrites row actions.
         trace = Counter(rule_trace(

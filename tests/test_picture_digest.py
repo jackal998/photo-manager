@@ -17,6 +17,7 @@ import pytest
 from PIL import Image, ImageDraw, PngImagePlugin
 
 from scanner.hasher import compute_hashes
+from scanner.facts import Fingerprint, held_by
 from scanner.picture_digest import picture_digest
 
 
@@ -29,7 +30,8 @@ def _photo(shift: int = 0) -> Image.Image:
 
 
 def _exif(
-    software: str = "camera", orientation: int = 1, colour_space: int = 1, *, adobe_rgb: bool = False, note: bytes = b""
+    software: str = "camera", orientation: int = 1, colour_space: int = 1, *, adobe_rgb: bool = False, note: bytes = b"",
+    date: str = "", place: tuple[int, int] | None = None, beside: str = "",
 ) -> bytes:
     exif = Image.Exif()
     exif[0x0131], exif[0x0112] = software, orientation
@@ -39,13 +41,19 @@ def _exif(
         details[0xA005] = {1: "R03"}
     if note:
         details[0x927C] = note
+    if date:
+        details[0x9003] = date
+    if beside:
+        exif[0x9003] = beside
+    if place:
+        exif.get_ifd(0x8825).update({1: "N", 2: (place[0], 0, 0), 3: "E", 4: (place[1], 0, 0)})
     return exif.tobytes()
 
 
 @pytest.fixture
 def scanned(tmp_path: Path):
     """The fingerprint the scan takes of a file with these bytes."""
-    def scan(data: bytes, suffix: str) -> bytes | None:
+    def scan(data: bytes, suffix: str) -> Fingerprint | None:
         path = tmp_path / f"a.{suffix}"
         path.write_bytes(data)
         return compute_hashes(path, suffix)[-1]
@@ -63,7 +71,7 @@ def _xmp(*properties: str) -> bytes:
     return (
         '<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/">'
         '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" '
-        'xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" '
+        'xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:exif="http://ns.adobe.com/exif/1.0/" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" '
         'xmlns:GCamera="http://ns.google.com/photos/1.0/camera/" ' + " ".join(properties)
         + '/></rdf:RDF></x:xmpmeta>   <?xpacket end="w"?>'
     ).encode()
@@ -95,14 +103,15 @@ class TestJpeg:
     @pytest.mark.parametrize("segments", [
         [_segment(0xE1, _exif("another tool"))],
         [CAMERA, _segment(0xE1, XMP_HEAD + RATED)],
-        [CAMERA, _segment(0xED, PHOTOSHOP + _resource(0x0404, b"keywords") + _resource(0x0425, b"check"))],
+        [CAMERA, _segment(0xE1, XMP_HEAD + _xmp('exif:DateTimeOriginal="2020-05-01T02:00:00+00:00"'))],
+        [CAMERA, _segment(0xED, PHOTOSHOP + _resource(0x0404, b"\x1c\x02\x19\x00\x06people") + _resource(0x0425, b"check"))],
         [CAMERA, _segment(0xFE, b"a caption")],
-    ], ids=["exif", "xmp", "iptc", "comment"])
+    ], ids=["exif", "xmp", "a date the scan reads", "iptc", "comment"])
     def test_rewritten_metadata_keeps_the_fingerprint(self, scanned, segments):
         """A Takeout or tagging tool rewrites these and leaves the picture alone."""
         plain = scanned(self._with(self.CAMERA), "jpeg")
         assert plain is not None
-        assert scanned(self._with(*segments), "jpeg") == plain
+        assert scanned(self._with(*segments), "jpeg").content == plain.content
 
     def test_a_re_encoded_copy_is_another_picture(self, scanned):
         """It looks the same, but the camera's own pixels are gone from it."""
@@ -120,11 +129,65 @@ class TestJpeg:
         [CAMERA, _segment(0xED, PHOTOSHOP + _resource(0x07D0, b"a clipping path"))],
         [_segment(0xE1, _exif(adobe_rgb=True))],
         [_segment(0xE1, _exif(note=b"how the HDR layer is applied"))],
+        [CAMERA, _segment(0xE1, _exif(place=(25, 121)))],
     ], ids=["orientation", "colour space", "profile", "extended xmp", "unknown", "lightroom edit", "motion photo",
-            "clipping path", "adobe rgb", "maker note"])
+            "clipping path", "adobe rgb", "maker note", "a second exif block"])
     def test_what_is_not_plain_metadata_counts(self, scanned, segments):
         plain = scanned(self._with(self.CAMERA), "jpeg")
         assert scanned(self._with(*segments), "jpeg") not in (None, plain)
+
+    @pytest.mark.parametrize("segment", [
+        _segment(0xE1, _exif(date="2020:05:01 10:00:00")),
+        _segment(0xE1, _exif(place=(25, 121))),
+        _segment(0xE1, _exif(beside="2020:05:01 10:00:00")),
+        _segment(0xE1, XMP_HEAD + _xmp('exif:GPSLatitude="25,2.1N"')),
+        _segment(0xE1, XMP_HEAD + _xmp('photoshop:DateCreated="2020-05-01"')),
+        _segment(0xE1, XMP_HEAD + _xmp('exif:DateTimeOriginal="2020-05-01T10:00"') + b"\0\0"),
+        _segment(0xE1, XMP_HEAD + _xmp('photoshop:City="Taipei"')),
+        _segment(0xED, PHOTOSHOP + _resource(0x0404, b"\x1c\x02\x37\x00\x0820200501")),
+    ], ids=["date", "place", "date beside the camera name", "place in xmp", "day in xmp", "date in a padded packet", "city", "day for a news agency"])
+    def test_a_date_or_place_is_told_apart_from_the_picture(self, scanned, segment):
+        """A stripped copy may go for the full file. The full file may never go for the
+        stripped one, nor for one whose place an app has set to 0, 0."""
+        emptied = _segment(0xE1, _exif(place=(0, 0)))
+        first = [] if segment[4:8] == b"Exif" else [_segment(0xE1, _exif())]
+        full, bare = (scanned(self._with(*parts), "jpeg") for parts in ([*first, segment], [emptied]))
+        assert full.content == bare.content
+        assert held_by(full.facts, bare.facts)
+        assert not held_by(bare.facts, full.facts)
+
+    @pytest.mark.parametrize("broken", [
+        b"Exif\0\0" + b"XX*\0" + bytes(40),
+        _exif(date="2020:05:01 10:00:00").replace(b"\x87\x69\x00\x04\x00\x00\x00\x01\x00\x00\x00", b"\x87\x69\x00\x04\x00\x00\x00\x01\x7f\x00\x00"),
+        b"Exif\0\0" + struct.pack(">2sHIH", b"MM", 42, 8, 1) + struct.pack(">HHII", 0x8769, 4, 1, 26) + bytes(4)
+        + struct.pack(">HHHII", 1, 0x9003, 2, 20, 9_999) + bytes(4),
+        b"Exif\0\0" + struct.pack(">2sHIH", b"MM", 42, 8, 1) + struct.pack(">HHII", 0x8825, 4, 1, 26) + bytes(4)
+        + struct.pack(">HHHII", 1, 29, 2, 11, 9_999) + bytes(4),
+    ], ids=["its header", "where the dates are", "where the date is", "where the day of the satellites is"])
+    def test_an_exif_block_that_cannot_be_read_leaves_no_fingerprint(self, scanned, broken):
+        """Pillow reports it as empty, so the file looked as if it had no date to lose."""
+        assert broken != _exif(date="2020:05:01 10:00:00")
+        assert scanned(self._with(_segment(0xE1, broken)), "jpeg") is None
+
+    def test_a_phone_with_its_location_off_writes_an_empty_directory(self, scanned):
+        """Catches: every photo of such a phone counts as damaged and its copies all stay."""
+        block = struct.pack(">2sHIH", b"MM", 42, 8, 1) + struct.pack(">HHII", 0x8825, 4, 1, 26) + bytes(4) + bytes(6)
+        found = scanned(self._with(_segment(0xE1, b"Exif\0\0" + block)), "jpeg")
+        assert found is not None
+        assert found.facts == frozenset()
+
+    def test_a_damaged_field_that_is_no_date_does_no_harm(self, scanned):
+        block = struct.pack(">2sHIH", b"MM", 42, 8, 1) + struct.pack(">HHII", 0x8769, 4, 1, 26) + bytes(4)
+        block += struct.pack(">HHHII", 1, 0x9286, 7, 20, 9_999) + bytes(4)
+        assert scanned(self._with(_segment(0xE1, b"Exif\0\0" + block)), "jpeg") is not None
+
+    def test_a_file_with_thousands_of_places_has_none(self, scanned):
+        many = "".join(f"<rdf:li>place {n}</rdf:li>" for n in range(101))
+        packet = _xmp().replace(b"/></rdf:RDF>", (
+            '><e:LocationShown xmlns:e="http://iptc.org/std/Iptc4xmpExt/2008-02-29/"><rdf:Bag>'
+            + many + "</rdf:Bag></e:LocationShown></rdf:Description></rdf:RDF>"
+        ).encode())
+        assert scanned(self._with(_segment(0xE1, XMP_HEAD + packet)), "jpeg") is None
 
     def test_a_rewritten_packet_with_the_same_edit_still_matches(self, scanned):
         """exiftool writes attributes as elements and sorts them anew."""
@@ -192,6 +255,30 @@ class TestPngAndWebp:
         note.add_text("mxfile", "a whole drawing")
         assert scanned(_saved(_photo(), "PNG", pnginfo=note), "png") != plain
 
+    def test_a_date_pillow_does_not_report_counts_as_picture(self):
+        """Two EXIF blocks in a PNG: the last one is read. A WebP block its header does
+        not announce is not read at all."""
+        dated, bare = _exif(date="2020:05:01 10:00:00"), _exif()
+        one = _saved(_photo(), "PNG", exif=bare)
+        at = one.index(b"eXIf") - 4
+        two = one[:at] + _chunk(b"eXIf", dated.removeprefix(b"Exif\0\0")) + one[at:]
+        assert picture_digest(two).content != picture_digest(one).content
+        webps = []
+        for exif in (dated, bare):
+            data = bytearray(_saved(_photo(), "WEBP", lossless=True, exif=exif))
+            data[20] &= ~0x08
+            webps.append(picture_digest(bytes(data)))
+        assert webps[0].content != webps[1].content
+
+    @pytest.mark.parametrize("compressed", [False, True])
+    def test_the_date_beside_a_png_comes_with_it(self, scanned, compressed):
+        note = PngImagePlugin.PngInfo()
+        note.add_text("Creation Time", "2020:05:01 10:00:00", zip=compressed)
+        dated, bare = (scanned(_saved(_photo(), "PNG", pnginfo=info), "png") for info in (note, None))
+        assert dated.content == bare.content
+        assert dated.facts
+        assert not bare.facts
+
     def test_one_changed_pixel_is_another_picture(self, scanned):
         """What the similarity number cannot see: it still reads 99 %."""
         changed = _photo()
@@ -222,6 +309,10 @@ class TestPngAndWebp:
         assert scanned(one, "webp") == scanned(rated, "webp")
         assert scanned(one, "webp") != scanned(edited, "webp")
         assert scanned(one + b"clip" * 9, "webp") not in (None, scanned(one, "webp"))
+        block = _exif("b", date="2020:05:01 10:00:00").ljust(300, b"\0")
+        second_block = bytearray(one + b"EXIF" + struct.pack("<I", 300) + block)
+        second_block[4:8] = struct.pack("<I", len(second_block) - 8)
+        assert picture_digest(bytes(second_block)) not in (None, picture_digest(one))
         looped = bytearray(one)
         looped[20] |= 0x02  # the header's animation flag
         assert picture_digest(bytes(looped)) != picture_digest(one)
@@ -259,6 +350,38 @@ class TestHeic:
         assert None not in with_xmp
         assert with_xmp[0] == with_xmp[1] != with_xmp[2]
         assert picture_digest(_heic(_photo(), xmp=RATED + b" " * (1 << 20))) is None
+
+    def test_the_date_of_a_second_picture_counts(self):
+        """Only the EXIF block of the first one is read."""
+        def two(date: str) -> bytes:
+            file, buffer = pillow_heif.HeifFile(), io.BytesIO()
+            for shift, day in ((0, "2020:01:01 10:00:00"), (30, date)):
+                file.add_from_pillow(_photo(shift)).info["exif"] = _exif(date=day)
+            file.save(buffer, quality=90)
+            return buffer.getvalue()
+
+        first, second = (picture_digest(two(date)) for date in ("2020:05:01 10:00:00", "2021:05:01 10:00:00"))
+        assert first is not None
+        assert first.content != second.content
+
+    @pytest.mark.parametrize(("items", "readable"), [(1, True), (2, False)])
+    def test_one_text_named_by_many_items_gives_none(self, items, readable):
+        """Forty of them in a file of one megabyte took four seconds."""
+        def box(kind: bytes, body: bytes) -> bytes:
+            return struct.pack(">I4s", len(body) + 8, kind) + body
+
+        packet = RATED + b" " * 9000
+        names = b"".join(
+            box(b"infe", struct.pack(">IHH4s", 2 << 24, n, 0, b"mime") + b"\0application/rdf+xml\0") for n in range(items)
+        )
+
+        def file(at: int) -> bytes:
+            places = b"".join(struct.pack(">HHHII", n, 0, 1, at, len(packet)) for n in range(items))
+            index = box(b"iinf", struct.pack(">IH", 0, items) + names) + box(b"iloc", struct.pack(">IHH", 0, 0x4400, items) + places)
+            return box(b"ftyp", b"heic") + box(b"meta", bytes(4) + index) + box(b"mdat", packet)
+
+        data = file(len(file(0)) - len(packet))
+        assert (picture_digest(data) is not None) is readable
 
     def test_how_an_item_is_shown_and_what_is_left_over_count(self):
         """Properties (size, colour, rotation), references between items, and bytes
@@ -336,6 +459,19 @@ def _raw(
     )
 
 
+def _two_directories_with_one_text(tag: int = 700) -> bytes:
+    """Two directories name the same long text. With hundreds, a file of half a
+    megabyte took most of a minute."""
+    packet = RATED + b" " * 9000 if tag == 700 else b"\x1c\x02\x19\x20\x00" + bytes(0x2000) if tag == 33723 else b"last summer" * 900
+    first = _directory([(330, 4, _long(26)), ], 8)
+    body = b"II*\0" + _long(8) + first
+    second_at = 26 + 18 * 2
+    for number in range(2):
+        entry = struct.pack("<HHII", tag, 1, len(packet), second_at)
+        body += struct.pack("<H", 1) + entry + _long(26 + 18 if number == 0 else 0)
+    return body + packet
+
+
 NOTE_HEAD = b"Apple iOS\0\0\x01MM"
 
 
@@ -371,8 +507,29 @@ class TestRaw:
             at = len(_raw((34853, 4, _long(0))))
             return picture_digest(_raw((34853, 4, _long(at))) + _directory(list(fields), at))
 
-        assert placed((1, 2, b"N\0"), (29, 2, b"2024:01:01\0")) == self.PLAIN
+        assert placed((1, 2, b"N\0"), (29, 2, b"2024:01:01\0")).content == self.PLAIN.content
         assert placed((1, 2, b"N\0"), (60000, 7, b"hidden here")) not in (None, self.PLAIN)
+
+    @pytest.mark.parametrize("pointer", [0, 330, 34665])
+    def test_the_date_of_a_raw_comes_with_it(self, pointer):
+        """A camera keeps it beside its name or in one of the directories."""
+        taken: Entry = (36867, 2, b"2020:05:01 10:00:00\0")
+        first = _directory([(pointer, 4, _long(26))] if pointer else [taken], 8)
+        found = picture_digest(b"II*\0" + _long(8) + first + (_directory([taken], 26) if pointer else b""))
+        assert [kind for kind, _ in found.facts] == ["date"]
+        assert picture_digest(_raw(taken)).content == self.PLAIN.content
+
+    def test_a_second_exif_directory_gives_none(self):
+        """Only one is read, so the other could hide a date."""
+        first = _directory([(330, 4, _long(38)), (34665, 4, _long(56))], 8)
+        second = _directory([(34665, 4, _long(56 + 6))], 38)
+        empty = _directory([], 56)
+        assert picture_digest(b"II*\0" + _long(8) + first + second + empty + empty) is None
+
+    def test_the_date_for_a_news_agency_comes_with_a_raw(self):
+        found = picture_digest(_raw((33723, 7, b"\x1c\x02\x37\x00\x0820200501")))
+        assert found.content == self.PLAIN.content
+        assert found.facts == {("text", "20200501")}
 
     def test_the_maker_note_is_compared_by_field(self):
         """A tool that rewrites the file stores Apple's fields in another order."""
@@ -398,6 +555,9 @@ class TestRaw:
         for entry in range(10, 10 + 400 * 12, 12):
             struct.pack_into("<II", shared, entry + 4, 50_000, 8 + len(many))
         assert picture_digest(bytes(shared)) is None
+        assert picture_digest(_two_directories_with_one_text()) is None
+        assert picture_digest(_two_directories_with_one_text(33723)) is None
+        assert picture_digest(_two_directories_with_one_text(36867)) is None
         data = _raw((305, 2, b"another tool\0"))
         at = data.index(struct.pack("<HHI", 305, 2, 13)) + 8
         start = struct.unpack_from("<I", data, at)[0]
@@ -407,17 +567,31 @@ class TestRaw:
         b"<?xpacket" * 50_000,
         b"<rdf:RDF " * 50_000,
         RATED + b" " * (1 << 20),
+        RATED + b"hidden",
+        _xmp().replace(b"/></rdf:RDF>", b"><crs:a>1</crs:a>hidden</rdf:Description></rdf:RDF>"),
         _xmp(*(f'crs:P{n}="1"' for n in range(4000))).replace(b"camera-raw-settings", b"n" * 100_000),
         RATED.replace(b"</x:xmpmeta>", b"<rdf:RDF><rdf:Description crs:Exposure2012='1' xmlns:crs='c'/></rdf:RDF></x:xmpmeta>")
         .replace(b"<x:xmpmeta ", b'<x:xmpmeta xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '),
         _xmp().replace(b"/></rdf:RDF>", b">" + b"<crs:a>" * 400 + b"<crs:b>1</crs:b>" * 40_000 + b"</crs:a>" * 400
                        + b"</rdf:Description></rdf:RDF>"),
-    ], ids=["repeated wrapper", "repeated root", "huge", "long names", "second body", "deep paths"])
+        _xmp().replace(b"/></rdf:RDF>", b">" + b"<exif:a>" * 400 + b"<exif:b>1</exif:b>" * 40_000 + b"</exif:a>" * 400
+                       + b"</rdf:Description></rdf:RDF>"),
+    ], ids=["repeated wrapper", "repeated root", "huge", "text after it", "text between properties", "long names", "second body", "deep paths", "deep paths of plain metadata"])
     def test_a_packet_built_to_cost_or_to_hide_gives_none(self, packet):
         """The first four took up to half a minute or gigabytes of memory."""
         started = time.perf_counter()
         assert picture_digest(_raw((700, 1, packet))) is None
         assert time.perf_counter() - started < 2
+
+    def test_a_long_list_of_directories_costs_no_more_than_its_size(self):
+        """A quarter of a million empty ones took 43 seconds."""
+        times = []
+        for number in (50_000, 200_000):
+            started = time.perf_counter()
+            data = b"II*\0" + _long(8) + _directory([(330, 4, bytes(4 * number))], 8)
+            assert picture_digest(data) is not None
+            times.append(time.perf_counter() - started)
+        assert times[1] < 10 * times[0] + 0.05  # 16 times and more when each step moves the rest
 
     def test_a_cut_file_and_a_foreign_format_give_none(self):
         assert picture_digest(_raw()[:-10]) is None

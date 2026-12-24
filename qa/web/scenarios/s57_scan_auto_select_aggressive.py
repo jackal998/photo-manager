@@ -39,6 +39,13 @@ Second scan, two files of one photo (qa/web/_metadata_twins.py), default rules:
     marked for delete and the group needs no decision by hand.
   - The same pair with one spot retouched: both files stay.
 
+Third scan, a photo and the smaller copy a messenger makes of it (qa/web/_small_copy.py):
+  - The copy stays. Its reason says that it looks like a smaller copy.
+  - The copy shows another amount (one digit): it stays without that hint.
+
+Fourth scan, two files the scan calls exact copies that are none (qa/web/_lookalikes.py):
+two colourings of one photo, and one saved again at a lower quality. Nothing is marked.
+
 Desktop source: the s57_scan_auto_select_aggressive driver (removed with #646)
 Fixture:        qa/sandbox/near-duplicates/ (5 JPEGs; q95 = keeper)
 """
@@ -52,7 +59,9 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from qa.web._lookalikes import write_lookalikes
 from qa.web._metadata_twins import write_metadata_twins
+from qa.web._small_copy import write_small_copy
 from qa.web._pw import PWContext
 from qa.web._invariants import (
     add_scan_source,
@@ -99,16 +108,42 @@ def _collect(manifest: dict) -> dict[str, dict]:
                 "action": it.get("action", "") or "",
                 "user_decision": it.get("user_decision", "") or "",
                 "is_locked": bool(it.get("is_locked")),
+                "reason": it.get("reason", "") or "",
             }
     return out
 
 
 def _check_metadata_twins(base_url: str, tmpdir: str, *, edited: bool) -> None:
-    """Scan one pair of files with aggressive auto-select and the default rules."""
+    """Two files of one photo: the scan's original goes unless a spot differs."""
     name = "edited" if edited else "twins"
     folder = Path(tmpdir) / name
     folder.mkdir()
     original, kept = write_metadata_twins(folder, edited=edited)
+    _check_pair(base_url, tmpdir, name, kept=kept, other=original, expected="" if edited else "delete")
+
+
+def _check_small_copy(base_url: str, tmpdir: str, *, changed: bool) -> None:
+    """A messenger's smaller copy is named as one and stays."""
+    name = "other_amount" if changed else "small_copy"
+    folder = Path(tmpdir) / name
+    folder.mkdir()
+    photo, copy = write_small_copy(folder, changed=changed)
+    state = _check_pair(base_url, tmpdir, name, kept=photo, other=copy, expected="")
+    assert ("smaller copy" in state[copy.name]["reason"]) is not changed, state
+
+
+def _check_lookalikes(base_url: str, tmpdir: str, kind: str) -> None:
+    """Looks the same in the scan's small pictures, but is not the same picture."""
+    folder = Path(tmpdir) / kind
+    folder.mkdir()
+    kept, other = write_lookalikes(folder, kind)
+    state = _check_pair(base_url, tmpdir, kind, kept=kept, other=other, expected="")
+    assert state[other.name]["action"] == "EXACT", f"The pair no longer tests anything: {state}"
+
+
+def _check_pair(base_url: str, tmpdir: str, name: str, *, kept: Path, other: Path, expected: str) -> dict[str, dict]:
+    """Scan one pair of files with aggressive auto-select and the default rules."""
+    folder = kept.parent
     db_path = os.path.join(tmpdir, f"{name}.db")
     with PWContext(base_url=base_url) as ctx:
         page = ctx.new_page()
@@ -128,11 +163,11 @@ def _check_metadata_twins(base_url: str, tmpdir: str, *, edited: bool) -> None:
         state = _collect(_get_manifest(base_url, db_path))
         print(f"probe_status: s57 {name}={state}")
         assert state[kept.name]["user_decision"] == "", "The kept file must stay."
-        expected = "" if edited else "delete"
-        assert state[original.name]["user_decision"] == expected, (
-            f"{name}: expected user_decision={expected!r} on {original.name}, got {state[original.name]}"
+        assert state[other.name]["user_decision"] == expected, (
+            f"{name}: expected user_decision={expected!r} on {other.name}, got {state[other.name]}"
         )
-        assert original.exists() and kept.exists(), "A scan only marks; it must delete nothing."
+        assert other.exists() and kept.exists(), "A scan only marks; it must delete nothing."
+        return state
 
 
 def run(*, base_url: str) -> None:
@@ -233,5 +268,9 @@ def run(*, base_url: str) -> None:
 
         _check_metadata_twins(base_url, tmpdir, edited=False)
         _check_metadata_twins(base_url, tmpdir, edited=True)
+        _check_small_copy(base_url, tmpdir, changed=False)
+        _check_small_copy(base_url, tmpdir, changed=True)
+        _check_lookalikes(base_url, tmpdir, "colour")
+        _check_lookalikes(base_url, tmpdir, "quality")
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
