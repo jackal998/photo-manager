@@ -161,7 +161,9 @@ class TestJpeg:
         _exif(date="2020:05:01 10:00:00").replace(b"\x87\x69\x00\x04\x00\x00\x00\x01\x00\x00\x00", b"\x87\x69\x00\x04\x00\x00\x00\x01\x7f\x00\x00"),
         b"Exif\0\0" + struct.pack(">2sHIH", b"MM", 42, 8, 1) + struct.pack(">HHII", 0x8769, 4, 1, 26) + bytes(4)
         + struct.pack(">HHHII", 1, 0x9003, 2, 20, 9_999) + bytes(4),
-    ], ids=["its header", "where the dates are", "where the date is"])
+        b"Exif\0\0" + struct.pack(">2sHIH", b"MM", 42, 8, 1) + struct.pack(">HHII", 0x8825, 4, 1, 26) + bytes(4)
+        + struct.pack(">HHHII", 1, 29, 2, 11, 9_999) + bytes(4),
+    ], ids=["its header", "where the dates are", "where the date is", "where the day of the satellites is"])
     def test_an_exif_block_that_cannot_be_read_leaves_no_fingerprint(self, scanned, broken):
         """Pillow reports it as empty, so the file looked as if it had no date to lose."""
         assert broken != _exif(date="2020:05:01 10:00:00")
@@ -252,6 +254,21 @@ class TestPngAndWebp:
         assert scanned(_saved(_photo(), "PNG", pnginfo=note), "png") == plain
         note.add_text("mxfile", "a whole drawing")
         assert scanned(_saved(_photo(), "PNG", pnginfo=note), "png") != plain
+
+    def test_a_date_pillow_does_not_report_counts_as_picture(self):
+        """Two EXIF blocks in a PNG: the last one is read. A WebP block its header does
+        not announce is not read at all."""
+        dated, bare = _exif(date="2020:05:01 10:00:00"), _exif()
+        one = _saved(_photo(), "PNG", exif=bare)
+        at = one.index(b"eXIf") - 4
+        two = one[:at] + _chunk(b"eXIf", dated.removeprefix(b"Exif\0\0")) + one[at:]
+        assert picture_digest(two).content != picture_digest(one).content
+        webps = []
+        for exif in (dated, bare):
+            data = bytearray(_saved(_photo(), "WEBP", lossless=True, exif=exif))
+            data[20] &= ~0x08
+            webps.append(picture_digest(bytes(data)))
+        assert webps[0].content != webps[1].content
 
     @pytest.mark.parametrize("compressed", [False, True])
     def test_the_date_beside_a_png_comes_with_it(self, scanned, compressed):
@@ -442,15 +459,15 @@ def _raw(
     )
 
 
-def _two_directories_with_one_text() -> bytes:
+def _two_directories_with_one_text(tag: int = 700) -> bytes:
     """Two directories name the same long text. With hundreds, a file of half a
     megabyte took most of a minute."""
-    packet = RATED + b" " * 9000
+    packet = RATED + b" " * 9000 if tag == 700 else b"\x1c\x02\x19\x20\x00" + bytes(0x2000)
     first = _directory([(330, 4, _long(26)), ], 8)
     body = b"II*\0" + _long(8) + first
     second_at = 26 + 18 * 2
     for number in range(2):
-        entry = struct.pack("<HHII", 700, 1, len(packet), second_at)
+        entry = struct.pack("<HHII", tag, 1, len(packet), second_at)
         body += struct.pack("<H", 1) + entry + _long(26 + 18 if number == 0 else 0)
     return body + packet
 
@@ -539,6 +556,7 @@ class TestRaw:
             struct.pack_into("<II", shared, entry + 4, 50_000, 8 + len(many))
         assert picture_digest(bytes(shared)) is None
         assert picture_digest(_two_directories_with_one_text()) is None
+        assert picture_digest(_two_directories_with_one_text(33723)) is None
         data = _raw((305, 2, b"another tool\0"))
         at = data.index(struct.pack("<HHI", 305, 2, 13)) + 8
         start = struct.unpack_from("<I", data, at)[0]
@@ -553,12 +571,24 @@ class TestRaw:
         .replace(b"<x:xmpmeta ", b'<x:xmpmeta xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '),
         _xmp().replace(b"/></rdf:RDF>", b">" + b"<crs:a>" * 400 + b"<crs:b>1</crs:b>" * 40_000 + b"</crs:a>" * 400
                        + b"</rdf:Description></rdf:RDF>"),
-    ], ids=["repeated wrapper", "repeated root", "huge", "long names", "second body", "deep paths"])
+        _xmp().replace(b"/></rdf:RDF>", b">" + b"<exif:a>" * 400 + b"<exif:b>1</exif:b>" * 40_000 + b"</exif:a>" * 400
+                       + b"</rdf:Description></rdf:RDF>"),
+    ], ids=["repeated wrapper", "repeated root", "huge", "long names", "second body", "deep paths", "deep paths of plain metadata"])
     def test_a_packet_built_to_cost_or_to_hide_gives_none(self, packet):
         """The first four took up to half a minute or gigabytes of memory."""
         started = time.perf_counter()
         assert picture_digest(_raw((700, 1, packet))) is None
         assert time.perf_counter() - started < 2
+
+    def test_a_long_list_of_directories_costs_no_more_than_its_size(self):
+        """A quarter of a million empty ones took 43 seconds."""
+        times = []
+        for number in (50_000, 200_000):
+            started = time.perf_counter()
+            data = b"II*\0" + _long(8) + _directory([(330, 4, bytes(4 * number))], 8)
+            assert picture_digest(data) is not None
+            times.append(time.perf_counter() - started)
+        assert times[1] < 10 * times[0] + 0.05  # 16 times and more when each step moves the rest
 
     def test_a_cut_file_and_a_foreign_format_give_none(self):
         assert picture_digest(_raw()[:-10]) is None

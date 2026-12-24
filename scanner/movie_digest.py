@@ -12,12 +12,14 @@ the notes come with it (:mod:`scanner.facts`).
 from __future__ import annotations
 
 import hashlib
+import re
 import struct
 from bisect import bisect_right
 from collections.abc import Callable, Iterator
 from itertools import accumulate
 
-from scanner.facts import FACTS_MAX, Fingerprint, video_facts
+from scanner.facts import FACTS_MAX, Fact, Fingerprint, video_facts
+from scanner.picture_digest import dates_and_places
 
 # What may differ: at the top of the file, and anywhere in the index. Anything
 # else counts, also what this module does not know.
@@ -38,6 +40,24 @@ _NOTES_BYTES_MAX = 1 << 20
 # A camera writes one or two blocks of sound and picture data.
 _PLACES_MAX = 1000
 _NAME = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_\xa9"
+
+
+_XMP_OPENING = re.compile(rb"<(x:xmpmeta|rdf:RDF)\b")
+
+
+def _noted(notes: bytes, created: int) -> Iterator[Fact]:
+    """The dates and places in the notes. Programs also put the XMP text of a photo
+    there, which has names for both."""
+    at, plain, dated = 0, [], False
+    while opening := _XMP_OPENING.search(notes, at):
+        closing = b"</" + opening[1] + b">"
+        end = notes.index(closing, opening.end()) + len(closing)
+        for fact in dates_and_places(notes[opening.start():end]):
+            dated |= fact[0] == "date"
+            yield fact
+        plain.append(notes[at:opening.start()])
+        at = end
+    yield from video_facts(b"\0".join([*plain, notes[at:]]), 0 if dated else created)
 
 
 class MovieDigest:
@@ -80,7 +100,7 @@ class MovieDigest:
                 self._data.update(name + struct.pack(">Q", len(part)))
                 self._data.update(part)
             created, notes = _created_and_notes(index)
-            facts = frozenset(video_facts(bytes(self._notes) + notes, created))
+            facts = frozenset(_noted(bytes(self._notes) + notes, created))
             if len(facts) > FACTS_MAX:
                 raise ValueError("too many dates and places")
         except Exception:  # pylint: disable=broad-exception-caught  # noqa: BLE001

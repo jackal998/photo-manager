@@ -211,7 +211,7 @@ def _stamped(record: "FileRecord", handle: BinaryIO) -> "FileRecord":
     """``record`` with what the system says about the file that is open."""
     seen = os.fstat(handle.fileno())
     created = getattr(seen, "st_birthtime_ns", seen.st_ctime_ns)
-    return replace(record, mtime_ns=seen.st_mtime_ns, file_id=(seen.st_ino, seen.st_nlink, created))
+    return replace(record, mtime_ns=seen.st_mtime_ns, file_id=(seen.st_ino, created))
 
 
 def _streamed(handle: BinaryIO, file_type: str) -> tuple[str, Fingerprint | None]:

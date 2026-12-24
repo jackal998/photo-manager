@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import re
 import struct
+from collections import deque
 from collections.abc import Iterator
 from itertools import chain
 from xml.etree import ElementTree
@@ -79,7 +80,6 @@ _JPEG_COMMENT = 0xFE
 _JPEG_EXIF = (0xE1, b"Exif\0\0")
 _JPEG_XMP = (0xE1, b"http://ns.adobe.com/xap/1.0/\0")
 _JPEG_PHOTOSHOP = (0xED, b"Photoshop 3.0\0")
-_PNG_METADATA = (b"tIME", b"eXIf")
 _PNG_TEXTS = (b"tEXt", b"zTXt", b"iTXt")
 # The keywords of the PNG standard. A program may keep a whole document under its own.
 _PNG_KEYWORDS = frozenset({
@@ -209,17 +209,22 @@ def _xmp_part(packet: bytes) -> Iterator[Part]:
         raise ValueError("unknown XMP packet")
     kept, room = [], 4 * _XMP_BYTES_MAX
     for path, value in _xmp_values(rdf[0], ()):
-        if path and path[0].partition("}")[0][1:] in _XMP_METADATA:
-            for fact in xmp_facts(path, value):
-                yield _FACT, fact
-            continue
         room -= sum(map(len, path)) + len(value)
         if room < 0:
             raise ValueError("XMP too large")
-        kept.append((path, value))
+        if path and path[0].partition("}")[0][1:] in _XMP_METADATA:
+            for fact in xmp_facts(path, value):
+                yield _FACT, fact
+        else:
+            kept.append((path, value))
     kept.sort()
     if kept:
         yield "xmp", repr(kept).encode()
+
+
+def dates_and_places(packet: bytes) -> Iterator[Fact]:
+    """Those of an XMP text that stands beside the picture or sound, not in it."""
+    return (value for kind, value in _xmp_part(packet) if kind == _FACT)
 
 
 def _xmp_values(element: ElementTree.Element, path: tuple[str, ...]) -> Iterator[tuple[tuple[str, ...], str]]:
@@ -307,7 +312,7 @@ def _jpeg_parts(data: bytes, view: memoryview) -> Iterator[Part]:
 
 
 def _png_parts(data: bytes, view: memoryview) -> Iterator[Part]:
-    at = 8
+    at, exif_read = 8, False
     while True:
         size, kind = struct.unpack_from(">I4s", data, at)
         after = at + 12 + size
@@ -324,7 +329,9 @@ def _png_parts(data: bytes, view: memoryview) -> Iterator[Part]:
                     yield _FACT, fact
             elif keyword not in _PNG_KEYWORDS:
                 yield kind.hex(), body
-        elif kind not in _PNG_METADATA:
+        elif kind == b"eXIf" and not exif_read:  # Pillow reads one
+            exif_read = True
+        elif kind != b"tIME":
             yield kind.hex(), view[at + 8:after - 4]
         at = after
         if kind == b"IEND":
@@ -336,18 +343,19 @@ def _webp_parts(data: bytes, view: memoryview) -> Iterator[Part]:
     end = 8 + int.from_bytes(data[4:8], "little")
     if end > len(data):
         raise ValueError("cut off")
-    at, exif_read = 12, False
+    at, exif_shown = 12, False
     while at + 8 <= end:
         kind, size = struct.unpack_from("<4sI", data, at)
         body = view[at + 8:at + 8 + size]
         if at + 8 + size > end:
             raise ValueError("cut off")
         if kind == b"VP8X":  # its first byte also says whether EXIF and XMP follow
+            exif_shown = bool(body[0] & 0x08)
             yield kind.hex(), bytes((body[0] & ~0x0C,)) + bytes(body[1:])
         elif kind == b"XMP ":
             yield from _xmp_part(bytes(body))
-        elif kind == b"EXIF" and not exif_read:
-            exif_read = True
+        elif kind == b"EXIF" and exif_shown:  # Pillow reads the first, and only then
+            exif_shown = False
         else:
             yield kind.hex(), body
         at += 8 + size + size % 2
@@ -391,13 +399,13 @@ def _tiff_parts(data: bytes, view: memoryview) -> Iterator[Part]:
     spans = [(0, 8)]
     if data.startswith(_APPLE_SIGNATURE, 8):
         spans.append((8, 8 + len(_APPLE_SIGNATURE)))
-    todo = [(first, True)]
+    todo = deque([(first, True)])
     seen: set[int] = set()
     once: set[int] = set()
     room = len(data)  # each text once: they could all name the same bytes
     yield "tiff", view[:4]
     while todo:
-        offset, counts = todo.pop(0)
+        offset, counts = todo.popleft()
         if not offset or offset in seen:
             continue
         seen.add(offset)

@@ -12,7 +12,6 @@ and the file stays.
 """
 from __future__ import annotations
 
-import math
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
@@ -52,16 +51,18 @@ _XMP_PLACE = re.compile(r"\}\w*(city|state|country|province|location)", re.IGNOR
 _DEGREES = re.compile(r"(\d+(?:\.\d+)?),(\d+(?:\.\d+)?)(?:,(\d+(?:\.\d+)?))?([NSEW])")
 # Day and time the picture was made, and the same for its digital file.
 _IPTC_DATES, _IPTC_PLACE = ((55, 60), (62, 63)), (26, 27, 90, 92, 95, 100, 101)
-# In the notes of a video: ISO 6709 places, dates with a time, XMP places.
+# In the notes of a video: ISO 6709 places, and dates with or without a time.
 _VIDEO_PLACE = re.compile(rb"([+-]\d{2}(?:\.\d+)?)([+-]\d{3}(?:\.\d+)?)")
-_VIDEO_DATE = re.compile(rb"\d{4}[-:]\d\d[-:]\d\d[T ]\d\d:\d\d(?::\d\d)?")
-_VIDEO_XMP = re.compile(rb"GPS(?:Lat|Long)itude[\s\"'=>]+(\d[\d.,]*[NSEW])")
+_VIDEO_DATE = re.compile(rb"\d{4}[-:]\d\d[-:]\d\d(?:[T ]\d\d:\d\d(?::\d\d)?)?")
 # The date and the place under Apple's old names, with or without a box around the text.
 _VIDEO_TEXT = re.compile(rb"\xa9(day|xyz)(?:.{4}data.{8}|.{4})([\x20-\x7e]*)", re.DOTALL)
 # A name that is there although no value of its kind was found: not readable here.
-_VIDEO_NAMES = (
-    (b"quicktime.creationdate", _VIDEO_DATE), (b"ISO6709", _VIDEO_PLACE), (b"GPSLat", _VIDEO_XMP), (b"GPSLon", _VIDEO_XMP),
-)
+_VIDEO_NAMES = ((b"quicktime.creationdate", _VIDEO_DATE), (b"ISO6709", _VIDEO_PLACE))
+# Apple's own names for notes, and what in them speaks of a date or a place. The
+# values stand elsewhere, so a name that is not known here cannot be read.
+_VIDEO_KEY = re.compile(rb"mdta([\x20-\x7e]+)")
+_VIDEO_KEY_SPEAKS = re.compile(rb"date|gps|location|city|country|province", re.IGNORECASE)
+_VIDEO_KEYS_READ = re.compile(rb"com\.apple\.quicktime\.(creationdate|location\.(ISO6709|accuracy\.horizontal))")
 # The box ``loci``: language, name, role, then the two coordinates in 1/65536 degrees.
 _VIDEO_BINARY_PLACE = re.compile(rb"loci\0{4}..[^\0]{0,250}\0.(.{4})(.{4})", re.DOTALL)
 _SINCE_1904 = datetime(1904, 1, 1)
@@ -117,8 +118,6 @@ def exif_facts(exif: Image.Exif) -> Iterator[Fact]:
         return
     try:
         lat, lon = (sum(float(part) / 60**n for n, part in enumerate(value)) for value in values)
-        if not math.isfinite(lat + lon):
-            raise ValueError("no number")
     except (TypeError, ValueError, ZeroDivisionError):
         if not _NOTHING.fullmatch(re.sub(r"nan|[(),]", "", repr(values))):
             yield "text", repr(values)
@@ -191,18 +190,17 @@ def video_facts(notes: bytes, created: int) -> Iterator[Fact]:
     ``created`` is the date in its header, in seconds since 1904. It says when the
     file was written, so it only counts when the notes hold no date."""
     dates = {fact for text in _VIDEO_DATE.findall(notes) for fact in date_facts(text)}
-    if not dates and created:
-        dates = {("date", created - (_EPOCH - _SINCE_1904).total_seconds())}
     yield from dates
+    if created and not any(kind == "date" for kind, _ in dates):
+        yield "date", created - (_EPOCH - _SINCE_1904).total_seconds()
     for lat, lon in _VIDEO_PLACE.findall(notes):
         yield from _place_facts(float(lat), float(lon))
-    for text in _VIDEO_XMP.findall(notes):
-        yield from _written_degrees(text.decode(), "lat" if text[-1:] in b"NS" else "lon")
     texts, places = _VIDEO_TEXT.findall(notes), _VIDEO_BINARY_PLACE.findall(notes)
     if (
         len(places) != notes.count(b"loci")
         or len(texts) != notes.count(b"\xa9day") + notes.count(b"\xa9xyz")
         or any(name in notes and not value.search(notes) for name, value in _VIDEO_NAMES)
+        or any(_VIDEO_KEY_SPEAKS.search(key) and not _VIDEO_KEYS_READ.fullmatch(key) for key in _VIDEO_KEY.findall(notes))
     ):
         raise ValueError("a date or place that cannot be read")
     for name, text in texts:

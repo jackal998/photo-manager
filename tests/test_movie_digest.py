@@ -118,6 +118,7 @@ def test_a_movie_whose_positions_were_not_moved_with_the_data_is_no_copy():
     _movie() + _box(b"udta", bytes((1 << 20) + 1)),
     _movie(more=_box(b"udta", bytes(1 << 19)) * 3),
     _movie() + _index(),
+    _movie(place=b"<x:xmpmeta " * 9),
     _movie(more=_box(b"free", bytes(16 << 20))),
     _movie() + _box(b"mdat") * 1000,
     _movie(place=b"".join(b"+%02d.5+100.5/" % n for n in range(90)) + b"".join(b"-%02d.5+100.5/" % n for n in range(90))),
@@ -125,10 +126,36 @@ def test_a_movie_whose_positions_were_not_moved_with_the_data_is_no_copy():
     _box(b"mdat", MEDIA[:9]) + _box(b"free", bytes(99)) + _box(b"mdat", MEDIA[9:]) + _index(offset=30),
 ], ids=["empty", "no movie", "cut off", "no index", "fragmented", "damaged index", "empty header", "nested without end",
         "encrypted", "in fragments", "compressed index", "a size beyond all disks", "endless notes", "endless notes at the end", "many notes",
-        "two indexes", "a huge index", "thousands of blocks", "thousands of places", "impossible size", "plays from between the data"])
+        "two indexes", "a text without end", "a huge index", "thousands of blocks", "thousands of places", "impossible size", "plays from between the data"])
 def test_a_file_it_cannot_read_has_no_fingerprint(data):
     """No fingerprint matches nothing, so such a file always stays."""
     assert _digest(data) is None
+
+
+def _packet(*properties: str) -> bytes:
+    return (
+        '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description '
+        'xmlns:exif="http://ns.adobe.com/exif/1.0/" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" '
+        'xmlns:xmp="http://ns.adobe.com/xap/1.0/" ' + " ".join(properties) + "/></rdf:RDF></x:xmpmeta>"
+    ).encode()
+
+
+@pytest.mark.parametrize("text", [
+    'photoshop:City="Taipei"', 'exif:DateTimeOriginal="1985-06-12"', 'exif:GPSLatitude="25,2.0N" exif:GPSLongitude="121,33.92E"',
+], ids=["a city", "a day", "a place"])
+def test_the_photo_text_in_a_clip_comes_with_it(text):
+    """Catches: the clip of a Live Photo goes with its photo, and the only copy of the
+    place the user typed in goes too."""
+    full, bare = (_digest(_movie(place=place)) for place in (_packet(text), _packet('xmp:Rating="4"')))
+    assert full.content == bare.content
+    assert held_by(full.facts, bare.facts)
+    assert not held_by(bare.facts, full.facts)
+
+
+def test_the_date_in_the_photo_text_counts_before_the_header():
+    """The header says when the file was written."""
+    found = _digest(_movie(date=3_671_172_000, place=_packet('exif:DateTimeOriginal="1985-06-12T10:00:00"')))
+    assert len(found.facts) == 1
 
 
 def test_a_small_file_never_costs_much():

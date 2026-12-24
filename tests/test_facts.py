@@ -73,20 +73,37 @@ def test_nothing_is_lost(going, kept):
     (set(xmp_facts((PHOTOSHOP + "LocationShown", "{a}ProvinceState"), "Hualien")), set()),
     (_exif(gps={29: "2020:05:01", 7: (2, 0, 0)}), set()),
     (_exif(gps={29: "2020:05:01"}), set()),
+    (set(xmp_facts((EXIF + "GPSTimeStamp",), "2020-05-01T10:00:00Z")), set()),
+    (set(xmp_facts((EXIF + "GPSDestLatitude",), "25,2.0N")), set()),
+    (set(xmp_facts((PHOTOSHOP + "Country",), "Taiwan")), set()),
+    (set(xmp_facts(("{another}Province",), "Hualien")), set()),
+    (set(iptc_facts(b"\x1c\x02\x1a\x00\x03TWN")), set()),
+    (set(iptc_facts(b"\x1c\x02\x1b\x00\x06Taipei")), set()),
+    (set(iptc_facts(b"\x1c\x02\x64\x00\x03TWN")), set()),
 ], ids=["the date", "the real place, the kept one has 0, 0", "north or south", "ten kilometres away", "another minute",
         "another day", "a date without a day", "a city", "a date for a news agency", "a date in words",
         "only the date it was scanned", "a place that is no number", "north or south as text", "a city for a news agency",
         "the digital date for a news agency", "the digital date as text", "a date in a list", "a province in a list",
-        "only the date of the satellites", "only their day"])
+        "only the date of the satellites", "only their day",
+        "the date of the satellites as text", "the place in the picture", "a country", "a province",
+        "a code of a place", "a name of a place", "a code of a country"])
 def test_something_is_lost(going, kept):
     assert going
     assert not held_by(kept, going)
 
 
-@pytest.mark.parametrize("name", ["xap/1.0/}ModifyDate", "xap/1.0/}MetadataDate", "exif/1.0/}GPSAltitude", "exif/1.0/}ExposureTime"])
+@pytest.mark.parametrize("name", [
+    "MicrosoftPhoto/1.0/}DateAcquired", "xap/1.0/}ModifyDate", "xap/1.0/}MetadataDate", "exif/1.0/}GPSAltitude", "exif/1.0/}ExposureTime",
+])
 def test_what_says_nothing_about_when_and_where_is_no_loss(name):
     """Every tool that touches a file writes the first two anew."""
     assert not set(xmp_facts(("{http://ns.adobe.com/" + name,), "2020-05-01T10:00:00"))
+
+
+def test_the_same_damaged_place_is_no_loss():
+    one, two = (_exif(place=(HOME[0], (IFDRational(0, 0),) * 3)) for _ in range(2))
+    assert one
+    assert held_by(one, two)
 
 
 def test_the_satellites_and_the_camera_name_one_moment():
@@ -96,7 +113,8 @@ def test_the_satellites_and_the_camera_name_one_moment():
 @pytest.mark.parametrize("block", [
     b"\0\x1c\x02\x37\x00\x0820200501", b"\x1d\x02\x37\x00\x0820200501",
     b"\x1c\x02\x37\x00\x0820200501xx", b"\x1c\x02\x37\x00\x09" + b"20200501",
-], ids=["a byte in front", "another start", "bytes at the end", "cut off"])
+    b"\x1c\x02\x37\x80\x04" + bytes(0x8004),
+], ids=["a byte in front", "another start", "bytes at the end", "cut off", "a long field"])
 def test_a_news_agency_block_it_cannot_read_is_an_error(block):
     with pytest.raises(ValueError, match="IPTC"):
         set(iptc_facts(block))
@@ -123,10 +141,9 @@ class TestVideo:
         ((PLACE, 0), (_loci(25.0333, 121.5654), 0)),
         ((b"2020-05-01T18:00:00+0800", 77), (b"2020-05-01T18:00:01+0800", 9_999)),
         ((b"", HEADER), (b"2020-05-01T18:00:00+0800", 0)),
-        ((b'exif:GPSLatitude="25,2.0N" exif:GPSLongitude="121,33.92E"', 0), (PLACE, 0)),
         ((b"+00.0000+000.0000/", 0), (b"", 0)),
     ], ids=["nothing known", "two ways to write a place", "the header says when it was exported",
-            "only the header, in UTC", "the place as text", "an emptied place"])
+            "only the header, in UTC", "an emptied place"])
     def test_nothing_is_lost(self, going, kept):
         assert held_by(set(video_facts(*kept)), video_facts(*going))
 
@@ -139,15 +156,27 @@ class TestVideo:
         ((b"\xa9day\0\x0a\x15\xc72012-06-01", HEADER), (b"", HEADER)),
         ((b"\xa9day\0\0\0\x14data\0\0\0\1\0\0\0\0" + b"2012", HEADER), (b"\xa9day\0\0\0\x14data\0\0\0\1\0\0\0\0" + b"2013", HEADER)),
         ((b"\xa9xyz\0\x13\x15\xc7+2502.00+12133.92/", HEADER), (b"", HEADER)),
+        ((b"\0\0\0\x12date1985:06:12", HEADER), (b"", HEADER)),
+        ((b"\0\0\0\x12date1985:06:12", HEADER), (b"\0\0\0\x12date1985:06:12", HEADER + 90_061)),
     ], ids=["the place", "the place in numbers", "the date", "another day", "north or south",
-            "a day without a time", "only the year", "a place in minutes"])
+            "a day without a time", "only the year", "a place in minutes", "a day alone", "the header beside a day"])
     def test_something_is_lost(self, going, kept):
         assert not held_by(set(video_facts(*kept)), video_facts(*going))
 
+    def test_what_an_iphone_writes_can_be_read(self):
+        """How exact the place is, is no place."""
+        names = b"".join(
+            b"\0\0\0\x30mdtacom.apple.quicktime." + name + b"\0\0\0"
+            for name in (b"location.accuracy.horizontal", b"location.ISO6709", b"make", b"creationdate")
+        )
+        values = b"14.2\0+25.0333+121.5654+010.2/\0Apple\0002020-05-01T18:00:00+0800"
+        assert {kind for kind, _ in video_facts(names + values, 5)} == {"date", "lat", "lon"}
+
     @pytest.mark.parametrize("notes", [
         b"\0\0\0\x10loci\0\0\0\0", b"\xa9day\0", b"com.apple.quicktime.creationdate" + bytes(20) + b"May 2020",
-        b"com.apple.quicktime.location.ISO6709" + bytes(20) + b"Taipei", b"<exif:GPSLatitude>north</exif:GPSLatitude>",
-    ], ids=["numbers", "cut off", "a date in words", "a place in words", "degrees in words"])
+        b"com.apple.quicktime.location.ISO6709" + bytes(20) + b"Taipei",
+        b"\0\0\0\x2cmdtacom.apple.quicktime.location.name\0\0\0\x0edataTaipei",
+    ], ids=["numbers", "cut off", "a date in words", "a place in words", "the name of a place"])
     def test_a_date_or_place_it_cannot_read_is_an_error(self, notes):
         """Then the clip has no fingerprint, and stays."""
         with pytest.raises(ValueError, match="cannot be read"):
