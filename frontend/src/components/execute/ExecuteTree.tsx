@@ -77,6 +77,8 @@ interface ExecuteTreeProps {
     x: number,
     y: number
   ) => void;
+  /** Said when there is no row, instead of the sentence about the filter. */
+  emptyText?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -85,7 +87,7 @@ interface ExecuteTreeProps {
 
 export const ExecuteTree = forwardRef<ExecuteTreeHandle, ExecuteTreeProps>(
   function ExecuteTree(
-    { groups, filter, selectedPaths, onSelectFile, onContextMenu },
+    { groups, filter, selectedPaths, onSelectFile, onContextMenu, emptyText },
     ref
   ) {
     const scrollRef = useRef<HTMLDivElement>(null);
@@ -183,7 +185,7 @@ export const ExecuteTree = forwardRef<ExecuteTreeHandle, ExecuteTreeProps>(
           data-testid={EXECUTE_TREE}
           className="flex items-center justify-center h-32 text-sm text-ink-muted"
         >
-          No decided rows match the current filter.
+          {emptyText ?? "No decided rows match the current filter."}
         </div>
       );
     }

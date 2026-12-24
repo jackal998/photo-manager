@@ -50,7 +50,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import type { Group } from "@/api/types";
-import { withoutLocked } from "@/lib/groupState";
+import { findGroup, withoutLocked } from "@/lib/groupState";
 import { useAppStore } from "@/store/useAppStore";
 import type { DecideGroupArgs, LockConflict } from "@/store/types";
 import { useT } from "@/i18n/useT";
@@ -217,7 +217,7 @@ export function LockConfirmDialog() {
       // The same decision with the locked rows left as they are now.
       if (pressed !== null) {
         const items =
-          groups.find((g) => g.group_number === pressed.groupNumber)?.items ?? [];
+          findGroup(groups, pressed.groupNumber, original)?.items ?? [];
         void decideGroup({
           ...pressed,
           ...withoutLocked(items, pressed, lockedPaths),

@@ -752,6 +752,7 @@ web:
     show_label: "顯示："
     file_count: "{n} 個{fileWord}"
     select_row_to_preview: "選擇一列以預覽"
+    selected_gone: "所選的檔案都已不在清單中，這裡沒有可執行的項目。"
     preview_alt: "預覽"
     cancel: "取消"
     execute_selected: "執行所選"

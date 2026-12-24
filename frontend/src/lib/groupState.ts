@@ -1,6 +1,6 @@
 // What a decision about a whole group means for its rows. Pure: the store sends
 // the state to POST /api/action/decide-group and shows it before the answer.
-import type { DecisionValue, FileRow, RowState } from "../api/types";
+import type { DecisionValue, FileRow, Group, RowState } from "../api/types";
 
 /** The complete wanted state of a group: every row not named here is kept. */
 export interface GroupState {
@@ -58,6 +58,22 @@ export function onePerFile(items: readonly FileRow[]): FileRow[] {
     );
   }
   return [...byPath.values()];
+}
+
+/**
+ * The group a press is about. Its number is its place in the list and changes with
+ * it, so what was opened earlier (a menu, a question) is found by its files.
+ */
+export function findGroup(
+  groups: readonly Group[],
+  groupNumber: number,
+  filePaths?: readonly string[]
+): Group | undefined {
+  return groups.find((group) =>
+    filePaths === undefined
+      ? group.group_number === groupNumber
+      : group.items.some((row) => row.file_path === filePaths[0])
+  );
 }
 
 export function rowState(row: FileRow): RowState {

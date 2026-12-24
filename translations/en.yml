@@ -906,6 +906,7 @@ web:
     show_label: "Show:"
     file_count: "{n} {fileWord}"
     select_row_to_preview: "Select a row to preview"
+    selected_gone: "None of the selected files is in the list any more, so there is nothing to execute here."
     preview_alt: "Preview"
     cancel: "Cancel"
     execute_selected: "Execute selected"

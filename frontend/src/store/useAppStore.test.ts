@@ -140,7 +140,7 @@ beforeEach(() => {
       lockConflict: null,
       prunePrompt: null,
       prunePending: null,
-      scopeGroupNumbers: null,
+      onlyPaths: null,
     },
     toast: null,
     groupDecision: null,
@@ -2511,41 +2511,44 @@ describe("openExecuteDialog – group-pull scope from a selection", () => {
     ]);
   });
 
-  it("expands a single selected path to its whole group's number", () => {
+  it("expands a single selected path to its whole group's files", () => {
     // Select just ONE row in group A; the dialog must scope to group 1 (both
     // members pulled in), proving #430 group-pull rather than per-row scope.
     useAppStore.getState().openExecuteDialog(["/p/a0.jpg"]);
     expect(useAppStore.getState().execute.executeOpen).toBe(true);
-    expect(useAppStore.getState().execute.scopeGroupNumbers).toEqual([1]);
+    expect(useAppStore.getState().execute.onlyPaths).toEqual(["/p/a0.jpg", "/p/a1.jpg"]);
   });
 
   it("unions the groups of a cross-group selection", () => {
     useAppStore.getState().openExecuteDialog(["/p/a1.jpg", "/p/b0.jpg"]);
-    expect(useAppStore.getState().execute.scopeGroupNumbers).toEqual([1, 2]);
+    expect(useAppStore.getState().execute.onlyPaths).toEqual([
+      "/p/a0.jpg",
+      "/p/a1.jpg",
+      "/p/b0.jpg",
+      "/p/b1.jpg",
+    ]);
   });
 
   it("opens unscoped (null) when called with no argument", () => {
     useAppStore.getState().openExecuteDialog();
     expect(useAppStore.getState().execute.executeOpen).toBe(true);
-    expect(useAppStore.getState().execute.scopeGroupNumbers).toBeNull();
+    expect(useAppStore.getState().execute.onlyPaths).toBeNull();
   });
 
-  it("opens unscoped when the selection is empty", () => {
-    useAppStore.getState().openExecuteDialog([]);
-    expect(useAppStore.getState().execute.scopeGroupNumbers).toBeNull();
-  });
-
-  it("opens unscoped when no selected path matches any manifest row", () => {
-    useAppStore.getState().openExecuteDialog(["/p/ghost.jpg"]);
-    expect(useAppStore.getState().execute.scopeGroupNumbers).toBeNull();
-  });
+  it.each([[[]], [["/p/ghost.jpg"]]])(
+    "scopes to nothing, not to the whole list, when no selected file is in it: %j",
+    (selected) => {
+      useAppStore.getState().openExecuteDialog(selected);
+      expect(useAppStore.getState().execute.onlyPaths).toEqual([]);
+    }
+  );
 
   it("closeExecuteDialog clears the scope back to null", () => {
     useAppStore.getState().openExecuteDialog(["/p/a0.jpg"]);
-    expect(useAppStore.getState().execute.scopeGroupNumbers).toEqual([1]);
+    expect(useAppStore.getState().execute.onlyPaths).toEqual(["/p/a0.jpg", "/p/a1.jpg"]);
     useAppStore.getState().closeExecuteDialog();
     expect(useAppStore.getState().execute.executeOpen).toBe(false);
-    expect(useAppStore.getState().execute.scopeGroupNumbers).toBeNull();
+    expect(useAppStore.getState().execute.onlyPaths).toBeNull();
   });
 });
 

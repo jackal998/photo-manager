@@ -104,6 +104,13 @@ code decides it, and which test or scenario pins it.
 - **Pins:** `tests/test_web_execute_routes.py::TestExecuteShownList::test_a_mark_another_window_made_stops_the_run`, `frontend/src/store/listWrites.test.ts::"deletes nothing when the file holds another mark than the window shows"`, `qa/web/scenarios/s83_decide_groups.py`
 - **Status:** pinned
 
+### R-EXEC-4 — Execute Action (only selected) keeps to the files it was opened with
+
+- **Rule:** Execute Action (only selected) takes the files of the selected rows' whole groups when it opens and keeps to them until it closes, whatever numbers the groups have by then. A file that leaves the list drops out. When none is left, or none was in the list, the dialog says so and both Execute buttons are disabled. It never falls back to the whole list.
+- **Owning code:** `frontend/src/store/useAppStore.ts::openExecuteDialog`, `frontend/src/components/execute/ExecuteDialog.tsx::scopedGroups`
+- **Pins:** `frontend/src/App.renumbered.test.tsx::"offers nothing more once its files are gone, although another group has their number"`, `frontend/src/App.renumbered.test.tsx::"keeps to its files when the list is read again because it had changed"`, `frontend/src/App.renumbered.test.tsx::"does not offer the whole list when no selected file is in it"`, `qa/web/scenarios/s44_execute_selected_only.py`
+- **Status:** pinned
+
 ## SKIP
 
 ### R-SKIP-1 — Skip now on unlocked rows sets them ignored at once and its undo restores them
@@ -288,9 +295,16 @@ code decides it, and which test or scenario pins it.
 
 ### R-REVIEW-2 — The window shows what the list file holds plus the changes still being saved
 
-- **Rule:** The list on the screen is what the server last said about the open list, with every change that is still waiting for its answer put on top, in the order it was made. An answer, a reload or a failed save makes the picture again from these two. So when nothing is waiting, the window shows exactly what the list file holds. A failure that leaves open whether the change was saved has the list read again; when that fails too, the next change tries it again. Each change belongs to the list it was made in: once another list is open it changes nothing on the screen, asks no question and raises no toast, and when it fails the status bar says so and names the earlier list.
+- **Rule:** The list on the screen is what the server last said about the open list, with every change that is still waiting for its answer put on top, in the order it was made. An answer, a reload or a failed save makes the picture again from these two. So when nothing is waiting, the window shows exactly what the list file holds. A failure that leaves open whether the change was saved has the list read again; when that fails too, the next change tries it again. Each change belongs to the list it was made in: once another list is open it changes nothing on the screen, asks no question and raises no toast, and when it fails the status bar says so and names the earlier list. On Windows a list opened again with other slashes or capitals is the same list.
 - **Owning code:** `frontend/src/store/listOnScreen.ts::createListOnScreen`, `frontend/src/lib/patchGroups.ts::keepSameGroups`
 - **Pins:** `frontend/src/store/listWrites.test.ts::"ends with the window showing what the list file holds"`, `frontend/src/store/listWrites.test.ts::"keeps a delete mark on the screen when an earlier Skip answers"`, `frontend/src/store/listWrites.test.ts::"names the group whose decision could not be saved"`
+- **Status:** pinned
+
+### R-REVIEW-3 — What was opened on a group or a file acts on that one, also when the list moves
+
+- **Rule:** A group number is a place in the list and changes when a group leaves it. A context menu and the question about locked files therefore keep the files of the group they were opened on: the decision goes to the group with those files, and nothing is written when they are not one group any more. A button in the list that has the keyboard focus stays the button of its file while rows move; when its row leaves the list, it is no other row's button.
+- **Owning code:** `frontend/src/lib/groupState.ts::findGroup`, `frontend/src/components/ResultTree.tsx::getItemKey`
+- **Pins:** `frontend/src/App.renumbered.test.tsx::"Keep best on a file decides the group it was opened on"`, `frontend/src/App.renumbered.test.tsx::"Keep best on a group decides the group it was opened on"`, `frontend/src/App.renumbered.test.tsx::"is not another file's button afterwards"`, `frontend/src/store/groupDecision.test.ts::"decides nothing when the number is another group by now"`
 - **Status:** pinned
 
 ## LAYOUT

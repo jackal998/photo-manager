@@ -54,6 +54,7 @@ import {
 
 const FILE_PATH = "/photos/test.jpg";
 const GROUP_NUMBER = 3;
+const PRESSED = { manifestPath: "/data/scan.db", filePaths: ["/photos/a.jpg", "/photos/b.jpg"] };
 
 function renderMenu(
   isLocked = false,
@@ -70,6 +71,7 @@ function renderMenu(
       targetPaths={targetPaths}
       onClose={onClose}
       groupNumber={GROUP_NUMBER}
+      pressedGroup={PRESSED}
       {...extraProps}
     />
   );
@@ -192,7 +194,10 @@ describe("ContextMenu", () => {
     const user = userEvent.setup();
     const { onClose } = renderMenu();
     await user.click(screen.getByTestId(CTX_APPLY_BEST_COPY));
-    expect(keepBestMock).toHaveBeenCalledWith(GROUP_NUMBER, { askAboutLocks: true });
+    expect(keepBestMock).toHaveBeenCalledWith(GROUP_NUMBER, {
+      askAboutLocks: true,
+      pressed: PRESSED,
+    });
     expect(onClose).toHaveBeenCalledOnce();
   });
 
@@ -363,7 +368,10 @@ describe("ContextMenu", () => {
       const user = userEvent.setup();
       const { onClose } = renderMenu(false, GROUP_PATHS, { variant: "group" });
       await user.click(screen.getByTestId(CTX_APPLY_BEST_COPY));
-      expect(keepBestMock).toHaveBeenCalledWith(GROUP_NUMBER, { askAboutLocks: true });
+      expect(keepBestMock).toHaveBeenCalledWith(GROUP_NUMBER, {
+        askAboutLocks: true,
+        pressed: PRESSED,
+      });
       expect(onClose).toHaveBeenCalledOnce();
     });
   });

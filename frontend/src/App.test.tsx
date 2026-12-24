@@ -158,7 +158,7 @@ function resetStore() {
       lockConflict: null,
       prunePrompt: null,
       prunePending: null,
-      scopeGroupNumbers: null,
+      onlyPaths: null,
     },
   });
   // Reset i18n store to defaults so each test starts with empty catalog + "en".

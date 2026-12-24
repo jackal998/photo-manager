@@ -166,7 +166,7 @@ const initialExecute: ExecuteState = {
   lockConflict: null,
   prunePrompt: null,
   prunePending: null,
-  scopeGroupNumbers: null,
+  onlyPaths: null,
 };
 
 const initialAction: ActionState = {
@@ -758,21 +758,15 @@ export const useAppStore = create<AppStore>()(
         state.execute.executeError = null;
         state.execute.lockConflict = null;
         // "Execute (only selected)": expand the selected paths to their whole
-        // groups (#430 group-pull) and scope the dialog to those group numbers.
-        // An empty/absent selection opens unscoped (scopeGroupNumbers = null).
-        if (scopePaths && scopePaths.length > 0) {
-          const wanted = new Set(scopePaths);
-          const touched = new Set<number>();
-          for (const group of state.manifest.groups) {
-            if (group.items.some((item) => wanted.has(item.file_path))) {
-              touched.add(group.group_number);
-            }
-          }
-          state.execute.scopeGroupNumbers =
-            touched.size > 0 ? [...touched] : null;
-        } else {
-          state.execute.scopeGroupNumbers = null;
-        }
+        // groups (#430 group-pull) and scope the dialog to those files. A selection
+        // that is not in the list scopes to nothing, never to the whole list.
+        const wanted = new Set(scopePaths);
+        state.execute.onlyPaths =
+          scopePaths === null
+            ? null
+            : get()
+                .manifest.groups.filter((g) => g.items.some((row) => wanted.has(row.file_path)))
+                .flatMap((g) => g.items.map((row) => row.file_path));
       });
     },
 
@@ -781,7 +775,7 @@ export const useAppStore = create<AppStore>()(
         state.execute.executeOpen = false;
         state.execute.executeError = null;
         state.execute.lockConflict = null;
-        state.execute.scopeGroupNumbers = null;
+        state.execute.onlyPaths = null;
       });
     },
 

@@ -307,6 +307,12 @@ export interface UndoOpts {
 /** "view" is the full-window view, which shows its own message, not the toast. */
 export type GroupDecisionSource = "keep-best" | "keep-all" | "as-marked" | "view";
 
+/** A group as it was on the screen: which list, and which files. */
+export interface PressedGroup {
+  manifestPath: string;
+  filePaths: readonly string[];
+}
+
 export interface DecideGroupArgs {
   groupNumber: number;
   /** The complete wanted state: every row not named here is kept. */
@@ -317,9 +323,9 @@ export interface DecideGroupArgs {
   confirmedLocked?: readonly string[];
   /** Locked files left alone on purpose, for the message. */
   lockedLeft?: number;
-  /** The group as it was asked about: an answer to the lock question counts only
-   *  for this list and these files. */
-  pressed?: { manifestPath: string; filePaths: readonly string[] };
+  /** The group a question or a menu was opened on. It counts only for this list and
+   *  these files, and finds them when the group has another number by now. */
+  pressed?: PressedGroup;
 }
 
 export type GroupDecisionResult =
@@ -454,15 +460,16 @@ export interface ExecuteState {
   /** Set while the prune-context locked-singleton lock gate is open (D6). */
   prunePending: PrunePending | null;
   /**
-   * Group numbers the execute dialog is scoped to, or null for "all groups".
+   * The files the execute dialog is scoped to, or null for the whole list.
    *
    * Set by the "Execute (only selected)" entry, which snapshots the main-tree
    * selection at open time and expands each selected path to its whole group
    * (#430 group-pull). The dialog restricts every groups-derived view — tree,
-   * banners, decided-paths, the Execute scope — to these groups. Reset to null
-   * by closeExecuteDialog and by the unscoped openExecuteDialog() entry.
+   * banners, decided-paths, the Execute scope — to these files. Files, not group
+   * numbers: those change with every answer that takes a group out of the list.
+   * Reset to null by closeExecuteDialog and by the unscoped openExecuteDialog().
    */
-  scopeGroupNumbers: number[] | null;
+  onlyPaths: string[] | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -907,7 +914,10 @@ export interface AppActions {
    * "Keep best · delete rest" on one group: what `FileRow.suggestion` says.
    * The header button leaves locked files alone (Q5); the menu item asks.
    */
-  keepBest(groupNumber: number, opts: { askAboutLocks: boolean }): Promise<void>;
+  keepBest(
+    groupNumber: number,
+    opts: { askAboutLocks: boolean; pressed?: PressedGroup }
+  ): Promise<void>;
 
   /** "Keep all" / "Done, as marked": the marks stay as they are, the group is handled. */
   keepAsMarked(groupNumber: number): Promise<void>;

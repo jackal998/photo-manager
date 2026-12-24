@@ -80,6 +80,14 @@ export class SavedList {
               suggestion: row.suggestion,
               confidence_level: "medium",
               file_size_bytes: 1,
+              action: "",
+              similarity: { kind: "near_dup", percent: 95 },
+              score: null,
+              pixel_width: null,
+              pixel_height: null,
+              shot_date: null,
+              creation_date: null,
+              thumbnail_url: "",
             }) as FileRow
         ),
       }));
