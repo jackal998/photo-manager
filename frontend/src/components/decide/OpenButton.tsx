@@ -17,7 +17,13 @@ function groupAtCursor(): number | null {
   return group?.group_number ?? null;
 }
 
-/** @param disabled No group of the list needs a look, handled or not. */
+/**
+ * In a narrow window the strip has no room for it: the summary would vanish and
+ * the last switch be cut off. So first the key goes, then the button; Enter in
+ * the list opens the view at any width.
+ *
+ * @param disabled No group of the list needs a look, handled or not.
+ */
 export function OpenButton({ disabled }: { disabled: boolean }) {
   const { say } = useDecideText();
   const open = useDecideView((s) => s.open);
@@ -30,12 +36,13 @@ export function OpenButton({ disabled }: { disabled: boolean }) {
       className={
         "inline-flex h-[24px] flex-shrink-0 items-center gap-2 whitespace-nowrap rounded-[8px] " +
         "border border-warm bg-panel pl-[10px] pr-[5px] text-[12px] font-semibold leading-none " +
+        "max-[1100px]:pr-[10px] max-[960px]:hidden " +
         "text-warm-hover hover:bg-panel-hover disabled:opacity-40 " +
         "focus:outline-none focus-visible:ring-2 focus-visible:ring-warm"
       }
     >
       {say("list.open")}
-      <Keycap className="h-4 min-w-4 px-1 text-[10.5px]">Enter</Keycap>
+      <Keycap className="h-4 min-w-4 px-1 text-[10.5px] max-[1100px]:hidden">Enter</Keycap>
     </button>
   );
 }
