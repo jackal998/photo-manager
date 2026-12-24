@@ -482,13 +482,39 @@ class TestManifestSchemaColumns:
             val = conn.execute("SELECT shot_date FROM migration_manifest").fetchone()[0]
         assert val == "2023-01-15T10:30:00"
 
+    @pytest.mark.parametrize("name", ["photo.jpg", "clip.mov"])
+    def test_row_details_come_from_the_hash_pass(self, tmp_path, name):
+        """Catches: size and dates are asked again for every file after hashing, which
+        takes minutes on a network drive. Here the file is gone by then."""
+        import os
+        from datetime import datetime
+
+        from PIL import Image
+
+        from scanner.dedup import classify
+        from scanner.hasher import run_hash_for_record
+        from scanner.walker import FileRecord
+
+        f = tmp_path / name
+        Image.new("RGB", (300, 200), "red").save(f, "JPEG")
+        os.utime(f, (1_700_000_000, 1_600_000_000.5))
+        seen = os.stat(f)
+        created = datetime.fromtimestamp(os.path.getctime(f)).isoformat()
+        record = FileRecord(path=f, source_label="a", file_type="mov" if name.endswith("mov") else "jpeg")
+        _, hashed = run_hash_for_record(0, record)
+        f.unlink()
+        [row] = classify([hashed])
+        assert row.file_size_bytes == seen.st_size
+        assert row.mtime == datetime.fromtimestamp(1_600_000_000.5).isoformat()
+        assert row.creation_date == created
+
     def test_make_row_populates_file_size(self, tmp_path):
-        from unittest.mock import MagicMock
         from scanner.dedup import _make_row, HashResult
+        from scanner.walker import FileRecord
         f = tmp_path / "photo.jpg"
         f.write_bytes(b"x" * 500)
         hr = HashResult(
-            record=MagicMock(path=f, source_label="jdrive", file_type="jpeg", pair_partner=None),
+            record=FileRecord(path=f, source_label="jdrive", file_type="jpeg"),
             sha256="abc", phash=None, exif_date=None,
         )
         result = _make_row(hr, "")
@@ -496,24 +522,24 @@ class TestManifestSchemaColumns:
 
     def test_make_row_populates_shot_date_from_exif_date(self, tmp_path):
         from datetime import datetime
-        from unittest.mock import MagicMock
         from scanner.dedup import _make_row, HashResult
+        from scanner.walker import FileRecord
         f = tmp_path / "photo.jpg"
         f.write_bytes(b"fake")
         hr = HashResult(
-            record=MagicMock(path=f, source_label="jdrive", file_type="jpeg", pair_partner=None),
+            record=FileRecord(path=f, source_label="jdrive", file_type="jpeg"),
             sha256="abc", phash=None, exif_date=datetime(2023, 1, 15, 10, 30, 0),
         )
         result = _make_row(hr, "")
         assert result.shot_date == "2023-01-15T10:30:00"
 
     def test_make_row_shot_date_none_when_no_exif(self, tmp_path):
-        from unittest.mock import MagicMock
         from scanner.dedup import _make_row, HashResult
+        from scanner.walker import FileRecord
         f = tmp_path / "photo.jpg"
         f.write_bytes(b"fake")
         hr = HashResult(
-            record=MagicMock(path=f, source_label="jdrive", file_type="jpeg", pair_partner=None),
+            record=FileRecord(path=f, source_label="jdrive", file_type="jpeg"),
             sha256="abc", phash=None, exif_date=None,
         )
         result = _make_row(hr, "")

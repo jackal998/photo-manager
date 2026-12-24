@@ -211,7 +211,7 @@ def _stamped(record: "FileRecord", handle: BinaryIO) -> "FileRecord":
     """``record`` with what the system says about the file that is open."""
     seen = os.fstat(handle.fileno())
     created = getattr(seen, "st_birthtime_ns", seen.st_ctime_ns)
-    return replace(record, mtime_ns=seen.st_mtime_ns, file_id=(seen.st_ino, created))
+    return replace(record, mtime_ns=seen.st_mtime_ns, file_id=(seen.st_ino, created), size=seen.st_size)
 
 
 def _streamed(handle: BinaryIO, file_type: str) -> tuple[str, Fingerprint | None]:
@@ -587,7 +587,7 @@ def read_for_record(
     """READ stage: load raw bytes for ``record`` without any decoding.
 
     Returns ``(idx, record, data)``; for an image, ``record`` is a copy that
-    carries the file's ``mtime_ns`` and ``file_id``. ``data`` is:
+    carries the file's ``mtime_ns``, ``file_id`` and ``size``. ``data`` is:
 
     * ``None``              — video/gif/skip; no bytes to read (SHA will be
                              streamed from disk in :func:`compute_from_bytes`).

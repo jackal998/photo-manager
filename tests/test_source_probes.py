@@ -216,11 +216,9 @@ def test_probe_production_code_does_not_write_literal_keep_to_user_decision():
 # ---------------------------------------------------------------------------
 # #474 — per-row stat budget in scanner/dedup.py::_make_row
 # ---------------------------------------------------------------------------
-# `_make_row` runs once per classified record in the scan loop. Its `getsize` +
-# `getmtime` plus `get_filesystem_creation_datetime` are the documented
-# scan-time-vs-load-time trade-off (scanner/dedup.py:113-114). The trade-off is
-# principled but has no automatic guardrail: a 4th `os.path.get*` added without
-# realising this is a hot loop would silently compound per-row I/O.
+# `_make_row` runs once per classified record. A call that asks the disk here is one
+# trip to a network drive for every file, so it takes size and dates from the record
+# (`_on_disk`). `test_scanner_manifest.py` checks that they arrive.
 
 
 def _count_os_path_get_calls(fn: ast.FunctionDef) -> list[tuple[int, str]]:
@@ -258,20 +256,14 @@ def _make_row_ast(source_path: Path) -> ast.FunctionDef:
 
 def test_probe_make_row_per_row_stat_budget():
     """#474 forward-defensive: ``scanner/dedup.py::_make_row`` must not issue
-    more than 3 ``os.path.get*`` calls.
-
-    Two slots match today's calls; the third leaves headroom for one deliberate
-    addition. The fourth trips the probe and forces the review conversation: is
-    the new stat necessary, or can the data come from an already-issued call?
+    any ``os.path.get*`` call: the data can come from the file the hash pass opened.
     """
     calls = _count_os_path_get_calls(_make_row_ast(SCANNER_DEDUP_PATH))
-    assert len(calls) <= 3, (
+    assert not calls, (
         f"scanner/dedup.py::_make_row issues {len(calls)} os.path.get* calls: "
         f"{calls!r}. The function runs once per classified record in the scan "
-        "loop; each extra stat compounds per-row I/O cost. See "
-        "scanner/dedup.py:113-114 for the documented trade-off and #474 for "
-        "the guardrail rationale. If the new stat is truly necessary, raise "
-        "the threshold here in the same PR with a one-line reason."
+        "loop; each one is a trip to a network drive for every file. Take the "
+        "value from the open file instead (scanner/hasher.py::_stamped, #474)."
     )
 
 
