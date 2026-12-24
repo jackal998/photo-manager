@@ -69,6 +69,14 @@ export const messageOf = (
 
 export const noteOf = (key: string): Message => messageOf("note", [text(key)]);
 
+/** @param groupNumber Null: the group has left the list. */
+export const saveFailed = (groupNumber: number | null): Message =>
+  messageOf("failed", [
+    groupNumber === null
+      ? text("message.save_failed_gone")
+      : text("message.save_failed", { g: groupNumber }),
+  ]);
+
 /** What the list says about a group, without its number. */
 export const basisOf = (group: DecideGroup) =>
   [
@@ -144,9 +152,13 @@ export function openOrSummary(
     : openGroup(session, index, groupNumber);
 }
 
-/** Close the view. What was not saved, and the groups seen, stay known. */
+/**
+ * Close the view. What was not saved, and the groups seen, stay known. A failure
+ * told by now is not: one that is there at the next opening came in between.
+ */
 export function closed(session: Session): Session {
-  return { ...session, isOpen: false, isArmed: false, closeUp: null, note: null };
+  const message = session.message?.kind === "failed" ? null : session.message;
+  return { ...session, isOpen: false, isArmed: false, closeUp: null, note: null, message };
 }
 
 /** The group the list goes to: the open one, or the last one before the summary. */

@@ -93,7 +93,7 @@ export function MessageLine({ message, withPictures }: MessageLineProps) {
         <button
           type="button"
           data-testid={DECIDE_MESSAGE_UNDO}
-          onClick={undo}
+          onClick={() => undo()}
           className="inline-flex h-[26px] items-center gap-2 rounded-[6px] border border-[#d8c9ae] bg-white pl-2.5 pr-1.5 text-[12px] hover:bg-panel-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-warm"
         >
           {say("button.undo")}

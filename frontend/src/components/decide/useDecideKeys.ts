@@ -23,9 +23,12 @@ export interface OnScreen {
 const isLayerOnTop = (root: HTMLElement | null) =>
   [...document.querySelectorAll(LAYERS)].some((layer) => layer !== root);
 
-/** A button that Tab led to: Enter and Space press it, as everywhere. */
+/**
+ * A button that Tab led to: Enter and Space press it, as everywhere. The buttons
+ * of a player are inside the browser; a key on one of them says it is on the video.
+ */
 const isAtButton = (target: EventTarget | null) =>
-  target instanceof Element && target.closest("button") !== null;
+  target instanceof Element && target.closest("button, video") !== null;
 
 function run(command: Command, screen: OnScreen): void {
   const view = useDecideView.getState();
@@ -84,6 +87,8 @@ export function useDecideKeys(root: RefObject<HTMLElement | null>, screen: OnScr
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || isLayerOnTop(root.current)) return;
+      // One video fills the screen: the user sees nothing of the group.
+      if (document.fullscreenElement) return;
       const { state } = useDecideKeysPanel.getState();
       if (state === "first" || state === "open") return runInPanel(e);
 

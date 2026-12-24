@@ -52,7 +52,7 @@ import { Button } from "@/components/ui/button";
 import type { Group } from "@/api/types";
 import { findGroup, withoutLocked } from "@/lib/groupState";
 import { useAppStore } from "@/store/useAppStore";
-import type { DecideGroupArgs, LockConflict } from "@/store/types";
+import type { DecideGroupArgs, LockConflict, UndoOpts } from "@/store/types";
 import { useDecideView, type LockAnswer } from "@/store/decideView";
 import { useT } from "@/i18n/useT";
 import {
@@ -112,7 +112,13 @@ export function LockConfirmDialog() {
   const restoreToReview = useAppStore((s) => s.restoreToReview);
   const undoBulk = useAppStore((s) => s.undoBulk);
   const undoGroupDecision = useAppStore((s) => s.undoGroupDecision);
-  const undo = lockConflict?.undoesGroup ? undoGroupDecision : undoBulk;
+  // The view tells what became of its Undo, and brings the choice back.
+  const undoGroup = (opts: UndoOpts) =>
+    useAppStore.getState().groupDecision?.source === "view" ||
+    useDecideView.getState().session.isOpen
+      ? useDecideView.getState().undo(opts)
+      : undoGroupDecision(opts);
+  const undo = lockConflict?.undoesGroup ? undoGroup : undoBulk;
   const set = useAppStore.setState;
   const t = useT();
 

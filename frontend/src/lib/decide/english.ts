@@ -30,6 +30,8 @@ export const ENGLISH = {
   "web.decide.message.last_group": "This is the last group left.",
   "web.decide.message.no_earlier": "There is no earlier group.",
   "web.decide.message.save_failed": "Group {g} could not be saved. It still needs your look.",
+  "web.decide.message.save_failed_gone":
+    "A group could not be saved. It is no longer in the list.",
   "web.decide.top.back": "List",
   "web.decide.top.group": "Group {g}",
   "web.decide.top.files": "{files} · {size}",

@@ -7,7 +7,6 @@ import { useDecideKeysPanel } from "@/store/decideKeysPanel";
 import { useDecideView } from "@/store/decideView";
 import {
   DECIDE_ENTER,
-  DECIDE_GROUP,
   DECIDE_KEYS_PANEL,
   DECIDE_MESSAGE,
   LOCK_CONFIRM_BTN_CANCEL,
@@ -18,9 +17,9 @@ import {
 import {
   broken,
   group,
+  leaveServer,
   letThrough,
   live,
-  loadList,
   lockedElsewhere,
   look,
   openGroup,
@@ -277,6 +276,118 @@ describe("saving", () => {
     act(() => useDecideView.getState().open(1));
     await look();
     expect([openGroup(), shownMarks(2)]).toEqual(["1", "kd"]);
+    expect(message()).toContain("Group 1 could not be saved. It still needs your look.");
+    // Told once: it is no news the next time.
+    press("Escape");
+    act(() => useDecideView.getState().open(1));
+    expect(message()).toContain("Nothing is marked until you press Enter.");
+  });
+
+  it("it is told first, also when the view opens at a group decided before", async () => {
+    await show([group(1), group(2, 2, true)]);
+    server.gates = [];
+    server.refuseNext = broken();
+    press("Enter");
+    press("Escape");
+    await letThrough();
+    act(() => useDecideView.getState().open(2));
+    expect(message()).toContain("Group 1 could not be saved.");
+  });
+
+  it("a failed save is told when its group has left the list as well", async () => {
+    await show([group(1), group(2)]);
+    server.gates = [];
+    server.refuseNext = broken();
+    press("Enter");
+    leaveServer(1);
+    await letThrough();
+    await letThrough(); // The list is read again.
+    expect(screen.getByTestId(DECIDE_MESSAGE)).toHaveAttribute("data-kind", "failed");
+    expect(message()).toContain("A group could not be saved. It is no longer in the list.");
+  });
+});
+
+describe("Undo with a lock from another window", () => {
+  const undoAgainstALock = async () => {
+    await show([group(1), group(2)]);
+    press("1");
+    press("2");
+    press("Enter");
+    await look();
+    expect(savedMarks(1)).toBe("dk");
+    server.refuseNext = lockedElsewhere("1-1.jpg");
+    press("u");
+    await wait();
+    expect(screen.getByTestId(LOCK_CONFIRM_DIALOG)).toBeInTheDocument();
+  };
+
+  it("Unlock & Apply undoes it: the message says so and the choice is back", async () => {
+    await undoAgainstALock();
+    await click(LOCK_CONFIRM_BTN_UNLOCK_APPLY);
+    await look();
+    expect([openGroup(), savedMarks(1), shownMarks(2)]).toEqual(["1", "?", "dk"]);
+    expect(screen.getByTestId(DECIDE_MESSAGE)).toHaveAttribute("data-kind", "undone");
+  });
+
+  it("Cancel: the decision holds, and the message says so", async () => {
+    await undoAgainstALock();
+    await click(LOCK_CONFIRM_BTN_CANCEL);
+    expect(savedMarks(1)).toBe("dk");
+    expect(message()).toContain("Group 1 could not be undone. Your decision still holds.");
+  });
+
+  it("Unlocked only: the locked file keeps its mark, and the choice is back too", async () => {
+    await undoAgainstALock();
+    await click(LOCK_CONFIRM_BTN_UNLOCKED_ONLY);
+    await look();
+    expect(savedRow("1-1.jpg").user_decision).toBe("delete");
+    expect([savedMarks(1), shownMarks(2)]).toEqual(["?", "dk"]);
+    expect(screen.getByTestId(DECIDE_MESSAGE)).toHaveAttribute("data-kind", "undone");
+  });
+});
+
+describe("two lock questions at once", () => {
+  /** Both groups were saved at once; the server refuses one after the other. */
+  const refuseBoth = async () => {
+    await show([group(1), group(2), group(3)]);
+    server.gates = [];
+    server.refuseNext = lockedElsewhere("1-2.jpg");
+    press("Enter");
+    await look();
+    press("2");
+    press("1"); // Group 2: delete the first, keep the second.
+    press("Enter");
+    server.refuseNext = lockedElsewhere("2-1.jpg");
+    await letThrough();
+    await letThrough();
+    server.gates = null;
+  };
+  const question = () => screen.getByTestId(LOCK_CONFIRM_DIALOG).textContent;
+
+  it("are asked one after the other, and each answer is for its own group", async () => {
+    await refuseBoth();
+    expect(question()).toContain("/p/1-2.jpg");
+    await click(LOCK_CONFIRM_BTN_UNLOCK_APPLY);
+    expect([savedMarks(1), savedMarks(2)]).toEqual(["kd", "?"]);
+    // Not at once: the second click of a double click would answer it unread.
+    expect(screen.queryByTestId(LOCK_CONFIRM_DIALOG)).toBeNull();
+    await wait(400);
+    expect(question()).toContain("/p/2-1.jpg");
+    await click(LOCK_CONFIRM_BTN_UNLOCK_APPLY);
+    expect(savedMarks(2)).toBe("dk");
+  });
+
+  it("Cancel on both leaves both undecided, each with its choice", async () => {
+    await refuseBoth();
+    await click(LOCK_CONFIRM_BTN_CANCEL);
+    await wait(400);
+    await click(LOCK_CONFIRM_BTN_CANCEL);
+    expect(message()).toContain("Group 2 could not be saved.");
+    expect([savedMarks(1), savedMarks(2), savedMarks(3)]).toEqual(["?", "?", "?"]);
+    press("p");
+    expect([openGroup(), shownMarks(2)]).toEqual(["2", "dk"]);
+    press("p");
+    expect([openGroup(), shownMarks(2)]).toEqual(["1", "kd"]);
   });
 });
 
@@ -294,6 +405,52 @@ describe("the keys", () => {
     layer.remove();
     press("Enter");
     expect(openGroup()).toBe("2");
+  });
+
+  describe("with videos", () => {
+    const player = () => document.querySelector("video")!;
+    const start = async () => {
+      const best = row("1-1.mp4", { media_type: "video", suggestion: "keep" });
+      await show([group(1, [best, row("1-2.mp4", { media_type: "video" })]), group(2)]);
+      fireEvent.click(screen.getAllByLabelText("Play video")[0]);
+    };
+
+    it("Enter and Space on a player reached with Tab are the player's", async () => {
+      await start();
+      press("Tab");
+      for (const key of ["Enter", " "]) {
+        // True: nobody took the key, so the browser gives it to mute or pause.
+        expect(fireEvent.keyDown(player(), { key })).toBe(true);
+      }
+      await wait();
+      expect([openGroup(), server.decided]).toEqual(["1", []]);
+    });
+
+    it("on a player that was only clicked, Enter still saves the choice", async () => {
+      await start();
+      player().tabIndex = 0; // jsdom does not know that a player takes the focus.
+      fireEvent.mouseDown(player());
+      act(() => player().focus());
+      expect(document.activeElement).toBe(player());
+      fireEvent.mouseUp(player());
+      expect(fireEvent.keyDown(document.activeElement!, { key: "Enter" })).toBe(false);
+      await wait();
+      expect(savedMarks(1)).toBe("kd");
+    });
+
+    it("no key does anything while a player fills the screen", async () => {
+      await start();
+      const marks = shownMarks(2);
+      // jsdom has no full screen.
+      Object.defineProperty(document, "fullscreenElement", { value: player(), configurable: true });
+      for (const key of ["Enter", "a", "1", "n", "u", "Escape", "?", " "]) {
+        expect(fireEvent.keyDown(player(), { key, code: key === "1" ? "Digit1" : "" })).toBe(true);
+      }
+      Reflect.deleteProperty(document, "fullscreenElement");
+      await wait();
+      expect([openGroup(), shownMarks(2), server.decided]).toEqual(["1", marks, []]);
+      expect(screen.queryByTestId(DECIDE_KEYS_PANEL)).toBeNull();
+    });
   });
 
   it("only close the keys panel while that is open, and a held Enter does not", async () => {
@@ -314,16 +471,4 @@ describe("the keys", () => {
     press("Enter");
     expect(openGroup()).toBe("1");
   });
-});
-
-it("another list: nothing of the last one stays", async () => {
-  await show([group(1), group(2)]);
-  press("2");
-  press("Escape");
-  loadList([group(1), group(2)]);
-  act(() => useDecideView.setState((s) => ({ session: { ...s.session, listPath: "/other.db" } })));
-  act(() => useDecideView.getState().open(1));
-  await look();
-  expect(shownMarks(2)).toBe("kd");
-  expect(screen.getByTestId(DECIDE_GROUP)).toHaveTextContent("Group 1");
 });

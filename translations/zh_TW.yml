@@ -1019,6 +1019,7 @@ web:
       last_group: "這是最後一組。"
       no_earlier: "前面沒有群組了。"
       save_failed: "群組 {g} 無法儲存，仍需要你決定。"
+      save_failed_gone: "有一個群組無法儲存，它已不在清單中。"
       undo_failed: "群組 {g} 無法復原，你的決定維持不變。"
     top:
       back: "清單"

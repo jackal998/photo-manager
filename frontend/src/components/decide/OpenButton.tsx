@@ -27,11 +27,13 @@ function groupAtCursor(): number | null {
 export function OpenButton({ disabled }: { disabled: boolean }) {
   const { say } = useDecideText();
   const open = useDecideView((s) => s.open);
+  // The view does not open then: these groups may be about to go.
+  const isLoading = useAppStore((s) => s.manifest.loading);
   return (
     <button
       type="button"
       data-testid={MAIN_STATUS_DECIDE}
-      disabled={disabled}
+      disabled={disabled || isLoading}
       onClick={() => open(groupAtCursor())}
       className={
         "inline-flex h-[24px] flex-shrink-0 items-center gap-2 whitespace-nowrap rounded-[8px] " +

@@ -97,7 +97,7 @@ interface GroupViewProps {
 
 function GroupView({ open, session, index, root }: GroupViewProps) {
   const { group, choice, pictures, bands, large, closeUpPaths } = open;
-  const { cursor, opening } = session;
+  const { cursor, opening, listPath } = session;
   const { change, goTo, setCloseUp, picturesVisible } = useDecideView.getState();
   const isCloseUp = session.closeUp !== null;
   const window = useWindowSize();
@@ -140,10 +140,11 @@ function GroupView({ open, session, index, root }: GroupViewProps) {
   const visible = isCloseUp ? closeUpPaths : large;
   const isReady = visible.every((path) => shownLarge.get(path)?.state !== "loading");
   useEffect(() => {
-    if (!isReady) return picturesVisible(false);
-    const frame = requestAnimationFrame(() => picturesVisible(true));
+    if (!isReady) return picturesVisible(null);
+    const seen = { list: listPath, files: group.items.map((row) => row.file_path) };
+    const frame = requestAnimationFrame(() => picturesVisible(seen));
     return () => cancelAnimationFrame(frame);
-  }, [isReady, opening, picturesVisible]);
+  }, [isReady, opening, listPath, group, picturesVisible]);
 
   const onToggle = (path: string) => change((now) => toggle(now, path));
   const withoutSameDate = arrangement.kind === "one-row" && arrangement.columns >= 3;
@@ -263,6 +264,11 @@ function OpenView() {
         // to mean "save this choice".
         if ((e.target as Element).closest("button")) e.preventDefault();
         root.current?.focus();
+      }}
+      onMouseUp={(e) => {
+        // The same for a player. Its focus comes after the press, and to refuse
+        // the press would break its sliders.
+        if ((e.target as Element).closest("video")) root.current?.focus();
       }}
     >
       <TopBar

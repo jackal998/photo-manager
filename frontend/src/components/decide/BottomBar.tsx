@@ -50,7 +50,7 @@ export function BottomBar({ group, choice, onCloseUp }: BottomBarProps) {
         {render(keepAllText(group.items))}
       </KeyButton>
       <span className="min-w-0 flex-1" />
-      <KeyButton cap="U" disabled={!canUndo} data-testid={DECIDE_UNDO} onClick={undo}>
+      <KeyButton cap="U" disabled={!canUndo} data-testid={DECIDE_UNDO} onClick={() => undo()}>
         {say("button.undo")}
       </KeyButton>
       <KeyButton

@@ -15,6 +15,7 @@ import { DECIDE_VIEW, decideBandTestid } from "@/testids";
 import { DecideView } from "./DecideView";
 
 export const LIST = "/data/scan.db";
+export const OTHER_LIST = "/data/other.db";
 
 /** `keep best` keeps the first file and marks the others, unless told otherwise. */
 export function row(path: string, over: Partial<FileRow> = {}): FileRow {
@@ -73,6 +74,8 @@ export const server = {
   /** Set: answers wait here until the test lets them through. */
   gates: null as (() => void)[] | null,
   refuseNext: null as Response | null,
+  /** What the server has under OTHER_LIST; opening that list makes it `saved`. */
+  other: [] as Group[],
 };
 
 const json = (body: unknown, status = 200) =>
@@ -95,17 +98,27 @@ export const savedMarks = (n: number) =>
         .join("")
     : "?";
 
+/** Another window has changed the list; this one learns it when it reads again. */
+export function changeServer(groups: Group[]): void {
+  saved = structuredClone(groups);
+}
 /** Groups leave the list of the server, and the others get new numbers. */
 export function leaveServer(...gone: number[]): void {
   saved = saved
     .filter((g) => !gone.includes(g.group_number))
     .map((g, at) => ({ ...g, group_number: at + 1 }));
 }
-export async function readAgain(): Promise<void> {
+export async function readAgain(list = LIST): Promise<void> {
   await act(async () => {
-    void useAppStore.getState().loadManifest(LIST);
+    void useAppStore.getState().loadManifest(list);
     await vi.advanceTimersByTimeAsync(0);
   });
+}
+
+function readList(route: string): Response {
+  const isOther = route.includes(encodeURIComponent(OTHER_LIST));
+  if (isOther) saved = structuredClone(server.other);
+  return json({ manifest_path: isOther ? OTHER_LIST : LIST, groups: saved });
 }
 
 function decide(body: DecideGroupRequest): Response {
@@ -157,7 +170,7 @@ async function answer(...[input, init]: Parameters<typeof fetch>): Promise<Respo
   const body = init?.body ? JSON.parse(String(init.body)) : null;
   if (route.endsWith("/api/action/decide-group")) return decide(body);
   if (route.endsWith("/api/decision")) return patch(body);
-  if (route.includes("/api/manifest")) return json({ manifest_path: LIST, groups: saved });
+  if (route.includes("/api/manifest")) return readList(route);
   // Without a catalogue the texts of the code are shown.
   return json({ locale: "en", strings: {}, available: [] });
 }
@@ -234,7 +247,7 @@ export function setUp(): void {
   });
   vi.stubGlobal("Image", FakeImage);
   vi.stubGlobal("fetch", vi.fn(answer));
-  Object.assign(server, { decided: [], gates: null, refuseNext: null });
+  Object.assign(server, { decided: [], gates: null, refuseNext: null, other: [] });
   Object.assign(pictures, {
     slow: () => false,
     broken: () => false,
