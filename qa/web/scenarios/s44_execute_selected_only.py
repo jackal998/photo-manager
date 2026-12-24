@@ -68,6 +68,7 @@ from pathlib import Path
 
 from qa.web._pw import PWContext
 from qa.web._invariants import (
+    await_execute,
     click_context_item,
     click_row,
     right_click_row,
@@ -295,7 +296,8 @@ def run(*, base_url: str) -> None:
             confirm.wait_for(state="visible", timeout=10_000)
             yes = page.get_by_test_id(EXECUTE_ALL_DELETE_CONFIRM_YES)
             yes.wait_for(state="visible", timeout=5_000)
-            yes.click()
+            with await_execute(page):
+                yes.click()
 
             # ── Step 10: wait until group A leaves the manifest ────────────────
             manifest_post = _poll_until_absent(
