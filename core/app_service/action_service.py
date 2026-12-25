@@ -25,7 +25,7 @@ from core.app_service.action_resolve import resolve_matched_paths
 from core.app_service.gc_pause import no_garbage_collection
 from core.app_service.lock_gate import apply_gated_writes, verdict_from_named
 from core.app_service.path_safety import files_under_roots
-from core.app_service.review_view import list_state, serialize_groups
+from core.app_service.review_view import file_state, list_state, serialize_groups
 from core.models import PhotoGroup
 from infrastructure.manifest_repository import DecisionWrite, ManifestRepository
 from infrastructure.settings import load_settings
@@ -84,19 +84,21 @@ def _after_write(vm, manifest_path: str) -> tuple[list[PhotoGroup], bool]:
     repo.reconcile_skip_directory_rows(manifest_path)
     rows = repo.review_state(manifest_path)
     sizes = Counter(row[1] for row in rows)
-    fresh = {path: tuple(state) for path, group_id, *state in rows if sizes[group_id] > 1}
-    records = [record for group in vm.groups for record in group.items]
+    fresh = {row[0]: row for row in rows if sizes[row[1]] > 1}
     shown = sum(size for size in sizes.values() if size > 1)
-    group_of = {row[0]: row[1] for row in rows}
-    together = {frozenset(record.file_path for record in group.items) for group in vm.groups}
-    now: dict[str, set[str]] = {}
-    for path in fresh:
-        now.setdefault(group_of[path], set()).add(path)
-    if not len(fresh) == shown == len(records) or together != {frozenset(paths) for paths in now.values()}:
+
+    def still_together(group: PhotoGroup) -> bool:
+        ids = {fresh[record.file_path][1] for record in group.items if record.file_path in fresh}
+        return len(ids) == 1 and sizes[ids.pop()] == len(group.items)
+
+    if not (
+        len(fresh) == shown == sum(len(group.items) for group in vm.groups)
+        and all(still_together(group) for group in vm.groups)
+    ):
         return _load_vm(manifest_path).groups, False
 
     def updated(record):
-        decision, locked, handled = fresh[record.file_path]
+        _, _, decision, locked, handled = fresh[record.file_path]
         if (record.user_decision, record.is_locked, record.group_handled) == (decision, locked, handled):
             return record
         return replace(record, user_decision=decision, is_locked=locked, group_handled=handled)
@@ -104,23 +106,29 @@ def _after_write(vm, manifest_path: str) -> tuple[list[PhotoGroup], bool]:
     return [replace(group, items=[updated(record) for record in group.items]) for group in vm.groups], True
 
 
-def _answer(vm, manifest_path: str, written: Collection[str], shown_state: int | None) -> dict[str, Any]:
+def _answer(vm, manifest_path: str, shown_state: int | None) -> dict[str, Any]:
     """The part of the answer that says how the list looks after a write.
 
-    Only the groups with a changed or written file, when the others are as the
-    window shows them (``shown_state``): the whole list is 23 MB for 25,000 files,
-    and "Keep best" changes one group. A window that shows an older list gets the
+    Only the mark and lock of the files that changed, when the window shows the list
+    as it was before (``shown_state``): nothing else in a row depends on them, and the
+    whole list is 23 MB for 25,000 files. A window that shows an older list gets the
     whole one, or it would go on showing what another window changed.
     """
     groups, same = _after_write(vm, manifest_path)
-    if not same or shown_state != list_state(vm.groups):
-        return {"groups": serialize_groups(groups), "groups_partial": False}
-    written = set(written)
-    touched = [
-        group for group, before in zip(groups, vm.groups, strict=True)
-        if any(new is not old or new.file_path in written for new, old in zip(group.items, before.items, strict=True))
+    changed = [
+        (old, new)
+        for before, after in zip(vm.groups, groups)
+        for old, new in zip(before.items, after.items)
+        if new is not old
     ]
-    return {"groups": serialize_groups(touched), "groups_partial": True}
+    if (
+        not same
+        or shown_state != list_state(vm.groups)
+        # Another window decided a group while this ran.
+        or any(old.group_handled != new.group_handled for old, new in changed)
+    ):
+        return {"groups": serialize_groups(groups), "changed": None}
+    return {"groups": [], "changed": [file_state(new) for _, new in changed]}
 
 
 @no_garbage_collection()
@@ -177,7 +185,7 @@ def bulk_decide(
         Returns the same shape dict with an unchanged manifest.
     shown_state:
         :func:`list_state` of the list the caller shows. The answer holds only the
-        touched groups when it fits, else the whole list.
+        changed files when it fits, else the whole list.
 
     Returns
     -------
@@ -185,9 +193,10 @@ def bulk_decide(
         - ``matched``: int — number of paths in the affected set.
         - ``affected_paths``: list[str] — the path strings.
         - ``action_applied``: ``"decision"`` | ``"lock"`` | ``"unlock"``.
-        - ``groups``: the serialised groups after the write; empty on preview,
-          which changes nothing, so the caller has the list already.
-        - ``groups_partial``: True when ``groups`` holds only the touched ones.
+        - ``changed``: ``{file_path, decision, locked}`` of every file the write
+          changed, when nothing else differs from what the caller shows; else None.
+        - ``groups``: the serialised groups after the write; empty when ``changed``
+          says it all, and on preview, which changes nothing.
 
     Raises
     ------
@@ -251,6 +260,7 @@ def bulk_decide(
             "affected_paths": safe,
             "action_applied": action_applied,
             "groups": [],
+            "changed": [],
         }
 
     # Apply. Lock verbs stay unguarded (BE-10). A decision write runs the lock
@@ -271,5 +281,5 @@ def bulk_decide(
         "matched": len(safe),
         "affected_paths": safe,
         "action_applied": action_applied,
-        **_answer(vm, manifest_path, safe, shown_state),
+        **_answer(vm, manifest_path, shown_state),
     }

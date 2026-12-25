@@ -243,16 +243,24 @@ class BulkDecideRequest(BaseModel):
     shown_state: int | None = None
 
 
+class GroupFileState(BaseModel):
+    """One file's decision and lock."""
+
+    file_path: str
+    decision: str
+    locked: bool
+
+
 class BulkDecideResult(BaseModel):
     """Response for POST /api/action/bulk-decide."""
 
     matched: int
     affected_paths: list[str]
     action_applied: str
+    # The whole list, which replaces the one shown; empty when ``changed`` is given.
     groups: list[Any]
-    # True: ``groups`` holds only the groups the action touched, and all others are
-    # as they were. False: it is the whole list, which replaces the one shown.
-    groups_partial: bool = False
+    # The files the action changed; the rest of the list is as the window shows it.
+    changed: list[GroupFileState] | None = None
 
 
 class DecideGroupRequest(BaseModel):
@@ -264,14 +272,6 @@ class DecideGroupRequest(BaseModel):
     delete_paths: list[str] = []
     lock_paths: list[str] = []
     confirmed_locked: list[str] = []
-
-
-class GroupFileState(BaseModel):
-    """One file's decision and lock."""
-
-    file_path: str
-    decision: str
-    locked: bool
 
 
 class DecideGroupResult(BaseModel):

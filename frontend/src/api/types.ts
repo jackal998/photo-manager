@@ -429,9 +429,10 @@ export interface BulkDecideResult {
   affected_paths: string[];
   /** "decision" | "lock" | "unlock" — the action that was applied (or would be applied in preview mode). */
   action_applied: string;
+  /** The whole list after the write; empty when `changed` is given. */
   groups: Group[];
-  /** True: `groups` holds only the groups the write touched. Else it is the whole list. */
-  groups_partial?: boolean;
+  /** The files the write changed, when the rest of the list is as `shown_state` says. */
+  changed?: RowState[] | null;
 }
 
 // ---------------------------------------------------------------------------

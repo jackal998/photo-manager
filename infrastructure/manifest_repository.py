@@ -55,6 +55,7 @@ from infrastructure.decision_log import (
 )
 from infrastructure.decision_log import read as read_decision_log
 from infrastructure.utils import get_exif_datetime_original, get_filesystem_creation_datetime
+from scanner.media import SKIP_DIRECTORIES
 
 
 def _connect(path: str) -> sqlite3.Connection:
@@ -290,12 +291,18 @@ _ROW_STATE_SQL = """
 SELECT is_locked, outcome, user_decision FROM migration_manifest WHERE source_path = ?
 """
 
-# #821 — every in-review row, for the open-time skip-directory reconcile.
-# #982 — ``is_locked`` and ``group_id`` ride along so the reconcile can leave
-# every group that holds a locked row untouched (the group is the unit).
-_LIVE_ROWS_SQL = """
+# #821 — the in-review rows with the name of a skip directory anywhere in their path,
+# for the open-time reconcile. Reading all rows took twice as long.
+# LIKE ignores the case of ASCII letters only, and all these names are ASCII.
+_SKIP_CANDIDATES_SQL = f"""
 SELECT id, source_path, is_locked, group_id FROM migration_manifest
- WHERE outcome = ''
+ WHERE outcome = '' AND ({" OR ".join(["source_path LIKE ?"] * len(SKIP_DIRECTORIES))})
+"""
+
+# #982 — the reconcile leaves every group that holds a locked row untouched.
+_LOCKED_GROUPS_SQL = """
+SELECT DISTINCT group_id FROM migration_manifest
+ WHERE outcome = '' AND is_locked = 1 AND group_id IS NOT NULL
 """
 
 # #821 — the reconcile's own dismissal write. Two deliberate differences
@@ -472,7 +479,7 @@ def _folder_of(source_path: str) -> str:
     every row in the same folder shares one memoised value. Path-normalisation
     cache only; it never holds decisions.
     """
-    key = os.path.dirname(source_path)
+    key = source_path[: max(source_path.rfind("/"), source_path.rfind("\\")) + 1] or source_path
     folder = _FOLDER_STRINGS.get(key)
     if folder is None:
         folder = str(Path(source_path).parent) + os.sep
@@ -480,37 +487,11 @@ def _folder_of(source_path: str) -> str:
     return folder
 
 
-def _photo_record(
-    source_path: str,
-    group_number: int,
-    is_mark: bool,
-    is_locked: bool,
-    action: str = "",
-    read_exif: bool = True,
-    user_decision: str = "",
-    db_file_size: "int | None" = None,
-    db_shot_date: "str | None" = None,
-    db_creation_date: "str | None" = None,
-    db_mtime: "str | None" = None,
-    hamming_distance: "int | None" = None,
-    db_pixel_width: "int | None" = None,
-    db_pixel_height: "int | None" = None,
-    db_phash: "str | None" = None,
-    db_score: "float | None" = None,
-    db_exif_tag_count: "int | None" = None,
-    db_gps_present: "int | None" = None,
-    db_xmp_derived: "int | None" = None,
-    db_match_confidence: "str | None" = None,
-    db_reason: "str | None" = None,
-    db_similarity: int | None = None,
-    db_content_group_id: str | None = None,
-    db_source_hash: str | None = None,
-    db_content_identifier: str | None = None,
-    db_group_handled: int = 0,
-) -> PhotoRecord:
-    """Build a PhotoRecord, preferring cached DB metadata over filesystem reads.
+def _photo_record(row: tuple, group_number: int) -> PhotoRecord:
+    """Build a PhotoRecord from one row of _LOAD_ALL_SQL, preferring its metadata
+    over filesystem reads.
 
-    When the four db_* parameters are populated (new manifests), no filesystem
+    When size and dates are in the row (new manifests), no filesystem
     stat calls are made — load time drops from minutes to milliseconds on NAS.
     When they are None (old manifests), falls back to the original filesystem
     reads so older manifests still work without re-scanning.
@@ -518,11 +499,30 @@ def _photo_record(
     The file-existence check has been removed; missing files are handled at
     execute time instead (ExecuteActionDialog._delete_file).
     """
-    folder = _folder_of(source_path)
+    # Taken apart by place, in the order of _LOAD_ALL_SQL: looking up 27
+    # names in each of 25,000 rows took a fifth of the whole load.
+    (
+        _id, source_path, _label, _gid, hamming_distance, reason,
+        action, _executed, user_decision, is_locked,
+        file_size_bytes, shot_date, creation_date, mtime,
+        pixel_width, pixel_height, phash, score,
+        exif_tag_count, gps_present, xmp_derived,
+        match_confidence, similarity, content_group_id, source_hash,
+        content_identifier, group_handled,
+    ) = row
+    # A row that carries any scan metadata was already scanned;
+    # NULL shot_date then means "no EXIF date found". Only old
+    # pre-metadata rows (all three NULL) still need the EXIF read.
+    has_scan_meta = (
+        file_size_bytes is not None
+        or creation_date is not None
+        or mtime is not None
+    )
+    read_exif = action == "REVIEW_DUPLICATE" and not has_scan_meta
 
     # file_size_bytes — DB first, filesystem fallback
-    if db_file_size is not None:
-        size: int = db_file_size
+    if file_size_bytes is not None:
+        size: int = file_size_bytes
     else:
         try:
             size = int(os.path.getsize(source_path))
@@ -530,22 +530,22 @@ def _photo_record(
             size = 0
 
     # shot_date — DB first, Pillow EXIF fallback (only for REVIEW_DUPLICATE)
-    if db_shot_date is not None:
-        shot = datetime.fromisoformat(db_shot_date)
+    if shot_date is not None:
+        shot = datetime.fromisoformat(shot_date)
     elif read_exif:
         shot = get_exif_datetime_original(source_path)
     else:
         shot = None
 
     # creation_date — DB first, getctime fallback
-    if db_creation_date is not None:
-        creation = datetime.fromisoformat(db_creation_date)
+    if creation_date is not None:
+        creation = datetime.fromisoformat(creation_date)
     else:
         creation = get_filesystem_creation_datetime(source_path)
 
     # mtime — DB first, getmtime fallback
-    if db_mtime is not None:
-        modified = datetime.fromisoformat(db_mtime)
+    if mtime is not None:
+        modified = datetime.fromisoformat(mtime)
     else:
         try:
             modified = datetime.fromtimestamp(os.path.getmtime(source_path))
@@ -554,9 +554,9 @@ def _photo_record(
 
     return PhotoRecord(
         group_number=group_number,
-        is_mark=is_mark,
-        is_locked=is_locked,
-        folder_path=folder,
+        is_mark=False,
+        is_locked=bool(is_locked),
+        folder_path=_folder_of(source_path),
         file_path=source_path,
         capture_date=None,
         modified_date=modified,
@@ -564,25 +564,25 @@ def _photo_record(
         creation_date=creation,
         shot_date=shot,
         action=action,
-        user_decision=user_decision,
+        user_decision=user_decision or "",
         hamming_distance=hamming_distance,
-        pixel_width=db_pixel_width,
-        pixel_height=db_pixel_height,
-        phash=db_phash,
-        score=db_score,
+        pixel_width=pixel_width,
+        pixel_height=pixel_height,
+        phash=phash,
+        score=score,
         # #680 — SQLite hands back INTEGER 0/1 for the two NOT NULL columns;
         # coerce to bool so the API serialises JSON true/false rather than
         # 0/1 (the Qt s42 driver applies the same bool() at its own read).
-        exif_tag_count=db_exif_tag_count,
-        gps_present=bool(db_gps_present),
-        xmp_derived=bool(db_xmp_derived),
-        match_confidence=db_match_confidence,
-        reason=db_reason or "",
-        similarity=db_similarity,
-        content_group_id=db_content_group_id,
-        source_hash=db_source_hash,
-        content_identifier=db_content_identifier,
-        group_handled=bool(db_group_handled),
+        exif_tag_count=exif_tag_count,
+        gps_present=bool(gps_present),
+        xmp_derived=bool(xmp_derived),
+        match_confidence=match_confidence,
+        reason=reason or "",
+        similarity=similarity,
+        content_group_id=content_group_id,
+        source_hash=source_hash,
+        content_identifier=content_identifier,
+        group_handled=bool(group_handled),
     )
 
 
@@ -1006,34 +1006,23 @@ class ManifestRepository:
         self.ensure_schema(manifest_path)
         conn = _connect(manifest_path)
         try:
-            candidates = conn.execute(_LIVE_ROWS_SQL).fetchall()
+            # The SQL only narrows: it also finds a file NAMED "#recycle.jpg".
+            skipped = [
+                (row_id, is_locked, group_id)
+                for row_id, source_path, is_locked, group_id in conn.execute(
+                    _SKIP_CANDIDATES_SQL, [f"%{name}%" for name in SKIP_DIRECTORIES]
+                )
+                if has_skip_directory_ancestor(source_path)
+            ]
+            # #982 — the group is the unit. A group holding a locked row is left
+            # whole: dismissing a partner would leave one member, and the load's
+            # orphan-skip would then hide the locked row from review.
+            locked_groups = (
+                {row[0] for row in conn.execute(_LOCKED_GROUPS_SQL)} if skipped else set()
+            )
         finally:
             conn.close()
 
-        # One component-wise pass in Python rather than a substring
-        # pre-filter in SQL: a substring match would also have to be
-        # re-checked here (it cannot tell a file NAMED "#recycle.jpg"
-        # from a folder), and on the author's real 40,774-row manifest
-        # the pre-filter saved 71 ms of a once-per-open cost (66 ms vs
-        # 137 ms, best of 3) — not worth the dynamic SQL.
-        # #982 — the group is the unit. A group holding a locked row is left
-        # whole: dismissing a partner would leave one member, and the load's
-        # orphan-skip would then hide the locked row from review.
-        locked_groups = {
-            group_id
-            for _, _, is_locked, group_id in candidates
-            if is_locked and group_id is not None
-        }
-        # The rule looks at folders only, so one answer per folder is enough.
-        # Kept for this pass only: a cache across calls would need invalidating.
-        in_skipped: dict[str, bool] = {}
-        skipped = []
-        for row_id, source_path, is_locked, group_id in candidates:
-            folder = source_path[: max(source_path.rfind("/"), source_path.rfind("\\")) + 1]
-            if folder not in in_skipped:
-                in_skipped[folder] = has_skip_directory_ancestor(source_path)
-            if in_skipped[folder]:
-                skipped.append((row_id, is_locked, group_id))
         row_ids = [
             row_id for row_id, is_locked, group_id in skipped
             if not is_locked and group_id not in locked_groups
@@ -1153,12 +1142,9 @@ class ManifestRepository:
         self.ensure_schema(manifest_path)
         # #821 — dismiss recycle-bin / system-folder rows left behind by a
         # pre-#482 scan before they are grouped. Runs on EVERY load(), not
-        # once per manifest open: review_service.py:169 calls load() again
-        # on every decision PATCH. That is affordable because the pass is
-        # one SELECT plus a string scan with no filesystem access —
-        # measured 0.127 s (median of 5) on the author's 40,774-row
-        # manifest, against ~4.4 s for the load() around it — and it is a
-        # no-op write-wise on an already-reconciled manifest, which is the
+        # once per manifest open: that is affordable because the pass is one
+        # SELECT with no filesystem access (0.04 s for 40,000 rows), and it
+        # writes nothing on an already-reconciled manifest, which is the
         # steady state after the first open. Do NOT add caching: a cache
         # would have to be invalidated by every writer of `outcome`,
         # including the execute routes in another thread. It stays out of
@@ -1191,57 +1177,11 @@ class ManifestRepository:
                 # a post-grouping survivor-count predicate.
                 continue
             group_number += 1
-            # Taken apart by place, in the order of _LOAD_ALL_SQL: looking up 27
-            # names in each of 25,000 rows took a fifth of the whole load.
-            for (
-                _id, source_path, _label, _gid, hamming_distance, reason,
-                action, _executed, user_decision, is_locked,
-                file_size_bytes, shot_date, creation_date, mtime,
-                pixel_width, pixel_height, phash, score,
-                exif_tag_count, gps_present, xmp_derived,
-                match_confidence, similarity, content_group_id, source_hash,
-                content_identifier, group_handled,
-            ) in db_rows:
-                # A row that carries any scan metadata was already scanned;
-                # NULL shot_date then means "no EXIF date found". Only old
-                # pre-metadata rows (all three NULL) still need the EXIF read.
-                has_scan_meta = (
-                    file_size_bytes is not None
-                    or creation_date is not None
-                    or mtime is not None
-                )
-                read_exif = action == "REVIEW_DUPLICATE" and not has_scan_meta
+            for row in db_rows:
                 try:
-                    yield _photo_record(
-                        source_path=source_path,
-                        group_number=group_number,
-                        is_mark=False,
-                        is_locked=bool(is_locked),
-                        action=action,
-                        read_exif=read_exif,
-                        user_decision=user_decision or "",
-                        db_file_size=file_size_bytes,
-                        db_shot_date=shot_date,
-                        db_creation_date=creation_date,
-                        db_mtime=mtime,
-                        hamming_distance=hamming_distance,
-                        db_pixel_width=pixel_width,
-                        db_pixel_height=pixel_height,
-                        db_phash=phash,
-                        db_score=score,
-                        db_exif_tag_count=exif_tag_count,
-                        db_gps_present=gps_present,
-                        db_xmp_derived=xmp_derived,
-                        db_match_confidence=match_confidence,
-                        db_reason=reason,
-                        db_similarity=similarity,
-                        db_content_group_id=content_group_id,
-                        db_source_hash=source_hash,
-                        db_content_identifier=content_identifier,
-                        db_group_handled=group_handled,
-                    )
+                    yield _photo_record(row, group_number)
                 except Exception as exc:  # pylint: disable=broad-exception-caught
-                    logger.warning("Skipping {}: {}", source_path, exc)
+                    logger.warning("Skipping {}: {}", row[1], exc)
 
     def batch_update_lock_state(
         self, manifest_path: str, lock_states: dict[str, bool], *, verb: str

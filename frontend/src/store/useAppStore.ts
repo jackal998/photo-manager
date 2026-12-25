@@ -53,11 +53,10 @@ import { visibleSelection } from "../lib/rowFilter";
 import { ALSO, saidOf } from "../lib/apiErrorText";
 import { bulkApplyToast } from "../lib/bulkApplyToast";
 import { unconfirmedLocks } from "../lib/confirmedLocks";
-import { mergeGroups } from "../lib/mergeGroups";
 import { listState } from "../lib/listState";
 import { normalizePrunePref } from "../lib/prune";
 import type { PrunePref } from "../lib/prune";
-import { lockFiles, markFiles } from "../lib/patchGroups";
+import { lockFiles, markFiles, setRows } from "../lib/patchGroups";
 import { createGroupDecisionActions } from "./groupDecision";
 import { createListOnScreen, textOf } from "./listOnScreen";
 import { aboutFiles, createPresses, isLockRefusal, stoppedByLock } from "./presses";
@@ -1414,7 +1413,7 @@ export const useAppStore = create<AppStore>()(
           nameFiles(answer.affected_paths);
           return answer;
         },
-        saved: (answer, groups) => mergeGroups(groups, answer),
+        saved: ({ changed, groups }, shown) => (changed ? setRows(changed)(shown) : groups),
         done: (state, answer) => {
           state.action.previewMatched = answer.matched;
           state.action.previewSample = answer.affected_paths;

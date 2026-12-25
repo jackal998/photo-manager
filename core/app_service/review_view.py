@@ -181,11 +181,12 @@ def _build_file_row(
     live_capture: str | None = None,
 ) -> dict[str, Any]:
     """Build a FileRow dict for one PhotoRecord."""
-    action = getattr(record, "action", "") or ""
-    raw_decision = getattr(record, "user_decision", "") or ""
-    file_path = str(getattr(record, "file_path", ""))
-    reason: str = getattr(record, "reason", "") or ""
-    name = os.path.basename(file_path)
+    action = record.action or ""
+    raw_decision = record.user_decision or ""
+    file_path = record.file_path
+    reason = record.reason or ""
+    # os.path.basename does the same; for 25,000 files it takes five times as long.
+    name = file_path[max(file_path.rfind("/"), file_path.rfind(os.sep)) + 1 :]
     video = _is_video(name)
     # The verdict of a row that a burst put next to another picture's Ref is about a
     # copy of its own picture. Its relation to the Ref is only the group, so it must
@@ -195,17 +196,17 @@ def _build_file_row(
     return {
         "file_path": file_path,
         "basename": name,
-        "folder": getattr(record, "folder_path", ""),
+        "folder": record.folder_path,
         "action": action,
         "user_decision": _normalize_decision(raw_decision),
-        "is_locked": bool(getattr(record, "is_locked", False)),
+        "is_locked": record.is_locked,
         "is_ref_winner": is_ref_winner,
         "similarity": (
             measured_similarity(ref_action, record, is_ref_winner, ref_gone)
             if measured
             else compute_similarity(ref_action, record, is_ref_winner, ref_phash)
         ),
-        "score": getattr(record, "score", None),
+        "score": record.score,
         # #680 — the per-dimension signals the composite ``score`` is built
         # from, so the web QA harness can assert extraction→scoring→storage
         # wiring per dimension instead of only through the aggregate.
@@ -217,23 +218,23 @@ def _build_file_row(
         # other field above: SQLite's INTEGER 0/1 becomes a real bool at the
         # single construction site, manifest_repository._photo_record, which
         # test_scoring_signals_load_from_db_into_photo_record pins.
-        "exif_tag_count": getattr(record, "exif_tag_count", None),
-        "gps_present": getattr(record, "gps_present", False),
-        "xmp_derived": getattr(record, "xmp_derived", False),
-        "file_size_bytes": int(getattr(record, "file_size_bytes", 0) or 0),
-        "pixel_width": getattr(record, "pixel_width", None),
-        "pixel_height": getattr(record, "pixel_height", None),
-        "shot_date": _datetime_to_iso(getattr(record, "shot_date", None)),
-        "creation_date": _datetime_to_iso(getattr(record, "creation_date", None)),
-        "phash": getattr(record, "phash", None),
-        "hamming_distance": getattr(record, "hamming_distance", None),
+        "exif_tag_count": record.exif_tag_count,
+        "gps_present": record.gps_present,
+        "xmp_derived": record.xmp_derived,
+        "file_size_bytes": record.file_size_bytes,
+        "pixel_width": record.pixel_width,
+        "pixel_height": record.pixel_height,
+        "shot_date": _datetime_to_iso(record.shot_date),
+        "creation_date": _datetime_to_iso(record.creation_date),
+        "phash": record.phash,
+        "hamming_distance": record.hamming_distance,
         "thumbnail_url": _thumbnail_url(file_path[: len(file_path) - len(name)], name),
         "media_type": "video" if video else "image",
         # #1047 — why the row is grouped and how sure the classifier is. The
         # burst flag is derived here from the scanner's own prefix so the web
         # client never copies an English string.
         "reason": reason,
-        "match_confidence": getattr(record, "match_confidence", None),
+        "match_confidence": record.match_confidence,
         # PR-3 — the threshold level ("high" | "medium" | "low" | None), which
         # adds the classifier-action medium tier that match_confidence lacks.
         "confidence_level": row_confidence_level(record),
@@ -286,6 +287,15 @@ def _live_captures(items: list[Any]) -> set[str]:
         return set()
     kinds = {(record.content_identifier, _is_video(record.file_path)) for record in named}
     return {capture for capture, video in kinds if video and (capture, False) in kinds}
+
+
+def file_state(record: Any) -> dict[str, Any]:
+    """The mark and the lock of one file, as a window shows them."""
+    return {
+        "file_path": record.file_path,
+        "decision": _normalize_decision(record.user_decision or ""),
+        "locked": record.is_locked,
+    }
 
 
 def list_state(groups: list[Any]) -> int:

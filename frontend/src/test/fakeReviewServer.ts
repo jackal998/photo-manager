@@ -250,15 +250,15 @@ export class SavedList {
         row.locked = row.locked && !confirmed_locked.includes(row.path);
       }
     }
-    const written = new Set(rows.map((row) => row.path));
-    const isPartial = body.shown_state === listState(before);
-    const touched = this.view().filter((g) => g.items.some((row) => written.has(row.file_path)));
+    const fits = body.shown_state === listState(before);
     return {
       matched: rows.length,
-      affected_paths: [...written],
+      affected_paths: rows.map((row) => row.path),
       action_applied: isLockVerb ? (locks ? "lock" : "unlock") : "decision",
-      groups: isPartial ? touched : this.view(),
-      groups_partial: isPartial,
+      groups: fits ? [] : this.view(),
+      changed: fits
+        ? rows.map(({ path, decision, locked }) => ({ file_path: path, decision, locked }))
+        : null,
     };
   }
 

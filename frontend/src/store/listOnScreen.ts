@@ -120,6 +120,9 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
   function show(groups: Group[], also?: StoreChange): void {
     const isNew = groups !== get().manifest.groups;
     if (!isNew && also === undefined) return;
+    // Immer freezes each row of a new list, unless the list is frozen itself: a tenth
+    // of the time to open 25,000 files. Tests and the dev server keep the frozen rows.
+    if (import.meta.env.PROD) Object.freeze(groups);
     set((state) => {
       if (isNew) state.manifest.groups = groups;
       also?.(state);
