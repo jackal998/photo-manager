@@ -244,6 +244,13 @@ code decides it, and which test or scenario pins it.
 - **Pins:** `tests/test_dedup_camera_moved.py::test_a_small_move_of_the_camera_keeps_two_shots_together`, `tests/test_dedup_camera_moved.py::test_other_things_in_the_same_light_are_another_picture`, `tests/test_dedup_camera_moved.py::test_screens_of_one_app_stay_apart`, `tests/test_dedup_camera_moved.py::test_a_joined_shot_is_never_marked_for_delete`
 - **Status:** pinned
 
+### R-SCAN-18 — Pictures with hashes further apart, and dark pictures, share a group only when they fit very well and hold detail
+
+- **Rule:** The comparison of `R-SCAN-17` also covers a pair with a pHash 12 to 16 apart, a pair with only the dHash near, and a pair with a dark or flat picture (contrast below the quality gate) and one of the two hashes near. Here light and edges must fit better, for a dark pair the edges most, and both pictures must hold enough detail: the moon or a lamp on black, a bare wall and an almost black shot join nothing this way. The rest is as in `R-SCAN-17`: no PNG, no duplicate verdict, groups are merged and never split. With a pHash setting below the default the wider look is off.
+- **Owning code:** `scanner/hash_search.py::far_pairs`, `scanner/dedup.py::_far_candidates`, `scanner/camera_moved.py::surely_same_scene`
+- **Pins:** `tests/test_dedup_far_scene.py::test_a_small_move_of_the_camera_keeps_two_shots_together`, `tests/test_dedup_far_scene.py::test_a_half_match_is_not_enough`, `tests/test_dedup_far_scene.py::test_pictures_with_next_to_nothing_on_them_stay_apart`, `tests/test_dedup_far_scene.py::test_groups_are_only_merged_and_every_verdict_stays`, `tests/test_dedup_far_scene.py::test_a_stricter_setting_does_not_look_further`
+- **Status:** pinned
+
 ### R-SCAN-16 — A smaller copy without a date is named for the review and never marked
 
 - **Rule:** With auto-select on, a near-duplicate without a capture date is compared with the kept file of its group when that file is a camera photo (make, model and exposure time in its EXIF), is dated, and has more pixels and more bytes. When the two show the same, the row's reason says that it looks like a smaller copy. Its action and confidence do not change, so nothing marks it: two versions of one photo that differ only in a tiny detail can pass. Not compared: screenshots, receipts and scans, damaged, transparent or animated files, a copy that also carries a motion clip or a second picture, a copy below 512 or above 2,560 pixels, more than 8 bits per colour, videos, RAW files, and a photo with its own Live video.
