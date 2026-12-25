@@ -13,6 +13,9 @@ from __future__ import annotations
 import queue
 import time
 from collections import deque
+from collections.abc import Callable
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 from loguru import logger
 
@@ -22,6 +25,12 @@ from core.app_service.events import ScanProgressBus
 from core.app_service.thumbnail_handover import KeepThumbnail, hand_over_thumbnails
 from scanner.grey_store import GreyBytes, GreySigStore, StoredGreySig
 from scanner.thumb_store import ThumbBytes, ThumbStore
+
+if TYPE_CHECKING:
+    from scanner.dedup import HashResult
+    from scanner.media_extract import MediaExtract
+
+KeepFacts = Callable[["list[HashResult]", "dict[Path, MediaExtract]"], None]
 
 # ---------------------------------------------------------------------------
 # Stage name constants (mirrored from scan_worker.py — kept in sync manually;
@@ -535,6 +544,7 @@ def run_pipeline(
     cancel_token: _CancelToken,
     bus: ScanProgressBus,
     keep_thumbnail: KeepThumbnail | None = None,
+    keep_facts: KeepFacts | None = None,
 ) -> None:
     """Run the full scan pipeline — Qt-free.
 
@@ -550,13 +560,16 @@ def run_pipeline(
     (:mod:`core.app_service.thumbnail_handover`); without it they are dropped
     with the scan's temporary file.
 
+    ``keep_facts`` receives what the scan learned about every file, before anything
+    is decided. Only ``scripts/scan_replay.py`` passes it.
+
     GROUPING 11: this wrapper owns the scan-local grey signature store and
     the thumbnail store, and deletes their temporary files on every exit path.
     """
     grey_store = _new_grey_store()
     thumb_store = _new_thumb_store()
     try:
-        _run_pipeline(config, cancel_token, bus, grey_store, thumb_store, keep_thumbnail)
+        _run_pipeline(config, cancel_token, bus, grey_store, thumb_store, keep_thumbnail, keep_facts)
     finally:
         grey_store.close_and_delete()
         thumb_store.close_and_delete()
@@ -569,6 +582,7 @@ def _run_pipeline(
     grey_store: GreySigStore,
     thumb_store: ThumbStore,
     keep_thumbnail: KeepThumbnail | None = None,
+    keep_facts: KeepFacts | None = None,
 ) -> None:
     """The pipeline body; ``run_pipeline`` owns the lifetime of ``grey_store``
     and ``thumb_store``."""
@@ -596,11 +610,6 @@ def _run_pipeline(
         extracts_from_records,
     )
     from scanner.media_extract import MediaExtract
-    from scanner.dedup import HashResult, classify
-    from scanner.manifest import write_manifest, print_summary
-    from scanner.scoring import apply_scoring_to_rows
-    from core.app_service.similarity_pass import apply_similarity_to_rows
-    from core.app_service.small_copy_pass import name_reduced_copies
     from scanner.workers import device_key, hash_workers_for_root
     from scanner.autotune import (
         ReadKneeRamp,
@@ -608,8 +617,6 @@ def _run_pipeline(
         _valid_read_knee,
     )
     from scanner.byte_budget import default_budget_bytes, per_device_budgets
-    import io
-    from contextlib import redirect_stdout
 
     # #425 — was "no files will be moved or deleted"; reworded to
     # match scan_dialog.notice and stop implying a file operation
@@ -1357,8 +1364,7 @@ def _run_pipeline(
             f"  {len(found) - len(hash_results):,} files were found twice, because two"
             " folders lead to the same place. Each counts once."
         )
-    grey_put_failures = grey_store.failures
-    _report_grey_failures(bus, grey_put_failures, "could not be stored")
+    _report_grey_failures(bus, grey_store.failures, "could not be stored")
 
     if skipped:
         bus.log(f"  Skipped {len(skipped):,} unreadable file(s):")
@@ -1401,6 +1407,44 @@ def _run_pipeline(
             r.exif_date = extract.exif_date
     _backfill_content_identifier(et_records, extracts)
     _backfill_camera(et_records, extracts)
+
+    if keep_facts is not None:
+        keep_facts(hash_results, extracts)
+    decide_and_write(
+        config, cancel_token, bus, hash_results, extracts, grey_store, thumb_store,
+        keep_thumbnail, skipped=len(skipped),
+    )
+
+
+def decide_and_write(
+    config: ScanConfig,
+    cancel_token: _CancelToken,
+    bus: ScanProgressBus,
+    hash_results: list[HashResult],
+    extracts: dict[Path, MediaExtract],
+    grey_store: GreySigStore,
+    thumb_store: ThumbStore,
+    keep_thumbnail: KeepThumbnail | None = None,
+    *,
+    skipped: int = 0,
+    read_photos: bool = True,
+) -> None:
+    """Group the files, mark them and write the list.
+
+    The second half of a scan. It works on what the first half learned, so
+    ``scripts/scan_replay.py`` runs the same code on stored facts. With
+    ``read_photos`` off, no photo is opened again and the small copies keep their
+    first reason; nothing else depends on that step."""
+    import io
+    from contextlib import redirect_stdout
+
+    from core.app_service.similarity_pass import apply_similarity_to_rows
+    from core.app_service.small_copy_pass import name_reduced_copies
+    from scanner.dedup import classify
+    from scanner.manifest import print_summary, write_manifest
+    from scanner.scoring import apply_scoring_to_rows
+
+    grey_put_failures = grey_store.failures
 
     # --- 4. Classify ---
     if cancel_token():
@@ -1465,7 +1509,7 @@ def _run_pipeline(
             rows,
             cancel_token,
             lambda count: bus.log(f"Comparing {count:,} smaller copies without a date in full detail…"),
-        )
+        ) if read_photos else (0, 0)
         if looked_at:
             bus.log(f"  {confirmed:,} of {looked_at:,} look like a smaller copy; they stay for you to decide.")
         if cancel_token():
@@ -1558,7 +1602,7 @@ def _run_pipeline(
 
     buf = io.StringIO()
     with redirect_stdout(buf):
-        print_summary(rows, skipped=len(skipped))
+        print_summary(rows, skipped=skipped)
     for line in buf.getvalue().splitlines():
         bus.log(line)
 
