@@ -57,6 +57,8 @@ export interface Look {
 /** `besideWrites`: nothing to go back to. */
 type BesideWrites<T> = Omit<ListWrite<T>, "change" | "pressed" | "send"> & {
   send: (groups: Group[]) => Promise<T>;
+  /** What this request alone did to the list. */
+  own: (answer: T) => Change;
 };
 
 export interface ListOnScreen {
@@ -278,17 +280,21 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
   }
 
   async function besideWrites<T>(args: BesideWrites<T>): Promise<T> {
-    const { list, send, saved, done } = args;
+    const { list, send, saved, own, done } = args;
     const isBusy = () => writesOnTheirWay(list) !== null;
     const [wasBusy, started] = [isBusy(), tasksStarted()];
     try {
       const answer = await send(serverHas(list));
+      // This answer and the one of a write next to it can each miss the other. So only
+      // what it did itself goes to the screen: the list in it can be older than a mark
+      // that was saved meanwhile, and would hide that until the next read.
+      const isCrossed = wasBusy || isBusy() || tasksStarted() !== started;
       if (isOpen(list)) {
-        const groups = saved(answer, serverHas(list)) ?? serverHas(list);
+        const now = serverHas(list);
+        const groups = isCrossed ? own(answer)(now) : (saved(answer, now) ?? now);
         learn(list, groups, (state) => done?.(state, answer));
       }
-      // This answer and the one of a write next to it can each miss the other.
-      if (wasBusy || isBusy() || tasksStarted() !== started) {
+      if (isCrossed) {
         inDoubt.add(list);
         void reread(list);
       }

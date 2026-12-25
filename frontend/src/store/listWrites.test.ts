@@ -284,6 +284,69 @@ describe("Execute", () => {
     expect(store().execute.executeError).toBe("409 Conflict: list_changed");
     expect(shown()).toBe(read(saved().view()));
   });
+
+  describe("whose answer is older than a mark that was pressed meanwhile", () => {
+    const marksShown = () => shownRow("/dup1").user_decision;
+
+    /** Execute is done and its answer is on the way: the list in it is from now. */
+    async function executeGroup2(alsoMarked: string[] = []): Promise<void> {
+      const paths = ["/dup2", "/other2"];
+      await open();
+      void store().setDecisions([...paths, ...alsoMarked], "delete");
+      await answerAll();
+      void store().executeDecisions({ scopePaths: paths });
+      await settle();
+      await step();
+      expect(saved().deleted).toEqual(paths);
+    }
+    /** One request after the other, but not that of Execute. */
+    async function answerOthers(trouble: Trouble = null): Promise<void> {
+      const other = () => server.travelling.find((one) => one.route !== "/api/execute");
+      other()!.step(trouble);
+      await settle();
+      while (other() !== undefined) {
+        other()!.step();
+        await settle();
+      }
+    }
+    /** The answer of Execute arrives, and the list cannot be read after it. */
+    async function answerExecute(): Promise<void> {
+      await step();
+      expect(server.travelling.map((one) => one.route)).toContain("/api/manifest");
+      while (server.travelling.length > 0) {
+        await step(server.travelling[0].route === "/api/manifest" ? "refused" : null);
+      }
+    }
+
+    it.each([
+      ["was saved", null],
+      ["was saved, and only its answer got lost", "answer-lost"],
+    ] as const)("does not hide a delete mark that %s, to come up later without a word", async (_how, trouble) => {
+      await executeGroup2();
+      void store().setDecisions(["/dup1"], "delete");
+      await answerOthers(trouble);
+      expect(marksShown()).toBe("delete");
+      await answerExecute();
+      expect([marksShown(), saved().rows[1].decision]).toEqual(["delete", "delete"]);
+    });
+
+    it("does not show a delete mark again that the user has taken off", async () => {
+      await executeGroup2(["/dup1"]);
+      void store().setDecisions(["/dup1"], "");
+      await answerOthers();
+      await answerExecute();
+      expect([marksShown(), saved().rows[1].decision]).toEqual(["", ""]);
+    });
+
+    it("still takes the files off the screen that are gone, and a group with one file left", async () => {
+      await executeGroup2();
+      void store().setDecisions(["/dup1"], "delete");
+      await answerOthers();
+      await answerExecute();
+      expect(shown()).toBe(read(saved().view()));
+      expect(shown()).toBe("1: best1 dup1:delete other1");
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -531,7 +594,7 @@ class RandomUser {
         return this.decide(all, () => store().decideGroup({ ...decide, confirmedLocked: paths }));
       }
       if (!this.hasClips) return undefined;
-      const { items } = findGroup(store().manifest.groups, decide.groupNumber, all)!;
+      const items = findGroup(store().manifest.groups, decide.groupNumber, all)?.items ?? [];
       const left = withLockedLeft(items, decide, paths);
       return this.decide(all, () => store().decideGroup({ ...decide, ...left }));
     };
@@ -774,6 +837,7 @@ describe("any order of presses, answers and failures", () => {
     [9225, "an Undo after a read that failed", { isOnBadLine: true, steps: 40 }],
     [21021937, "the Undo of Set Action opened a lock of the user's own", { isOnBadLine: true, steps: 40 }],
     [22000817, "the Undo of a decision opened a lock that the decision had not set", { steps: 40 }],
+    [5010441, "the answer of Execute hid a delete mark, which came up later", {}],
   ])("seed %i, which once went wrong unseen: %s", async (seed, _what, how) => {
     expect(await play(seed, how)).toEqual([]);
   });

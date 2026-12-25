@@ -189,6 +189,18 @@ export function withoutDeletes(groups: Group[]): Group[] {
   return markFiles(marked, "")(groups);
 }
 
+/** These files have left the review, and with them a group that has one file left. */
+export function withoutFiles(paths: readonly string[]): Change {
+  const gone = new Set(paths);
+  return (groups) => {
+    const next = patchGroups(groups, gone, (group) => {
+      const items = group.items.filter((row) => !gone.has(row.file_path));
+      return { ...group, items, member_count: items.length };
+    });
+    return next === groups ? groups : next.filter((group) => group.items.length > 1);
+  };
+}
+
 /** What POST /api/action/decide-group does to the group of `filePath`. */
 export function decideGroupOf(
   filePath: string,

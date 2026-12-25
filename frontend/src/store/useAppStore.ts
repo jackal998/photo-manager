@@ -59,7 +59,7 @@ import { listState } from "../lib/listState";
 import { normalizePrunePref } from "../lib/prune";
 import type { PrunePref } from "../lib/prune";
 import { clipMarkOf, withItsClips } from "../lib/clipsInList";
-import { lockFiles, markWithClips, setRows } from "../lib/patchGroups";
+import { lockFiles, markWithClips, setRows, withoutFiles } from "../lib/patchGroups";
 import { createGroupDecisionActions } from "./groupDecision";
 import { createListOnScreen, textOf } from "./listOnScreen";
 import { aboutFiles, createPresses, isLockRefusal, stoppedByLock } from "./presses";
@@ -838,6 +838,9 @@ export const useAppStore = create<AppStore>()(
               shown_state: agreed,
             }),
           saved: (answer) => answer.groups,
+          // A file whose outcome could not be written is still in the list file.
+          own: ({ success_paths: deleted, ignored, db_write_failed: stay }) =>
+            withoutFiles([...deleted, ...ignored].filter((path) => !stay.includes(path))),
           done: (state) => {
             // Executed/removed rows leave the manifest — drop the stale selection.
             state.selection.selectedPaths = [];
