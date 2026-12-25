@@ -7,7 +7,7 @@ Two entry points select "the best copy in this duplicate group":
   "desc")`` — what ``POST /api/action/bulk-decide`` resolves a
   ``__top_n__:1:desc`` pattern with (via ``resolve_matched_paths``).
 * ``core.services.auto_select.top_score_path_per_group(rows)`` — what
-  ``POST /api/action/apply-best-copy`` and the post-scan auto-select in
+  "Keep best" (``best_copy_plan``) and the post-scan auto-select in
   ``scan_worker`` use.
 
 Until #778 those were two independent implementations of one rule. They now
@@ -18,7 +18,7 @@ too** — that is deliberate: the pin asserts an equivalence that already held,
 so it can be trusted as a regression net rather than as a description of the
 new implementation.
 
-The user-visible bug each case guards: a user runs "apply best copy" on a
+The user-visible bug each case guards: a user runs "Keep best" on a
 group and gets one keeper, then runs the same intent through the Action
 dialog's Top-1-by-score and gets a DIFFERENT keeper — the other file having
 meanwhile been marked ``delete``.
@@ -55,7 +55,7 @@ class _Group:
 
 def _adapt(group: _Group, group_id: str = "g") -> list[SimpleNamespace]:
     """Adapt a group's records to the ManifestRow shape auto_select
-    duck-types on — the same adapter ``action_service.apply_best_copy``
+    duck-types on — the same adapter ``auto_select.best_copy_plan``
     builds before calling ``top_score_path_per_group``."""
     return [
         SimpleNamespace(
@@ -69,7 +69,7 @@ def _adapt(group: _Group, group_id: str = "g") -> list[SimpleNamespace]:
 
 
 def _both_picks(group: _Group) -> tuple[list[str], list[str]]:
-    """Return (bulk-decide pick, apply-best-copy pick) for one group."""
+    """Return (bulk-decide pick, Keep best pick) for one group."""
     return (
         select_paths_top_n([group], "Score", 1, "desc"),
         sorted(top_score_path_per_group(_adapt(group))),
@@ -129,7 +129,7 @@ class TestKeeperSelectionParity:
     def test_every_fixture_group_yields_the_same_keeper(self):
         """Catches: the two surfaces disagree on ANY group shape. A
         disagreement means bulk-decide's Top-1-by-score marks file X as the
-        keeper while apply-best-copy marks Y — and whichever ran second has
+        keeper while Keep best marks Y — and whichever ran second has
         already marked the other for deletion."""
         disagreements = []
         for name, group in _ALL_FIXTURES:
@@ -154,8 +154,8 @@ class TestKeeperSelectionParity:
     def test_locked_rows_do_not_change_either_surfaces_pick(self):
         """Catches: one surface starting to skip locked rows while the
         other does not. Neither ranker may filter on is_locked — the lock
-        gate lives in the CALLER (bulk_decide's 409 / apply_best_copy's
-        skip_locked), so a locked top scorer is still the keeper on both."""
+        gate lives in the CALLER (bulk_decide's and decide_group's
+        409), so a locked top scorer is still the keeper on both."""
         top_n, auto = _both_picks(_LOCKED_TOP_SCORER)
         assert top_n == ["g/locked.jpg"]
         assert auto == ["g/locked.jpg"]

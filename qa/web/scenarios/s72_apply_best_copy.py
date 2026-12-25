@@ -16,7 +16,7 @@ gets user_decision="delete" — except a row whose stored match_confidence is
 "low" (a pHash-only match with no independent dHash agreement, #517), which is
 left untouched exactly as the scan-time aggressive path leaves it. The
 near-duplicates fixture carries no "low" row, so the expected split below is
-the same as s57's (see core.app_service.action_service.apply_best_copy).
+the same as s57's (see core.services.auto_select.best_copy_plan).
 
 Fixture: qa/sandbox/near-duplicates/ (5 JPEGs; neardup_00_q95.jpg is the
 highest-score row — the SAME fixture + expected keeper/non-keeper split as
@@ -90,6 +90,7 @@ def _collect(manifest: dict) -> dict[str, dict]:
                 "action": it.get("action", "") or "",
                 "user_decision": it.get("user_decision", "") or "",
                 "is_locked": bool(it.get("is_locked")),
+                "handled": group.get("handled"),
             }
     return out
 
@@ -110,6 +111,10 @@ def _assert_best_copy_applied(state: dict[str, dict], *, context: str) -> None:
     assert keeper["is_locked"] is True, (
         f"[{context}] {_EXPECTED_KEEPER}.is_locked={keeper['is_locked']!r}, expected "
         f"True (#744 keep+lock write missing)."
+    )
+
+    assert all(row["handled"] for row in state.values()), (
+        f"[{context}] Keep best is a decision, so the group must be handled: {state}"
     )
 
     deleted = 0

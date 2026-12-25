@@ -145,9 +145,11 @@ function stubOffsetHeight(height = 3000, width = 1024) {
 // Store seeding helpers
 // ---------------------------------------------------------------------------
 
+const pathsOf = (group: Group) => group.items.map((row) => row.file_path);
+
 function openDialog(
   groups: Group[] = [MIXED_GROUP],
-  scopeGroupNumbers: number[] | null = null
+  onlyPaths: string[] | null = null
 ) {
   useAppStore.setState((s) => ({
     manifest: {
@@ -161,7 +163,7 @@ function openDialog(
       executeRunning: false,
       executeError: null,
       lockConflict: null,
-      scopeGroupNumbers,
+      onlyPaths,
     },
   }));
 }
@@ -184,7 +186,7 @@ function resetStore() {
       lockConflict: null,
       prunePrompt: null,
       prunePending: null,
-      scopeGroupNumbers: null,
+      onlyPaths: null,
     },
     preview: s.preview,
   }));
@@ -562,6 +564,17 @@ describe("ExecuteDialog", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Server unavailable");
   });
 
+  it("says in words why nothing was deleted, not with the server's code", () => {
+    act(() => {
+      openDialog([MIXED_GROUP]);
+      useAppStore.setState((s) => ({
+        execute: { ...s.execute, executeError: "409 Conflict: list_changed" },
+      }));
+    });
+    render(<ExecuteDialog />);
+    expect(screen.getByRole("alert")).toHaveTextContent(/^The list had changed .* nothing was deleted/);
+  });
+
   // #742 — Files-Not-Found / Files-Failed-to-Delete split rendered from the
   // last executeResult, distinct from the whole-op executeError alert above.
   it("renders the Files Not Found section from executeResult.missing", () => {
@@ -812,7 +825,7 @@ describe("ExecuteDialog", () => {
     });
 
     act(() => {
-      openDialog([MIXED_GROUP, ALL_DELETE_GROUP], [1]); // scoped to group 1
+      openDialog([MIXED_GROUP, ALL_DELETE_GROUP], pathsOf(MIXED_GROUP)); // scoped to group 1
     });
     expect(screen.queryByTestId("execute-row-2-a.jpg")).not.toBeInTheDocument();
     const btn = screen.getByTestId(EXECUTE_BTN_EXECUTE_SELECTED);
@@ -851,8 +864,8 @@ describe("ExecuteDialog", () => {
 
   // -------------------------------------------------------------------------
   // "Execute (only selected)" — group-pull scope (#430). When the dialog is
-  // opened with scopeGroupNumbers set, every groups-derived view confines to
-  // those groups, and Execute commits ONLY the scoped groups' decided rows
+  // opened with onlyPaths set, every groups-derived view confines to
+  // those files, and Execute commits ONLY the scoped groups' decided rows
   // (even under the default 'all' filter). This is the unit-level mirror of
   // the s44 layer-3 scenario.
   // -------------------------------------------------------------------------
@@ -860,7 +873,7 @@ describe("ExecuteDialog", () => {
   it("scoped dialog shows only the scoped group's rows (out-of-scope group hidden)", () => {
     act(() => {
       // Group 1 (mixed) in scope; group 2 (all-delete) out of scope.
-      openDialog([MIXED_GROUP, ALL_DELETE_GROUP], [1]);
+      openDialog([MIXED_GROUP, ALL_DELETE_GROUP], pathsOf(MIXED_GROUP));
     });
     render(<ExecuteDialog />);
     // In-scope group-1 rows present.
@@ -875,7 +888,7 @@ describe("ExecuteDialog", () => {
     act(() => {
       // The all-delete group (2) is OUT of scope, so its banner must not show;
       // the in-scope group (1) is mixed → no all-delete banner.
-      openDialog([MIXED_GROUP, ALL_DELETE_GROUP], [1]);
+      openDialog([MIXED_GROUP, ALL_DELETE_GROUP], pathsOf(MIXED_GROUP));
     });
     render(<ExecuteDialog />);
     expect(
@@ -889,7 +902,7 @@ describe("ExecuteDialog", () => {
     act(() => {
       // Scope to the MIXED group (1). The all-delete group (2) is out of scope
       // and must neither appear in the commit nor trigger the all-delete gate.
-      openDialog([MIXED_GROUP, ALL_DELETE_GROUP], [1]);
+      openDialog([MIXED_GROUP, ALL_DELETE_GROUP], pathsOf(MIXED_GROUP));
     });
     render(<ExecuteDialog />);
 
@@ -924,7 +937,7 @@ describe("ExecuteDialog", () => {
     const executeDecisionsMock = vi.fn().mockResolvedValue(undefined);
     useAppStore.setState({ executeDecisions: executeDecisionsMock } as never);
     act(() => {
-      openDialog([partialDeleteGroup, ALL_DELETE_GROUP], [4]);
+      openDialog([partialDeleteGroup, ALL_DELETE_GROUP], pathsOf(partialDeleteGroup));
     });
     render(<ExecuteDialog />);
 

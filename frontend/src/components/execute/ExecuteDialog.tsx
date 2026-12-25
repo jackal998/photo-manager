@@ -29,6 +29,7 @@ import { useT } from "@/i18n/useT";
 import { useOverlayGeometry } from "@/hooks/useOverlayGeometry";
 
 import { useAppStore } from "@/store/useAppStore";
+import { describeApiError } from "@/lib/apiErrorText";
 import { nextSelection, type SelectionResult } from "@/lib/multiSelect";
 import { deleteFolderBuckets } from "@/lib/deleteConfirmRows";
 import {
@@ -149,7 +150,7 @@ export function ExecuteDialog() {
   const executeError = useAppStore((s) => s.execute.executeError);
   const executeResult = useAppStore((s) => s.execute.executeResult);
   const groups = useAppStore((s) => s.manifest.groups);
-  const scopeGroupNumbers = useAppStore((s) => s.execute.scopeGroupNumbers);
+  const onlyPaths = useAppStore((s) => s.execute.onlyPaths);
   const closeExecuteDialog = useAppStore((s) => s.closeExecuteDialog);
   const executeDecisions = useAppStore((s) => s.executeDecisions);
   const removeFromList = useAppStore((s) => s.removeFromList);
@@ -215,16 +216,20 @@ export function ExecuteDialog() {
 
   /**
    * The groups this dialog operates on. When the "Execute (only selected)"
-   * entry scoped the dialog (scopeGroupNumbers !== null), restrict every
+   * entry scoped the dialog (onlyPaths !== null), restrict every
    * downstream view — tree, banners, decided-paths, the Execute scope — to the
-   * selected rows' groups (#430 group-pull). When unscoped this is identically
+   * files of the selected rows' groups (#430 group-pull). Files that have left
+   * the list just drop out. When unscoped this is identically
    * `groups`, so the toolbar/menu "Execute…" path is unchanged.
    */
   const scopedGroups = useMemo(() => {
-    if (scopeGroupNumbers === null) return groups;
-    const wanted = new Set(scopeGroupNumbers);
-    return groups.filter((g) => wanted.has(g.group_number));
-  }, [groups, scopeGroupNumbers]);
+    if (onlyPaths === null) return groups;
+    const wanted = new Set(onlyPaths);
+    return groups.flatMap((group) => {
+      const items = group.items.filter((row) => wanted.has(row.file_path));
+      return items.length === 0 ? [] : [{ ...group, items }];
+    });
+  }, [groups, onlyPaths]);
 
   /** All decided rows (across scoped groups), filtered by current TypeFilter. */
   const decidedPaths = useMemo(() => {
@@ -358,7 +363,7 @@ export function ExecuteDialog() {
     // When the dialog is group-scoped ("Execute (only selected)"), decidedPaths
     // is already confined to the scoped groups, so route through the scoped
     // branch even under the "all" filter so the commit stays inside the scope.
-    if (filter === "all" && scopeGroupNumbers === null) {
+    if (filter === "all" && onlyPaths === null) {
       const ids = completeDeleteGroupIds(scopedGroups, null);
       if (ids.length > 0) {
         pendingExecOptsRef.current = {};
@@ -389,7 +394,7 @@ export function ExecuteDialog() {
     } else {
       void executeDecisions({ scopePaths });
     }
-  }, [executeDecisions, scopedGroups, filter, decidedPaths, scopeGroupNumbers]);
+  }, [executeDecisions, scopedGroups, filter, decidedPaths, onlyPaths]);
 
   const handleExecuteSelected = useCallback(() => {
     if (visibleSelectedPaths.length === 0) return;
@@ -554,6 +559,14 @@ export function ExecuteDialog() {
               selectedPaths={sel.selectedPaths}
               onSelectFile={handleRowSelect}
               onContextMenu={handleRowContextMenu}
+              emptyText={
+                onlyPaths !== null && scopedGroups.length === 0
+                  ? t(
+                      "web.execute_dialog.selected_gone",
+                      "None of the selected files is in the list any more, so there is nothing to execute here."
+                    )
+                  : undefined
+              }
             />
           </div>
 
@@ -580,7 +593,8 @@ export function ExecuteDialog() {
         {/* Error message */}
         {executeError !== null && (
           <p role="alert" className="text-sm text-danger-warm mt-1">
-            {executeError}
+            {describeApiError(executeError, t).message}{" "}
+            {describeApiError(executeError, t).detail}
           </p>
         )}
 

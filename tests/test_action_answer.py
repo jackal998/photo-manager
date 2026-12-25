@@ -9,7 +9,8 @@ from types import SimpleNamespace
 import pytest
 
 from core.app_service import action_service
-from core.app_service.action_service import apply_best_copy, bulk_decide
+from core.app_service.action_service import bulk_decide
+from core.app_service.group_decision import decide_group
 from core.app_service.review_service import load_review
 from core.app_service.review_view import list_state
 from infrastructure.manifest_repository import ManifestRepository
@@ -50,7 +51,10 @@ def _shown(before, answer):
 def _state(groups):
     """The number a window sends for the list it shows."""
     return list_state([
-        SimpleNamespace(group_number=group["group_number"], items=[SimpleNamespace(**row) for row in group["items"]])
+        SimpleNamespace(
+            group_number=group["group_number"],
+            items=[SimpleNamespace(**row, group_handled=group["handled"]) for row in group["items"]],
+        )
         for group in groups
     ])
 
@@ -58,7 +62,6 @@ def _state(groups):
 ACTIONS = {
     "delete": lambda m, shown: bulk_decide(m, "File Name", "a2", "delete", shown_state=_state(shown)),
     "lock": lambda m, shown: bulk_decide(m, "File Name", "a2", "__lock__", shown_state=_state(shown)),
-    "keep best": lambda m, shown: apply_best_copy(m, 1, shown_state=_state(shown)),
 }
 
 
@@ -71,7 +74,7 @@ def test_the_answer_is_what_a_full_load_shows(manifest, act):
 
 @pytest.mark.parametrize("act", ACTIONS.values(), ids=ACTIONS)
 def test_only_the_touched_group_is_sent(manifest, act):
-    """Catches: one press of "Keep best" sends 23 MB back for a list of 25,000 files."""
+    """Catches: one marked file sends 23 MB back for a list of 25,000 files."""
     answer = act(manifest, load_review(manifest)["groups"])
     assert [group["group_number"] for group in answer["groups"]] == [1]
 
@@ -92,31 +95,29 @@ def test_a_window_with_an_older_list_gets_the_whole_one(manifest, act, sql):
     assert _shown(before, act(manifest, before)) == load_review(manifest)["groups"]
 
 
+@pytest.mark.parametrize("act", ACTIONS.values(), ids=ACTIONS)
+def test_a_group_another_window_decided_is_shown_as_handled(manifest, act):
+    """"Keep all" changes no file. Catches: this window goes on counting the group as
+    one to look at, and shows it again and again."""
+    before = load_review(manifest)["groups"]
+    decide_group(manifest, [row["file_path"] for row in before[1]["items"]])
+    shown = _shown(before, act(manifest, before))
+    assert [group["handled"] for group in shown] == [False, True]
+
+
 def test_a_caller_that_does_not_say_what_it_shows_gets_the_whole_list(manifest):
-    assert len(apply_best_copy(manifest, 1)["groups"]) == 2
-
-
-def test_keep_best_never_writes_to_another_group(manifest):
-    """Another window removed a group and the numbers moved. Catches: the files of a
-    group the user did not press are marked for deletion."""
-    pressed = load_review(manifest)["groups"][0]
-    _change(manifest, "UPDATE migration_manifest SET outcome = 'ignored' WHERE group_id = 'g1'")
-    now = load_review(manifest)["groups"]
-    assert now[0]["group_number"] == pressed["group_number"]
-    with pytest.raises(ValueError, match="group_changed"):
-        apply_best_copy(manifest, 1, file_paths=[row["file_path"] for row in pressed["items"]])
-    assert load_review(manifest)["groups"] == now
+    assert len(bulk_decide(manifest, "File Name", "a2", "delete")["groups"]) == 2
 
 
 def test_the_number_of_a_list_is_the_one_the_window_computes():
     """The same list and number stand in frontend/src/lib/listState.test.ts."""
-    def row(path, decision, locked):
-        return SimpleNamespace(file_path=path, user_decision=decision, is_locked=locked)
+    def row(path, decision, locked, handled=False):
+        return SimpleNamespace(file_path=path, user_decision=decision, is_locked=locked, group_handled=handled)
 
     assert list_state([
         SimpleNamespace(group_number=1, items=[row("C:\\照片\\a.jpg", "delete", True), row("C:\\b.jpg", "", False)]),
-        SimpleNamespace(group_number=2, items=[row("C:\\c.jpg", "ignore", False)]),
-    ]) == 1422755840
+        SimpleNamespace(group_number=2, items=[row("C:\\c.jpg", "ignore", False, handled=True)]),
+    ]) == 2814402409
 
 
 @pytest.mark.parametrize("action", ["delete", "__lock__"])
@@ -148,8 +149,8 @@ def test_a_file_that_left_the_review_meanwhile_is_not_shown(manifest, act, name,
 
 @pytest.mark.parametrize("act", ACTIONS.values(), ids=ACTIONS)
 def test_a_new_scan_that_ended_meanwhile_shows_its_groups(manifest, act, monkeypatch):
-    """The same files, put together in another way. "Keep best" names a group by its
-    number, so an old list would send the user to other files."""
+    """The same files, put together in another way. An old list would send the user to
+    other files."""
     real = action_service._after_write
 
     def later(vm, path):
@@ -194,5 +195,5 @@ def test_the_list_is_built_once_per_action(manifest, monkeypatch):
     loads = []
     real = action_service._load_vm
     monkeypatch.setattr(action_service, "_load_vm", lambda path: loads.append(path) or real(path))
-    apply_best_copy(manifest, 1)
+    bulk_decide(manifest, "File Name", "a2", "delete")
     assert len(loads) == 1

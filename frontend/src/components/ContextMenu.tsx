@@ -23,6 +23,7 @@
 
 import { useEffect, useRef } from "react";
 import { useAppStore } from "@/store/useAppStore";
+import type { PressedGroup } from "@/store/types";
 import { useT } from "@/i18n/useT";
 import { resolveInitialField } from "@/lib/actionDialogFields";
 import { useMenuPlacement } from "@/hooks/useMenuPlacement";
@@ -75,6 +76,9 @@ export interface ContextMenuProps {
   /** The right-clicked row/group's group_number (#744) — Apply best-copy
    *  acts on this group, independent of variant/targetPaths. */
   groupNumber: number;
+  /** The files that group had when the menu opened: an answer may give its
+   *  number to another group while the menu is open. */
+  pressedGroup: PressedGroup;
 }
 
 export function ContextMenu({
@@ -88,16 +92,14 @@ export function ContextMenu({
   clickedCol,
   onExecuteSelected,
   groupNumber,
+  pressedGroup,
 }: ContextMenuProps) {
   const setDecisions = useAppStore((s) => s.setDecisions);
   const removeFromList = useAppStore((s) => s.removeFromList);
   const setLocks = useAppStore((s) => s.setLocks);
   const revealInExplorer = useAppStore((s) => s.revealInExplorer);
   const openActionDialog = useAppStore((s) => s.openActionDialog);
-  const applyBestCopy = useAppStore((s) => s.applyBestCopy);
-  const keepBestPending = useAppStore((s) =>
-    s.keepBestPending.includes(groupNumber)
-  );
+  const keepBest = useAppStore((s) => s.keepBest);
   // Same gate as the group header's button (slice TB round 2): keep-best is a
   // server-side write scoped by group_number, so under an active filter it
   // marks rows the user cannot see while the header shows a filtered count.
@@ -217,7 +219,7 @@ export function ContextMenu({
   // classifier positively identified as a duplicate gets "delete". Acts on
   // the right-clicked row/group's OWN group, not targetPaths.
   function handleApplyBestCopy() {
-    void applyBestCopy(groupNumber);
+    void keepBest(groupNumber, { askAboutLocks: true, pressed: pressedGroup });
     onClose();
   }
 
@@ -245,14 +247,11 @@ export function ContextMenu({
 
   // Apply best-copy (#744) — present in BOTH variants (it acts on groupNumber,
   // independent of the file-row/group-row targetPaths distinction).
-  // Disabled while a keep-best on this group is in flight (slice G): a second
-  // apply reads an already-applied group, so it would snapshot the damage and
-  // leave the undo toast unable to reverse anything.
   const applyBestCopyItem = (
     <button
       data-testid={CTX_APPLY_BEST_COPY}
       role="menuitem"
-      disabled={keepBestPending || keepBestFiltered}
+      disabled={keepBestFiltered}
       title={
         keepBestFiltered
           ? t("web.tree.keep_best_filtered", "Clear the filter to use Keep best")

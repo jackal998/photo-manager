@@ -930,12 +930,12 @@ class TestComplementaryGroupEdge:
         assert keepers == {rows["/p/A.DNG"].source_path}
         assert non_keepers_for_aggressive_delete(result, keepers) == set()
 
-    def test_apply_best_copy_leaves_the_jpeg_export_untouched(self, tmp_path):
+    def test_keep_best_leaves_the_jpeg_export_untouched(self, tmp_path):
         """#824 regression, review-time twin of the test above. Before the
-        guard, ``apply_best_copy`` wrote ``user_decision='delete'`` onto
+        guard, "Keep best" wrote ``user_decision='delete'`` onto
         /p/A.JPG — a JPEG export nothing had asked to delete."""
-        from core.app_service.action_service import apply_best_copy
         from scanner.manifest import write_manifest
+        from tests.keep_best import keep_best
 
         result = classify(self._reviewer_trio())
         rows = _rows(result)
@@ -945,7 +945,7 @@ class TestComplementaryGroupEdge:
 
         manifest = tmp_path / "m.sqlite"
         write_manifest(result, manifest)
-        apply_best_copy(str(manifest), 1)
+        keep_best(manifest)
 
         import sqlite3
         conn = sqlite3.connect(str(manifest))

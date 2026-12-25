@@ -65,6 +65,14 @@ def render_testids_ts() -> str:
     lines.append("  return `group-keep-best-${groupId}`;")
     lines.append("}")
     lines.append("")
+    lines.append("export function groupDoneTestid(groupId: string): string {")
+    lines.append("  return `group-done-${groupId}`;")
+    lines.append("}")
+    lines.append("")
+    lines.append("export function groupHandledTestid(groupId: string): string {")
+    lines.append("  return `group-handled-${groupId}`;")
+    lines.append("}")
+    lines.append("")
     lines.append(
         "export function rowDecisionTestid(groupId: string, basename: string): string {"
     )

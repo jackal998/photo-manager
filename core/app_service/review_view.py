@@ -289,13 +289,15 @@ def _live_captures(items: list[Any]) -> set[str]:
 
 
 def list_state(groups: list[Any]) -> int:
-    """What a list says, in one number: which files are together, their decisions and locks.
+    """What a list says, in one number: which files are together, their decisions and
+    locks, and which groups the user has decided.
 
     A window sends the number of the list it shows (frontend/src/lib/listState.ts).
     """
     lines: list[str] = []
     for group in groups:
-        lines.append(str(group.group_number))
+        handled = any(getattr(item, "group_handled", False) for item in group.items)
+        lines.append(f"{group.group_number}\t{int(handled)}")
         lines += [
             f"{item.file_path}\t{_normalize_decision(item.user_decision or '')}\t{int(item.is_locked)}"
             for item in group.items

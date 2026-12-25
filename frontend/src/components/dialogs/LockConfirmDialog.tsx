@@ -1,20 +1,20 @@
 // LockConfirmDialog — shown when POST /api/execute, POST /api/remove,
-// PATCH /api/decision (#733), or POST /api/action/apply-best-copy (#744)
-// returns a 409 locked_paths conflict.
+// or PATCH /api/decision (#733) returns a 409 locked_paths conflict, and before a
+// group decision that would change a locked row.
 //
 // Driven entirely by store.execute.lockConflict:
 //   - null  → dialog hidden (not mounted)
 //   - set   → dialog open; op tells us whether the original call was
-//             "execute", "remove", "prune", "decision", or "apply-best-copy".
+//             "execute", "remove", "prune", "decision", or "decide-group".
 //
 // Three outcomes:
 //   Unlock & Apply  → re-run the original op naming the rows this dialog
 //                     showed (confirmedLocked, A6/A8; never a boolean force)
 //   Unlocked Only   → re-run the original op with the locked paths excluded
 //   Cancel          → clear lockConflict, do nothing
-//   op "undo" (A7, #999): Unlock & Apply → undoKeepBest({confirmedLocked}),
-//                     Unlocked only → undoKeepBest({excludePaths}); Cancel
-//                     leaves the Keep best toast up. Wording as "decision".
+//   op "undo" (A7, #999): Unlock & Apply → the Undo again with {confirmedLocked},
+//                     Unlocked only → with {excludePaths}; Cancel leaves the
+//                     toast up. Wording as "decision".
 //
 // Body copy is context-sensitive:
 //   op === "execute"  → "About to DELETE N locked files (Recycle Bin)"
@@ -33,9 +33,9 @@
 //                       #417 parity: setting a decision doesn't delete
 //                       anything, it only queues it for a later Execute).
 //                       Unlock & Apply is NOT destructive for this op.
-//   op === "apply-best-copy" → "N locked rows would be affected" (DEFERRED,
-//                       same reasoning as "decision" — the write only queues
-//                       keep/delete decisions). Re-runs applyBestCopy(groupNumber).
+//   op === "decide-group" → "N locked rows would change" (DEFERRED, same
+//                       reasoning as "decision" — it only sets marks). Re-runs
+//                       decideGroup with the same wanted state.
 //   op === "restore"  → "N locked rows go back into review and are unlocked"
 //                       (#981; the Undo of an immediate Skip hit a locked row).
 //                       Nothing is deleted, so Unlock & Apply is NOT destructive.
@@ -50,7 +50,9 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import type { Group } from "@/api/types";
+import { findGroup, withoutLocked } from "@/lib/groupState";
 import { useAppStore } from "@/store/useAppStore";
+import type { DecideGroupArgs, LockConflict } from "@/store/types";
 import { useT } from "@/i18n/useT";
 import {
   LOCK_CONFIRM_BTN_CANCEL,
@@ -86,6 +88,18 @@ function countExecuteFates(
   return { deleteN, skipN };
 }
 
+/** The group decision the question is about, ready to be sent again. */
+function pressedGroup(conflict: LockConflict | null): DecideGroupArgs | null {
+  const { groupNumber, manifestPath, decide, originalPaths } = conflict ?? {};
+  if (groupNumber === undefined || manifestPath === undefined) return null;
+  if (decide === undefined) return null;
+  return {
+    ...decide,
+    groupNumber,
+    pressed: { manifestPath, filePaths: originalPaths ?? [] },
+  };
+}
+
 export function LockConfirmDialog() {
   const lockConflict = useAppStore((s) => s.execute.lockConflict);
   const groups = useAppStore((s) => s.manifest.groups);
@@ -93,9 +107,11 @@ export function LockConfirmDialog() {
   const removeFromList = useAppStore((s) => s.removeFromList);
   const setDecisions = useAppStore((s) => s.setDecisions);
   const resolvePruneLock = useAppStore((s) => s.resolvePruneLock);
-  const applyBestCopy = useAppStore((s) => s.applyBestCopy);
+  const decideGroup = useAppStore((s) => s.decideGroup);
   const restoreToReview = useAppStore((s) => s.restoreToReview);
-  const undoKeepBest = useAppStore((s) => s.undoKeepBest);
+  const undoBulk = useAppStore((s) => s.undoBulk);
+  const undoGroupDecision = useAppStore((s) => s.undoGroupDecision);
+  const undo = lockConflict?.undoesGroup ? undoGroupDecision : undoBulk;
   const set = useAppStore.setState;
   const t = useT();
 
@@ -125,7 +141,7 @@ export function LockConfirmDialog() {
       // A7: the store already lists earlier rounds' confirmed rows in paths
       // (H1), so naming paths confirms everything the user has agreed to.
       clearConflict();
-      void undoKeepBest({ confirmedLocked: lockedPaths });
+      void undo({ confirmedLocked: lockedPaths });
       return;
     }
     // Capture the ORIGINAL scope before clearConflict() nulls the store field.
@@ -137,12 +153,9 @@ export function LockConfirmDialog() {
     //     the user asked to remove (silent under-action).
     //   - decision: re-running with only lockedPaths would leave the unlocked
     //     rows' decision unset (silent under-action), same reasoning as remove.
-    //   - apply-best-copy: re-runs by groupNumber (not a path list) — the
-    //     service re-derives the keeper/delete-target write-set itself.
     const original = lockConflict?.originalPaths ?? [];
     const pendingDecision = lockConflict?.pendingDecision ?? "";
-    const groupNumber = lockConflict?.groupNumber;
-    const pressedManifest = lockConflict?.manifestPath;
+    const pressed = pressedGroup(lockConflict);
     const undoable = lockConflict?.undoable;
     const relock = lockConflict?.relock;
     clearConflict();
@@ -156,12 +169,9 @@ export function LockConfirmDialog() {
       void setDecisions(original, pendingDecision, {
         confirmedLocked: lockedPaths,
       });
-    } else if (op === "apply-best-copy") {
-      if (groupNumber !== undefined && pressedManifest !== undefined) {
-        void applyBestCopy(groupNumber, {
-          confirmedLocked: lockedPaths,
-          pressed: { manifestPath: pressedManifest, filePaths: original },
-        });
+    } else if (op === "decide-group") {
+      if (pressed !== null) {
+        void decideGroup({ ...pressed, confirmedLocked: lockedPaths });
       }
     } else if (op === "restore") {
       void restoreToReview(original, { confirmedLocked: lockedPaths, relock });
@@ -181,15 +191,14 @@ export function LockConfirmDialog() {
       // A7: every locked row in paths is left out, as "Unlocked only" means
       // everywhere else; the rest of the Undo proceeds.
       clearConflict();
-      void undoKeepBest({ excludePaths: lockedPaths });
+      void undo({ excludePaths: lockedPaths });
       return;
     }
     // Capture before clearConflict() nulls the store field.
     const lockedSet = new Set(lockedPaths);
     const original = lockConflict?.originalPaths ?? [];
     const pendingDecision = lockConflict?.pendingDecision ?? "";
-    const groupNumber = lockConflict?.groupNumber;
-    const pressedManifest = lockConflict?.manifestPath;
+    const pressed = pressedGroup(lockConflict);
     const undoable = lockConflict?.undoable;
     const relock = lockConflict?.relock;
     // Filter the original scope to exclude locked paths, then re-run.
@@ -204,13 +213,15 @@ export function LockConfirmDialog() {
       if (unlockedPaths.length > 0) {
         void setDecisions(unlockedPaths, pendingDecision);
       }
-    } else if (op === "apply-best-copy") {
-      // Re-run by groupNumber with skipLocked:true — the service narrows the
-      // write to the unlocked subset itself.
-      if (groupNumber !== undefined && pressedManifest !== undefined) {
-        void applyBestCopy(groupNumber, {
-          skipLocked: true,
-          pressed: { manifestPath: pressedManifest, filePaths: original },
+    } else if (op === "decide-group") {
+      // The same decision with the locked rows left as they are now.
+      if (pressed !== null) {
+        const items =
+          findGroup(groups, pressed.groupNumber, original)?.items ?? [];
+        void decideGroup({
+          ...pressed,
+          ...withoutLocked(items, pressed, lockedPaths),
+          lockedLeft: lockedPaths.length,
         });
       }
     } else if (op === "restore") {
@@ -291,8 +302,8 @@ export function LockConfirmDialog() {
         ? t("web.lock_confirm.title_remove", "Locked files in skip scope")
         : op === "decision"
           ? t("web.lock_confirm.title_decision", "Locked rows affected")
-          : op === "apply-best-copy"
-            ? t("web.lock_confirm.title_apply_best_copy", "Locked rows in this group")
+          : op === "decide-group"
+            ? t("web.lock_confirm.title_decide_group", "Locked rows in this group")
             : op === "restore"
               ? t("web.lock_confirm.title_restore", "Locked rows going back into review")
               : t("web.lock_confirm.title_prune", "Locked singleton groups");
@@ -327,10 +338,10 @@ export function LockConfirmDialog() {
               "Setting this decision would change {originalPathsLen} row(s); {n} {isWord} locked. Nothing is deleted yet — this only queues the decision. Unlock and set all, set only the unlocked rows, or cancel.",
               { originalPathsLen, n, isWord }
             )
-          : op === "apply-best-copy"
+          : op === "decide-group"
             ? t(
-                "web.lock_confirm.body_apply_best_copy",
-                "Applying best-copy to this group would affect rows that include {n} locked {rowWord}. Nothing is deleted yet — this only queues keep/delete decisions. Unlock and apply to all, apply to the unlocked rows only, or cancel.",
+                "web.lock_confirm.body_decide_group",
+                "Your decision about this group would change {n} locked {rowWord}. Nothing is deleted yet — this only sets the marks. Unlock and apply to all, apply to the unlocked rows only, or cancel.",
                 { n, rowWord }
               )
             : op === "restore"

@@ -595,7 +595,7 @@ _CTX_ITEM_WRITES: "dict[str, tuple[str, str]]" = {
     CTX_SET_ACTION_KEEP: ("PATCH", "/api/decision"),
     CTX_LOCK: ("PATCH", "/api/lock"),
     CTX_UNLOCK: ("PATCH", "/api/lock"),
-    CTX_APPLY_BEST_COPY: ("POST", "/api/action/apply-best-copy"),
+    CTX_APPLY_BEST_COPY: ("POST", "/api/action/decide-group"),
 }
 
 

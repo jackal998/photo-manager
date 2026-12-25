@@ -523,7 +523,9 @@ web:
     marked_to_delete: "⊗ {count} marked to delete"
     reclaims: "↺ reclaims {size}"
     needs_look: "⚑ Needs your look · {count}"
-    needs_look_tip: "Show only the groups whose confidence is below your confirm threshold (Advanced settings). Click again to show all."
+    needs_look_tip: "Show only the groups you still have to look at: confidence below your confirm threshold (Advanced settings), not handled yet. Click again to show all."
+    handled: "✓ Handled · {count}"
+    handled_tip: "Show only the groups you have decided. Click again to show all."
   # The single-slot undo toast (#878 slice G). Open questions Q5 put this in
   # place of a confirm dialog on "Keep best · delete rest", so this copy is the
   # only account the user gets of what a bulk write just did — and the locked
@@ -531,6 +533,10 @@ web:
   # must say so when it skips one».
   toast:
     keep_best: "Group {n} · {count} {fileWord} marked for deletion"
+    # "Keep all" and "Done, as marked" in the group header.
+    group_decided: "Group {g}: {k} {fileWord} kept, {d} marked for delete."
+    group_all_kept: "Group {g}: all {m} {fileWord} kept, none marked."
+    group_none_kept: "Group {g}: no file kept, {d} marked for delete."
     # Slice TB reuses the same single slot for the toolbar's bulk verbs. Their
     # selection can span groups, so the sentence names the VERB instead of a
     # group — {verb} is interpolated from web.decision.*, the one decision
@@ -559,10 +565,14 @@ web:
     classify_failed: "The singleton groups could not be examined."
     save_failed: "The manifest could not be saved."
     bulk_decide_failed: "The bulk action could not be applied."
-    apply_best_copy_failed: "The best-copy decisions could not be applied."
+    group_not_saved: "Group {g} could not be saved."
+    group_not_saved_left: "Group {g} could not be saved. It still needs your look."
+    marks_not_saved: "A change could not be saved, so nothing was deleted. Look at the list and try again."
     reveal_failed: "The file manager could not be opened."
     already_running: "An action is already running — wait for it to finish."
     group_changed: "The list had changed in another window, so nothing was marked. It is up to date now."
+    list_changed: "The list had changed since this window read it, so nothing was deleted. It is up to date now: look at it and try again."
+    other_list: "In the list you had open before: {error}"
     list_not_loaded: "Your choice is saved, but the list could not be loaded again. Open it again to see it."
     locked_paths: "Some of the rows in scope are locked."
     # The four `detail.code` values the 4xx/5xx routes attach
@@ -896,6 +906,7 @@ web:
     show_label: "Show:"
     file_count: "{n} {fileWord}"
     select_row_to_preview: "Select a row to preview"
+    selected_gone: "None of the selected files is in the list any more, so there is nothing to execute here."
     preview_alt: "Preview"
     cancel: "Cancel"
     execute_selected: "Execute selected"
@@ -955,7 +966,7 @@ web:
     title_execute: "Locked files in delete scope"
     title_remove: "Locked files in skip scope"
     title_decision: "Locked rows affected"
-    title_apply_best_copy: "Locked rows in this group"
+    title_decide_group: "Locked rows in this group"
     title_prune: "Locked singleton groups"
     title_restore: "Locked rows going back into review"
     body_execute: "{n} locked {fileWord} {isWord} about to be deleted (sent to the Recycle Bin). Unlock and proceed, or leave the locked files out."
@@ -963,7 +974,7 @@ web:
     body_execute_mixed: "{deleteN} locked {deleteWord} will be deleted (sent to the Recycle Bin), and {skipN} locked {skipWord} will be skipped (left on disk, dropped from this review). Unlock and proceed, or leave the locked files out."
     body_remove: "{n} locked {fileWord} {isWord} about to be skipped (left on disk, dropped from this review). Unlock and skip, or skip the unlocked files only."
     body_decision: "Setting this decision would change {originalPathsLen} row(s); {n} {isWord} locked. Nothing is deleted yet — this only queues the decision. Unlock and set all, set only the unlocked rows, or cancel."
-    body_apply_best_copy: "Applying best-copy to this group would affect rows that include {n} locked {rowWord}. Nothing is deleted yet — this only queues keep/delete decisions. Unlock and apply to all, apply to the unlocked rows only, or cancel."
+    body_decide_group: "Your decision about this group would change {n} locked {rowWord}. Nothing is deleted yet — this only sets the marks. Unlock and apply to all, apply to the unlocked rows only, or cancel."
     body_prune: "{n} locked singleton {groupWord} would be pruned. Unlock and prune {pronoun}, or keep {pronoun} in the list."
     body_restore: "{n} locked {fileWord} {isWord} about to go back into review and be unlocked. Nothing is deleted: restored files stay on disk. Unlock and restore, restore only the unlocked files, or cancel."
     cancel: "Cancel"
@@ -1145,6 +1156,15 @@ web:
     # count. Disabled rather than re-scoped — picking a "best" copy from a
     # visible subset is a different, silently wrong, decision.
     keep_best_filtered: "Clear the filter to use Keep best"
+    # Second button, only on a group that needs a look; its words follow the marks.
+    keep_all: "Keep all"
+    done_as_marked: "Done, as marked"
+    done_filtered: "Clear the filter to use this button"
+    # Chip on a group the user has decided.
+    handled: "✓ Handled"
+    # The list with one of the two status-strip switches on and nothing to show.
+    none_left: "No group is left to look at."
+    none_handled: "No group is handled yet."
   # DeleteConfirmDialog's two remaining hardcoded branches (web audit fix 6 —
   # the patternSummary branch above was already translated).
   delete_confirm:

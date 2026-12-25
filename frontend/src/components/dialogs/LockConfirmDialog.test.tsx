@@ -16,8 +16,8 @@
 //  10. Locked path list is rendered.
 //  11. op="decision" (#733): Unlock & Apply / Unlocked Only re-run setDecisions
 //      with the pending decision; Unlock & Apply is NOT the destructive variant.
-//  12. op="apply-best-copy" (#744): Unlock & Apply / Unlocked Only re-run
-//      applyBestCopy(groupNumber, {confirmedLocked|skipLocked}); NOT destructive.
+//  12. op="decide-group": Unlock & Apply / Unlocked Only re-run decideGroup
+//      for the group that was pressed; NOT destructive.
 
 import { render, screen, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -48,7 +48,7 @@ function seedConflictExtras(extras: { undoable?: boolean; relock?: string[] }) {
 }
 
 function seedLockConflict(
-  op: "execute" | "remove" | "decision" | "apply-best-copy" | "prune" | "restore" | "undo",
+  op: "execute" | "remove" | "decision" | "decide-group" | "prune" | "restore" | "undo",
   paths: string[] = ["/photos/a.jpg"],
   originalPaths: string[] | null = null,
   pendingDecision?: "" | "delete" | "ignore",
@@ -92,18 +92,18 @@ describe("LockConfirmDialog", () => {
   let executeDecisionsMock: ReturnType<typeof vi.fn>;
   let removeFromListMock: ReturnType<typeof vi.fn>;
   let setDecisionsMock: ReturnType<typeof vi.fn>;
-  let applyBestCopyMock: ReturnType<typeof vi.fn>;
+  let decideGroupMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     executeDecisionsMock = vi.fn().mockResolvedValue(undefined);
     removeFromListMock = vi.fn().mockResolvedValue(undefined);
     setDecisionsMock = vi.fn().mockResolvedValue(undefined);
-    applyBestCopyMock = vi.fn().mockResolvedValue(undefined);
+    decideGroupMock = vi.fn().mockResolvedValue(undefined);
     useAppStore.setState({
       executeDecisions: executeDecisionsMock,
       removeFromList: removeFromListMock,
       setDecisions: setDecisionsMock,
-      applyBestCopy: applyBestCopyMock,
+      decideGroup: decideGroupMock,
     } as never);
     clearLockConflict();
   });
@@ -246,15 +246,15 @@ describe("LockConfirmDialog", () => {
     ).toBeInTheDocument();
   });
 
-  it("uses singular grammar for n=1 (apply-best-copy op): '1 locked row'", () => {
-    seedLockConflict("apply-best-copy", ["/a.jpg"], null, undefined, 1);
+  it("uses singular grammar for n=1 (decide-group op): '1 locked row'", () => {
+    seedLockConflict("decide-group", ["/a.jpg"], null, undefined, 1);
     render(<LockConfirmDialog />);
     expect(screen.getByText(/1 locked row\./)).toBeInTheDocument();
     expect(screen.queryByText(/1 locked rows\./)).not.toBeInTheDocument();
   });
 
-  it("uses plural grammar for n>1 (apply-best-copy op): '2 locked rows'", () => {
-    seedLockConflict("apply-best-copy", ["/a.jpg", "/b.jpg"], null, undefined, 1);
+  it("uses plural grammar for n>1 (decide-group op): '2 locked rows'", () => {
+    seedLockConflict("decide-group", ["/a.jpg", "/b.jpg"], null, undefined, 1);
     render(<LockConfirmDialog />);
     expect(screen.getByText(/2 locked rows\./)).toBeInTheDocument();
   });
@@ -366,71 +366,80 @@ describe("LockConfirmDialog", () => {
   });
 
   // ---------------------------------------------------------------------------
-  // #744 — op="apply-best-copy" (POST /api/action/apply-best-copy 409 locked_paths)
-  // ---------------------------------------------------------------------------
+  // op="decide-group": the decision goes to the group that was pressed, in the
+  // list it was pressed in.
+  // -------------------------------------------------------------------------
 
-  it("Unlock & Apply (apply-best-copy) re-runs applyBestCopy(groupNumber, {confirmedLocked})", async () => {
-    const user = userEvent.setup();
-    seedLockConflict(
-      "apply-best-copy",
-      ["/photos/peer.jpg"],
-      ["/photos/keeper.jpg", "/photos/peer.jpg"],
-      undefined,
-      3,
-      "/data/scan.db"
-    );
-    render(<LockConfirmDialog />);
-    await user.click(screen.getByTestId(LOCK_CONFIRM_BTN_UNLOCK_APPLY));
-    expect(applyBestCopyMock).toHaveBeenCalledWith(3, {
-      confirmedLocked: ["/photos/peer.jpg"],
-      pressed: {
-        manifestPath: "/data/scan.db",
-        filePaths: ["/photos/keeper.jpg", "/photos/peer.jpg"],
-      },
+  describe("op='decide-group' answers", () => {
+    const A = "/photos/a.jpg"; // locked, marked for delete now
+    const B = "/photos/b.jpg"; // locked, not marked
+    const C = "/photos/c.jpg";
+    const seed = () => {
+      seedGroupDecisions({ [A]: "delete", [B]: "", [C]: "" });
+      seedLockConflict("decide-group", [A, B], [A, B, C], undefined, 1, "/data/scan.db");
+      act(() => {
+        useAppStore.setState((s) => {
+          s.execute.lockConflict!.decide = {
+            deletePaths: [B, C],
+            lockPaths: [A],
+            source: "keep-best",
+          };
+        });
+      });
+    };
+    const pressed = { manifestPath: "/data/scan.db", filePaths: [A, B, C] };
+    afterEach(clearGroups);
+
+    it("Unlock & Apply sends the same decision, naming the locked rows it showed", async () => {
+      const user = userEvent.setup();
+      seed();
+      render(<LockConfirmDialog />);
+      await user.click(screen.getByTestId(LOCK_CONFIRM_BTN_UNLOCK_APPLY));
+      expect(decideGroupMock).toHaveBeenCalledWith({
+        groupNumber: 1,
+        deletePaths: [B, C],
+        lockPaths: [A],
+        source: "keep-best",
+        confirmedLocked: [A, B],
+        pressed,
+      });
+      expect(useAppStore.getState().execute.lockConflict).toBeNull();
     });
-    expect(executeDecisionsMock).not.toHaveBeenCalled();
-    expect(removeFromListMock).not.toHaveBeenCalled();
-    expect(setDecisionsMock).not.toHaveBeenCalled();
+
+    it("Unlocked Only leaves the locked rows exactly as they are now, and counts them", async () => {
+      const user = userEvent.setup();
+      seed();
+      render(<LockConfirmDialog />);
+      await user.click(screen.getByTestId(LOCK_CONFIRM_BTN_UNLOCKED_ONLY));
+      // A keeps its delete mark, B gets none; only C is decided.
+      expect(decideGroupMock).toHaveBeenCalledWith({
+        groupNumber: 1,
+        deletePaths: [C, A],
+        lockPaths: [],
+        source: "keep-best",
+        lockedLeft: 2,
+        pressed,
+      });
+    });
   });
 
-  it("Unlocked Only (apply-best-copy) re-runs applyBestCopy(groupNumber, {skipLocked:true})", async () => {
+  it("Cancel (decide-group) clears lockConflict and decides nothing", async () => {
     const user = userEvent.setup();
-    seedLockConflict(
-      "apply-best-copy",
-      ["/photos/peer.jpg"],
-      ["/photos/keeper.jpg", "/photos/peer.jpg"],
-      undefined,
-      5,
-      "/data/scan.db"
-    );
-    render(<LockConfirmDialog />);
-    await user.click(screen.getByTestId(LOCK_CONFIRM_BTN_UNLOCKED_ONLY));
-    expect(applyBestCopyMock).toHaveBeenCalledWith(5, {
-      skipLocked: true,
-      pressed: {
-        manifestPath: "/data/scan.db",
-        filePaths: ["/photos/keeper.jpg", "/photos/peer.jpg"],
-      },
-    });
-  });
-
-  it("Cancel (apply-best-copy) clears lockConflict and does not call applyBestCopy", async () => {
-    const user = userEvent.setup();
-    seedLockConflict("apply-best-copy", ["/photos/a.jpg"], null, undefined, 1);
+    seedLockConflict("decide-group", ["/photos/a.jpg"], null, undefined, 1);
     render(<LockConfirmDialog />);
     await user.click(screen.getByTestId(LOCK_CONFIRM_BTN_CANCEL));
     expect(useAppStore.getState().execute.lockConflict).toBeNull();
-    expect(applyBestCopyMock).not.toHaveBeenCalled();
+    expect(decideGroupMock).not.toHaveBeenCalled();
   });
 
-  it("body for op='apply-best-copy' says nothing is deleted yet (non-destructive queueing copy)", () => {
-    seedLockConflict("apply-best-copy", ["/a.jpg"], null, undefined, 1);
+  it("body for op='decide-group' says nothing is deleted yet (non-destructive queueing copy)", () => {
+    seedLockConflict("decide-group", ["/a.jpg"], null, undefined, 1);
     render(<LockConfirmDialog />);
     expect(screen.getByText(/nothing is deleted yet/i)).toBeInTheDocument();
   });
 
-  it("Unlock & Apply uses the default (non-destructive) variant for op='apply-best-copy'", () => {
-    seedLockConflict("apply-best-copy", ["/a.jpg"], null, undefined, 1);
+  it("Unlock & Apply uses the default (non-destructive) variant for op='decide-group'", () => {
+    seedLockConflict("decide-group", ["/a.jpg"], null, undefined, 1);
     render(<LockConfirmDialog />);
     const btn = screen.getByTestId(LOCK_CONFIRM_BTN_UNLOCK_APPLY);
     expect(btn.className).toContain("bg-warm");
@@ -721,10 +730,12 @@ describe("LockConfirmDialog — Unlock & Apply weight by fate (#984, F5)", () =>
   // go back to the toast's own undo, and Cancel writes nothing.
   describe("op='undo' (A7)", () => {
     let undoMock: ReturnType<typeof vi.fn>;
+    let undoGroupMock: ReturnType<typeof vi.fn>;
 
     beforeEach(() => {
       undoMock = vi.fn().mockResolvedValue(undefined);
-      useAppStore.setState({ undoKeepBest: undoMock } as never);
+      undoGroupMock = vi.fn().mockResolvedValue(undefined);
+      useAppStore.setState({ undoBulk: undoMock, undoGroupDecision: undoGroupMock } as never);
     });
 
     it("Unlock & Apply re-runs undo confirming the dialog's rows", async () => {
@@ -734,6 +745,28 @@ describe("LockConfirmDialog — Unlock & Apply weight by fate (#984, F5)", () =>
       await user.click(screen.getByTestId(LOCK_CONFIRM_BTN_UNLOCK_APPLY));
       expect(undoMock).toHaveBeenCalledWith({ confirmedLocked: ["/photos/peer.jpg"] });
       expect(useAppStore.getState().execute.lockConflict).toBeNull();
+    });
+
+    it("answers about a group decision go back to the Undo that also restores handled", async () => {
+      const user = userEvent.setup();
+      const seed = () => {
+        seedLockConflict("undo", ["/photos/peer.jpg"]);
+        act(() => {
+          useAppStore.setState((s) => {
+            s.execute.lockConflict!.undoesGroup = true;
+          });
+        });
+      };
+      seed();
+      render(<LockConfirmDialog />);
+      await user.click(screen.getByTestId(LOCK_CONFIRM_BTN_UNLOCK_APPLY));
+      seed();
+      await user.click(screen.getByTestId(LOCK_CONFIRM_BTN_UNLOCKED_ONLY));
+      expect(undoGroupMock.mock.calls).toEqual([
+        [{ confirmedLocked: ["/photos/peer.jpg"] }],
+        [{ excludePaths: ["/photos/peer.jpg"] }],
+      ]);
+      expect(undoMock).not.toHaveBeenCalled();
     });
 
     it("Unlocked only re-runs undo excluding the dialog's rows", async () => {

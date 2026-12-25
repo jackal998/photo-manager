@@ -274,6 +274,11 @@ or **Unlock & Apply**.
   top-scoring row keep and every positively-identified duplicate delete.
   Both are disabled while the toolbar filter is active — picking a "best" copy
   out of a filtered subset would be a silently different decision.
+- *Accept a group as it is*: a group that needs your look has a second button,
+  **Keep all**, or **Done, as marked** once a file in it is marked for delete.
+  It changes no mark. Every group you decide is then *handled*: it leaves the
+  **Needs your look** list, and the **Handled** switch in the status bar shows
+  it again. **Undo** in the toast brings it back.
 - *In bulk*: the toolbar's **Set Action…** button, **Action › Set Action by
   Field…**, or the right-click **Set Action by Field…** (which pre-fills the
   field from the column you clicked and seeds the pattern from that row) — pick

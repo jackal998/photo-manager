@@ -15,7 +15,8 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "@/lib/utils";
 import { useAppStore } from "@/store/useAppStore";
-import { MAIN_RESULT_TREE } from "@/testids";
+import { MAIN_LIST_EMPTY, MAIN_RESULT_TREE } from "@/testids";
+import { useT } from "@/i18n/useT";
 import { GroupRow } from "./result/GroupRow";
 import { FileRow } from "./result/FileRow";
 import { ColumnHeaderRow } from "./result/ColumnHeaderRow";
@@ -30,7 +31,8 @@ import {
   type ColumnId,
 } from "@/lib/resultColumns";
 import { estimateRowSize } from "@/lib/rowMetrics";
-import { filterGroups } from "@/lib/rowFilter";
+import { groupLook } from "@/lib/needsLook";
+import { filterGroups, lookFilter } from "@/lib/rowFilter";
 import type { DecisionValue, FileRow as FileRowData } from "@/api/types";
 
 // ---------------------------------------------------------------------------
@@ -118,6 +120,7 @@ interface ResultTreeProps {
 }
 
 export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProps = {}) {
+  const t = useT();
   const manifest = useAppStore((s) => s.manifest);
   const allGroups = useAppStore((s) => s.manifest.groups);
   // #878 slice TB — the toolbar filter is applied HERE, once, so everything
@@ -126,18 +129,23 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
   // `filterGroups` returns the store's array by identity when the box is empty,
   // so the unfiltered render keeps every memo below it.
   const filterText = useAppStore((s) => s.resultView.filterText);
-  // PR-3 — the "Needs your look" toggle narrows the same list (whole groups).
-  const needsLookOnly = useAppStore((s) => s.resultView.needsLookOnly ?? false);
+  // The "Needs your look" and "Handled" switches narrow the same list (whole groups).
+  const look = useAppStore(lookFilter);
   const confirmBelow = useAppStore((s) => s.manifest.confirmBelow ?? "high");
-  const needsLookBelow = needsLookOnly ? confirmBelow : null;
   const groups = useMemo(
-    () => filterGroups(allGroups, filterText, needsLookBelow),
-    [allGroups, filterText, needsLookBelow]
+    () => filterGroups(allGroups, filterText, look),
+    [allGroups, filterText, look]
+  );
+  // Read off the whole groups: a text filter may hide the row that needs the look.
+  const lookByGroup = useMemo(
+    () => new Map(allGroups.map((g) => [g.group_number, groupLook(g, confirmBelow)])),
+    [allGroups, confirmBelow]
   );
   const setDecision = useAppStore((s) => s.setDecision);
   const setLock = useAppStore((s) => s.setLock);
-  const applyBestCopy = useAppStore((s) => s.applyBestCopy);
-  const keepBestPending = useAppStore((s) => s.keepBestPending);
+  const keepBest = useAppStore((s) => s.keepBest);
+  const keepAsMarked = useAppStore((s) => s.keepAsMarked);
+  const groupDecision = useAppStore((s) => s.groupDecision);
   const setSelectedFile = useAppStore((s) => s.setSelectedFile);
   const setSelectedGroup = useAppStore((s) => s.setSelectedGroup);
   const openFullRes = useAppStore((s) => s.openFullRes);
@@ -248,6 +256,31 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
     }
     return paths;
   }, [vrows, orderedItemsByGroup]);
+
+  // A row keeps its element while it moves up or down. Keyed by position, the
+  // button that has the focus would be another file's after a group has left, and
+  // the Space bar would mark that one.
+  const rowKeysRef = useRef<readonly string[]>([]);
+  const rowKeys = useMemo(() => {
+    const seen = new Set<string>();
+    const keys = vrows.map((vrow, index) => {
+      const items = orderedItemsByGroup.get(vrow.groupNumber);
+      const key =
+        vrow.kind === "file"
+          ? (items?.[vrow.fileIndex]?.file_path ?? "")
+          : `group of ${items?.[0]?.file_path}`;
+      // Some lists hold a file in two rows.
+      const own = seen.has(key) ? `${key} ${index}` : key;
+      seen.add(own);
+      return own;
+    });
+    // A mark moves nothing: with the same array the rows are not measured again.
+    const old = rowKeysRef.current;
+    const isSame = keys.length === old.length && keys.every((key, i) => key === old[i]);
+    if (!isSame) rowKeysRef.current = keys;
+    return rowKeysRef.current;
+  }, [vrows, orderedItemsByGroup]);
+  const getItemKey = useCallback((index: number) => rowKeys[index] ?? index, [rowKeys]);
 
   // Virtualizer
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -386,6 +419,7 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
 
   const virtualizer = useVirtualizer({
     count: vrows.length,
+    getItemKey,
     getScrollElement: () => scrollRef.current,
     // Four answers, two variables — 72 / 78 / 52 / 56 (lib/rowMetrics.ts).
     // `isLast` is on the vrow already (it is what closes the group frame), so
@@ -539,6 +573,41 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
       virtualizer,
     ]
   );
+
+  // A decided group can leave the list (a switch is on). The cursor and the
+  // preview then go to the next group, or to the one before when it was the last,
+  // so the user can go on without looking for the place again.
+  const shownGroupsRef = useRef<readonly number[]>([]);
+  const followedDecisionRef = useRef(groupDecision?.id ?? null);
+  useEffect(() => {
+    const before = shownGroupsRef.current;
+    const shown = groups.map((g) => g.group_number);
+    shownGroupsRef.current = shown;
+    if (groupDecision === null || groupDecision.id === followedDecisionRef.current) return;
+    followedDecisionRef.current = groupDecision.id;
+    const at = before.indexOf(groupDecision.groupNumber);
+    const stays = new Set(shown);
+    if (at < 0 || stays.has(groupDecision.groupNumber)) return;
+    // The pressed button is gone, or it is the next group's button by now (rows
+    // are reused): Space would decide that group unseen. The list takes the focus.
+    const focused = document.activeElement;
+    if (focused === document.body || scrollRef.current?.contains(focused)) {
+      scrollRef.current?.focus({ preventScroll: true });
+    }
+    const next =
+      before.slice(at + 1).find((n) => stays.has(n)) ??
+      before.slice(0, at).reverse().find((n) => stays.has(n));
+    if (next === undefined) {
+      setActiveRow(null);
+      setSelection([]);
+      setSelectedGroup(null);
+      return;
+    }
+    const header = vrows.findIndex(
+      (vrow) => vrow.kind === "group-header" && vrow.groupNumber === next
+    );
+    activateIndex(vrows[header + 1]?.kind === "file" ? header + 1 : header);
+  }, [groups, vrows, groupDecision, activateIndex, setSelection, setSelectedGroup]);
 
   // Scoped to the tree container, NOT to `document` (which is where the d/k
   // shortcuts had to live — `useDecisionShortcuts.ts:12-18`). That scoping IS
@@ -758,6 +827,16 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
         onToggleSort={toggleSort}
         onResize={handleColumnResize}
       />
+      {vrows.length === 0 && look !== null && filterText.trim() === "" && (
+        <p
+          data-testid={MAIN_LIST_EMPTY}
+          className="py-16 text-center text-sm text-ink-muted"
+        >
+          {look.show === "left"
+            ? t("web.tree.none_left", "No group is left to look at.")
+            : t("web.tree.none_handled", "No group is handled yet.")}
+        </p>
+      )}
       {/* Total height spacer for the virtualizer */}
       <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
         {virtualItems.map((virtualItem) => {
@@ -819,19 +898,18 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
                   groupNumber={vrow.groupNumber}
                   memberCount={vrow.memberCount}
                   items={orderedItemsByGroup.get(vrow.groupNumber) ?? EMPTY_ITEMS}
-                  keepBestPending={keepBestPending.includes(vrow.groupNumber)}
-                  keepBestFiltered={filterText.trim() !== ""}
-                  onKeepBest={() => {
-                    // Q5: «it must never override a lock». skipLocked is the
-                    // server flag that means exactly that (locked rows keep
-                    // both their decision and their lock), and it is also what
-                    // keeps the promise of "no confirm step" — without it the
-                    // route answers 409 and the LockConfirmDialog opens, which
-                    // is the dialog Q5 replaced with the undo toast. The
-                    // right-click item deliberately keeps the 409 → dialog
-                    // flow it has had since #744.
-                    void applyBestCopy(vrow.groupNumber, { skipLocked: true });
-                  }}
+                  isHandled={lookByGroup.get(vrow.groupNumber) === "handled"}
+                  isFiltered={filterText.trim() !== ""}
+                  // Q5: «it must never override a lock», and no dialog in the
+                  // way. The right-click item asks instead.
+                  onKeepBest={() =>
+                    void keepBest(vrow.groupNumber, { askAboutLocks: false })
+                  }
+                  onDone={
+                    lookByGroup.get(vrow.groupNumber) === "none"
+                      ? undefined
+                      : () => void keepAsMarked(vrow.groupNumber)
+                  }
                   expanded={!collapsed.has(vrow.groupNumber)}
                   onToggle={() => {
                     toggleGroup(vrow.groupNumber);

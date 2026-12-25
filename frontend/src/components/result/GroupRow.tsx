@@ -7,7 +7,12 @@ import { ChevronRight, ChevronDown } from "lucide-react";
 import { useT } from "@/i18n/useT";
 import { formatBytes } from "@/lib/format";
 import { groupFolderSuffix, groupSizeTotal } from "@/lib/groupSummary";
-import { groupKeepBestTestid, rowGroupTestid } from "@/testids";
+import {
+  groupDoneTestid,
+  groupHandledTestid,
+  groupKeepBestTestid,
+  rowGroupTestid,
+} from "@/testids";
 import type { FileRow } from "@/api/types";
 
 interface GroupRowProps {
@@ -22,18 +27,17 @@ interface GroupRowProps {
   /** Q5's "Keep best · delete rest" — omit to render the header without it
    *  (no manifest loaded). */
   onKeepBest?: () => void;
-  /** True while this group's keep-best write is in flight. Disables the
-   *  button: a second apply reads an already-applied group, so it would
-   *  snapshot the damage and leave the undo toast unable to reverse it. */
-  keepBestPending?: boolean;
-  /** True while the toolbar filter is narrowing the list. Keep-best is a
-   *  SERVER-side write scoped by `group_number`, so it marks rows the filter
-   *  is hiding while this header shows the FILTERED count — a bulk delete
-   *  whose extent disagrees with the number beside the button. Disabled
-   *  rather than re-scoped: narrowing the write to the visible rows would
-   *  pick a "best" copy from a subset, which is a different (and silently
-   *  wrong) decision. */
-  keepBestFiltered?: boolean;
+  /** "Keep all" / "Done, as marked" — only for a group that needs a look. */
+  onDone?: () => void;
+  /** The user has decided this group: show the chip. */
+  isHandled?: boolean;
+  /** True while the toolbar filter is narrowing the list. Both buttons decide
+   *  the WHOLE group, so they would reach rows the filter is hiding while this
+   *  header shows the FILTERED count — a bulk delete whose extent disagrees
+   *  with the number beside the button. Disabled rather than re-scoped:
+   *  narrowing the write to the visible rows would pick a "best" copy from a
+   *  subset, which is a different (and silently wrong) decision. */
+  isFiltered?: boolean;
   /** Right-click on the group header (#735) — opens the reduced group
    *  context menu (Set Action by Field… + Remove from List + Apply
    *  best-copy, #744). */
@@ -45,6 +49,15 @@ interface GroupRowProps {
   ) => void;
 }
 
+const GROUP_BTN = cn(
+  "h-[28px] flex-shrink-0 whitespace-nowrap rounded-[8px] px-3",
+  "bg-panel border border-hairline-input",
+  "text-[12px] font-semibold text-ink",
+  "hover:bg-panel-hover hover:border-ink-hairline",
+  "disabled:opacity-50 disabled:hover:bg-panel disabled:hover:border-hairline-input",
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warm"
+);
+
 export function GroupRow({
   groupNumber,
   memberCount,
@@ -52,8 +65,9 @@ export function GroupRow({
   expanded,
   onToggle,
   onKeepBest,
-  keepBestPending = false,
-  keepBestFiltered = false,
+  onDone,
+  isHandled = false,
+  isFiltered = false,
   onContextMenu,
 }: GroupRowProps) {
   const t = useT();
@@ -64,6 +78,8 @@ export function GroupRow({
   );
   const sizeTotal = useMemo(() => groupSizeTotal(items), [items]);
   const folderSuffix = useMemo(() => groupFolderSuffix(items), [items]);
+  // "Keep all" would be a lie on a group with a delete mark, and it never clears one.
+  const hasMark = items.some((item) => item.user_decision === "delete");
 
   // A role="button" with no accessible NAME of its own is named by its whole
   // subtree, so a screen reader announced this row as "Group 1 · 5 files ·
@@ -169,6 +185,14 @@ export function GroupRow({
           </span>
         )}
       </span>
+      {isHandled && (
+        <span
+          data-testid={groupHandledTestid(String(groupNumber))}
+          className="flex-shrink-0 rounded-[5px] border border-dec-keep-line bg-dec-keep-bg px-[7px] py-px text-[11px] font-semibold text-dec-keep-ink"
+        >
+          {t("web.tree.handled", "✓ Handled")}
+        </span>
+      )}
       <span className="flex-1" />
       {onKeepBest !== undefined && (
         // Q5: «Promote it to the group header … it is the fast path through
@@ -180,9 +204,9 @@ export function GroupRow({
         <button
           type="button"
           data-testid={groupKeepBestTestid(String(groupNumber))}
-          disabled={keepBestPending || keepBestFiltered}
+          disabled={isFiltered}
           title={
-            keepBestFiltered
+            isFiltered
               ? t(
                   "web.tree.keep_best_filtered",
                   "Clear the filter to use Keep best"
@@ -195,16 +219,30 @@ export function GroupRow({
             e.stopPropagation();
             onKeepBest();
           }}
-          className={cn(
-            "ml-4 h-[28px] flex-shrink-0 rounded-[8px] px-3",
-            "bg-panel border border-hairline-input",
-            "text-[12px] font-semibold text-ink",
-            "hover:bg-panel-hover hover:border-ink-hairline",
-            "disabled:opacity-50 disabled:hover:bg-panel disabled:hover:border-hairline-input",
-            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warm"
-          )}
+          className={cn("ml-4", GROUP_BTN)}
         >
           {t("web.tree.keep_best", "Keep best · delete rest")}
+        </button>
+      )}
+      {onDone !== undefined && (
+        <button
+          type="button"
+          data-testid={groupDoneTestid(String(groupNumber))}
+          disabled={isFiltered}
+          title={
+            isFiltered
+              ? t("web.tree.done_filtered", "Clear the filter to use this button")
+              : undefined
+          }
+          onClick={(e) => {
+            e.stopPropagation();
+            onDone();
+          }}
+          className={GROUP_BTN}
+        >
+          {hasMark
+            ? t("web.tree.done_as_marked", "Done, as marked")
+            : t("web.tree.keep_all", "Keep all")}
         </button>
       )}
     </div>

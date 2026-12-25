@@ -226,7 +226,7 @@ def select_paths_top_n(
     top-N-by-score rule. This function owns only the part that is specific
     to this surface: turning a group's records into ``(value, path)`` pairs
     via :func:`_numeric_value_for`. ``top_score_path_per_group`` (the
-    apply-best-copy / post-scan auto-select surface) calls the same helper,
+    "Keep best" / post-scan auto-select surface) calls the same helper,
     so the two can no longer drift apart on tie-breaks or score tiers —
     pinned by ``tests/test_topn_keeper_parity.py``.
     """

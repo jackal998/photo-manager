@@ -62,7 +62,7 @@ class PhotoRecord:
     xmp_derived: bool = False
     # #517 — scan-time match confidence: "high" (dHash agrees or SHA-exact),
     # "low" (pHash-only), None for non-duplicate rows and pre-#517 manifests.
-    # Read by apply_best_copy to honour the aggressive-delete gate, and served
+    # Read by "Keep best" to honour the aggressive-delete gate, and served
     # to the web review tree (#1047) so the badge tooltip can say how sure.
     match_confidence: str | None = None
     # How alike this row and its group's Ref look, 0-100, measured at the end

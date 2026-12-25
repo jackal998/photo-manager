@@ -349,7 +349,7 @@ class TestThroughTheScan:
             }
 
     def test_camera_run_groups_the_burst_and_measures_it(self, tmp_path):
-        from core.app_service.action_service import apply_best_copy
+        from tests.keep_best import keep_best
 
         manifest = self._scan(tmp_path, "camera_run")
         rows = self._rows(manifest)
@@ -361,7 +361,7 @@ class TestThroughTheScan:
         numbers = sorted(rows[n][2] for n in ("0.jpg", "1.jpg"))
         assert numbers[1] == 100 and numbers[0] < 100
 
-        apply_best_copy(str(manifest), 1)
+        keep_best(manifest)
         assert "delete" not in {r[3] for r in self._rows(manifest).values()}
 
     @pytest.mark.parametrize("mode", ["camera_run", "content"])
@@ -382,7 +382,7 @@ class TestThroughTheScan:
         """The small copy has GPS, the full-size photo does not. A bigger picture in
         the same burst must not shrink the size difference between the two until GPS
         decides. A rescore must not either."""
-        from core.app_service.action_service import apply_best_copy
+        from tests.keep_best import keep_best
         from core.app_service.cancel_token import _CancelToken
         from core.app_service.dtos import ScanConfig
         from core.app_service.scan_runner import run_pipeline
@@ -405,14 +405,14 @@ class TestThroughTheScan:
         assert self._rows(out)["small.jpg"][0] == self._rows(out)["full.jpg"][0] is not None
         if rescored:
             assert ManifestRepository().rescore(str(out)) > 0
-        apply_best_copy(str(out), 1)
+        keep_best(out)
         assert self._rows(out)["full.jpg"][3] != "delete"
 
     def test_keep_best_spares_the_best_copy_of_the_other_picture(self, tmp_path):
         """Keep best reads the pictures of a burst from the manifest. Picture 0 has a
         copy that scores higher than its original, and picture 1 is the group's
         keeper: deleting the copy would keep the worse file."""
-        from core.app_service.action_service import apply_best_copy
+        from tests.keep_best import keep_best
 
         manifest = self._scan(tmp_path, "camera_run", seconds=(0, 1), copy=True)
         with sqlite3.connect(manifest) as conn:
@@ -424,7 +424,7 @@ class TestThroughTheScan:
                 "UPDATE migration_manifest SET score = 0.5 WHERE source_path = ?", (copy_path,)
             )
             conn.execute("UPDATE migration_manifest SET score = 0.9 WHERE source_path LIKE '%1.jpg'")
-        apply_best_copy(str(manifest), 1)
+        keep_best(manifest)
         assert "delete" not in {r[3] for r in self._rows(manifest).values()}
 
     def test_content_mode_leaves_the_burst_apart(self, tmp_path):

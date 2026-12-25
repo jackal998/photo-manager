@@ -11,7 +11,6 @@
 //  - saveManifest: success
 //  - revealInExplorer: 403/501 non-fatal surfaced as executeError
 
-import { listState } from "../lib/listState";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // ---------------------------------------------------------------------------
@@ -50,7 +49,6 @@ vi.mock("../api/client", async (importOriginal) => {
     postPrune: real.postPrune,
     postSave: real.postSave,
     postReveal: real.postReveal,
-    applyBestCopy: real.applyBestCopy,
     ApiConflictError: real.ApiConflictError,
   };
 });
@@ -142,10 +140,10 @@ beforeEach(() => {
       lockConflict: null,
       prunePrompt: null,
       prunePending: null,
-      scopeGroupNumbers: null,
+      onlyPaths: null,
     },
     toast: null,
-    keepBestPending: [],
+    groupDecision: null,
   });
   vi.clearAllMocks();
   // Default the authoritative prune pref to "never" so the maybeOfferPrune tail
@@ -1146,7 +1144,8 @@ describe("immediate Skip + singleton prune – Undo reverses both", () => {
     // and a prune reload takes seconds on a large manifest. Skip A (pair A/B),
     // then skip C (pair C/D) while A's prune is still in flight: B belongs to
     // the FIRST skip, whose toast is gone — folding it into the second would
-    // make that Undo revive B while A stays skipped.
+    // make that Undo revive B while A stays skipped. Writes to one list go out
+    // in order, so the second skip waits for the prune of the first.
     seedManifest([
       makeGroup(1, ["/p/a.jpg", "/p/b.jpg"]),
       makeGroup(2, ["/p/c.jpg", "/p/d.jpg"]),
@@ -1165,8 +1164,8 @@ describe("immediate Skip + singleton prune – Undo reverses both", () => {
     });
     let removeCalls = 0;
     let pruneCalls = 0;
-    // A standing implementation, not a queue of once-values: the two flows
-    // interleave, so the order of requests is the thing under test. Restored
+    // A standing implementation, not a queue of once-values: the order of
+    // requests is the thing under test. Restored
     // below — clearAllMocks would leave it routing every later test's fetch.
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
@@ -1189,13 +1188,14 @@ describe("immediate Skip + singleton prune – Undo reverses both", () => {
       .getState()
       .removeFromList(["/p/a.jpg"], [], { undoable: true });
     await vi.waitFor(() => expect(pruneCalls).toBe(1));
-    await useAppStore
+    const second = useAppStore
       .getState()
       .removeFromList(["/p/c.jpg"], [], { undoable: true });
+    expect(removeCalls).toBe(1);
     releaseFirstPrune(
       ok200({ pruned: ["/p/b.jpg"], locked_skipped: [], groups: [] })
     );
-    await first;
+    await Promise.all([first, second]);
     fetchSpy.mockRestore();
 
     const { toast } = useAppStore.getState();
@@ -1315,885 +1315,126 @@ describe("loadManifest – a new manifest takes the undo toast with it", () => {
 });
 
 // ---------------------------------------------------------------------------
-// applyBestCopy (#744)
+// undoBulk: the Undo of the toolbar's and Set Action's bulk verbs
 // ---------------------------------------------------------------------------
 
-describe("applyBestCopy – success replaces manifest groups (no optimistic update)", () => {
-  it("updates manifest.groups from the server response", async () => {
-    const before = makeGroup(1, ["/photos/keeper.jpg", "/photos/peer.jpg"]);
-    seedManifest([before]);
+describe("undoBulk – named confirmation (A7, #999, design 3.3)", () => {
+  const A = "/photos/a.jpg";
+  const B = "/photos/b.jpg";
+  const lockedNow = (...paths: string[]) =>
+    new client.ApiConflictError("locked_paths", paths, 2);
 
-    const after = makeGroup(1, ["/photos/keeper.jpg", "/photos/peer.jpg"]);
-    after.items[0].user_decision = "";
-    after.items[0].is_locked = true;
-    after.items[1].user_decision = "delete";
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      ok200({
-        matched: 2,
-        affected_paths: ["/photos/keeper.jpg", "/photos/peer.jpg"],
-        action_applied: "apply_best_copy",
-        groups: [after],
-      })
-    );
-
-    await useAppStore.getState().applyBestCopy(1);
-
-    const { manifest } = useAppStore.getState();
-    expect(manifest.groups[0].items[0].user_decision).toBe("");
-    expect(manifest.groups[0].items[0].is_locked).toBe(true);
-    expect(manifest.groups[0].items[1].user_decision).toBe("delete");
-  });
-
-  it("keeps the other groups when only the touched one is answered", async () => {
-    // Catches: the list shrinks to the one group the button was pressed on.
-    const other = makeGroup(2, ["/photos/c.jpg", "/photos/d.jpg"]);
-    seedManifest([makeGroup(1, ["/photos/a.jpg", "/photos/b.jpg"]), other]);
-    const after = makeGroup(1, ["/photos/a.jpg", "/photos/b.jpg"]);
-    after.items[1].user_decision = "delete";
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      ok200({
-        matched: 2,
-        affected_paths: ["/photos/a.jpg", "/photos/b.jpg"],
-        action_applied: "apply_best_copy",
-        groups: [after],
-        groups_partial: true,
-      })
-    );
-
-    await useAppStore.getState().applyBestCopy(1);
-
-    expect(useAppStore.getState().manifest.groups).toEqual([after, other]);
-  });
-
-  it("sends what it shows, and marks nothing when the group is another one now", async () => {
-    const pressed = makeGroup(1, ["/photos/a.jpg", "/photos/b.jpg"]);
-    const now = makeGroup(1, ["/photos/c.jpg", "/photos/d.jpg"]);
-    seedManifest([pressed]);
-    const fetchSpy = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(conflict409({ code: "group_changed" }));
-    vi.mocked(client.getManifest).mockResolvedValueOnce({
-      manifest_path: "/data/scan.db",
-      groups: [now],
-      total_groups: 1,
-      total_files: 2,
-    } as never);
-
-    await useAppStore.getState().applyBestCopy(1);
-
-    expect(fetchBody(fetchSpy, 0)).toMatchObject({
-      file_paths: ["/photos/a.jpg", "/photos/b.jpg"],
-      shown_state: listState([pressed]),
-    });
-    expect(useAppStore.getState().manifest.groups).toEqual([now]);
-    expect(useAppStore.getState().manifest.error).toContain("group_changed");
-    expect(useAppStore.getState().toast).toBeNull();
-  });
-
-  it("does not put its answer into another list opened meanwhile", async () => {
-    seedManifest([makeGroup(1, ["/photos/a.jpg", "/photos/b.jpg"])]);
-    const other = makeGroup(1, ["/other/x.jpg", "/other/y.jpg"]);
-    vi.spyOn(globalThis, "fetch").mockImplementationOnce(async () => {
-      seedManifest([other]);
-      useAppStore.setState((state) => {
-        state.manifest.path = "/data/other.db";
-      });
-      return ok200({
-        matched: 1,
-        affected_paths: ["/photos/b.jpg"],
-        action_applied: "apply_best_copy",
-        groups: [makeGroup(1, ["/photos/a.jpg", "/photos/b.jpg"])],
-      });
-    });
-
-    await useAppStore.getState().applyBestCopy(1);
-
-    expect(useAppStore.getState().manifest.groups).toEqual([other]);
-  });
-
-  it("loads the list again when the answered group is another one here", async () => {
-    // Another window removed the first group meanwhile, so the numbers moved.
-    seedManifest([
-      makeGroup(1, ["/photos/a.jpg", "/photos/b.jpg"]),
-      makeGroup(2, ["/photos/c.jpg", "/photos/d.jpg"]),
-    ]);
-    const now = makeGroup(1, ["/photos/c.jpg", "/photos/d.jpg"]);
-    now.items[1].user_decision = "delete";
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      ok200({
-        matched: 2,
-        affected_paths: ["/photos/c.jpg", "/photos/d.jpg"],
-        action_applied: "apply_best_copy",
-        groups: [now],
-        groups_partial: true,
-      })
-    );
-    vi.mocked(client.getManifest).mockResolvedValueOnce({
-      manifest_path: "/data/scan.db",
-      groups: [now],
-      total_groups: 1,
-      total_files: 2,
-    } as never);
-
-    await useAppStore.getState().applyBestCopy(1);
-
-    expect(useAppStore.getState().manifest.groups).toEqual([now]);
-  });
-
-  it("sends group_number in the request body", async () => {
-    seedManifest([makeGroup(1, ["/photos/a.jpg"])]);
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      ok200({ matched: 0, affected_paths: [], action_applied: "apply_best_copy", groups: [] })
-    );
-
-    await useAppStore.getState().applyBestCopy(7);
-
-    const body = JSON.parse((fetchSpy.mock.calls[0][1] as { body: string }).body);
-    expect(body.group_number).toBe(7);
-  });
-
-  it("is a no-op when no manifest is loaded", async () => {
-    const fetchSpy = vi.spyOn(globalThis, "fetch");
-    await useAppStore.getState().applyBestCopy(1);
-    expect(fetchSpy).not.toHaveBeenCalled();
-  });
-});
-
-describe("applyBestCopy – 409 locked_paths sets lockConflict op=apply-best-copy with groupNumber", () => {
-  it("sets lockConflict.groupNumber and the pressed files for the retry", async () => {
-    const group = makeGroup(1, ["/photos/keeper.jpg", "/photos/peer.jpg"]);
-    seedManifest([group]);
-
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      conflict409({
-        code: "locked_paths",
-        locked_paths: ["/photos/peer.jpg"],
-        matched_total: 2,
-      })
-    );
-
-    await useAppStore.getState().applyBestCopy(1);
-
-    const { execute } = useAppStore.getState();
-    expect(execute.lockConflict).not.toBeNull();
-    expect(execute.lockConflict!.op).toBe("apply-best-copy");
-    expect(execute.lockConflict!.groupNumber).toBe(1);
-    expect(execute.lockConflict!.paths).toEqual(["/photos/peer.jpg"]);
-    expect(execute.lockConflict!.originalPaths).toEqual([
-      "/photos/keeper.jpg",
-      "/photos/peer.jpg",
-    ]);
-    expect(execute.lockConflict!.manifestPath).toBe("/data/scan.db");
-    // manifest.groups is untouched on a conflict (no optimistic update to revert).
-    expect(useAppStore.getState().manifest.groups[0].items).toHaveLength(2);
-  });
-
-  it("a non-conflict error sets manifest.error instead", async () => {
-    seedManifest([makeGroup(1, ["/photos/a.jpg"])]);
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      errorResponse(422, "Group not found")
-    );
-
-    await useAppStore.getState().applyBestCopy(1);
-
-    const { execute, manifest } = useAppStore.getState();
-    expect(execute.lockConflict).toBeNull();
-    expect(manifest.error).toBeTruthy();
-  });
-});
-
-// ---------------------------------------------------------------------------
-describe("applyBestCopy – a lock retry acts on the group pressed, not its number", () => {
-  it("sends the pressed files when the number now names other files", async () => {
-    seedManifest([makeGroup(1, ["/photos/a.jpg", "/photos/b.jpg"])]);
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      conflict409({
-        code: "locked_paths",
-        locked_paths: ["/photos/b.jpg"],
-        matched_total: 2,
-      })
-    );
-    await useAppStore.getState().applyBestCopy(1);
-    const { lockConflict } = useAppStore.getState().execute;
-
-    // The list is replaced while the dialog is open: number 1 is now other files.
-    seedManifest([makeGroup(1, ["/photos/c.jpg", "/photos/d.jpg"])]);
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      ok200({ matched: 0, affected_paths: [], action_applied: "apply_best_copy", groups: [] })
-    );
-    await useAppStore.getState().applyBestCopy(1, {
-      confirmedLocked: ["/photos/b.jpg"],
-      pressed: {
-        manifestPath: lockConflict!.manifestPath!,
-        filePaths: lockConflict!.originalPaths!,
-      },
-    });
-
-    expect(fetchBody(fetchSpy, 0)).toMatchObject({
-      file_paths: ["/photos/a.jpg", "/photos/b.jpg"],
-    });
-  });
-
-  it("a 409 that arrives after another list opened does not open the dialog", async () => {
-    seedManifest([makeGroup(1, ["/photos/a.jpg", "/photos/b.jpg"])]);
-    vi.spyOn(globalThis, "fetch").mockImplementationOnce(async () => {
-      useAppStore.setState((state) => {
-        state.manifest.path = "/data/other.db";
-      });
-      return conflict409({
-        code: "locked_paths",
-        locked_paths: ["/photos/b.jpg"],
-        matched_total: 2,
-      });
-    });
-
-    await useAppStore.getState().applyBestCopy(1);
-
-    expect(useAppStore.getState().execute.lockConflict).toBeNull();
-  });
-
-  it("a retry for a list no longer open writes nothing", async () => {
-    seedManifest([makeGroup(1, ["/photos/a.jpg", "/photos/b.jpg"])]);
-    useAppStore.setState((state) => {
-      state.manifest.path = "/data/other.db";
-    });
-    const fetchSpy = vi.spyOn(globalThis, "fetch");
-
-    await useAppStore.getState().applyBestCopy(1, {
-      pressed: {
-        manifestPath: "/data/scan.db",
-        filePaths: ["/photos/a.jpg", "/photos/b.jpg"],
-      },
-    });
-
-    expect(fetchSpy).not.toHaveBeenCalled();
-  });
-});
-
-// applyBestCopy → undo toast (#878 layout slice G, open questions Q5)
-//
-// Q5 took the confirm dialog away from this action and gave it a toast with an
-// Undo instead. That makes the toast's numbers and its snapshot the only
-// account and the only reversal of a bulk write, so both are tested here
-// against a group shaped like the real one: a keeper, a duplicate, and a
-// locked row the write is required to leave alone.
-// ---------------------------------------------------------------------------
-
-/** keeper + peer + locked peer, the shape apply-best-copy meets in practice.
- *  The two non-keepers carry a duplicate classification, because that is what
- *  makes them write-targets — and a locked one of them is what the toast is
- *  supposed to report as skipped. */
-function seedKeepBestGroup(): void {
-  const group = makeGroup(1, [
-    "/photos/keeper.jpg",
-    "/photos/peer.jpg",
-    "/photos/locked.jpg",
-  ]);
-  group.items[1].action = "REVIEW_DUPLICATE";
-  group.items[1].user_decision = "ignore";
-  group.items[2].action = "EXACT";
-  group.items[2].is_locked = true;
-  seedManifest([group]);
-}
-
-/** The server's reply when skip_locked narrowed the write to the two unlocked rows. */
-function keepBestResponse() {
-  const after = makeGroup(1, [
-    "/photos/keeper.jpg",
-    "/photos/peer.jpg",
-    "/photos/locked.jpg",
-  ]);
-  after.items[0].user_decision = "";
-  after.items[0].is_locked = true;
-  after.items[1].action = "REVIEW_DUPLICATE";
-  after.items[1].user_decision = "delete";
-  after.items[2].action = "EXACT";
-  after.items[2].is_locked = true;
-  return {
-    matched: 2,
-    affected_paths: ["/photos/keeper.jpg", "/photos/peer.jpg"],
-    action_applied: "apply_best_copy",
-    groups: [after],
-  };
-}
-
-describe("applyBestCopy – raises the Q5 undo toast", () => {
-  it("counts the rows it marked delete and the locked rows it skipped", async () => {
-    seedKeepBestGroup();
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      ok200(keepBestResponse())
-    );
-
-    await useAppStore.getState().applyBestCopy(1, { skipLocked: true });
-
-    const { toast } = useAppStore.getState();
-    expect(toast).not.toBeNull();
-    expect(toast!.groupNumber).toBe(1);
-    // The keeper is in affected_paths too, but it was not marked for deletion
-    // — reporting `matched` (2) would over-count by exactly the keeper.
-    expect(toast!.affectedCount).toBe(1);
-    expect(toast!.lockedCount).toBe(1);
-  });
-
-  it("snapshots the PRIOR decision and lock of every row it touched", async () => {
-    seedKeepBestGroup();
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      ok200(keepBestResponse())
-    );
-
-    await useAppStore.getState().applyBestCopy(1, { skipLocked: true });
-
-    const snapshot = useAppStore.getState().toast!.snapshot;
-    expect(snapshot).toHaveLength(2);
-    const byPath = new Map(snapshot.map((r) => [r.file_path, r]));
-    expect(byPath.get("/photos/keeper.jpg")).toEqual({
-      file_path: "/photos/keeper.jpg",
-      decision: "",
-      locked: false,
-    });
-    // "ignore", not "" — a snapshot that assumed undecided would silently turn
-    // Undo into "clear the group" for anyone who had already triaged a row.
-    expect(byPath.get("/photos/peer.jpg")).toEqual({
-      file_path: "/photos/peer.jpg",
-      decision: "ignore",
-      locked: false,
-    });
-    // The locked row was never written, so it is not in the snapshot either.
-    expect(byPath.has("/photos/locked.jpg")).toBe(false);
-  });
-
-  it("raises NO toast when the write touched nothing", async () => {
-    seedManifest([makeGroup(1, ["/photos/a.jpg"])]);
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      ok200({
-        matched: 0,
-        affected_paths: [],
-        action_applied: "apply_best_copy",
-        groups: [makeGroup(1, ["/photos/a.jpg"])],
-      })
-    );
-
-    await useAppStore.getState().applyBestCopy(1);
-
-    expect(useAppStore.getState().toast).toBeNull();
-  });
-
-  it("a second keep-best REPLACES the toast rather than queueing one", async () => {
-    seedKeepBestGroup();
-    vi.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(ok200(keepBestResponse()))
-      .mockResolvedValueOnce(ok200(keepBestResponse()));
-
-    await useAppStore.getState().applyBestCopy(1, { skipLocked: true });
-    const first = useAppStore.getState().toast!.id;
-    await useAppStore.getState().applyBestCopy(1, { skipLocked: true });
-    const second = useAppStore.getState().toast!.id;
-
-    expect(second).toBeGreaterThan(first);
-  });
-});
-
-describe("undoKeepBest – restores the snapshot and dismisses the toast", () => {
+  /** Both rows set to delete by the toolbar; the toast offers Undo. */
   async function stage() {
-    seedKeepBestGroup();
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      ok200(keepBestResponse())
-    );
-    await useAppStore.getState().applyBestCopy(1, { skipLocked: true });
-  }
-
-  it("sends ONE decision PATCH, each row with its prior lock, naming only the locks the action created", async () => {
-    // A7 (#999, design 3.3). The keeper was unlocked before the action and
-    // locked BY it, so it is the one lock Undo confirms (actionLocked). The
-    // peer was never locked and is restored unlocked. The second, separate
-    // lock PATCH of the old Undo is gone: the lock rides in the same request.
-    await stage();
-    vi.mocked(client.patchDecisions).mockResolvedValue({ updated: 2 });
-
-    await useAppStore.getState().undoKeepBest();
-
-    expect(client.patchDecisions).toHaveBeenCalledTimes(1);
-    expect(client.patchDecisions).toHaveBeenCalledWith(
-      "/data/scan.db",
-      [
-        { file_path: "/photos/keeper.jpg", decision: "", locked: false },
-        { file_path: "/photos/peer.jpg", decision: "ignore", locked: false },
-      ],
-      { confirmedLocked: ["/photos/keeper.jpg"] }
-    );
-    expect(client.patchLocks).not.toHaveBeenCalled();
-  });
-
-  it("puts the rows back and clears the toast", async () => {
-    await stage();
-    vi.mocked(client.patchDecisions).mockResolvedValue({ updated: 2 });
-    vi.mocked(client.patchLocks).mockResolvedValue({ updated: 2 });
-
-    await useAppStore.getState().undoKeepBest();
-
-    const items = useAppStore.getState().manifest.groups[0].items;
-    expect(items[0].user_decision).toBe("");
-    expect(items[0].is_locked).toBe(false);
-    expect(items[1].user_decision).toBe("ignore");
-    // The locked row is still exactly as it was — the undo never touched it.
-    expect(items[2].is_locked).toBe(true);
-    expect(useAppStore.getState().toast).toBeNull();
-  });
-
-  it("keeps the toast up when the undo fails, so the reversal is not lost", async () => {
-    await stage();
-    vi.mocked(client.patchDecisions).mockRejectedValue(new Error("boom"));
-
-    await useAppStore.getState().undoKeepBest();
-
-    const { toast, manifest } = useAppStore.getState();
-    expect(toast).not.toBeNull();
-    expect(toast!.undoing).toBe(false);
-    expect(manifest.error).toBeTruthy();
-  });
-
-  it("is a no-op with no toast", async () => {
-    seedManifest([makeGroup(1, ["/photos/a.jpg"])]);
-    await useAppStore.getState().undoKeepBest();
-    expect(client.patchDecisions).not.toHaveBeenCalled();
-  });
-});
-
-describe("undoKeepBest – matches rows by path when the group numbers moved", () => {
-  it("restores the rows even though their group is now numbered differently", async () => {
-    seedKeepBestGroup();
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      ok200(keepBestResponse())
-    );
-    await useAppStore.getState().applyBestCopy(1, { skipLocked: true });
-    // Another write renumbered the groups; the toast still says group 1.
-    useAppStore.setState((state) => {
-      state.manifest.groups[0].group_number = 2;
-    });
-    vi.mocked(client.patchDecisions).mockResolvedValue({ updated: 2 });
-
-    await useAppStore.getState().undoKeepBest();
-
-    const items = useAppStore.getState().manifest.groups[0].items;
-    expect(items.map((row) => row.user_decision)).toEqual(["", "ignore", ""]);
-  });
-});
-
-describe("undoKeepBest – named confirmation (A7, #999, design 3.3)", () => {
-  async function stage() {
-    seedKeepBestGroup();
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      ok200(keepBestResponse())
-    );
-    await useAppStore.getState().applyBestCopy(1, { skipLocked: true });
-  }
-
-  function lockAfterToast(path: string) {
-    useAppStore.setState((s) => {
-      for (const group of s.manifest.groups) {
-        for (const item of group.items) {
-          if (item.file_path === path) item.is_locked = true;
-        }
-      }
-    });
-  }
-
-  // #999 — the lock the user set AFTER the toast appeared. The old Undo forced
-  // it away silently; A7 refuses the write and asks, and the toast stays up.
-  it("#999: a lock set after the toast gets a 409 naming it, the dialog opens on op undo, the toast stays", async () => {
-    await stage();
-    lockAfterToast("/photos/peer.jpg");
-    vi.mocked(client.patchDecisions).mockRejectedValue(
-      new client.ApiConflictError("locked_paths", ["/photos/peer.jpg"], 2)
-    );
-
-    await useAppStore.getState().undoKeepBest();
-
-    const { toast, execute, manifest } = useAppStore.getState();
-    expect(execute.lockConflict).toEqual(
-      expect.objectContaining({ op: "undo", paths: ["/photos/peer.jpg"] })
-    );
-    expect(toast).not.toBeNull();
-    expect(toast!.undoing).toBe(false);
-    // Nothing was restored locally: the refused write did not happen.
-    expect(manifest.groups[0].items[1].user_decision).toBe("delete");
-    expect(client.patchLocks).not.toHaveBeenCalled();
-  });
-
-  it("sends ONE PATCH whose keeper lock is confirmed, and no separate lock PATCH", async () => {
-    await stage();
-    vi.mocked(client.patchDecisions).mockResolvedValue({ updated: 2 });
-
-    await useAppStore.getState().undoKeepBest();
-
-    expect(client.patchDecisions).toHaveBeenCalledTimes(1);
-    expect(client.patchDecisions).toHaveBeenLastCalledWith(
-      "/data/scan.db",
-      [
-        { file_path: "/photos/keeper.jpg", decision: "", locked: false },
-        { file_path: "/photos/peer.jpg", decision: "ignore", locked: false },
-      ],
-      { confirmedLocked: ["/photos/keeper.jpg"] }
-    );
-    expect(client.patchLocks).not.toHaveBeenCalled();
-  });
-
-  it("a toolbar Undo of unlocked rows succeeds: one PATCH, locked:false on unlocked rows is not refused", async () => {
     seedBulkSelection();
-    vi.mocked(client.patchDecisions).mockResolvedValue({ updated: 2 });
-
+    vi.mocked(client.patchDecisions).mockReset().mockResolvedValueOnce({ updated: 2 });
     await useAppStore.getState().applyBulkDecision("delete");
-    await useAppStore.getState().undoKeepBest();
+    vi.mocked(client.patchDecisions).mockReset();
+  }
 
+  it("sends ONE PATCH with each row's prior decision and lock, then clears the toast", async () => {
+    await stage();
+    vi.mocked(client.patchDecisions).mockResolvedValueOnce({ updated: 2 });
+
+    await useAppStore.getState().undoBulk();
+
+    expect(client.patchDecisions).toHaveBeenCalledTimes(1);
     expect(client.patchDecisions).toHaveBeenLastCalledWith(
       "/data/scan.db",
       [
-        { file_path: "/photos/a.jpg", decision: "", locked: false },
-        { file_path: "/photos/b.jpg", decision: "", locked: false },
+        { file_path: A, decision: "", locked: false },
+        { file_path: B, decision: "", locked: false },
       ],
       { confirmedLocked: [] }
     );
+    expect(client.patchLocks).not.toHaveBeenCalled();
     expect(useAppStore.getState().toast).toBeNull();
   });
 
-  it("D10(a): a keeper already locked BEFORE the action is not named, so Undo asks again", async () => {
-    seedKeepBestGroup();
-    useAppStore.setState((s) => {
-      s.manifest.groups[0].items[0].is_locked = true;
-    });
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      ok200(keepBestResponse())
-    );
-    await useAppStore.getState().applyBestCopy(1, { skipLocked: true });
-    // The toast records the keeper as locked before the action: not action-made.
-    const keeper = useAppStore
-      .getState()
-      .toast!.snapshot.find((r) => r.file_path === "/photos/keeper.jpg");
-    expect(keeper!.locked).toBe(true);
-    vi.mocked(client.patchDecisions).mockRejectedValue(
-      new client.ApiConflictError("locked_paths", ["/photos/keeper.jpg"], 2)
-    );
+  it("#999: a lock set after the toast opens the question on op undo and the toast stays", async () => {
+    await stage();
+    vi.mocked(client.patchDecisions).mockRejectedValueOnce(lockedNow(B));
 
-    await useAppStore.getState().undoKeepBest();
+    await useAppStore.getState().undoBulk();
+
+    const { toast, execute, manifest } = useAppStore.getState();
+    expect(execute.lockConflict).toMatchObject({ op: "undo", paths: [B] });
+    // Its answers must come back here, not to the Undo of a group decision.
+    expect(execute.lockConflict!.undoesGroup).toBeFalsy();
+    expect(toast!.undoing).toBe(false);
+    expect(manifest.groups[0].items[0].user_decision).toBe("delete");
+  });
+
+  it("two consecutive 409s accumulate: the third PATCH names every confirmed row", async () => {
+    await stage();
+    vi.mocked(client.patchDecisions)
+      .mockRejectedValueOnce(lockedNow(A))
+      .mockRejectedValueOnce(lockedNow(B))
+      .mockResolvedValueOnce({ updated: 2 });
+    const answer = () => ({
+      confirmedLocked: useAppStore.getState().execute.lockConflict!.paths,
+    });
+
+    await useAppStore.getState().undoBulk();
+    await useAppStore.getState().undoBulk(answer());
+    expect(useAppStore.getState().execute.lockConflict!.paths).toEqual([A, B]);
+    await useAppStore.getState().undoBulk(answer());
 
     expect(client.patchDecisions).toHaveBeenLastCalledWith(
       "/data/scan.db",
       expect.any(Array),
-      { confirmedLocked: [] }
-    );
-    expect(useAppStore.getState().execute.lockConflict).toEqual(
-      expect.objectContaining({ op: "undo", paths: ["/photos/keeper.jpg"] })
-    );
-    expect(useAppStore.getState().toast).not.toBeNull();
-  });
-
-  it("Unlock & Apply re-sends with the dialog's rows added to the action's confirmed set", async () => {
-    await stage();
-    vi.mocked(client.patchDecisions)
-      .mockRejectedValueOnce(
-        new client.ApiConflictError("locked_paths", ["/photos/peer.jpg"], 2)
-      )
-      .mockResolvedValueOnce({ updated: 2 });
-
-    await useAppStore.getState().undoKeepBest();
-    await useAppStore
-      .getState()
-      .undoKeepBest({ confirmedLocked: ["/photos/peer.jpg"] });
-
-    expect(client.patchDecisions).toHaveBeenLastCalledWith(
-      "/data/scan.db",
-      [
-        { file_path: "/photos/keeper.jpg", decision: "", locked: false },
-        { file_path: "/photos/peer.jpg", decision: "ignore", locked: false },
-      ],
-      { confirmedLocked: ["/photos/keeper.jpg", "/photos/peer.jpg"] }
-    );
-    expect(useAppStore.getState().toast).toBeNull();
-  });
-
-  // A7 H1: two consecutive 409s. Each round's dialog re-sends everything the
-  // earlier rounds confirmed, so the third PATCH succeeds and names all of them.
-  it("two consecutive 409s accumulate: the third PATCH names every confirmed row", async () => {
-    const g = makeGroup(1, ["/photos/keeper.jpg", "/photos/peer.jpg", "/photos/c.jpg"]);
-    g.items[1].user_decision = "ignore";
-    seedManifest([g]);
-    const after = makeGroup(1, ["/photos/keeper.jpg", "/photos/peer.jpg", "/photos/c.jpg"]);
-    after.items[0].is_locked = true;
-    after.items[1].user_decision = "delete";
-    after.items[2].user_decision = "delete";
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      ok200({
-        matched: 3,
-        affected_paths: ["/photos/keeper.jpg", "/photos/peer.jpg", "/photos/c.jpg"],
-        action_applied: "apply_best_copy",
-        groups: [after],
-      })
-    );
-    await useAppStore.getState().applyBestCopy(1, { skipLocked: true });
-
-    vi.mocked(client.patchDecisions)
-      .mockRejectedValueOnce(
-        new client.ApiConflictError("locked_paths", ["/photos/peer.jpg"], 3)
-      )
-      .mockRejectedValueOnce(
-        new client.ApiConflictError("locked_paths", ["/photos/c.jpg"], 3)
-      )
-      .mockResolvedValueOnce({ updated: 3 });
-
-    // Round 1: the first undo is refused for peer; the dialog opens on [peer].
-    await useAppStore.getState().undoKeepBest();
-    expect(useAppStore.getState().execute.lockConflict!.paths).toEqual([
-      "/photos/peer.jpg",
-    ]);
-    // The user confirms peer (Unlock & Apply names the dialog's paths).
-    await useAppStore.getState().undoKeepBest({
-      confirmedLocked: useAppStore.getState().execute.lockConflict!.paths,
-    });
-    // Round 2: c is locked too. The reopened dialog keeps the confirmed peer
-    // in paths beside c, so the next Unlock & Apply re-sends both.
-    expect(useAppStore.getState().execute.lockConflict!.paths).toEqual([
-      "/photos/peer.jpg",
-      "/photos/c.jpg",
-    ]);
-    await useAppStore.getState().undoKeepBest({
-      confirmedLocked: useAppStore.getState().execute.lockConflict!.paths,
-    });
-
-    expect(client.patchDecisions).toHaveBeenCalledTimes(3);
-    expect(client.patchDecisions).toHaveBeenLastCalledWith(
-      "/data/scan.db",
-      [
-        { file_path: "/photos/keeper.jpg", decision: "", locked: false },
-        { file_path: "/photos/peer.jpg", decision: "ignore", locked: false },
-        { file_path: "/photos/c.jpg", decision: "", locked: false },
-      ],
-      { confirmedLocked: ["/photos/keeper.jpg", "/photos/peer.jpg", "/photos/c.jpg"] }
+      { confirmedLocked: [A, B] }
     );
     expect(useAppStore.getState().toast).toBeNull();
   });
 
   it("Unlocked only undoes the rest and leaves the excluded row exactly as it was", async () => {
     await stage();
-    vi.mocked(client.patchDecisions).mockResolvedValue({ updated: 1 });
+    vi.mocked(client.patchDecisions).mockResolvedValueOnce({ updated: 1 });
 
-    await useAppStore
-      .getState()
-      .undoKeepBest({ excludePaths: ["/photos/peer.jpg"] });
+    await useAppStore.getState().undoBulk({ excludePaths: [B] });
 
     expect(client.patchDecisions).toHaveBeenLastCalledWith(
       "/data/scan.db",
-      [{ file_path: "/photos/keeper.jpg", decision: "", locked: false }],
-      { confirmedLocked: ["/photos/keeper.jpg"] }
+      [{ file_path: A, decision: "", locked: false }],
+      { confirmedLocked: [] }
     );
-    const items = useAppStore.getState().manifest.groups[0].items;
-    expect(items[0].is_locked).toBe(false);
-    expect(items[1].user_decision).toBe("delete");
-    expect(useAppStore.getState().toast).toBeNull();
+    const rows = useAppStore.getState().manifest.groups.flatMap((g) => g.items);
+    const decisionOf = (path: string) =>
+      rows.find((row) => row.file_path === path)!.user_decision;
+    expect([decisionOf(A), decisionOf(B)]).toEqual(["", "delete"]);
   });
-});
 
-describe("applyBestCopy – a repeat on the same group must not cost the undo", () => {
-  // The defect: the SECOND apply reads an already-applied group, so its own
-  // "before" is the first apply's RESULT. Snapshotting that and replacing the
-  // toast makes Undo restore the damage — i.e. a double-click on the button
-  // silently converts Q5's undo-instead-of-confirm bargain into no safety net.
+  it("keeps the toast up when the undo fails, so the reversal is not lost", async () => {
+    await stage();
+    vi.mocked(client.patchDecisions).mockRejectedValueOnce(new Error("boom"));
 
-  it("refuses a second apply while the first is still in flight", async () => {
-    seedKeepBestGroup();
-    let release: (r: Response) => void = () => {};
-    const inFlight = new Promise<Response>((resolve) => {
-      release = resolve;
+    await useAppStore.getState().undoBulk();
+
+    expect(useAppStore.getState().toast!.undoing).toBe(false);
+    expect(useAppStore.getState().manifest.error).toBe("boom");
+  });
+
+  it("restores the rows even though their groups are now numbered differently", async () => {
+    await stage();
+    useAppStore.setState((state) => {
+      state.manifest.groups.forEach((group, i) => {
+        group.group_number = 20 - i;
+      });
     });
-    const fetchSpy = vi
-      .spyOn(globalThis, "fetch")
-      .mockReturnValueOnce(inFlight)
-      .mockResolvedValueOnce(ok200(keepBestResponse()));
+    vi.mocked(client.patchDecisions).mockResolvedValueOnce({ updated: 2 });
 
-    const first = useAppStore.getState().applyBestCopy(1, { skipLocked: true });
-    expect(useAppStore.getState().keepBestPending).toContain(1);
+    await useAppStore.getState().undoBulk();
 
-    // The second call happens while the first is still awaiting its response.
-    await useAppStore.getState().applyBestCopy(1, { skipLocked: true });
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-
-    release(ok200(keepBestResponse()));
-    await first;
-    // Cleared in `finally`, so a later retry (e.g. from LockConfirmDialog) works.
-    expect(useAppStore.getState().keepBestPending).not.toContain(1);
+    const rows = useAppStore.getState().manifest.groups.flatMap((g) => g.items);
+    expect(rows.filter((row) => row.user_decision !== "")).toEqual([]);
   });
 
-  it("clears the pending flag even when the apply fails", async () => {
-    seedKeepBestGroup();
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      conflict409({
-        code: "locked_paths",
-        locked_paths: ["/photos/locked.jpg"],
-        matched_total: 2,
-      })
-    );
-
-    await useAppStore.getState().applyBestCopy(1);
-
-    // The 409 opens LockConfirmDialog, whose buttons re-run applyBestCopy —
-    // a group left marked pending would refuse that retry forever.
-    expect(useAppStore.getState().keepBestPending).not.toContain(1);
-  });
-
-  it("keeps the ORIGINAL snapshot when a second apply lands on the same group", async () => {
-    seedKeepBestGroup();
-    vi.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(ok200(keepBestResponse()))
-      .mockResolvedValueOnce(ok200(keepBestResponse()));
-
-    await useAppStore.getState().applyBestCopy(1, { skipLocked: true });
-    await useAppStore.getState().applyBestCopy(1, { skipLocked: true });
-
-    const byPath = new Map(
-      useAppStore.getState().toast!.snapshot.map((r) => [r.file_path, r])
-    );
-    // Pre-FIRST-apply values, not the post-first-apply ones the second call saw.
-    expect(byPath.get("/photos/peer.jpg")!.decision).toBe("ignore");
-    expect(byPath.get("/photos/keeper.jpg")!.locked).toBe(false);
-  });
-
-  it("Undo after two applies restores the ORIGINAL decisions and locks", async () => {
-    seedKeepBestGroup();
-    vi.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(ok200(keepBestResponse()))
-      .mockResolvedValueOnce(ok200(keepBestResponse()));
-    vi.mocked(client.patchDecisions).mockResolvedValue({ updated: 2 });
-    vi.mocked(client.patchLocks).mockResolvedValue({ updated: 2 });
-
-    await useAppStore.getState().applyBestCopy(1, { skipLocked: true });
-    await useAppStore.getState().applyBestCopy(1, { skipLocked: true });
-    await useAppStore.getState().undoKeepBest();
-
-    const items = useAppStore.getState().manifest.groups[0].items;
-    expect(items[0].user_decision).toBe("");
-    expect(items[0].is_locked).toBe(false);
-    expect(items[1].user_decision).toBe("ignore");
-    expect(useAppStore.getState().toast).toBeNull();
-  });
-
-  // #999 (A7 review, HIGH): a row the user locks between two applies on the same
-  // group is in the carried snapshot as unlocked. The second apply must not
-  // count it as a lock the action created, so Undo never confirms it.
-  it("a row locked between two applies is NOT confirmed by the second apply's Undo", async () => {
-    const K = "/photos/k.jpg";
-    const X = "/photos/x.jpg";
-    const Y = "/photos/y.jpg";
-    seedManifest([makeGroup(1, [K, X, Y])]);
-    const after1 = makeGroup(1, [K, X, Y]);
-    after1.items[0].is_locked = true; // keeper, locked by apply #1
-    after1.items[1].user_decision = "delete";
-    after1.items[2].user_decision = "delete";
-    const after2 = makeGroup(1, [K, X, Y]);
-    after2.items[0].is_locked = true;
-    after2.items[1].is_locked = true; // X: locked by the user, skipped by apply #2
-    after2.items[2].user_decision = "delete";
-    vi.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(
-        ok200({
-          matched: 3,
-          affected_paths: [K, X, Y],
-          action_applied: "apply_best_copy",
-          groups: [after1],
-        })
-      )
-      .mockResolvedValueOnce(
-        ok200({
-          matched: 1,
-          affected_paths: [Y],
-          action_applied: "apply_best_copy",
-          groups: [after2],
-        })
-      );
-
-    await useAppStore.getState().applyBestCopy(1, { skipLocked: true });
-    // The user locks X between the two applies, through the ungated lock PATCH.
-    useAppStore.setState((s) => {
-      s.manifest.groups[0].items[1].is_locked = true;
-    });
-    await useAppStore.getState().applyBestCopy(1, { skipLocked: true });
-
-    const toast = useAppStore.getState().toast!;
-    expect(toast.actionLocked).toEqual([K]);
-    expect(toast.actionLocked).not.toContain(X);
-
-    vi.mocked(client.patchDecisions).mockResolvedValue({ updated: 3 });
-    await useAppStore.getState().undoKeepBest();
-    const calls = vi.mocked(client.patchDecisions).mock.calls;
-    const confirmed = calls[calls.length - 1][2]!.confirmedLocked;
-    expect(confirmed).not.toContain(X);
-  });
-
-  it("a DIFFERENT group still replaces the snapshot", async () => {
-    const a = makeGroup(1, ["/photos/a0.jpg", "/photos/a1.jpg"]);
-    const b = makeGroup(2, ["/photos/b0.jpg", "/photos/b1.jpg"]);
-    seedManifest([a, b]);
-    const respFor = (n: number, paths: string[]) => ({
-      matched: 2,
-      affected_paths: paths,
-      action_applied: "apply_best_copy",
-      groups: [makeGroup(n, paths)],
-    });
-    vi.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(ok200(respFor(1, ["/photos/a0.jpg", "/photos/a1.jpg"])))
-      .mockResolvedValueOnce(ok200(respFor(2, ["/photos/b0.jpg", "/photos/b1.jpg"])));
-
-    await useAppStore.getState().applyBestCopy(1, { skipLocked: true });
-    await useAppStore.getState().applyBestCopy(2, { skipLocked: true });
-
-    const toast = useAppStore.getState().toast!;
-    expect(toast.groupNumber).toBe(2);
-    // Group 1's paths must NOT be carried into group 2's undo — a snapshot
-    // spanning two groups would have Undo write rows the user never touched.
-    expect(toast.snapshot.map((r) => r.file_path)).toEqual([
-      "/photos/b0.jpg",
-      "/photos/b1.jpg",
-    ]);
-  });
-});
-
-describe("applyBestCopy – lockedCount counts only rows the write could target", () => {
-  it("ignores a locked row the classifier never identified as a duplicate", async () => {
-    // A Ref-tier passenger (action "") and the keeper are never delete-targets,
-    // so their locks were not "skipped" by anything — reporting them would tell
-    // the user the button refused to touch files it was never going to touch.
-    const group = makeGroup(1, [
-      "/photos/keeper.jpg",
-      "/photos/dup.jpg",
-      "/photos/passenger.jpg",
-    ]);
-    group.items[1].action = "REVIEW_DUPLICATE";
-    group.items[1].is_locked = true;
-    group.items[2].action = ""; // Ref-tier passenger
-    group.items[2].is_locked = true;
-    seedManifest([group]);
-
-    const after = makeGroup(1, [
-      "/photos/keeper.jpg",
-      "/photos/dup.jpg",
-      "/photos/passenger.jpg",
-    ]);
-    after.items[0].is_locked = true;
-    after.items[1].action = "REVIEW_DUPLICATE";
-    after.items[1].is_locked = true;
-    after.items[2].action = "";
-    after.items[2].is_locked = true;
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      ok200({
-        matched: 1,
-        affected_paths: ["/photos/keeper.jpg"],
-        action_applied: "apply_best_copy",
-        groups: [after],
-      })
-    );
-
-    await useAppStore.getState().applyBestCopy(1, { skipLocked: true });
-
-    // One: the locked duplicate. Not two.
-    expect(useAppStore.getState().toast!.lockedCount).toBe(1);
+  it("is a no-op with no toast", async () => {
+    seedManifest([makeGroup(1, [A])]);
+    vi.mocked(client.patchDecisions).mockReset();
+    await useAppStore.getState().undoBulk();
+    expect(client.patchDecisions).not.toHaveBeenCalled();
   });
 });
 
@@ -2677,7 +1918,7 @@ describe("useAppStore action slice (bulk-decide)", () => {
       });
 
       vi.mocked(client.patchDecisions).mockReset().mockResolvedValueOnce({ updated: 2 });
-      await useAppStore.getState().undoKeepBest();
+      await useAppStore.getState().undoBulk();
 
       expect(client.patchDecisions).toHaveBeenCalledWith(
         "/m/test.db",
@@ -2710,7 +1951,7 @@ describe("useAppStore action slice (bulk-decide)", () => {
       });
 
       vi.mocked(client.patchDecisions).mockReset().mockResolvedValueOnce({ updated: 1 });
-      await useAppStore.getState().undoKeepBest();
+      await useAppStore.getState().undoBulk();
 
       expect(client.patchDecisions).toHaveBeenCalledWith(
         "/m/test.db",
@@ -2740,7 +1981,7 @@ describe("useAppStore action slice (bulk-decide)", () => {
         s.manifest.groups[0].items[0].user_decision = "ignore"; // was ""
       });
       vi.mocked(client.patchDecisions).mockReset().mockResolvedValueOnce({ updated: 1 });
-      await useAppStore.getState().undoKeepBest();
+      await useAppStore.getState().undoBulk();
 
       expect(client.patchDecisions).toHaveBeenCalledWith(
         "/m/test.db",
@@ -3270,41 +2511,44 @@ describe("openExecuteDialog – group-pull scope from a selection", () => {
     ]);
   });
 
-  it("expands a single selected path to its whole group's number", () => {
+  it("expands a single selected path to its whole group's files", () => {
     // Select just ONE row in group A; the dialog must scope to group 1 (both
     // members pulled in), proving #430 group-pull rather than per-row scope.
     useAppStore.getState().openExecuteDialog(["/p/a0.jpg"]);
     expect(useAppStore.getState().execute.executeOpen).toBe(true);
-    expect(useAppStore.getState().execute.scopeGroupNumbers).toEqual([1]);
+    expect(useAppStore.getState().execute.onlyPaths).toEqual(["/p/a0.jpg", "/p/a1.jpg"]);
   });
 
   it("unions the groups of a cross-group selection", () => {
     useAppStore.getState().openExecuteDialog(["/p/a1.jpg", "/p/b0.jpg"]);
-    expect(useAppStore.getState().execute.scopeGroupNumbers).toEqual([1, 2]);
+    expect(useAppStore.getState().execute.onlyPaths).toEqual([
+      "/p/a0.jpg",
+      "/p/a1.jpg",
+      "/p/b0.jpg",
+      "/p/b1.jpg",
+    ]);
   });
 
   it("opens unscoped (null) when called with no argument", () => {
     useAppStore.getState().openExecuteDialog();
     expect(useAppStore.getState().execute.executeOpen).toBe(true);
-    expect(useAppStore.getState().execute.scopeGroupNumbers).toBeNull();
+    expect(useAppStore.getState().execute.onlyPaths).toBeNull();
   });
 
-  it("opens unscoped when the selection is empty", () => {
-    useAppStore.getState().openExecuteDialog([]);
-    expect(useAppStore.getState().execute.scopeGroupNumbers).toBeNull();
-  });
-
-  it("opens unscoped when no selected path matches any manifest row", () => {
-    useAppStore.getState().openExecuteDialog(["/p/ghost.jpg"]);
-    expect(useAppStore.getState().execute.scopeGroupNumbers).toBeNull();
-  });
+  it.each([[[]], [["/p/ghost.jpg"]]])(
+    "scopes to nothing, not to the whole list, when no selected file is in it: %j",
+    (selected) => {
+      useAppStore.getState().openExecuteDialog(selected);
+      expect(useAppStore.getState().execute.onlyPaths).toEqual([]);
+    }
+  );
 
   it("closeExecuteDialog clears the scope back to null", () => {
     useAppStore.getState().openExecuteDialog(["/p/a0.jpg"]);
-    expect(useAppStore.getState().execute.scopeGroupNumbers).toEqual([1]);
+    expect(useAppStore.getState().execute.onlyPaths).toEqual(["/p/a0.jpg", "/p/a1.jpg"]);
     useAppStore.getState().closeExecuteDialog();
     expect(useAppStore.getState().execute.executeOpen).toBe(false);
-    expect(useAppStore.getState().execute.scopeGroupNumbers).toBeNull();
+    expect(useAppStore.getState().execute.onlyPaths).toBeNull();
   });
 });
 
@@ -3413,7 +2657,7 @@ describe("applyBulkDecision – the toolbar's counted verbs (L5)", () => {
     vi.mocked(client.patchLocks).mockResolvedValue({ updated: 2 });
 
     await useAppStore.getState().applyBulkDecision("delete");
-    await useAppStore.getState().undoKeepBest();
+    await useAppStore.getState().undoBulk();
 
     const byPath = new Map(
       useAppStore
@@ -3556,7 +2800,7 @@ describe("applyBulkDecision – the toolbar's counted verbs (L5)", () => {
 
     // And its Undo is a plain dismiss — an empty PATCH body is a 422, not a
     // no-op, so the guard has to be in the action rather than in the UI.
-    await useAppStore.getState().undoKeepBest();
+    await useAppStore.getState().undoBulk();
     expect(client.patchDecisions).not.toHaveBeenCalled();
     expect(client.patchLocks).not.toHaveBeenCalled();
     expect(useAppStore.getState().toast).toBeNull();
@@ -3642,18 +2886,6 @@ describe("a second 409 accumulates the confirmed rows (A8, M1)", () => {
 
     await useAppStore.getState().restoreToReview([A, B]);
     await useAppStore.getState().restoreToReview([A, B], { confirmedLocked: [A] });
-
-    expect(useAppStore.getState().execute.lockConflict?.paths).toEqual([A, B]);
-  });
-
-  it("apply best copy: round 1's confirmed row stays named when B locks after the dialog", async () => {
-    seedManifest([makeGroup(1, [A, B])]);
-    vi.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(conflict409({ code: "locked_paths", locked_paths: [A] }))
-      .mockResolvedValueOnce(conflict409({ code: "locked_paths", locked_paths: [B] }));
-
-    await useAppStore.getState().applyBestCopy(1);
-    await useAppStore.getState().applyBestCopy(1, { confirmedLocked: [A] });
 
     expect(useAppStore.getState().execute.lockConflict?.paths).toEqual([A, B]);
   });

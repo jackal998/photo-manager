@@ -19,6 +19,7 @@ import httpx
 from fastapi.testclient import TestClient
 
 from app.web.main import create_app
+from core.app_service.review_service import saved_list_state
 from core.services.interfaces import DeleteResult
 from infrastructure.delete_service import DeleteService
 from infrastructure.manifest_repository import ManifestRepository
@@ -664,6 +665,38 @@ class TestExecuteLockedGate:
 # ---------------------------------------------------------------------------
 
 
+class TestExecuteShownList:
+    """R-EXEC-3: the user agreed to the marks on the screen, not to newer ones."""
+
+    def test_a_mark_another_window_made_stops_the_run(self, client_with_roots, tmp_path):
+        client, _root = client_with_roots
+        files = _make_real_files(tmp_path, 3)
+        manifest = str(_make_manifest(tmp_path, [
+            {"source_path": str(path), "action": action, "group_id": "g1", "outcome": "",
+             "user_decision": decision, "file_size_bytes": 128}
+            for path, action, decision in zip(
+                files, ("", "REVIEW_DUPLICATE", "REVIEW_DUPLICATE"), ("", "delete", ""), strict=True
+            )
+        ]))
+        execute = {"manifest_path": manifest, "recycle": False, "shown_state": saved_list_state(manifest)}
+        other_window = client.patch("/api/decision", json={
+            "manifest_path": manifest,
+            "decisions": [{"file_path": str(files[2]), "decision": "delete"}],
+        })
+        assert other_window.status_code == 200, other_window.text
+
+        refused = client.post("/api/execute", json=execute)
+
+        assert (refused.status_code, refused.json()["detail"]) == (409, {"code": "list_changed"})
+        assert all(path.exists() for path in files)
+
+        # The window has read the list again, and the user agrees to both files.
+        agreed = client.post("/api/execute", json={**execute, "shown_state": saved_list_state(manifest)})
+
+        assert agreed.status_code == 200, agreed.text
+        assert [path.exists() for path in files] == [True, False, False]
+
+
 class TestExecuteMutex:
     def test_concurrent_execute_returns_409_real_lock(self, tmp_path):
         """Real concurrency test: two simultaneous POSTs, one gets 200 the other 409.
@@ -706,10 +739,10 @@ class TestExecuteMutex:
         # for the second request to arrive and see the lock already acquired.
         original_run = _exec_route._run_execute
 
-        def _slow_run(manifest_path, scope_paths, recycle, confirmed_locked, allowed_roots):
+        def _slow_run(*args):
             import time
             time.sleep(0.25)  # hold lock for 250 ms
-            return original_run(manifest_path, scope_paths, recycle, confirmed_locked, allowed_roots)
+            return original_run(*args)
 
         _exec_route._run_execute = _slow_run
 
@@ -1543,7 +1576,7 @@ def _stray_bulk_case(tmp_path: Path):
     return "/api/action/bulk-decide", body, manifest, f1
 
 
-def _stray_best_copy_case(tmp_path: Path):
+def _stray_decide_group_case(tmp_path: Path):
     f1, f2 = _make_real_files(tmp_path, 2)
     manifest = _make_manifest(tmp_path, [
         {"source_path": str(f1), "action": "REVIEW_DUPLICATE", "group_id": "g1",
@@ -1553,8 +1586,9 @@ def _stray_best_copy_case(tmp_path: Path):
          "outcome": "", "user_decision": "", "is_locked": 1, "file_size_bytes": 128,
          "score": 0.5},
     ])
-    body = {"manifest_path": str(manifest), "group_number": 1, "force_locked": True}
-    return "/api/action/apply-best-copy", body, manifest, f2
+    body = {"manifest_path": str(manifest), "file_paths": [str(f1), str(f2)],
+            "delete_paths": [str(f2)], "force_locked": True}
+    return "/api/action/decide-group", body, manifest, f2
 
 
 def _stray_execute_case(tmp_path: Path):
@@ -1613,7 +1647,7 @@ def _stray_prune_case(tmp_path: Path):
 
 _STRAY_FORCE_CASES = {
     "bulk_decide": _stray_bulk_case,
-    "apply_best_copy": _stray_best_copy_case,
+    "decide_group": _stray_decide_group_case,
     "execute": _stray_execute_case,
     "remove": _stray_remove_case,
     "restore": _stray_restore_case,

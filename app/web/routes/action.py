@@ -1,12 +1,9 @@
-"""Action routes: POST /api/action/bulk-decide, POST /api/action/apply-best-copy,
-POST /api/action/decide-group.
+"""Action routes: POST /api/action/bulk-decide, POST /api/action/decide-group.
 
 bulk-decide applies a pattern-matched decision or lock mutation to all rows in
-a manifest that match the given field + pattern. apply-best-copy (#744) is
-scoped to a single already-loaded group (like PATCH /api/decision, not
-pattern-resolved) — see its own docstring / core.app_service.action_service.
-apply_best_copy for the keeper-selection semantics. decide-group saves the user's own
-decision for one whole group (core.app_service.group_decision).
+a manifest that match the given field + pattern. decide-group saves the user's own
+decision for one whole group (core.app_service.group_decision); "Keep best" is one of
+them, with the choice each row of the list carries as its ``suggestion``.
 
 Security model
 --------------
@@ -35,7 +32,6 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 
 from app.web.models import (
-    ApplyBestCopyRequest,
     BulkDecideRequest,
     BulkDecideResult,
     DecideGroupRequest,
@@ -141,84 +137,6 @@ def _run_bulk_decide(
         skip_locked=skip_locked,
         preview=preview,
         shown_state=shown_state,
-    )
-
-
-# ---------------------------------------------------------------------------
-# POST /api/action/apply-best-copy (#744)
-# ---------------------------------------------------------------------------
-
-
-@router.post("/api/action/apply-best-copy")
-async def post_apply_best_copy(body: ApplyBestCopyRequest) -> BulkDecideResult:
-    """Apply best-copy decisions to ONE duplicate group.
-
-    The review-time twin of scan-time auto-select: within the target group,
-    the top-score row becomes the keeper (decision "" + locked); every row
-    the classifier positively identified as a duplicate gets 'delete'.
-
-    Returns:
-        200 BulkDecideResult (action_applied="apply_best_copy")
-        404 manifest not found, or group_number not found in the manifest
-        409 locked_paths (a locked row that would be written is not named in
-            confirmed_locked, and skip_locked=False) — same detail shape as
-            bulk-decide's 409
-        409 group_changed (the group's number means other files now than the
-            window shows; nothing is written)
-        422 confirmed_locked and skip_locked both set, or other validation error
-    """
-    try:
-        result = await asyncio.get_running_loop().run_in_executor(
-            None,
-            _run_apply_best_copy,
-            body.manifest_path,
-            body.group_number,
-            body.confirmed_locked,
-            body.skip_locked,
-            body.shown_state,
-            body.file_paths,
-        )
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        args = exc.args
-        if args and args[0] == "locked_paths":
-            detail: dict = {"code": "locked_paths", "locked_paths": args[1]}
-            if len(args) > 2:
-                detail["matched_total"] = args[2]
-            raise HTTPException(status_code=409, detail=detail) from exc
-        if args and args[0] == "group_changed":
-            raise HTTPException(status_code=409, detail={"code": "group_changed"}) from exc
-        if args and args[0] == "group_not_found":
-            raise HTTPException(
-                status_code=404,
-                detail=f"Group not found: {args[1] if len(args) > 1 else body.group_number!r}",
-            ) from exc
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(status_code=422, detail=f"Apply best copy failed: {exc}") from exc
-
-    return BulkDecideResult(**result)
-
-
-def _run_apply_best_copy(
-    manifest_path: str,
-    group_number: int,
-    confirmed_locked: list[str],
-    skip_locked: bool,
-    shown_state: int | None,
-    file_paths: list[str],
-) -> dict:
-    """Blocking worker — runs in the default thread pool."""
-    from core.app_service.action_service import apply_best_copy
-
-    return apply_best_copy(
-        manifest_path=manifest_path,
-        group_number=group_number,
-        confirmed_locked=confirmed_locked,
-        skip_locked=skip_locked,
-        shown_state=shown_state,
-        file_paths=file_paths,
     )
 
 

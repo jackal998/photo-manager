@@ -14,13 +14,14 @@ from pathlib import Path
 
 import pytest
 
-from core.app_service.action_service import apply_best_copy, bulk_decide
+from core.app_service.action_service import bulk_decide
 from core.app_service.execute_service import (
     execute_decisions,
     prune_singletons,
     remove_from_review,
     restore_to_review,
 )
+from core.app_service.group_decision import decide_group
 from core.app_service.lock_gate import LockedRowsError
 from core.app_service.review_service import set_decisions, set_locks
 from infrastructure.manifest_repository import (
@@ -259,7 +260,7 @@ class TestDecisionWrites:
         assert any("dl_before_path" in step[3] for step in plan), plan
         assert not any(step[3].startswith("SCAN") for step in plan), plan
 
-    def test_apply_best_copy_skip_locked_logs_only_written_rows(self, tmp_path):
+    def test_a_group_decision_logs_only_the_rows_it_changes(self, tmp_path):
         keeper, peer = _file(tmp_path, "keep.jpg"), _file(tmp_path, "peer.jpg")
         manifest = _scan(tmp_path, [
             _row(keeper, "g1", score=0.9),
@@ -267,11 +268,11 @@ class TestDecisionWrites:
         ])
         _exec(manifest, "UPDATE migration_manifest SET is_locked = 1 WHERE source_path = ?", (str(peer),))
 
-        apply_best_copy(str(manifest), 1, skip_locked=True)
+        decide_group(str(manifest), [str(keeper), str(peer)], lock_paths=[str(keeper)])
 
         entries = _log(manifest)
         assert [e.source_path for e in entries] == [str(keeper)]
-        assert entries[0].verb == "apply_best_copy"
+        assert entries[0].verb == "decide_group"
         assert entries[0].new_locked is True
 
 

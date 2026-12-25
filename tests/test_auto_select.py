@@ -282,7 +282,7 @@ class TestNonKeepersForAggressiveDelete:
         carries a real EXACT (a byte-identical sibling exists).
 
         Without the guard the delete set here is {"/p/A.JPG"} — measured, and
-        the review-time apply_best_copy path then wrote decision='delete' onto
+        the review-time "Keep best" then wrote decision='delete' onto
         that JPEG export."""
         from core.services.auto_select import non_keepers_for_aggressive_delete
         rows = [

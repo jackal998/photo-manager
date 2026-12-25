@@ -36,16 +36,19 @@ function seedToast(overrides: Partial<UndoToast> = {}) {
 describe("Toast", () => {
   let undoMock: ReturnType<typeof vi.fn>;
   let undoSkipMock: ReturnType<typeof vi.fn>;
+  let undoGroupMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     vi.useFakeTimers();
     useI18nStore.setState({ locale: "en", catalog: {} });
     undoMock = vi.fn().mockResolvedValue(undefined);
     undoSkipMock = vi.fn().mockResolvedValue(undefined);
+    undoGroupMock = vi.fn().mockResolvedValue(undefined);
     act(() => {
       useAppStore.setState({
         toast: null,
-        undoKeepBest: undoMock,
+        undoBulk: undoMock,
+        undoGroupDecision: undoGroupMock,
         undoSkipNow: undoSkipMock,
       } as never);
     });
@@ -116,16 +119,29 @@ describe("Toast", () => {
     expect(toast.textContent).not.toContain("Undo");
   });
 
-  it("Undo dispatches undoKeepBest", () => {
-    seedToast();
+  it.each(["keep-best", "group-done"] as const)("Undo on a %s takes back the whole group decision", (kind) => {
+    seedToast({ kind });
     render(<Toast />);
     fireEvent.click(screen.getByTestId(MAIN_TOAST_UNDO));
-    expect(undoMock).toHaveBeenCalledTimes(1);
+    expect(undoGroupMock).toHaveBeenCalledTimes(1);
+    expect(undoMock).not.toHaveBeenCalled();
     expect(undoSkipMock).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [{ totalCount: 5, keptCount: 5, affectedCount: 0 }, "Group 12: all 5 files kept, none marked."],
+    [{ totalCount: 5, keptCount: 4, affectedCount: 1 }, "Group 12: 4 files kept, 1 marked for delete."],
+    [{ totalCount: 2, keptCount: 1, affectedCount: 1 }, "Group 12: 1 file kept, 1 marked for delete."],
+    // The one to notice: nothing of this group stays.
+    [{ totalCount: 3, keptCount: 0, affectedCount: 3 }, "Group 12: no file kept, 3 marked for delete."],
+  ])("Keep all / Done, as marked says what is left of the group: %o", (counts, text) => {
+    seedToast({ kind: "group-done", lockedCount: 0, ...counts });
+    render(<Toast />);
+    expect(screen.getByTestId(MAIN_TOAST)).toHaveTextContent(text);
+  });
+
   // #909 — the immediate Skip finalizes `outcome`; a decision PATCH (what
-  // undoKeepBest sends) cannot bring the rows back, so its Undo must route to
+  // undoBulk sends) cannot bring the rows back, so its Undo must route to
   // the restore action, and its sentence must say the rows LEFT, with a count.
   it("an immediate Skip says how many files left the review, in both locales", () => {
     seedToast({ kind: "skip-now", groupNumber: null, affectedCount: 3 });
@@ -162,7 +178,7 @@ describe("Toast", () => {
     expect(undoSkipMock).not.toHaveBeenCalled();
   });
 
-  it("Undo on an immediate Skip dispatches undoSkipNow, not undoKeepBest", () => {
+  it("Undo on an immediate Skip dispatches undoSkipNow, not undoBulk", () => {
     seedToast({ kind: "skip-now", groupNumber: null, affectedCount: 1 });
     render(<Toast />);
     fireEvent.click(screen.getByTestId(MAIN_TOAST_UNDO));

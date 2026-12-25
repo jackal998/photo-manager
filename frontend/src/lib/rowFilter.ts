@@ -23,12 +23,40 @@
 // number would be the one place this control could cost a user data.
 //
 // PR-3 — the "Needs your look" toggle is a second, group-level filter applied
-// BEFORE the text filter. It keeps whole groups that hold a row below the
-// confirm threshold (lib/needsLook.ts). It is view-only too, and the same
-// visible set feeds the bulk verbs (visibleSelectedPaths).
+// BEFORE the text filter. It keeps the whole groups that need a look and are not
+// handled yet (lib/needsLook.ts); its counterpart "Handled" keeps the handled
+// ones. Both are view-only too, and the same visible set feeds the bulk verbs
+// (visibleSelectedPaths), so a verb never reaches a group that has left the list.
 
 import type { ConfirmBelow, Group } from "@/api/types";
-import { groupNeedsLook } from "@/lib/needsLook";
+import { groupLook } from "@/lib/needsLook";
+
+/** Which of the two switches is on; null: neither. */
+export interface LookFilter {
+  show: "left" | "handled";
+  below: ConfirmBelow;
+}
+
+/** The parts of the store the two switches live in. */
+interface LookState {
+  manifest: { confirmBelow?: ConfirmBelow };
+  resultView: { needsLookOnly?: boolean; handledOnly?: boolean };
+}
+
+let lastLook: LookFilter | null = null;
+
+/** The switch that is on. The same object while nothing changed, for memos. */
+export function lookFilter({ manifest, resultView }: LookState): LookFilter | null {
+  const show = resultView.needsLookOnly
+    ? "left"
+    : resultView.handledOnly
+      ? "handled"
+      : null;
+  if (show === null) return null;
+  const below = manifest.confirmBelow ?? "high";
+  if (lastLook?.show !== show || lastLook.below !== below) lastLook = { show, below };
+  return lastLook;
+}
 
 /** True when `row`'s basename or folder contains `needle` (already lowercased). */
 function rowMatches(basename: string, folder: string, needle: string): boolean {
@@ -50,18 +78,18 @@ function rowMatches(basename: string, folder: string, needle: string): boolean {
  * the group header's "5 files" and its derived size total describe what is on
  * screen rather than what is behind the filter.
  *
- * PR-3 — `needsLookBelow` first keeps only whole groups holding a row below
- * that threshold (the needs-look toggle). Groups kept by it are not re-counted.
+ * `look` first keeps only the whole groups that are left, or handled (the two
+ * switches). Groups kept by it are not re-counted.
  */
 export function filterGroups(
   groups: readonly Group[],
   filterText: string,
-  needsLookBelow: ConfirmBelow | null = null
+  look: LookFilter | null = null
 ): Group[] {
   const scoped: readonly Group[] =
-    needsLookBelow === null
+    look === null
       ? groups
-      : groups.filter((group) => groupNeedsLook(group, needsLookBelow));
+      : groups.filter((group) => groupLook(group, look.below) === look.show);
   const needle = filterText.trim().toLowerCase();
   if (needle === "") return scoped as Group[];
 
@@ -71,11 +99,7 @@ export function filterGroups(
       rowMatches(row.basename, row.folder, needle)
     );
     if (items.length === 0) continue;
-    out.push({
-      group_number: group.group_number,
-      member_count: items.length,
-      items,
-    });
+    out.push({ ...group, member_count: items.length, items });
   }
   return out;
 }
@@ -102,11 +126,11 @@ export function visibleSelectedPaths(
   groups: readonly Group[],
   filterText: string,
   selectedPaths: readonly string[],
-  needsLookBelow: ConfirmBelow | null = null
+  look: LookFilter | null = null
 ): readonly string[] {
-  if (filterText.trim() === "" && needsLookBelow === null) return selectedPaths;
+  if (filterText.trim() === "" && look === null) return selectedPaths;
   const visible = new Set<string>();
-  for (const group of filterGroups(groups, filterText, needsLookBelow)) {
+  for (const group of filterGroups(groups, filterText, look)) {
     for (const row of group.items) visible.add(row.file_path);
   }
   return selectedPaths.filter((path) => visible.has(path));
@@ -115,7 +139,7 @@ export function visibleSelectedPaths(
 /** The parts of the store that decide which selected rows are on screen. */
 export interface VisibleSelectionState {
   manifest: { groups: readonly Group[]; confirmBelow?: ConfirmBelow };
-  resultView: { filterText: string; needsLookOnly?: boolean };
+  resultView: { filterText: string; needsLookOnly?: boolean; handledOnly?: boolean };
   selection: { selectedPaths: readonly string[] };
 }
 
@@ -137,7 +161,7 @@ export function visibleSelection(state: VisibleSelectionState): string[] {
     manifest.groups,
     resultView.filterText,
     selection.selectedPaths,
-    resultView.needsLookOnly ? (manifest.confirmBelow ?? "high") : null,
+    lookFilter(state),
   ];
   if (lastArgs === null || args.some((arg, i) => arg !== lastArgs?.[i])) {
     lastResult = visibleSelectedPaths(...args);

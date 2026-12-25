@@ -21,6 +21,8 @@ import { ScanDialog } from "./components/ScanDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { ResultTree } from "./components/ResultTree";
 import type { ContextMenuTarget, GroupContextMenuTarget } from "./components/ResultTree";
+import { findGroup, onePerFile } from "./lib/groupState";
+import type { PressedGroup } from "./store/types";
 import { PreviewPane } from "./components/PreviewPane";
 import { FullResViewer } from "./components/FullResViewer";
 import { ExecuteDialog } from "./components/execute/ExecuteDialog";
@@ -58,6 +60,8 @@ interface ContextMenuState {
   col?: string;
   /** The target row/group's group_number (#744) — Apply best-copy scope. */
   groupNumber: number;
+  /** That group's files, whole, also when the filter hides some. */
+  pressedGroup: PressedGroup;
 }
 
 const CLOSED_MENU: ContextMenuState = {
@@ -70,7 +74,14 @@ const CLOSED_MENU: ContextMenuState = {
   variant: "file",
   col: undefined,
   groupNumber: 0,
+  pressedGroup: { manifestPath: "", filePaths: [] },
 };
+
+function groupAsShown(groupNumber: number): PressedGroup {
+  const { path, groups } = useAppStore.getState().manifest;
+  const items = onePerFile(findGroup(groups, groupNumber)?.items ?? []);
+  return { manifestPath: path ?? "", filePaths: items.map((row) => row.file_path) };
+}
 
 export default function App() {
   // ---------------------------------------------------------------------------
@@ -124,6 +135,7 @@ export default function App() {
       variant: "file",
       col: target.col,
       groupNumber: target.groupNumber,
+      pressedGroup: groupAsShown(target.groupNumber),
     });
   }, []);
 
@@ -142,6 +154,7 @@ export default function App() {
       variant: "group",
       col: undefined,
       groupNumber: target.groupNumber,
+      pressedGroup: groupAsShown(target.groupNumber),
     });
   }, []);
 
@@ -516,6 +529,7 @@ export default function App() {
           variant={contextMenu.variant}
           clickedCol={contextMenu.col}
           groupNumber={contextMenu.groupNumber}
+          pressedGroup={contextMenu.pressedGroup}
           onExecuteSelected={handleExecuteSelectedOnly}
           onClose={handleContextMenuClose}
         />

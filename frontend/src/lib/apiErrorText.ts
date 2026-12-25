@@ -29,6 +29,8 @@ type Translate = (
 ) => string;
 
 const CONFLICT_RE = /^409 Conflict:\s*(\S+)\s*$/;
+const OTHER_LIST_RE = /^Other list: ([\s\S]*)$/;
+const GROUP_RE = /^Group (\d+) not saved(, still left)?: ([\s\S]*)$/;
 const HTTP_RE = /^HTTP (\d+):\s*([\s\S]*)$/;
 
 /**
@@ -48,9 +50,17 @@ const ERROR_CODES: Record<string, [string, string]> = {
     "web.error.group_changed",
     "The list had changed in another window, so nothing was marked. It is up to date now.",
   ],
+  list_changed: [
+    "web.error.list_changed",
+    "The list had changed since this window read it, so nothing was deleted. It is up to date now: look at it and try again.",
+  ],
   list_not_loaded: [
     "web.error.list_not_loaded",
     "Your choice is saved, but the list could not be loaded again. Open it again to see it.",
+  ],
+  marks_not_saved: [
+    "web.error.marks_not_saved",
+    "A change could not be saved, so nothing was deleted. Look at the list and try again.",
   ],
   permission_denied: [
     "web.error.permission_denied",
@@ -81,15 +91,11 @@ const DETAIL_PREFIXES: [string, string, string][] = [
     "The singleton groups could not be examined.",
   ],
   ["Save failed:", "web.error.save_failed", "The manifest could not be saved."],
+  ["Decide group failed:", "web.error.save_failed", "The manifest could not be saved."],
   [
     "Bulk decide failed:",
     "web.error.bulk_decide_failed",
     "The bulk action could not be applied.",
-  ],
-  [
-    "Apply best copy failed:",
-    "web.error.apply_best_copy_failed",
-    "The best-copy decisions could not be applied.",
   ],
   [
     "Failed to launch Explorer:",
@@ -171,6 +177,36 @@ function codeFromDetail(detail: string): { code: string; text: string | null } |
  * bound `t` from useT(). Pure — exported for unit tests without React.
  */
 export function describeApiError(raw: string, t: Translate): ApiErrorText {
+  const other = OTHER_LIST_RE.exec(raw);
+  if (other !== null) {
+    const reason = describeApiError(other[1], t);
+    return {
+      message: t("web.error.other_list", "In the list you had open before: {error}", {
+        error: reason.message,
+      }),
+      detail: reason.detail,
+    };
+  }
+
+  // The store names the group; why it failed is the detail.
+  const group = GROUP_RE.exec(raw);
+  if (group !== null) {
+    const reason = describeApiError(group[3], t);
+    return {
+      message:
+        group[2] === undefined
+          ? t("web.error.group_not_saved", "Group {g} could not be saved.", {
+              g: group[1],
+            })
+          : t(
+              "web.error.group_not_saved_left",
+              "Group {g} could not be saved. It still needs your look.",
+              { g: group[1] }
+            ),
+      detail: [reason.message, reason.detail].filter(Boolean).join(" "),
+    };
+  }
+
   const conflict = CONFLICT_RE.exec(raw);
   if (conflict !== null) {
     const [key, fallback] = ERROR_CODES[conflict[1]] ?? UNKNOWN;

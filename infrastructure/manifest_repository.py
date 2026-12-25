@@ -104,7 +104,7 @@ SELECT id, source_path, source_label, group_id, hamming_distance, reason,
        -- indistinguishable from a genuine "no GPS" reading.
        exif_tag_count, gps_present, xmp_derived,
        -- #517 — persisted scan-time confidence ('high' / 'low' / NULL).
-       -- apply_best_copy reads it to honour the aggressive-delete gate.
+       -- "Keep best" reads it to honour the aggressive-delete gate.
        match_confidence,
        -- How alike the row and its group's Ref look (0-100), measured at the
        -- end of the scan; NULL in older manifests and for unmeasured rows.
@@ -172,7 +172,7 @@ _MIGRATIONS = [
     ("subsec_time_original", "TEXT"),
     ("offset_time_original", "TEXT"),
     # Scan-time match confidence (#517), persisted so the review-time
-    # apply_best_copy path applies the same "low is never auto-deleted" gate
+    # "Keep best" applies the same "low is never auto-deleted" gate
     # as scan time. Nullable with NO DEFAULT: pre-existing rows read NULL,
     # which the gate treats as not-low (the legacy behaviour).
     ("match_confidence", "TEXT"),

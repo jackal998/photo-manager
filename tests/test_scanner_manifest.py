@@ -100,7 +100,7 @@ class TestWriteManifest:
 
     def test_match_confidence_written_to_new_manifest(self, tmp_path):
         """#517 — match_confidence is persisted, so the review-time
-        apply_best_copy path can apply the aggressive-delete gate without a
+        "Keep best" can apply the aggressive-delete gate without a
         re-scan. A 'low' row round-trips as 'low'; a non-duplicate row with no
         confidence stores NULL."""
         out = tmp_path / "manifest.sqlite"

@@ -261,7 +261,7 @@ class ManifestRow:
     # (dHash) agrees with the pHash match (or the match is SHA-exact), "low"
     # when only pHash agrees (dHash missing or disagrees), None for non-dup
     # rows. Persisted to ``migration_manifest.match_confidence`` (scanner/
-    # manifest.py) so the review-time ``apply_best_copy`` path can honour the
+    # manifest.py) so the review-time "Keep best" can honour the
     # same aggressive-delete gate as scan time, with no re-scan. It drives
     # the #517 gate: low-confidence rows are never auto-marked for deletion.
     # A UI badge is still a tracked follow-up (not exposed on the web API).

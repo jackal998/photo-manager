@@ -43,6 +43,9 @@ class ExecuteRequest(BaseModel):
     # A8: the locked rows the user confirmed by name (no boolean force). A
     # locked row in scope that is not named answers 409 locked_paths.
     confirmed_locked: list[str] = []
+    # What the window shows, see core.app_service.review_view.list_state. When the
+    # manifest holds another list, nothing is deleted: 409 list_changed.
+    shown_state: int | None = None
 
 
 class RemoveRequest(BaseModel):
@@ -250,18 +253,6 @@ class BulkDecideResult(BaseModel):
     # True: ``groups`` holds only the groups the action touched, and all others are
     # as they were. False: it is the whole list, which replaces the one shown.
     groups_partial: bool = False
-
-
-class ApplyBestCopyRequest(BaseModel):
-    """Body for POST /api/action/apply-best-copy (#744)."""
-
-    manifest_path: str
-    group_number: int
-    confirmed_locked: list[str] = []
-    skip_locked: bool = False
-    # What the window shows: the whole list as a number, and the files of this group.
-    shown_state: int | None = None
-    file_paths: list[str] = []
 
 
 class DecideGroupRequest(BaseModel):
