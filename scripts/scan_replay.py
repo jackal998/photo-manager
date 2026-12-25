@@ -16,8 +16,8 @@ the smallest difference: use it for "a replay is the scan" and for a change that
 not change any result. Run ``compare`` from master, so a branch cannot judge itself.
 
 The facts file and the lists hold real paths and recognisable small pictures. They
-must stay on the owner's computer, so this script refuses to write them into the
-repository. What it prints holds no path and no file name, errors included.
+must stay on the owner's computer, so this script refuses to write them into any
+checkout. What it prints holds no path and no file name, errors included.
 
 A replay sees a change in grouping, scoring and marking (``decide_and_write`` in
 ``core/app_service/scan_runner.py``). It does not see one in reading, hashing or
@@ -40,16 +40,21 @@ from collections import Counter, defaultdict
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
+from typing import NoReturn
 from urllib.parse import quote
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
+
+from loguru import logger  # noqa: E402
 
 from app.web.models import WebScanRequest  # noqa: E402
 from core.app_service.cancel_token import _CancelToken  # noqa: E402
 from core.app_service.dtos import ScanConfig  # noqa: E402
 from core.app_service.scan_runner import decide_and_write, run_pipeline  # noqa: E402
 from core.app_service.small_copy_pass import REASON as SMALL_COPY_REASON  # noqa: E402
+from core.services.auto_select import best_copy_plan  # noqa: E402
 from core.services.auto_select_rules import RuleToggles  # noqa: E402
 from scanner.dedup import GROUPING_STRATEGY_VERSION, HashResult  # noqa: E402
 from scanner.facts import Fingerprint  # noqa: E402
@@ -134,7 +139,9 @@ def _shape() -> dict:
         "format": FORMAT,
         "hash_recipe": HASH_RECIPE_VERSION,
         "fields": {name: [f.name for f in dataclasses.fields(c)] for name, c in _CLASSES.items()},
-        "settings": list(_SETTINGS),
+        "fingerprint": list(Fingerprint._fields),
+        # Every setting, so that one the second half starts to read is noticed.
+        "settings": [f.name for f in dataclasses.fields(ScanConfig)],
     }
 
 
@@ -143,7 +150,6 @@ def write_facts(
 ) -> None:
     """Keep what the scan learned. ``target`` appears only when it is complete."""
     part = target.with_name(target.name + ".part")
-    part.unlink(missing_ok=True)
     try:
         with contextlib.closing(sqlite3.connect(part)) as db:
             db.execute("CREATE TABLE about (shape TEXT, grouping TEXT, settings TEXT, files INTEGER)")
@@ -171,12 +177,13 @@ def write_facts(
 @contextlib.contextmanager
 def _reading(path: Path) -> Iterator[sqlite3.Connection]:
     """``path`` read-only, with no file made beside it."""
+    path = path.resolve()
     if not path.is_file():
         raise ReplayError("a file to read does not exist")
     wal = path.with_name(path.name + "-wal")
     if wal.exists() and wal.stat().st_size:
         raise ReplayError("a list has changes that are not in its file yet: close the app first")
-    name = path.resolve().as_posix()
+    name = path.as_posix()
     uri = "file://" + quote(name if name.startswith("/") else "/" + name, safe="/:")
     with contextlib.closing(sqlite3.connect(uri + "?mode=ro&immutable=1", uri=True)) as db:
         db.row_factory = sqlite3.Row
@@ -234,14 +241,20 @@ class _Bus:
     def read_knee_measured(self, summary: dict) -> None: ...
 
 
+# What writing a list or the facts puts beside it for a while, and removes.
+_BESIDE = ("", ".part", ".tmp.sqlite", "-wal", "-shm")
+
+
 def _new_file(path: Path) -> Path:
     path = path.resolve()
-    if path.is_relative_to(REPO):
-        raise ReplayError("facts and lists hold real paths: write them outside the repository")
-    if path.exists():
-        raise ReplayError("a file to write exists already; nothing is overwritten")
+    if any((folder / ".git").exists() for folder in path.parents):
+        raise ReplayError("facts and lists hold real paths: write them outside every checkout")
     if not path.parent.is_dir():
         raise ReplayError("the folder of a file to write does not exist")
+    if any(path.with_name(path.name + end).exists() for end in _BESIDE):
+        raise ReplayError("a file to write, or one named like it with"
+                          " .part, .tmp.sqlite, -wal or -shm at the end, exists already;"
+                          " nothing is overwritten")
     return path
 
 
@@ -252,8 +265,10 @@ def _print_steps(bus: _Bus) -> None:
 
 def export(request: Path, facts: Path, out: Path) -> int:
     facts, out = _new_file(facts), _new_file(out)
+    if facts == out:
+        raise ReplayError("the facts and the list need two names")
     try:
-        body = json.loads(request.read_text(encoding="utf-8")) | {"output_path": str(out)}
+        body = json.loads(request.read_text(encoding="utf-8-sig")) | {"output_path": str(out)}
         config = WebScanRequest(**body).resolved_with({}).to_config()
     except (OSError, ValueError, TypeError):
         raise ReplayError("the request is not a valid body of POST /api/scan") from None
@@ -301,6 +316,8 @@ def _list(path: Path) -> dict[str, dict]:
     with _reading(path) as db:
         rows = [dict(row) for row in db.execute("SELECT * FROM migration_manifest")]
     by_path = {row["source_path"]: row for row in rows}
+    if not rows:
+        raise ReplayError("a list is empty")
     if len(by_path) != len(rows):
         raise ReplayError("a list names a file twice")
     return by_path
@@ -328,9 +345,19 @@ def _marked(rows: dict[str, dict]) -> set[str]:
     return {path for path, row in rows.items() if row["user_decision"] == "delete"}
 
 
+def _keep_best(rows: dict[str, dict]) -> set[str]:
+    """What "Keep best", pressed on every group, would mark for delete."""
+    return {
+        path
+        for group in _groups(rows)
+        for path in best_copy_plan(SimpleNamespace(file_path=p, **rows[p]) for p in group)[1]
+    }
+
+
 def compare(before: Path, after: Path, same: bool = False) -> int:
     """Print what differs, in numbers. Returns 0 when no group is split or fully marked,
-    no delete mark is added and no file is missing; with ``same``, when nothing differs."""
+    no file is marked that was not, by the scan or by "Keep best", and both lists hold the
+    same files; with ``same``, when nothing differs."""
     old_list, new_list = _list(before), _list(after)
     old_groups, new_groups = _groups(old_list), _groups(new_list)
     split = _split(old_list, new_list)
@@ -339,6 +366,8 @@ def compare(before: Path, after: Path, same: bool = False) -> int:
     old_marks, new_marks = _marked(old_list), _marked(new_list)
     added = len(new_marks - old_marks)
     joined = sum(1 for g in new_groups if len({old_list[p]["group_id"] or p for p in g if p in old_list}) > 1)
+    old_best, new_best = _keep_best(old_list), _keep_best(new_list)
+    best_added = len(new_best - old_best)
     whole = sum(1 for g in new_groups if g <= new_marks)
 
     print(f"Files: {len(old_list):,} -> {len(new_list):,} ({missing:,} missing, {extra:,} new)")
@@ -349,6 +378,10 @@ def compare(before: Path, after: Path, same: bool = False) -> int:
           f" -> {max(map(len, new_groups), default=0):,}")
     print(f"Delete marks: {len(old_marks):,} -> {len(new_marks):,}"
           f" ({added:,} added, {len(old_marks - new_marks):,} gone)")
+    if not (old_marks or new_marks):
+        print("  Neither list has a mark: export with auto_select_aggressive_delete to judge marks")
+    print(f"Keep best would mark: {len(old_best):,} -> {len(new_best):,}"
+          f" ({best_added:,} added, {len(old_best - new_best):,} gone)")
     print(f"Groups with every file marked: {whole:,}")
 
     verdicts = Counter(
@@ -382,31 +415,39 @@ def compare(before: Path, after: Path, same: bool = False) -> int:
         good = not (missing or extra or differs or other_columns)
         print("RESULT: the same" if good else "RESULT: NOT the same")
     else:
-        good = not (split or added or missing or whole)
-        print("RESULT: no group split, no delete mark added, no group fully marked, no file missing"
-              if good else "RESULT: NOT safe, see the numbers above")
+        good = not (split or added or best_added or whole or missing or extra)
+        print("RESULT: safe: no group split or fully marked, no mark added, the same files" if good
+              else "RESULT: NOT safe, see the numbers above")
     return 0 if good else 1
 
 
 @contextlib.contextmanager
 def _silent_log() -> Iterator[None]:
-    """Drop the log: its lines name files. Done for the whole process, so that the
-    scan's worker processes, exiftool and the picture libraries are silent too."""
-    sys.stderr.flush()
+    """Drop the log and all other error output: they name files. File descriptor 2 goes
+    too, for the scan's worker processes, exiftool and the picture libraries. This
+    process must not write to the old ``sys.stderr`` meanwhile: on a Windows console
+    that fails, and so does every later flush."""
     kept = os.dup(2)
-    nowhere = os.open(os.devnull, os.O_WRONLY)
+    logger.disable("")
     try:
-        os.dup2(nowhere, 2)
-        yield
+        with open(os.devnull, "w", encoding="utf-8") as nowhere, contextlib.redirect_stderr(nowhere):
+            os.dup2(nowhere.fileno(), 2)
+            yield
     finally:
-        sys.stderr.flush()
         os.dup2(kept, 2)
-        os.close(nowhere)
         os.close(kept)
+        logger.enable("")
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        """The usual message repeats what was typed, which is a path."""
+        raise ReplayError("the command is not complete or not known; see --help,"
+                          " and put quotes around a path with a space")
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.partition("\n")[0])
+    parser = _Parser(description=__doc__.partition("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
     one = commands.add_parser("export", help="scan, and keep what the scan learned")
     one.add_argument("--request", type=Path, required=True)
@@ -419,13 +460,15 @@ def main(argv: list[str] | None = None) -> int:
     three.add_argument("before", type=Path)
     three.add_argument("after", type=Path)
     three.add_argument("--same", action="store_true", help="fail on any difference")
-    args = vars(parser.parse_args(argv))
-    run = {"export": export, "replay": replay, "compare": compare}[args.pop("command")]
     try:
+        args = vars(parser.parse_args(argv))
+        run = {"export": export, "replay": replay, "compare": compare}[args.pop("command")]
         with _silent_log():
             return run(**args)
     except ReplayError as error:
         print(f"ERROR: {error}")
+    except KeyboardInterrupt:
+        print("Stopped.")
     except Exception as error:  # noqa: BLE001 - its text may name a file
         where = traceback.extract_tb(error.__traceback__)[-1]
         print(f"ERROR: {type(error).__name__} in {Path(where.filename).name}:{where.lineno}"

@@ -6,22 +6,28 @@ notices what the owner does not allow."""
 from __future__ import annotations
 
 import contextlib
+import io
 import json
+import logging
+import os
 import random
 import shutil
 import sqlite3
+import subprocess
+import sys
 from dataclasses import fields, replace
 from datetime import datetime
 from pathlib import Path
 
 import pytest
+from loguru import logger
 from PIL import Image
 
 import scripts.scan_replay as tool
 from core.app_service.dtos import ScanConfig
 from core.app_service.small_copy_pass import REASON
 from core.services.auto_select_rules import DEFAULT_RULES
-from qa.web._small_copy import write_small_copy
+from qa.web._small_copy import camera_exif, write_small_copy
 from scanner.dedup import HashResult
 from scanner.facts import Fingerprint
 from scanner.grey_store import GreyBytes, GreySigStore
@@ -40,33 +46,53 @@ def _rows(manifest: Path) -> dict[str, sqlite3.Row]:
         return {Path(r["source_path"]).name: r for r in db.execute("SELECT * FROM migration_manifest")}
 
 
+def _changed(source: Path, target: Path, change: str) -> Path:
+    shutil.copy(source, target)
+    with contextlib.closing(sqlite3.connect(target)) as db:
+        assert db.execute(change).rowcount >= 1
+        db.commit()
+        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    return target
+
+
 @pytest.fixture(scope="module")
 def scanned(tmp_path_factory) -> Path:
-    """One real scan with its facts: a scene with a copy and two other shots, a photo
-    with two byte copies, and a photo with a small copy that has no date."""
+    """One real scan with its facts, by the command line: a scene with a copy and two
+    other shots, a photo with byte copies, a photo with a small copy that has no date,
+    and a tiny copy, which the scan logs by its name.
+
+    The settings are not the defaults and change the result: the dots and the receipt
+    are one camera's shots of one moment, so only "content" keeps them apart, and the
+    priority decides which of the byte copies is the original."""
     root = tmp_path_factory.mktemp("replay")
-    photos = root / "family photos"
-    photos.mkdir()
-    _photo(photos / "one.jpg", 1)
-    _photo(photos / "one saved again.jpg", 1, quality=80)
-    _photo(photos / "two.jpg", 2, seconds=1, subsec="294")
-    _photo(photos / "much later.jpg", 3, seconds=86400, subsec="111")
+    old, new = root / "family photos" / "old", root / "family photos" / "new"
+    old.mkdir(parents=True)
+    new.mkdir()
+    _photo(old / "one.jpg", 1)
+    _photo(old / "one saved again.jpg", 1, quality=80)
+    _photo(old / "two.jpg", 2, seconds=1, subsec="294")
+    _photo(old / "much later.jpg", 3, seconds=86400, subsec="111")
     dots = Image.frombytes("RGB", (12, 9), random.Random(5).randbytes(12 * 9 * 3))
-    exif = Image.Exif()
-    exif[0x9003] = "2020:01:01 10:00:00"
-    dots.resize((800, 600)).save(photos / "dots.jpg", exif=exif)
-    shutil.copy(photos / "dots.jpg", photos / "dots copy.jpg")
-    shutil.copy(photos / "dots.jpg", photos / "dots second copy.jpg")
-    small = photos / "sent"
-    small.mkdir()
-    write_small_copy(small)
+    dots.resize((800, 600)).save(old / "dots.jpg", exif=camera_exif())
+    shutil.copy(old / "dots.jpg", new / "dots copy.jpg")
+    shutil.copy(old / "dots.jpg", new / "dots second copy.jpg")
+    photo, _ = write_small_copy(new)
+    with Image.open(photo) as image:
+        image.resize((300, 400)).save(new / "tiny.jpg", quality=78)
     request = {
-        "sources": {"family": str(photos)}, "output_path": "",
+        "sources": {"old": str(old), "new": str(new)}, "output_path": "",
+        "source_priority": {"old": 1, "new": 0}, "burst_grouping": "content",
         "auto_select_enabled": True, "auto_select_aggressive_delete": True,
     }
-    (root / "scan.json").write_text(json.dumps(request), encoding="utf-8")
-    assert _run("export", "--request", root / "scan.json", "--facts", root / "facts.sqlite",
-                "--out", root / "scan.sqlite") == 0
+    # Windows PowerShell puts a mark at the start of a UTF-8 file.
+    (root / "scan.json").write_text(json.dumps(request), encoding="utf-8-sig")
+    done = subprocess.run(
+        [sys.executable, tool.__file__, "export", "--request", root / "scan.json",
+         "--facts", root / "facts.sqlite", "--out", root / "scan.sqlite"],
+        capture_output=True, text=True, check=False, timeout=120,
+    )
+    assert done.returncode == 0, done.stdout
+    (root / "said.txt").write_text(done.stdout + done.stderr, encoding="utf-8")
     return root
 
 
@@ -76,6 +102,8 @@ def test_a_replay_is_the_scan_and_needs_no_photo(scanned, tmp_path, capfd):
     assert {"EXACT", "REVIEW_DUPLICATE", "KEEP"} <= {r["action"] for r in rows.values()}
     assert "delete" in {r["user_decision"] for r in rows.values()}
     assert REASON in {r["reason"] for r in rows.values()}
+    assert rows["dots.jpg"]["group_id"] != rows["a_photo.jpg"]["group_id"]
+    assert "duplicate of dots copy.jpg" in rows["dots.jpg"]["reason"]
 
     photos = scanned / "family photos"
     photos.rename(scanned / "gone")
@@ -85,9 +113,44 @@ def test_a_replay_is_the_scan_and_needs_no_photo(scanned, tmp_path, capfd):
         (scanned / "gone").rename(photos)
     capfd.readouterr()
     assert _run("compare", scanned / "scan.sqlite", tmp_path / "again.sqlite", "--same") == 0
-    said = capfd.readouterr()
-    assert "small-copy hint of 1 files" in said.out
-    assert "family" not in said.out + said.err and ".jpg" not in said.out + said.err
+    assert "small-copy hint of 1 files" in capfd.readouterr().out
+
+    # With the photos there it does not read them either: that would bring the hint back.
+    assert _run("replay", "--facts", scanned / "facts.sqlite", "--out", tmp_path / "third.sqlite") == 0
+    assert REASON not in {r["reason"] for r in _rows(tmp_path / "third.sqlite").values()}
+
+
+def test_the_export_names_no_file(scanned):
+    """The scan logs the tiny copy by its path, which must not get out."""
+    said = (scanned / "said.txt").read_text(encoding="utf-8")
+    assert "kept the facts of 10 files" in said
+    assert ".jpg" not in said and "family" not in said
+
+
+def test_a_log_line_does_not_break_a_good_run(monkeypatch, capfd):
+    """A Windows console refuses every write and flush once descriptor 2 leads
+    elsewhere, so nothing may reach the old ``sys.stderr`` meanwhile."""
+    nowhere = os.stat(os.devnull)
+
+    class Console(io.StringIO):
+        def write(self, text: str) -> int:
+            assert not os.path.samestat(os.fstat(2), nowhere)
+            return super().write(text)
+
+    console = Console()
+    monkeypatch.setattr(sys, "stderr", console)
+    sink = logger.add(console, catch=False)
+    try:
+        with tool._silent_log():
+            logger.warning("a name")
+            logging.getLogger("scanner").warning("a name")
+            print("a name", file=sys.stderr)
+            os.write(2, b"a name")  # as a worker process or a picture library does
+        assert console.getvalue() == "" == capfd.readouterr().err
+        logger.warning("heard again")
+        assert "heard again" in console.getvalue()
+    finally:
+        logger.remove(sink)
 
 
 def test_every_fact_comes_back(tmp_path):
@@ -137,47 +200,110 @@ def test_facts_that_do_not_fit_are_refused(scanned, tmp_path, capfd, damage):
     assert not (tmp_path / "again.sqlite").exists()
 
 
-def test_nothing_is_overwritten_or_written_into_the_repository(scanned, tmp_path):
-    lists = tmp_path / "my list.sqlite"
-    lists.write_bytes(b"the owner's decisions")
-    assert _run("replay", "--facts", scanned / "facts.sqlite", "--out", lists) == 2
-    assert lists.read_bytes() == b"the owner's decisions"
-    inside = tool.REPO / "again.sqlite"
+def test_nothing_is_overwritten(scanned, tmp_path):
+    mine = tmp_path / "my list.sqlite"
+    shutil.copy(scanned / "scan.sqlite", mine)
+    beside = tmp_path / "free.part"
+    beside.write_text("mine")
+    before = mine.read_bytes()
+    request, facts = scanned / "scan.json", scanned / "facts.sqlite"
+    assert _run("replay", "--facts", facts, "--out", mine) == 2
+    assert _run("export", "--request", request, "--facts", mine, "--out", tmp_path / "a.sqlite") == 2
+    assert _run("export", "--request", request, "--facts", tmp_path / "free", "--out", tmp_path / "a.sqlite") == 2
+    assert _run("export", "--request", request, "--facts", tmp_path / "one", "--out", tmp_path / "one") == 2
+    assert mine.read_bytes() == before and beside.read_text() == "mine"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["free.part", "my list.sqlite"]
+
+
+def test_nothing_is_written_into_a_checkout(scanned, tmp_path):
+    """Any checkout: the script is run from two."""
+    (tmp_path / "other" / "docs").mkdir(parents=True)
+    (tmp_path / "other" / ".git").write_text("gitdir: elsewhere")
+    inside = tmp_path / "other" / "docs" / "F"
     assert _run("replay", "--facts", scanned / "facts.sqlite", "--out", inside) == 2
-    assert not inside.exists()
+    assert _run("export", "--request", scanned / "scan.json", "--facts", inside, "--out", tmp_path / "a") == 2
+    assert _run("replay", "--facts", scanned / "facts.sqlite", "--out", tool.REPO / "again.sqlite") == 2
+    assert not inside.exists() and not (tool.REPO / "again.sqlite").exists()
 
 
-def test_an_error_names_no_file(scanned, tmp_path, capfd):
-    broken = tmp_path / "secret name.sqlite"
-    broken.write_bytes(b"not a database" * 100)
-    assert _run("compare", broken, scanned / "scan.sqlite") == 2
+@pytest.mark.parametrize("command", [
+    ["compare", "secret/family", "list.sqlite", "b.sqlite"],
+    ["replay", "--facts", "secret.sqlite", "--out", "secret/out.sqlite"],
+    ["compare", "secret.sqlite", "secret.sqlite"],
+    ["export", "--request", "secret.json", "--facts", "secret.f", "--out", "secret.o"],
+], ids=["a path without quotes", "no such folder", "no such file", "no such request"])
+def test_an_error_names_no_file(tmp_path, capfd, monkeypatch, command):
+    monkeypatch.chdir(tmp_path)
+    assert _run(*command) == 2
     said = capfd.readouterr()
     assert "ERROR" in said.out and "secret" not in said.out + said.err
 
 
+def test_an_unexpected_error_names_no_file(scanned, tmp_path, capfd, monkeypatch):
+    def full(*args: object, **options: object) -> None:
+        raise OSError(28, "No space left on device", "secret.sqlite")
+
+    monkeypatch.setattr(tool, "decide_and_write", full)
+    assert _run("replay", "--facts", scanned / "facts.sqlite", "--out", tmp_path / "a.sqlite") == 2
+    said = capfd.readouterr()
+    assert "OSError" in said.out and "secret" not in said.out + said.err
+
+
 @pytest.mark.parametrize(("change", "number"), [
-    ("UPDATE migration_manifest SET group_id = NULL, user_decision = '' WHERE source_path LIKE '%/dots copy.jpg'",
+    ("UPDATE migration_manifest SET group_id = NULL, user_decision = '' WHERE source_path LIKE '%dots copy.jpg'",
      "1 split"),
-    ("UPDATE migration_manifest SET user_decision = 'delete' WHERE source_path LIKE '%two.jpg'", "1 added"),
+    ("UPDATE migration_manifest SET user_decision = 'delete' WHERE source_path LIKE '%two.jpg'",
+     "Delete marks: 2 -> 3 (1 added"),
+    ("UPDATE migration_manifest SET match_confidence = 'high' WHERE source_path LIKE '%two.jpg'",
+     "Keep best would mark: 3 -> 4 (1 added"),
     ("DELETE FROM migration_manifest WHERE source_path LIKE '%much later.jpg'", "1 missing"),
-], ids=["a group is split", "a mark is added", "a file is missing"])
+], ids=["a group is split", "a mark is added", "Keep best would mark more", "a file is missing"])
 def test_compare_refuses_what_the_owner_does_not_allow(scanned, tmp_path, capfd, change, number):
-    after = tmp_path / "after.sqlite"
-    shutil.copy(scanned / "scan.sqlite", after)
-    with contextlib.closing(sqlite3.connect(after)) as db:
-        assert db.execute(change).rowcount == 1
-        db.commit()
-        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    after = _changed(scanned / "scan.sqlite", tmp_path / "after.sqlite", change)
     assert _run("compare", scanned / "scan.sqlite", after) == 1
     assert number in capfd.readouterr().out
 
 
+def test_compare_refuses_other_files_and_groups_with_nothing_left(scanned, tmp_path):
+    less = _changed(scanned / "scan.sqlite", tmp_path / "less.sqlite",
+                    "DELETE FROM migration_manifest WHERE source_path LIKE '%much later.jpg'")
+    assert _run("compare", less, scanned / "scan.sqlite") == 1
+    gone = _changed(scanned / "scan.sqlite", tmp_path / "gone.sqlite",
+                    "UPDATE migration_manifest SET user_decision = 'delete' WHERE group_id IS NOT NULL")
+    assert _run("compare", gone, gone) == 1
+    empty = _changed(scanned / "scan.sqlite", tmp_path / "empty.sqlite", "DELETE FROM migration_manifest")
+    assert _run("compare", empty, empty) == 2
+    assert _run("compare", empty, empty, "--same") == 2
+
+
+def test_a_list_open_in_the_app_is_not_judged_and_not_touched(scanned, tmp_path, capfd):
+    """Its latest changes lie in a file beside it, also beside the target of a link."""
+    mine = tmp_path / "list.sqlite"
+    shutil.copy(scanned / "scan.sqlite", mine)
+    with contextlib.closing(sqlite3.connect(mine)) as app:
+        app.execute("PRAGMA journal_mode = WAL")
+        app.execute("UPDATE migration_manifest SET user_decision = 'delete'")
+        app.commit()
+        assert _run("compare", scanned / "scan.sqlite", mine) == 2
+        assert "close the app" in capfd.readouterr().out
+        if os.name != "nt":  # a link needs special rights there
+            (tmp_path / "link").symlink_to(mine)
+            assert _run("compare", scanned / "scan.sqlite", tmp_path / "link") == 2
+    closed = tmp_path / "closed.sqlite"
+    shutil.copy(scanned / "scan.sqlite", closed)
+    assert _run("compare", closed, closed, "--same") == 0
+    assert not list(tmp_path.glob("closed.sqlite-*"))
+
+
 def test_compare_lets_groups_grow_but_not_when_asked_for_the_same(scanned, tmp_path):
-    after = tmp_path / "after.sqlite"
-    shutil.copy(scanned / "scan.sqlite", after)
-    with contextlib.closing(sqlite3.connect(after)) as db:
-        db.execute("UPDATE migration_manifest SET group_id = 'one' WHERE group_id IS NOT NULL")
-        db.commit()
-        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    assert _run("compare", scanned / "scan.sqlite", after) == 0
-    assert _run("compare", scanned / "scan.sqlite", after, "--same") == 1
+    scan = scanned / "scan.sqlite"
+    # The two groups with nothing to mark become one, as a moved camera would join them.
+    apart = _changed(scan, tmp_path / "apart.sqlite", "UPDATE migration_manifest SET action = '',"
+                     " user_decision = '', match_confidence = NULL")
+    grown = _changed(apart, tmp_path / "grown.sqlite",
+                     "UPDATE migration_manifest SET group_id = 'one' WHERE group_id IS NOT NULL")
+    assert _run("compare", apart, grown) == 0
+    assert _run("compare", apart, grown, "--same") == 1
+    scored = _changed(scan, tmp_path / "scored.sqlite", "UPDATE migration_manifest SET score = 0.123"
+                      " WHERE source_path LIKE '%tiny.jpg'")
+    assert _run("compare", scan, scored, "--same") == 1
