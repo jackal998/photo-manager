@@ -29,10 +29,10 @@ import {
   type FileChange,
 } from "../lib/undoRows";
 import type { ListOnScreen } from "./listOnScreen";
+import { lookAt } from "./pressInList";
 import {
   aboutFiles,
   isLockRefusal,
-  lookAt,
   stoppedByLock,
   type Outcome,
   type Presses,
@@ -112,8 +112,13 @@ export function createGroupDecisionActions(
   }
 
   /** "It still needs your look" is only true while no decision holds. */
-  function notSavedName(groupNumber: number, filePaths: readonly string[], wasLeft: boolean) {
-    const { groups, confirmBelow } = get().manifest;
+  function notSavedName(
+    groupNumber: number,
+    filePaths: readonly string[],
+    wasLeft: boolean,
+    groups: readonly Group[] = get().manifest.groups
+  ) {
+    const { confirmBelow } = get().manifest;
     const now = findGroup(groups, groupNumber, filePaths);
     const isLeft =
       now === undefined
@@ -203,7 +208,7 @@ export function createGroupDecisionActions(
       files: filePaths,
       undoId: id,
       isDecision: true,
-      name: () => notSavedName(groupNumber, filePaths, wasLeft),
+      name: (now) => notSavedName(groupNumber, filePaths, wasLeft, now),
       // With the answer: the files that are now as the window showed them. When its
       // Undo is on its way, only what that one will bring back as shown.
       sets: (saved = decision) => {
@@ -238,8 +243,8 @@ export function createGroupDecisionActions(
         if (source !== "view") state.toast = decisionToast(decision, id);
         else if (isGroupToast(state.toast)) state.toast = null;
       },
-      send: async (now): Promise<GroupDecision> => {
-        [had, hadHandled] = [rowsOf(now, filePaths), groupOf(now, filePaths)?.handled === true];
+      send: async (now, undoTo): Promise<GroupDecision> => {
+        [had, hadHandled] = [rowsOf(undoTo, filePaths), groupOf(now, filePaths)?.handled === true];
         const saved = await postDecideGroup({
           manifest_path: manifestPath,
           file_paths: filePaths,
@@ -271,7 +276,9 @@ export function createGroupDecisionActions(
       outcome.error.code === "group_changed" &&
       listOnScreen.isOpen(manifestPath)
     ) {
-      return listHadChanged(manifestPath);
+      // It is told as not saved. A load would take that away, and what else is told.
+      await listOnScreen.reread(manifestPath);
+      return { ok: false, reason: "group_changed" };
     }
     return resultOf(outcome);
   }

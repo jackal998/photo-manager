@@ -56,7 +56,7 @@ const ERROR_CODES: Record<string, [string, string]> = {
   ],
   group_changed: [
     "web.error.group_changed",
-    "The list had changed in another window, so nothing was marked. It is up to date now.",
+    "The list had changed in another window, so nothing was marked. Look at it and try again.",
   ],
   list_changed: [
     "web.error.list_changed",

@@ -626,7 +626,7 @@ export interface AppActions {
    * LockConfirmDialog's "Unlock & Apply" re-run. A second 409 for a row locked
    * after the dialog opened reopens the dialog, naming only that row.
    *
-   * ``opts.sending`` gets the list as the server has it when the marks go out, and
+   * ``opts.sending`` gets the list that an Undo may go back to when the marks go out, and
    * ``opts.undoId`` is the message that will offer to take them back.
    *
    * Resolves ``true`` when the marks are saved (or there was nothing to do).

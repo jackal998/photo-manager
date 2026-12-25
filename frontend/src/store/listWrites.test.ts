@@ -610,7 +610,7 @@ class RandomUser {
 
   /** The next press after a read that failed: nothing goes wrong any more. */
   async pressAtLast(): Promise<void> {
-    this.witness.travelling(false);
+    this.witness.messagesEnd();
     this.story.push("lock /best1");
     void store().setLocks(["/best1"], true);
     await settle();
@@ -695,5 +695,13 @@ describe("any order of presses, answers and failures", () => {
     [2033961, "an Undo that did nothing did not send what a later one saved"],
   ])("longer, seed %i: %s", async (seed) => {
     expect(await play(seed, { steps: 40 })).toEqual([]);
+  });
+
+  it.each([
+    [26188, "the marks that come with opening a list, when their answer got lost", {}],
+    [6377, "a mark that comes up next to a message about something else", {}],
+    [9225, "an Undo after a read that failed", { isOnBadLine: true, steps: 40 }],
+  ])("seed %i, which once went wrong unseen: %s", async (seed, _what, how) => {
+    expect(await play(seed, how)).toEqual([]);
   });
 });

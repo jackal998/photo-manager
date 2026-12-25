@@ -96,6 +96,15 @@ export function setRows(
   };
 }
 
+/** Nothing in it is marked for delete any more. */
+export function withoutDeletes(groups: Group[]): Group[] {
+  const marked = groups
+    .flatMap((group) => group.items)
+    .filter((row) => row.user_decision === "delete")
+    .map((row) => row.file_path);
+  return markFiles(marked, "")(groups);
+}
+
 /** What POST /api/action/decide-group does to the group of `filePath`. */
 export function decideGroupOf(
   filePath: string,

@@ -32,6 +32,12 @@ const list = () => server.lists.get(LIST)!;
 const inFile = (path: string) => list().rows.find((row) => row.path === path)!;
 const settle = () => new Promise<void>((resolve) => globalThis.setImmediate(resolve));
 const keepBest = (n: number) => void store().keepBest(n, { askAboutLocks: false });
+const setAction = (action: string) => {
+  useAppStore.setState((s) => {
+    Object.assign(s.action, { field: "File Name", pattern: "dup1", action });
+  });
+  void store().applyBulkDecide();
+};
 /** Any press about something else: the list is read again after it. */
 const pressElsewhere = () => void store().setLocks(["/best3"], true);
 
@@ -178,8 +184,157 @@ describe("a decision of which nobody knows whether it was saved", () => {
   });
 });
 
+describe("what was not known is told once, and stays until the user presses again", () => {
+  it.each([
+    ["while another list was open", 1, GROUP_1, "Group 1 saved after all"],
+    ["just before another list was opened", 0, "Group 1 saved after all", null],
+  ])("when the answer got lost %s", async (_when, first, said, later) => {
+    keepBest(1);
+    void store().loadManifest(OTHER);
+    await settle();
+    for (const at of first === 1 ? [1, 1, 0] : [0]) {
+      server.travelling[at].step(server.travelling[at].list === LIST ? "answer-lost" : null);
+      await settle();
+    }
+    if (first === 0) {
+      expect(server.travelling.map((one) => one.route)).toEqual(["/api/manifest", "/api/manifest"]);
+      for (let i = 0; i < 2; i++) {
+        server.travelling.find((one) => one.list === OTHER)!.step(null);
+        await settle();
+      }
+    }
+    await answerAll();
+    expect([store().manifest.path, error()]).toEqual([OTHER, `Other list: ${said}`]);
+    void store().loadManifest(LIST);
+    await answerAll();
+    expect([shown("/dup1"), error()]).toEqual(["delete", later]);
+    pressElsewhere();
+    await answerAll();
+    expect(error()).toBeNull();
+  });
+
+  it("when the next decision is refused because its group has other files by now", async () => {
+    keepBest(1);
+    await lose();
+    pressElsewhere();
+    await step();
+    await step();
+    expect(server.travelling[0].route).toBe("/api/manifest");
+    keepBest(2);
+    // In another window.
+    list().rows.push({ ...rows("2")[0], path: "/more2" });
+    const told: (string | null)[] = [];
+    const stop = useAppStore.subscribe(({ manifest }) => {
+      if (shown("/dup1") === "delete") told.push(manifest.error);
+    });
+    await answerAll();
+    stop();
+    expect(told).not.toContain(null);
+    expect(shown("/more2")).toBe("");
+    expect(error()).toContain("Group 1 saved after all");
+    expect(error()).toMatch(/Group 2 not saved.*409 Conflict: group_changed/);
+  });
+
+  it("when an older mark comes back, because the one pressed after it was not saved", async () => {
+    void store().setDecisions(["/dup1"], "delete");
+    void store().setDecisions(["/dup1"], "ignore");
+    await step("answer-lost");
+    await step("refused");
+    await answerAll();
+    expect([shown("/dup1"), inFile("/dup1").decision]).toEqual(["delete", "delete"]);
+    expect(error()).toContain("1 file saved after all");
+    expect(error()).toContain("1 file not saved");
+  });
+
+  it("when only a part of it is in the list: nobody knows who has changed the rest", async () => {
+    void store().setDecisions(["/dup1", "/dup2"], "delete");
+    await lose();
+    inFile("/dup2").decision = "ignore"; // In another window.
+    pressElsewhere();
+    await answerAll();
+    expect([shown("/dup1"), shown("/dup2")]).toEqual(["delete", "ignore"]);
+    expect(error()).toBe("2 files not known: Failed to fetch");
+  });
+
+  it("when the list is opened again at the same time, and that fails", async () => {
+    inFile("/dup3").locked = true; // In another window.
+    void store().setDecisions(["/dup3"], "delete");
+    void store().loadManifest(LIST);
+    await step();
+    await step();
+    expect(error()).toContain("1 file not saved: 409 Conflict: locked_paths");
+    await step("refused");
+    expect(error()).toMatch(/1 file not saved: 409 Conflict: locked_paths\nAlso: .*locked$/);
+  });
+
+  it("when Set Action tells it in its dialog, which was closed before", async () => {
+    setAction("delete");
+    await lose();
+    expect(error()).toContain("Set Action not known");
+    useAppStore.setState((s) => void (s.action.actionDialogOpen = true));
+    pressElsewhere();
+    await answerAll();
+    expect([store().action.actionError, error()]).toEqual([
+      "Set Action not known: Failed to fetch",
+      null,
+    ]);
+  });
+});
+
+describe("a delete mark that was cleared, and only that answer got lost", () => {
+  const presses: [string, () => unknown, () => unknown][] = [
+    [
+      "a toolbar mark",
+      () => {
+        store().setSelection(["/dup1"]);
+        return store().applyBulkDecision("ignore");
+      },
+      () => store().undoBulk(),
+    ],
+    ["Set Action", () => setAction("__ignore__"), () => store().undoBulk()],
+  ];
+  beforeEach(async () => {
+    void store().setDecisions(["/dup1"], "delete");
+    await answerAll();
+    void store().setDecisions(["/dup1"], "");
+    await lose();
+    // The window has not read that it is clear by now.
+    expect([inFile("/dup1").decision, shown("/dup1")]).toEqual(["", "delete"]);
+  });
+
+  it.each(presses)("does not come back with the Undo of %s", async (_name, press, undo) => {
+    void press();
+    await answerAll();
+    expect(inFile("/dup1").decision).toBe("ignore");
+    void undo();
+    await answerAll();
+    expect(inFile("/dup1").decision).toBe("");
+  });
+
+  it("does not come back with the Undo of a decision whose answer got lost as well", async () => {
+    void store().decideGroup({ groupNumber: 1, deletePaths: [], lockPaths: [], source: "keep-all" });
+    await lose();
+    pressElsewhere();
+    await answerAll();
+    void store().undoGroupDecision();
+    await answerAll();
+    expect([inFile("/dup1").decision, list().handled.has("1")]).toEqual(["", false]);
+  });
+});
+
 describe("Undo of a decision of which nobody knows whether it was saved", () => {
   const undo = () => store().undoGroupDecision();
+
+  it("that was never sent is not told as saved", async () => {
+    keepBest(1);
+    await lose("refused");
+    void undo();
+    await lose("answer-lost"); // the read before it is sent
+    expect(error()).toContain("Undo not known");
+    pressElsewhere();
+    await answerAll();
+    expect(error()).toBe("Group 1 not saved, still left: HTTP 500: database is locked");
+  });
 
   it("reads the list first and takes the marks back when they are there", async () => {
     keepBest(1);
@@ -254,10 +409,7 @@ describe("other presses of which nobody knows whether they were saved", () => {
   });
 
   it("Set Action is not known for good: the list cannot say what it did", async () => {
-    useAppStore.setState((s) => {
-      Object.assign(s.action, { field: "File Name", pattern: "dup1", action: "delete" });
-    });
-    void store().applyBulkDecide();
+    setAction("delete");
     await lose();
     expect(error()).toBe("Set Action not known: Failed to fetch");
     pressElsewhere();
@@ -270,10 +422,7 @@ describe("other presses of which nobody knows whether they were saved", () => {
   });
 
   it("Set Action is told as well when the list can be read at once", async () => {
-    useAppStore.setState((s) => {
-      Object.assign(s.action, { field: "File Name", pattern: "dup1", action: "delete" });
-    });
-    void store().applyBulkDecide();
+    setAction("delete");
     await step("answer-lost");
     await answerAll();
     expect(shown("/dup1")).toBe("delete");

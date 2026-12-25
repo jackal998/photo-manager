@@ -145,6 +145,25 @@ describe("an Undo brings back no mark that the user has changed since", () => {
     expect(error()).toContain("Undo not saved");
   });
 
+  it("reads the list first when the answer of an Execute can have missed its action", async () => {
+    mark("/dup3", "delete");
+    await answerAll();
+    void store().executeDecisions({ scopePaths: ["/dup3"] });
+    await step(); // It is done, and its answer is on the way.
+    bulkMark("/dup1");
+    await settle();
+    const last = () => server.travelling.at(-1)!;
+    last().step(null);
+    await settle();
+    last().step(null);
+    await settle();
+    expect(store().toast).toMatchObject({ kind: "bulk-decision" });
+    void store().setLocks(["/best2"], true);
+    void store().undoBulk();
+    await answerAll();
+    expect(marks("/dup1")).toEqual([""]);
+  });
+
   it("a decision pressed since counts, also when that one was taken back", async () => {
     setAction("__ignore__", "dup2");
     void store().keepBest(2, { askAboutLocks: false });

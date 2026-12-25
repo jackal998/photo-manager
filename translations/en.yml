@@ -588,7 +588,7 @@ web:
     marks_not_saved: "A change could not be saved, so nothing was deleted. Look at the list and try again."
     reveal_failed: "The file manager could not be opened."
     already_running: "An action is already running — wait for it to finish."
-    group_changed: "The list had changed in another window, so nothing was marked. It is up to date now."
+    group_changed: "The list had changed in another window, so nothing was marked. Look at it and try again."
     list_changed: "The list had changed since this window read it, so nothing was deleted. It is up to date now: look at it and try again."
     other_list: "In the list you had open before: {error}"
     list_not_loaded: "Your choice is saved, but the list could not be loaded again. Open it again to see it."
