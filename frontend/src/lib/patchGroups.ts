@@ -34,16 +34,30 @@ export function changedHere(groups: Group[], change: Change, answer: Group[] = [
 }
 
 function findSameFiles(groups: readonly Group[]): (group: Group) => Group | undefined {
-  let byFirstFile: Map<string, Group> | null = null;
+  // In some lists a file is in two groups, and can be the first one in both.
+  let byFirstFile: Map<string, Group[]> | null = null;
   return (group) => {
     if (group.items.length === 0) return undefined;
-    byFirstFile ??= new Map(groups.map((one) => [one.items[0]?.file_path, one]));
-    const found = byFirstFile.get(group.items[0].file_path);
-    const isSame =
-      found?.items.length === group.items.length &&
-      found.items.every((row, i) => row.file_path === group.items[i].file_path);
-    return isSame ? found : undefined;
+    byFirstFile ??= groupedByFirstFile(groups);
+    return byFirstFile
+      .get(group.items[0].file_path)
+      ?.find(
+        ({ items }) =>
+          items.length === group.items.length &&
+          items.every((row, i) => row.file_path === group.items[i].file_path)
+      );
   };
+}
+
+function groupedByFirstFile(groups: readonly Group[]): Map<string, Group[]> {
+  const byFirstFile = new Map<string, Group[]>();
+  for (const group of groups) {
+    const first = group.items[0]?.file_path;
+    const others = byFirstFile.get(first);
+    if (others === undefined) byFirstFile.set(first, [group]);
+    else others.push(group);
+  }
+  return byFirstFile;
 }
 
 const withoutSuggestion = (group: Group): Group => ({

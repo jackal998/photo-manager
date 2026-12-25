@@ -68,6 +68,10 @@ const ERROR_CODES: Record<string, [string, string]> = {
   ],
   none_kept: [
     "web.error.none_kept",
+    "No file of this group would be kept, so nothing was marked. Choose the file to keep yourself.",
+  ],
+  none_kept_for_lock: [
+    "web.error.none_kept_for_lock",
     "No file of this group would be kept, so nothing was marked. A locked file in it is marked for delete and stays so: unlock it to keep it.",
   ],
   list_not_loaded: [

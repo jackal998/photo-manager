@@ -67,6 +67,8 @@ export interface Presses {
   last(): number;
   /** A decision for a group that cannot be made now: nothing is sent, and it is told. */
   cannot(press: { list: string; files: readonly string[]; name: string; error: unknown }): void;
+  /** All is as this press wants it: nothing is sent, and older messages go. */
+  alreadySo(list: string): void;
   /** Ask the user, about this or (null) in a dialog of its own. */
   ask(question: LockConflict | null, also?: (state: AppStore) => void): true;
 }
@@ -169,6 +171,11 @@ export function createPresses(set: ImmerSetFn, listOnScreen: ListOnScreen): Pres
   const messages = createPressMessages();
 
   const next = () => (last += 1);
+  /** An error of an earlier press must not stand next to this one (#718). */
+  function startAgain(state: AppStore, list: string): void {
+    messages.startAgain(state, list, state.execute.lockConflict);
+    closeQuestion(state);
+  }
   const hasSome = ({ sets }: Sent, files: readonly string[]) =>
     files.length > 0 && files.some((file) => sets().has(file));
 
@@ -372,11 +379,7 @@ export function createPresses(set: ImmerSetFn, listOnScreen: ListOnScreen): Pres
           return args.send(groups, ...undo);
         },
         pressed: (state) => {
-          // An error of an earlier press must not stand next to this one (#718).
-          if (!isTail) {
-            messages.startAgain(state, list, state.execute.lockConflict);
-            closeQuestion(state);
-          }
+          if (!isTail) startAgain(state, list);
           pressed?.(state);
         },
       });
@@ -406,11 +409,11 @@ export function createPresses(set: ImmerSetFn, listOnScreen: ListOnScreen): Pres
       next();
       touch(list, files, { isDecision: true });
       set((state) => {
-        messages.startAgain(state, list, state.execute.lockConflict);
-        closeQuestion(state);
+        startAgain(state, list);
         messages.say(state, { about: {}, list, said: "not saved", name, error });
       });
     },
+    alreadySo: (list) => set((state) => startAgain(state, list)),
     ask(question, also) {
       next();
       // Asked before anything was sent. The other questions are about a press that was.

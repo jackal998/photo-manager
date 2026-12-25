@@ -44,6 +44,15 @@ describe("a change that the window makes by itself", () => {
     expect(changedHere(groups, withoutFiles(["/a1", "/b1"]))).toEqual([groups[1]]);
   });
 
+  it("keeps the suggestions of two groups that begin with the same file", () => {
+    const groups = [
+      group(1, [row("both", "keep"), row("a1", "delete")]),
+      group(2, [row("both", "keep"), row("a2", "delete")]),
+    ];
+    const marked = changedHere(groups, markFiles(["/a1", "/a2"], "delete"));
+    expect(marked.map(says)).toEqual(groups.map(says));
+  });
+
   it("goes on without one after the next change, until the list is read", () => {
     const left = changedHere(list(), withoutFiles(["/best1"]));
     expect(says(changedHere(left, markFiles(["/a1"], "delete"))[0])).toBe("a1:null b1:null old");

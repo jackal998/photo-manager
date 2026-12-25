@@ -389,8 +389,8 @@ describe("Execute", () => {
         expect(shown()).toBe(read(saved().view()));
       });
 
-      it("it marks nothing and says so while nobody knows which one is the best", async () => {
-        // The server could not read the list after Execute (execute_service.py).
+      /** The server could not read the list after Execute (execute_service.py). */
+      function answerWithoutList(): void {
         const { answer: usual } = SavedList.prototype;
         vi.spyOn(SavedList.prototype, "answer").mockImplementation(function (
           this: SavedList,
@@ -400,6 +400,28 @@ describe("Execute", () => {
           const said = usual.call(this, route, body) as object;
           return route === "/api/execute" ? { ...said, groups: [] } : said;
         });
+      }
+
+      it("its message goes when the next press finds all as wanted", async () => {
+        serve({ [LIST]: [...group("1", { other: { suggestion: "delete" } }), ...group("2")] });
+        await open();
+        await pressKeepBest();
+        answerWithoutList();
+        void store().executeDecisions({ scopePaths: ["/dup1"] });
+        await settle();
+        await step();
+        void store().setDecisions(["/best2"], ""); // in the dialog, while Execute runs
+        await answerOthers();
+        await answerExecute();
+        await pressKeepBest();
+        expect(store().manifest.error).toBe("Group 1 not saved: 409 Conflict: suggestion_not_known");
+        await pressKeepBest();
+        expect(shown().split("\n")[0]).toBe("1 handled: best1:locked other1:delete");
+        expect(store().manifest.error).toBeNull();
+      });
+
+      it("it marks nothing and says so while nobody knows which one is the best", async () => {
+        answerWithoutList();
         await executeBest();
         await pressKeepBest();
         expect(shown().split("\n")[0]).toBe("1: dup1 other1");
@@ -425,7 +447,7 @@ describe("Keep best on a group whose best copy is locked and marked for delete",
     expect(shown()).toBe("1: best1:delete:locked dup1 other1");
     expect(read(saved().view())).toBe(shown());
     expect(store().manifest.error).toBe(
-      "Group 1 not saved, still left: 409 Conflict: none_kept"
+      "Group 1 not saved, still left: 409 Conflict: none_kept_for_lock"
     );
   };
 

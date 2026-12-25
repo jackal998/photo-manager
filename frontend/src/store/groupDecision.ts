@@ -58,6 +58,7 @@ type GroupDecisionActions = Pick<
 /** lib/apiErrorText.ts turns these into words. */
 const NO_SUGGESTION = "409 Conflict: suggestion_not_known";
 const NONE_KEPT = "409 Conflict: none_kept";
+const NONE_KEPT_FOR_LOCK = "409 Conflict: none_kept_for_lock";
 
 const areAllDelete = (rows: readonly RowState[]) =>
   rows.every((row) => row.decision === "delete");
@@ -178,13 +179,16 @@ export function createGroupDecisionActions(
 
     const before = items.map(rowState);
     const after = rowsAfter(items, wanted, confirmedLocked);
-    // Keep best always keeps a file, but one that is left alone for its lock can be marked
-    // for delete. Without it no file would stay, and nobody has asked for that.
+    // Keep best always keeps a file. But one that is left alone for its lock can be marked
+    // for delete, and without a suggestion the only file kept can be the clip of a photo
+    // that goes. Then no file would stay, and nobody has asked for that.
     const keepsOne = source === "keep-best" || lockedLeft > 0;
     if (keepsOne && areAllDelete(after) && !areAllDelete(before)) {
       const name = notSavedName(groupNumber, filePaths, true);
-      presses.cannot({ list: manifestPath, files: filePaths, name, error: new Error(NONE_KEPT) });
-      return { ok: false, reason: "failed", isLast: true, isLocked: true };
+      const isLocked = lockedLeft > 0;
+      const error = new Error(isLocked ? NONE_KEPT_FOR_LOCK : NONE_KEPT);
+      presses.cannot({ list: manifestPath, files: filePaths, name, error });
+      return { ok: false, reason: "failed", isLast: true, isLocked };
     }
     const wasHandled = group.handled ?? false;
     const rowsChange = changedRows(before, after).length > 0;
@@ -192,6 +196,7 @@ export function createGroupDecisionActions(
       // A second press writes nothing, and the Undo of the first one stays. Its
       // message starts again, so there is time to press it.
       decidedAgain(get(), groupNumber, filePaths);
+      presses.alreadySo(manifestPath);
       set((state) => {
         if (state.groupDecision?.groupNumber !== groupNumber) return;
         if (isGroupToast(state.toast) && state.toast !== null) state.toast.id = nextToastId();
