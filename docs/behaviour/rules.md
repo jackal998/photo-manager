@@ -195,9 +195,9 @@ code decides it, and which test or scenario pins it.
 - **Pins:** `tests/test_dedup_rule_toggles.py::TestBurstRule::test_burst_off_keeps_classifier_verdicts`, `tests/test_dedup_rule_toggles.py::TestBurstRule::test_burst_off_leaves_group_ids_unchanged`
 - **Status:** pinned
 
-### R-SCAN-10 — With the screenshot rule off, a match between two PNGs is not capped at low confidence; shot time is never read
+### R-SCAN-10 — With the screenshot rule off, a match between two PNGs is not capped at low confidence, whatever the shot times say
 
-- **Rule:** With the screenshot rule (B7; on in v1, off by default since GROUPING 16) turned off, a match between two PNGs is judged like a photo. Shot time is not read (GROUPING 14: a grouping verdict is decided on content). With the rule on, a pair of PNGs whose pixels are not identical is capped at low too; a pixel-identical pair is `EXACT` (GROUPING 12). Takes effect at the next scan.
+- **Rule:** With the screenshot rule (B7; on in v1, off by default since GROUPING 16) turned off, a match between two PNGs is judged like a photo. Shot time does not decide a match (GROUPING 14: content does); it only names a copy another shot (`R-SCAN-19`). With the rule on, a pair of PNGs whose pixels are not identical is capped at low too; a pixel-identical pair is `EXACT` (GROUPING 12). Takes effect at the next scan.
 - **Owning code:** `scanner/dedup.py::_demotion_note`
 - **Pins:** `tests/test_dedup_rule_toggles.py::TestScreenshotRule::test_screenshot_demotion_off_near_dup_png_is_high`, `tests/test_dedup_rule_toggles.py::TestScreenshotRule::test_screenshot_off_near_pngs_group_whatever_the_shot_times`
 - **Status:** pinned
@@ -249,6 +249,13 @@ code decides it, and which test or scenario pins it.
 - **Rule:** The comparison of `R-SCAN-17` also covers a pair with a pHash 12 to 16 apart, a pair with only the dHash near, and a pair with a dark or flat picture (contrast below the quality gate) and one of the two hashes near. Here light and edges must fit better, for a dark pair the edges most, and both pictures must hold enough detail: the moon or a lamp on black, a bare wall and an almost black shot join nothing this way. The rest is as in `R-SCAN-17`: no PNG, no duplicate verdict, groups are merged and never split. With a pHash setting below the default the wider look is off.
 - **Owning code:** `scanner/hash_search.py::far_pairs`, `scanner/dedup.py::_far_candidates`, `scanner/camera_moved.py::surely_same_scene`
 - **Pins:** `tests/test_dedup_far_scene.py::test_a_small_move_of_the_camera_keeps_two_shots_together`, `tests/test_dedup_far_scene.py::test_a_half_match_is_not_enough`, `tests/test_dedup_far_scene.py::test_pictures_with_next_to_nothing_on_them_stay_apart`, `tests/test_dedup_far_scene.py::test_groups_are_only_merged_and_every_verdict_stays`, `tests/test_dedup_far_scene.py::test_a_stricter_setting_does_not_look_further`
+- **Status:** pinned
+
+### R-SCAN-19 — An exact copy that the camera's clock shows to be another shot is named similar, and nothing else changes
+
+- **Rule:** A row that the scan judges to be the same picture as its original gets `REVIEW_DUPLICATE` instead of `EXACT` when both files have a capture time and the same camera make and model, and the parts of the two times below a second differ by more than rounding explains. Nothing else in a date counts: whole seconds, hours and days change when a tool or a service rewrites it. The same bytes, or the same fingerprint of everything but metadata (`R-SCAN-15`), stay `EXACT` whatever the dates say, and so does a pair with no date, no camera or no part below a second on one side (only zeros count as none). The group, the confidence, the marks of auto-select and **Keep best** stay as they were: the new name is given after auto-select, and a row that is marked because the same picture stays keeps `EXACT`.
+- **Owning code:** `scanner/other_shot.py::is_other_shot`, `scanner/dedup.py::_note_other_shots`, `core/services/auto_select.py::call_other_shots_similar`
+- **Pins:** `tests/test_other_shot.py::test_another_shot_is_similar_and_never_marked`, `tests/test_other_shot.py::test_a_copy_with_another_date_stays_exact`, `tests/test_other_shot.py::test_equal_picture_data_outranks_the_dates`, `tests/test_other_shot.py::test_no_proof_of_two_shots`, `tests/test_other_shot.py::test_which_digits_name_another_moment`, `tests/test_other_shot.py::test_the_new_name_adds_no_delete_mark`, `tests/test_other_shot.py::test_a_marked_copy_of_the_kept_file_stays_exact`
 - **Status:** pinned
 
 ### R-SCAN-16 — A smaller copy without a date is named for the review and never marked

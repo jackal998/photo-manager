@@ -441,6 +441,26 @@ def doubt_unproven_copies(
     return {row.source_path for row in doubted}
 
 
+def call_other_shots_similar(rows: list, deletes: Collection[str]) -> int:
+    """GROUPING 23: turn every ``EXACT`` row that is another shot than its original
+    (``other_shot``) into a ``REVIEW_DUPLICATE``. Return how many.
+
+    Runs last and leaves ``match_confidence`` alone, so no mark and no "Keep best" can
+    change: before auto-select, a shot that stays for its new name would prove its own
+    byte copy, which was never marked before, and that copy would go. A row that is
+    marked because a file that stays is the same picture remains ``EXACT``: it is a
+    copy of that one."""
+    marked = set(deletes)
+    copies = marked - _without_a_twin(rows, marked)
+    changed = [
+        row for row in rows
+        if row.other_shot and row.action == "EXACT" and row.source_path not in copies
+    ]
+    for row in changed:
+        row.action = "REVIEW_DUPLICATE"
+    return len(changed)
+
+
 def identical_to_keeper(
     rows: list, keepers: set[str], *, confirm_below: str
 ) -> set[str]:
