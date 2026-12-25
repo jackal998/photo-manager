@@ -1,10 +1,12 @@
-"""Action routes: POST /api/action/bulk-decide, POST /api/action/apply-best-copy.
+"""Action routes: POST /api/action/bulk-decide, POST /api/action/apply-best-copy,
+POST /api/action/decide-group.
 
 bulk-decide applies a pattern-matched decision or lock mutation to all rows in
 a manifest that match the given field + pattern. apply-best-copy (#744) is
 scoped to a single already-loaded group (like PATCH /api/decision, not
 pattern-resolved) — see its own docstring / core.app_service.action_service.
-apply_best_copy for the keeper-selection semantics.
+apply_best_copy for the keeper-selection semantics. decide-group saves the user's own
+decision for one whole group (core.app_service.group_decision).
 
 Security model
 --------------
@@ -32,7 +34,13 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
 
-from app.web.models import ApplyBestCopyRequest, BulkDecideRequest, BulkDecideResult
+from app.web.models import (
+    ApplyBestCopyRequest,
+    BulkDecideRequest,
+    BulkDecideResult,
+    DecideGroupRequest,
+    DecideGroupResult,
+)
 
 router = APIRouter()
 
@@ -211,4 +219,59 @@ def _run_apply_best_copy(
         skip_locked=skip_locked,
         shown_state=shown_state,
         file_paths=file_paths,
+    )
+
+
+# ---------------------------------------------------------------------------
+# POST /api/action/decide-group
+# ---------------------------------------------------------------------------
+
+
+@router.post("/api/action/decide-group")
+async def post_decide_group(body: DecideGroupRequest) -> DecideGroupResult:
+    """Save the user's decision for one whole group and mark the group handled.
+
+    Files in delete_paths are marked for delete, files in lock_paths are kept and
+    locked, and a delete mark on any other file of the group is taken off.
+
+    Returns:
+        200 DecideGroupResult (the group's files before and after)
+        404 manifest not found
+        409 locked_paths (a locked file would change and is not named in
+            confirmed_locked) — same detail shape as bulk-decide's 409
+        409 group_changed (the group holds other files now than file_paths)
+        422 delete_paths and lock_paths overlap or name other files, file_paths
+            names a file twice, or other error
+        Nothing is written unless the answer is 200.
+    """
+    try:
+        result = await asyncio.get_running_loop().run_in_executor(None, _run_decide_group, body)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        args = exc.args
+        if args and args[0] == "locked_paths":
+            detail: dict = {"code": "locked_paths", "locked_paths": args[1]}
+            if len(args) > 2:
+                detail["matched_total"] = args[2]
+            raise HTTPException(status_code=409, detail=detail) from exc
+        if args and args[0] == "group_changed":
+            raise HTTPException(status_code=409, detail={"code": "group_changed"}) from exc
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Decide group failed: {exc}") from exc
+
+    return DecideGroupResult(**result)
+
+
+def _run_decide_group(body: DecideGroupRequest) -> dict:
+    """Blocking worker — runs in the default thread pool."""
+    from core.app_service.group_decision import decide_group
+
+    return decide_group(
+        body.manifest_path,
+        body.file_paths,
+        delete_paths=body.delete_paths,
+        lock_paths=body.lock_paths,
+        confirmed_locked=body.confirmed_locked,
     )

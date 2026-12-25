@@ -112,6 +112,7 @@ def set_decisions(
     confirmed_locked: Collection[str] = (),
     skip_locked: bool = False,
     lock_after: Mapping[str, bool] | None = None,
+    handled: tuple[Collection[str], bool] | None = None,
 ) -> int:
     """Persist user decisions to the manifest, gated on locked rows.
 
@@ -145,6 +146,9 @@ def set_decisions(
             unlocked if confirmed, otherwise its lock as it was. True locks
             the row; False unlocks it (refused unless the row is confirmed
             while locked; a no-op on an unlocked row).
+        handled: ``(file paths, value)``: also mark the whole groups of these files
+            as decided by the user, or not. Undo of a group decision sends it, with
+            no decisions when that one changed none.
 
     Returns:
         Number of decision entries actually submitted.
@@ -175,7 +179,11 @@ def set_decisions(
         for p, v in decisions.items()
     ]
     with ManifestRepository().write_txn(manifest_path, verb="set_decision") as tx:
-        return len(apply_gated_writes(tx, writes, verdict, named=named))
+        written = len(apply_gated_writes(tx, writes, verdict, named=named))
+        if handled is not None:
+            paths, value = handled
+            tx.set_group_handled(tx.groups_of(paths), value)
+        return written
 
 
 def set_locks(manifest_path: str, locks: dict[str, bool]) -> int:

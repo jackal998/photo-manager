@@ -29,7 +29,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from itertools import groupby
-from pathlib import Path
+import os
 from types import SimpleNamespace
 from typing import Collection, Iterable
 
@@ -51,7 +51,7 @@ _RAW_SUFFIXES = RAW_EXTENSIONS | {".tif", ".tiff"}
 
 
 def _is_raw_path(source_path: str) -> bool:
-    return Path(source_path).suffix.lower() in _RAW_SUFFIXES
+    return os.path.splitext(source_path)[1].lower() in _RAW_SUFFIXES
 
 
 def build_auto_select_writes(
@@ -301,6 +301,8 @@ def _raw_displaced_keepers(rows: Iterable, keepers: set[str]) -> set[str]:
     test_ref_tier_passenger_excluded_from_aggressive_delete`` (#536, a RAW
     keeper with a real ``REVIEW_DUPLICATE`` peer) pins.
     """
+    if not any(_is_raw_path(path) for path in keepers):
+        return set()
     by_group: dict[str, list] = defaultdict(list)
     for row in rows:
         if row.group_id is None or row.score is None:
@@ -345,6 +347,8 @@ def _protected_rows(rows: list, keepers: set[str]) -> tuple[set[str], set[str]]:
     for the whole burst would let the best copy of every other frame be deleted
     in favour of a worse one."""
     pictures = _by_content_group(rows)
+    if not pictures:  # no burst: the group is one picture
+        return keepers, _raw_displaced_keepers(rows, keepers)
     picture_keepers = top_score_path_per_group(pictures)
     raw_protected = _raw_displaced_keepers(rows, keepers) | _raw_displaced_keepers(
         pictures, picture_keepers
@@ -451,6 +455,13 @@ def identical_to_keeper(
     ``keepers`` includes the keeper of every picture in a burst. A group that
     needs a look is left out: its original is the file the review compares
     against. So is a Live video beside its photo, which only B6 may decide."""
+    originals = [
+        row
+        for row in rows
+        if row.source_path not in keepers and getattr(row, "action", "") not in _DUPLICATE_ACTIONS
+    ]
+    if not originals:  # most groups: every file that may go is a copy already
+        return set()
     needs_look = groups_needing_look(rows, confirm_below)
     live_videos = live_photo_stills(rows)
     kept_by_group: dict[str, list] = defaultdict(list)
@@ -459,10 +470,8 @@ def identical_to_keeper(
             kept_by_group[row.group_id].append(row)
     return {
         row.source_path
-        for row in rows
-        if getattr(row, "action", "") not in _DUPLICATE_ACTIONS
-        and row.source_path not in keepers
-        and row.source_path not in live_videos
+        for row in originals
+        if row.source_path not in live_videos
         and row.group_id not in needs_look
         and any(
             _same_picture(row, kept) and _dated_or_same_bytes(row, kept)
@@ -706,6 +715,74 @@ def non_keepers_for_aggressive_delete(
         rows, keepers, confirm_below=confirm_below, rules=rules
     )
     return base | followers
+
+
+def best_copy_plan(records: Iterable) -> tuple[set[str], set[str]]:
+    """Return ``(keepers, deletes)``: what "Keep best" does to ONE group.
+
+    The review shows this plan on the rows and ``action_service.apply_best_copy``
+    writes it, so the two can never differ. Every other row is left alone. Without
+    a scored row there is nothing to keep and both sets are empty.
+
+    PR-3: a user-invoked best-copy keeps #517 semantics (threshold "medium"); the
+    user is already looking at this group. PR-4a: the rule toggles are engine rules
+    and do not apply here (decision 3 in
+    docs/audits/auto-select-prd-2026-11/pr4-design.md).
+
+    Args:
+        records: The group's ``PhotoRecord``-shaped objects. They carry the data of
+            a manifest row under other names, so they are adapted here. All are of
+            one group, hence the constant ``group_id``.
+    """
+    records = list(records)
+    plan = _plain_best_copy_plan(records)
+    return _full_best_copy_plan(records) if plan is None else plan
+
+
+def _plain_best_copy_plan(records: list) -> tuple[set[str], set[str]] | None:
+    """The plan of a group no special rule applies to, None for any other group.
+
+    The review asks for the plan of every group it shows, and most are like this.
+    Only a burst and a RAW keeper protect further rows (:func:`_protected_rows`), and
+    a row that is no copy goes only by its file hash, which the plan does not use.
+    ``test_the_short_way_gives_the_same_plan`` compares it with the full way.
+    """
+    if any(getattr(rec, "content_group_id", None) is not None for rec in records):
+        return None
+    scored = [rec for rec in records if rec.score is not None]
+    if not scored:
+        return set(), set()
+    keeper = min(scored, key=lambda rec: (-rec.score, rec.file_path)).file_path
+    if _is_raw_path(keeper):
+        return None
+    return {keeper}, {
+        rec.file_path
+        for rec in scored
+        if rec.file_path != keeper
+        and getattr(rec, "action", "") in _DUPLICATE_ACTIONS
+        and getattr(rec, "match_confidence", None) != "low"
+    }
+
+
+def _full_best_copy_plan(records: list) -> tuple[set[str], set[str]]:
+    """The plan through the rules that the scan uses too."""
+    rows = [
+        SimpleNamespace(
+            group_id="g",
+            source_path=rec.file_path,
+            score=rec.score,
+            action=getattr(rec, "action", ""),
+            match_confidence=getattr(rec, "match_confidence", None),
+            content_group_id=getattr(rec, "content_group_id", None),
+        )
+        for rec in records
+    ]
+    keepers = top_score_path_per_group(rows)
+    if not keepers:
+        return set(), set()
+    return keepers, non_keepers_for_aggressive_delete(
+        rows, keepers, confirm_below="medium", rules=LEGACY_RULES
+    )
 
 
 def plan_auto_select(
