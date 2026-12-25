@@ -41,11 +41,14 @@ def _change(manifest, sql, *values):
 
 
 def _shown(before, answer):
-    """The list the window shows after the answer: a partial one replaces only its own groups."""
-    if not answer["groups_partial"]:
+    """The list the window shows after the answer: the changed files alone, or all of it."""
+    if answer["changed"] is None:
         return answer["groups"]
-    sent = {group["group_number"]: group for group in answer["groups"]}
-    return [sent.get(group["group_number"], group) for group in before]
+    sent = {row["file_path"]: {"user_decision": row["decision"], "is_locked": row["locked"]} for row in answer["changed"]}
+    return [
+        {**group, "items": [{**row, **sent.get(row["file_path"], {})} for row in group["items"]]}
+        for group in before
+    ]
 
 
 def _state(groups):
@@ -73,10 +76,38 @@ def test_the_answer_is_what_a_full_load_shows(manifest, act):
 
 
 @pytest.mark.parametrize("act", ACTIONS.values(), ids=ACTIONS)
-def test_only_the_touched_group_is_sent(manifest, act):
+def test_only_the_changed_file_is_sent(manifest, act):
     """Catches: one marked file sends 23 MB back for a list of 25,000 files."""
     answer = act(manifest, load_review(manifest)["groups"])
-    assert [group["group_number"] for group in answer["groups"]] == [1]
+    assert answer["groups"] == []
+    assert [Path(row["file_path"]).name for row in answer["changed"]] == ["a2.jpg"]
+
+
+def test_a_confirmed_locked_file_is_sent_as_open(manifest):
+    """Catches: the window goes on showing the lock that the user just gave up."""
+    load_review(manifest)  # brings the file to the current schema
+    _change(manifest, "UPDATE migration_manifest SET is_locked = 1 WHERE source_path LIKE '%a2.jpg'")
+    before = load_review(manifest)["groups"]
+    locked = [row["file_path"] for row in before[0]["items"] if row["is_locked"]]
+    answer = bulk_decide(manifest, "File Name", "a", "delete", confirmed_locked=locked, shown_state=_state(before))
+    assert len(answer["changed"]) == 3
+    assert _shown(before, answer) == load_review(manifest)["groups"]
+
+
+@pytest.mark.parametrize("act", ACTIONS.values(), ids=ACTIONS)
+def test_a_group_decided_while_the_action_runs_is_shown_as_handled(manifest, act, monkeypatch):
+    """The answer about single files cannot say that a group is decided."""
+    real = action_service._after_write
+
+    def later(vm, path):
+        _change(path, "UPDATE migration_manifest SET group_handled = 1 WHERE group_id = 'g2'")
+        return real(vm, path)
+
+    monkeypatch.setattr(action_service, "_after_write", later)
+    before = load_review(manifest)["groups"]
+    shown = _shown(before, act(manifest, before))
+    assert shown == load_review(manifest)["groups"]
+    assert [group["handled"] for group in shown] == [False, True]
 
 
 ELSEWHERE = {
@@ -145,6 +176,40 @@ def test_a_file_that_left_the_review_meanwhile_is_not_shown(manifest, act, name,
     answer = act(manifest, load_review(manifest)["groups"])
     assert answer["groups"] == load_review(manifest)["groups"]
     assert len(answer["groups"]) == groups
+
+
+@pytest.mark.parametrize("act", ACTIONS.values(), ids=ACTIONS)
+def test_a_file_that_took_the_place_of_another_meanwhile_is_shown(manifest, act, monkeypatch):
+    """A new scan finds one file under a new name while this action runs, so all counts
+    stay. Catches: the window is told that the action failed, although it was saved."""
+    real = action_service._after_write
+
+    def later(vm, path):
+        _change(path, "UPDATE migration_manifest SET source_path = replace(source_path, 'a3.jpg', 'a4.jpg')")
+        return real(vm, path)
+
+    monkeypatch.setattr(action_service, "_after_write", later)
+    answer = act(manifest, load_review(manifest)["groups"])
+    assert answer["groups"] == load_review(manifest)["groups"]
+    assert [row["basename"] for row in answer["groups"][0]["items"]] == ["a1.jpg", "a2.jpg", "a4.jpg"]
+
+
+@pytest.mark.parametrize("act", ACTIONS.values(), ids=ACTIONS)
+def test_a_group_that_came_back_meanwhile_is_shown(manifest, act, monkeypatch):
+    """Another window takes back its "Skip now" while this action runs."""
+    load_review(manifest)  # brings the file to the current schema
+    _change(manifest, "UPDATE migration_manifest SET outcome = 'ignored' WHERE group_id = 'g2'")
+    real = action_service._after_write
+
+    def later(vm, path):
+        _change(path, "UPDATE migration_manifest SET outcome = '' WHERE group_id = 'g2'")
+        return real(vm, path)
+
+    monkeypatch.setattr(action_service, "_after_write", later)
+    before = load_review(manifest)["groups"]
+    shown = _shown(before, act(manifest, before))
+    assert shown == load_review(manifest)["groups"]
+    assert (len(before), len(shown)) == (1, 2)
 
 
 @pytest.mark.parametrize("act", ACTIONS.values(), ids=ACTIONS)

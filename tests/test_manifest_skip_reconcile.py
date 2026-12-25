@@ -26,7 +26,10 @@ import sqlite3
 import stat
 from pathlib import Path
 
+import pytest
+
 from infrastructure.manifest_repository import ManifestRepository
+from scanner.media import SKIP_DIRECTORIES
 
 
 def _write_manifest(db: Path, paths: list[tuple[str, str]]) -> None:
@@ -128,6 +131,18 @@ class TestSkipDirectoryReconcile:
         outcomes = _outcomes(db)
         assert outcomes[str(trashed)] == "ignored"
         assert outcomes[str(keep)] == ""
+
+    @pytest.mark.parametrize("spelled", [str.upper, str.lower], ids=["capitals", "small letters"])
+    @pytest.mark.parametrize("name", sorted(SKIP_DIRECTORIES))
+    def test_every_bin_is_found_in_any_spelling(self, tmp_path, name, spelled):
+        """Catches: the SQL that narrows the rows misses a name the rule knows, and a
+        file in the bin is offered as the copy that stays."""
+        keep, trashed = tmp_path / "a.jpg", tmp_path / spelled(name) / "b.jpg"
+        db = tmp_path / "m.sqlite"
+        _write_manifest(db, [(str(keep), "g1"), (str(trashed), "g1")])
+
+        assert ManifestRepository().reconcile_skip_directory_rows(str(db)) == 1
+        assert _outcomes(db) == {str(keep): "", str(trashed): "ignored"}
 
     def test_lookalike_paths_are_not_dismissed(self, tmp_path):
         """False-positive guard — the expensive direction.
