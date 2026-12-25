@@ -26,6 +26,20 @@ _REACH = 3 / 16
 _LIGHT_MIN = 0.70
 _EDGES_MIN = 0.40
 
+# Where the hashes say less the pictures must fit better: when the pHash is further off, and
+# when a picture is dark (too little contrast for its hashes). Chosen on 2,600 pictures and
+# checked on 2,500 others: 28 joins, none of them wrong. At the limits above, wrong ones come in.
+_FAR_LIGHT_MIN = 0.80
+_FAR_EDGES_MIN = 0.65
+_DARK_EDGES_MIN = 0.75
+
+# Detail a picture must hold to be compared there: edges of _DETAIL_LEVELS grey levels on
+# average, on at least _DETAIL_CELLS of the 64 x 64 cells. A plain wall has hardly any edges
+# (0.2 levels), and the moon, a lamp or an eclipse on black is one spot (up to 50 cells) that
+# fits every other spot. Pictures that joined rightly hold 3 levels and 74 cells or more.
+_DETAIL_LEVELS = 2
+_DETAIL_CELLS = 64
+
 
 class Scene:
     """One picture, from its grey signature (:mod:`scanner.grey_store`). What a comparison
@@ -47,9 +61,24 @@ class Scene:
     def edges(self) -> _Prepared:
         return _Prepared(_edges(self._picture))
 
+    @cached_property
+    def has_detail(self) -> bool:
+        power = _edges(self._picture) ** 2
+        # Second half: the number of cells, if all that hold edges held the same.
+        return power.mean() >= _DETAIL_LEVELS ** 2 and power.sum() ** 2 >= _DETAIL_CELLS * (power ** 2).sum()
+
 
 def same_scene(a: Scene, b: Scene) -> bool:
     return _best(a.light, b.light)[0] >= _LIGHT_MIN and _best(a.edges, b.edges)[0] >= _EDGES_MIN
+
+
+def surely_same_scene(a: Scene, b: Scene, *, dark: bool) -> bool:
+    """The same question where the hashes say less; ``dark`` when they say least."""
+    return (
+        _best(a.light, b.light)[0] >= _FAR_LIGHT_MIN
+        and a.has_detail and b.has_detail
+        and _best(a.edges, b.edges)[0] >= (_DARK_EDGES_MIN if dark else _FAR_EDGES_MIN)
+    )
 
 
 def _edges(picture: np.ndarray) -> np.ndarray:
@@ -78,13 +107,20 @@ class _Prepared:
         self.down, self.right = (_shifts(side) for side in self.shape)
         self.shared = np.outer(*(side - abs(s) for side, s in zip(self.shape, (self.down, self.right))))
         picture = picture - picture.mean()
-        ones = np.fft.rfft2(np.ones(self.shape), self.size).conj()
-        spectrum = np.fft.rfft2(picture, self.size)
-        self.total = self.at_shifts(spectrum * ones)
-        squares = self.at_shifts(np.fft.rfft2(picture * picture, self.size) * ones)
+        self.total = self.over_shared(picture)
         # The floor of 1 keeps a flat part from dividing by zero; it then fits nothing.
-        self.spread = np.maximum(squares - self.total ** 2 / self.shared, 1)
-        self.spectrum = spectrum.astype(np.complex64)
+        self.spread = np.maximum(self.over_shared(picture * picture) - self.total ** 2 / self.shared, 1)
+        self.spectrum = np.fft.rfft2(picture, self.size).astype(np.complex64)
+
+    def over_shared(self, values: np.ndarray) -> np.ndarray:
+        """The sum over the shared part, for each shift: the part is always a rectangle."""
+        sums = np.pad(values, ((1, 0), (1, 0))).cumsum(0).cumsum(1)
+        (top, bottom), (left, right) = (
+            (np.maximum(shift, 0), side + np.minimum(shift, 0))
+            for side, shift in zip(self.shape, (self.down, self.right))
+        )
+        rows = sums[bottom] - sums[top]
+        return rows[:, right] - rows[:, left]
 
     def at_shifts(self, product: np.ndarray) -> np.ndarray:
         return np.fft.irfft2(product, self.size)[self.down][:, self.right]
