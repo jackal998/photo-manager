@@ -5,6 +5,7 @@
 //     delete, each press writes at most once, and never after a newer one.
 //   - An Undo brings a delete mark back only on a file that its own action had
 //     changed, and only while the file holds what that action made of it.
+//   - An Undo opens a lock only when its own action has set it, or the user agreed to.
 //   - An Undo names no file that the user has pressed something on after its action,
 //     up to the moment it is sent: a mark, a lock, a Skip, or a decision for the group,
 //     also when it changed nothing or failed. After Set Action, and after a decision
@@ -31,6 +32,8 @@ interface Seen {
   /** Of an Undo: the message it belongs to; the press it takes back is one of these. */
   offer?: number;
   takesBack?: readonly number[];
+  /** Locks that the user agreed to open. */
+  agreed: readonly string[];
   /** Its promise is done: whatever it had to send has been sent. */
   isOver?: boolean;
 }
@@ -66,6 +69,10 @@ interface Mark {
   path: string;
   value: DecisionValue;
   at: number;
+}
+
+interface LockRequest {
+  locks: { file_path: string; locked: boolean }[];
 }
 
 interface MarkRequest {
@@ -106,7 +113,8 @@ export class PressWitness {
   private setActionsOnTheirWay = 0;
   /** What each request changed in the file, and the presses that can have sent it. */
   private changes: { by: ReadonlySet<number>; changes: Changes }[] = [];
-  private lastSaved = -1;
+  /** By list: the press that the last saved request in it belongs to. */
+  private readonly lastSaved = new Map<string, number>();
   /** The presses that can have sent the last request that was saved. */
   private lastSavedBy: readonly number[] = [];
   /** By the id of the message that offers the Undo: the press it takes back is one of these. */
@@ -114,8 +122,13 @@ export class PressWitness {
   private touches: Touch[] = [];
   /** How many touches there were when a request was sent. */
   private readonly touchesThen = new WeakMap<object, number>();
-  /** Files that another window has marked. This one cannot know. */
+  /** What a saved request made of the locks: the files it has locked, and opened. */
+  private readonly lockChanges = new WeakMap<Changes, { set: string[]; opened: string[] }>();
+  /** By list: the locks the user has set or opened himself. */
+  private readonly ownLocks = new Set<string>();
+  /** Files that another window has marked, or locked. This one cannot know. */
   private readonly elsewhere = new Set<string>();
+  readonly lockedElsewhere = new Set<string>();
   private readonly brought = new BroughtMarks(this.wrong, this.elsewhere);
   readonly stop: () => void;
 
@@ -131,13 +144,13 @@ export class PressWitness {
         [now.toast?.kind === "undone" ? now.toast.id : null, before.toast?.id ?? null],
       ];
       if (says.some(([is, was]) => is !== null && is !== was)) this.toldAt = this.presses.length;
-      // The message of a bulk write comes with its answer, and nothing else is sent
-      // before. When a toolbar mark's answer got lost, it comes after the next read.
+      // The message of a bulk write comes with its answer, and nothing else is sent to
+      // its list before. When a toolbar mark's answer got lost, it comes after the next read.
       const { toast } = now;
       if (toast !== null && toast.id !== before.toast?.id && toast.kind.startsWith("bulk-")) {
         const what = about(toast.snapshot.map((row) => row.file_path), toast.decision ?? "");
         const marked = this.presses.map((press) => press.about).lastIndexOf(what);
-        this.offers.set(toast.id, [this.lastSaved, marked]);
+        this.offers.set(toast.id, [this.lastSaved.get(now.manifest.path ?? "") ?? -1, marked]);
       }
     });
   }
@@ -173,12 +186,26 @@ export class PressWitness {
     this.elsewhere.add(`${list} ${path}`);
   }
 
-  /** The user presses; `marks`: these files get this value. */
-  press<T>(kind: Kind, run: () => T, marks?: { paths: readonly string[]; value: DecisionValue }): T {
+  /** He locks these files himself, or opens them. */
+  locking(paths: readonly string[], locked: boolean): void {
+    this.touching(paths);
+    this.ownLocks.add(`${useAppStore.getState().manifest.path} ${about(paths, `${locked}`)}`);
+  }
+
+  /**
+   * The user presses; `marks`: these files get this value.
+   * @param agreed locks that he has agreed to open
+   */
+  press<T>(
+    kind: Kind,
+    run: () => T,
+    marks?: { paths: readonly string[]; value: DecisionValue },
+    agreed: readonly string[] = []
+  ): T {
     const list = useAppStore.getState().manifest.path ?? "";
     const at = this.presses.length;
     if (marks !== undefined) this.touching(marks.paths);
-    this.presses.push({ kind: "none", list, about: "", deletes: new Set() });
+    this.presses.push({ kind: "none", list, about: "", deletes: new Set(), agreed });
     const { groupDecision: decided, toast, execute } = useAppStore.getState();
     const isAboutGroup = toast === null || !toast.kind.startsWith("bulk-");
     const offer = isAboutGroup ? decided?.id : toast.id;
@@ -203,6 +230,7 @@ export class PressWitness {
       deletes: new Set(deletesShown()),
       offer,
       takesBack,
+      agreed,
     };
     const isOver = () => void (this.presses[at] = { ...this.presses[at], isOver: true });
     if (result instanceof Promise) result.then(isOver, isOver);
@@ -282,10 +310,19 @@ export class PressWitness {
     }
   }
 
+  /** Nothing in a request to lock says whether it is an Undo: his own are known. */
+  private isUndoOfLock(name: string, route: string, body: unknown): boolean {
+    if (route !== "/api/lock") return false;
+    const { locks } = body as LockRequest;
+    const what = about(locks.map((lock) => lock.file_path), `${locks[0].locked}`);
+    return !this.ownLocks.has(`${name} ${what}`);
+  }
+
   private watch(name: string, list: SavedList): void {
     const answer = list.answer.bind(list);
     list.answer = (route, body) => {
       const before = new Map(list.rows.map((r) => [r.path, r.decision]));
+      const wasLocked = new Set(list.rows.filter((r) => r.locked).map((r) => r.path));
       this.brought.isAsked();
       const said = answer(route, body); // Throws when it is refused.
       const changes: Changes = new Map(
@@ -293,7 +330,14 @@ export class PressWitness {
           .filter((r) => r.decision !== before.get(r.path))
           .map((r) => [r.path, { from: before.get(r.path)!, to: r.decision }])
       );
-      const [kind, what] = kindOf(route, body);
+      const pathsWhere = (test: (row: SavedList["rows"][0]) => boolean) =>
+        list.rows.filter(test).map((r) => r.path);
+      this.lockChanges.set(changes, {
+        set: pathsWhere((r) => r.locked && !wasLocked.has(r.path)),
+        opened: pathsWhere((r) => !r.locked && wasLocked.has(r.path)),
+      });
+      const isLock = this.isUndoOfLock(name, route, body);
+      const [kind, what] = isLock ? (["undo", ""] as const) : kindOf(route, body);
       if (kind !== "none") {
         // Also those that it marks once more: an answer to this one tells them as well.
         const { decisions = [], file_paths = [] } = body as Partial<MarkRequest>;
@@ -302,7 +346,7 @@ export class PressWitness {
         this.brought.saved(name, kind, [...named], marked.map((r) => r.path));
         this.saved(name, kind, what, changes);
       }
-      if (kind === "undo") this.checkTouched(name, body as MarkRequest & object);
+      if (kind === "undo" && !isLock) this.checkTouched(name, body as MarkRequest & object);
       return said;
     };
   }
@@ -346,10 +390,22 @@ export class PressWitness {
     }
     this.sent.set(list, at + 1);
     this.changes.push({ by: new Set(by), changes });
-    this.lastSaved = at;
+    this.lastSaved.set(list, at);
     if (kind !== "undo") return;
     const { takesBack = [] } = this.presses[at];
-    const own = this.changes.filter((saved) => takesBack.some((press) => saved.by.has(press)));
+    const ownOf = (presses: readonly number[]) =>
+      this.changes.filter((saved) => presses.some((press) => saved.by.has(press)));
+    const own = ownOf(takesBack);
+    // An older Undo that has nothing to send can still be on its way: any of them may be it.
+    const maybeOwn = ownOf(by.flatMap((press) => this.presses[press].takesBack ?? []));
+    const mayOpen = new Set([
+      ...by.flatMap((press) => this.presses[press].agreed),
+      ...maybeOwn.flatMap((one) => this.lockChanges.get(one.changes)!.set),
+    ]);
+    for (const path of this.lockChanges.get(changes)!.opened) {
+      if (mayOpen.has(path) || this.lockedElsewhere.has(`${list} ${path}`)) continue;
+      this.wrong.push(`an Undo opened the lock of ${path}, which its own action had not set`);
+    }
     for (const path of marked) {
       const isOwn = own.some((saved) => {
         const made = saved.changes.get(path);

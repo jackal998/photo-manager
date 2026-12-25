@@ -35,8 +35,10 @@ export interface ListWrite<T> {
    * @param groups the list as the server has it when this request goes out
    * @param undoTo what an Undo of it may go back to: without the delete marks when the
    *   list is in doubt or closed, for the user can have cleared them
+   * @param isKnown false: it is in doubt or closed. An Undo must open no lock then: the
+   *   user can have set it himself
    */
-  send: (groups: Group[], undoTo: Group[]) => Promise<T>;
+  send: (groups: Group[], undoTo: Group[], isKnown: boolean) => Promise<T>;
   /** The list after the write; null when the answer does not fit the list shown. */
   saved: (answer: T, groups: Group[]) => Group[] | null;
   /** Store changes that belong to the answer; not called when another list is open. */
@@ -199,7 +201,7 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
         const isRead = mustKnow && inDoubt.has(list);
         const isKnown = isRead || (isOpen(list) && !inDoubt.has(list));
         const known = isRead ? await readAgain(list) : isOpen(list) ? serverHas(list) : shown;
-        const answer = await send(known, isKnown ? known : withoutDeletes(known));
+        const answer = await send(known, isKnown ? known : withoutDeletes(known), isKnown);
         const groups = isOpen(list)
           ? (saved(answer, serverHas(list)) ?? (await groupsAgain(list)))
           : undefined;

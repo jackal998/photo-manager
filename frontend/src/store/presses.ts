@@ -350,14 +350,14 @@ export function createPresses(set: ImmerSetFn, listOnScreen: ListOnScreen): Pres
     try {
       const answer = await listOnScreen.write({
         ...args,
-        send: (groups, undoTo) => {
+        send: (groups, ...undo) => {
           own.sentTo = groups;
-          return args.send(groups, undoTo);
+          return args.send(groups, ...undo);
         },
         pressed: (state) => {
           // An error of an earlier press must not stand next to this one (#718).
           if (!isTail) {
-            messages.startAgain(state, list, state.execute.lockConflict?.notSaved);
+            messages.startAgain(state, list, state.execute.lockConflict);
             closeQuestion(state);
           }
           pressed?.(state);
@@ -393,8 +393,8 @@ export function createPresses(set: ImmerSetFn, listOnScreen: ListOnScreen): Pres
         touch(question.manifestPath, question.originalPaths, { isDecision });
       }
       set((state) => {
-        const notSaved = state.execute.lockConflict?.notSaved;
-        if (notSaved !== undefined) messages.startAgain(state, state.manifest.path, notSaved);
+        const left = state.execute.lockConflict;
+        if (left?.notSaved !== undefined) messages.startAgain(state, state.manifest.path, left);
         closeQuestion(state);
         state.execute.lockConflict = question;
         also?.(state);
