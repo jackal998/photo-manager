@@ -28,7 +28,8 @@ _EDGES_MIN = 0.40
 
 # Where the hashes say less the pictures must fit better: when the pHash is further off, and
 # when a picture is dark (too little contrast for its hashes). Chosen on 2,600 pictures and
-# checked on 2,500 others: 28 joins, none of them wrong. At the limits above, wrong ones come in.
+# checked on 12,300 others: 98 bright joins looked at, none of them wrong. Dark ones are rare
+# (3 joins of groups). At the limits above, wrong ones come in.
 _FAR_LIGHT_MIN = 0.80
 _FAR_EDGES_MIN = 0.65
 _DARK_EDGES_MIN = 0.75
@@ -36,7 +37,7 @@ _DARK_EDGES_MIN = 0.75
 # Detail a picture must hold to be compared there: edges of _DETAIL_LEVELS grey levels on
 # average, on at least _DETAIL_CELLS of the 64 x 64 cells. A plain wall has hardly any edges
 # (0.2 levels), and the moon, a lamp or an eclipse on black is one spot (up to 50 cells) that
-# fits every other spot. Pictures that joined rightly hold 3 levels and 74 cells or more.
+# fits every other spot. Pictures that joined rightly hold 3 levels and 73 cells or more.
 _DETAIL_LEVELS = 2
 _DETAIL_CELLS = 64
 
