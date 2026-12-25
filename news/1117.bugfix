@@ -1,0 +1,1 @@
+Say "not known" instead of "not saved" when the answer to a press got lost and the list cannot be read, keep the Undo of a group decision, and settle it with the next read (#1117)
