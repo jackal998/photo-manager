@@ -16,17 +16,22 @@
 //   - A delete mark that a read of the list brings to the screen, after a read that
 //     failed or after its own answer got lost and another list was opened, has a message
 //     about it next to it, or the Undo of what made it, until the user presses again.
+//   - The clips of Live Photos go where their photos go: see clipWitness.ts.
 
 import type { DecisionValue } from "../api/types";
 import { useAppStore } from "../store/useAppStore";
 import { BroughtMarks, deletesShown, type Kind } from "./broughtMarks";
+import { ClipWitness } from "./clipWitness";
 import type { FakeReviewServer, SavedList } from "./fakeReviewServer";
 
 interface Seen {
   kind: Kind;
   list: string;
-  /** Of a mark: its files and value. */
+  /** Of a mark: its files and value. The clips that go along with a photo are not named. */
   about: string;
+  /** Of a mark: the files the user chose. Of a decision for a group: the files that the
+   *  window showed as marked before, as "Done as marked" saves those as they are. */
+  named: readonly string[];
   /** What the window showed as marked for delete right after the press. */
   deletes: ReadonlySet<string>;
   /** Of an Undo: the message it belongs to; the press it takes back is one of these. */
@@ -90,13 +95,13 @@ const groupsShown = (): Shown["groups"] =>
     marks: g.items.map((row) => [row.file_path, row.user_decision]),
   }));
 
-function kindOf(route: string, body: unknown): [Kind, string] {
-  if (route === "/api/action/decide-group") return ["group", ""];
-  if (route === "/api/action/bulk-decide") return ["action", ""];
-  if (route !== "/api/decision") return ["none", ""];
+function kindOf(route: string, body: unknown): Kind {
+  if (route === "/api/action/decide-group") return "group";
+  if (route === "/api/action/bulk-decide") return "action";
+  if (route !== "/api/decision") return "none";
   const { decisions, handled } = body as MarkRequest;
-  if (handled !== undefined || decisions.some((d) => d.locked !== undefined)) return ["undo", ""];
-  return ["mark", about(decisions.map((d) => d.file_path), decisions[0].decision)];
+  const isUndo = handled !== undefined || decisions.some((d) => d.locked !== undefined);
+  return isUndo ? "undo" : "mark";
 }
 
 export class PressWitness {
@@ -130,9 +135,11 @@ export class PressWitness {
   private readonly elsewhere = new Set<string>();
   readonly lockedElsewhere = new Set<string>();
   private readonly brought = new BroughtMarks(this.wrong, this.elsewhere);
+  private readonly clips: ClipWitness;
   readonly stop: () => void;
 
   constructor(server: FakeReviewServer) {
+    this.clips = new ClipWitness(this.wrong, server.lists);
     server.lists.forEach((list, name) => this.watch(name, list));
     server.onSent = (body) => void this.touchesThen.set(body, this.touches.length);
     server.onLost = (list) => this.brought.answerLost(list);
@@ -148,11 +155,17 @@ export class PressWitness {
       // its list before. When a toolbar mark's answer got lost, it comes after the next read.
       const { toast } = now;
       if (toast !== null && toast.id !== before.toast?.id && toast.kind.startsWith("bulk-")) {
-        const what = about(toast.snapshot.map((row) => row.file_path), toast.decision ?? "");
+        const open = now.manifest.path ?? "";
+        const files = toast.snapshot.map((row) => row.file_path);
+        const what = this.aboutMark(open, files, toast.decision ?? "");
         const marked = this.presses.map((press) => press.about).lastIndexOf(what);
-        this.offers.set(toast.id, [this.lastSaved.get(now.manifest.path ?? "") ?? -1, marked]);
+        this.offers.set(toast.id, [this.lastSaved.get(open) ?? -1, marked]);
       }
     });
+  }
+
+  private aboutMark(list: string, paths: readonly string[], value: string): string {
+    return about(this.clips.chosen(list, paths), value);
   }
 
   /** Any press at all, also one that is not told to `press`. */
@@ -205,8 +218,9 @@ export class PressWitness {
     const list = useAppStore.getState().manifest.path ?? "";
     const at = this.presses.length;
     if (marks !== undefined) this.touching(marks.paths);
-    this.presses.push({ kind: "none", list, about: "", deletes: new Set(), agreed });
-    const { groupDecision: decided, toast, execute } = useAppStore.getState();
+    const named = marks?.paths ?? (kind === "group" ? deletesShown() : []);
+    this.presses.push({ kind: "none", list, about: "", named, deletes: new Set(), agreed });
+    const { groupDecision: decided, toast, execute, manifest } = useAppStore.getState();
     const isAboutGroup = toast === null || !toast.kind.startsWith("bulk-");
     const offer = isAboutGroup ? decided?.id : toast.id;
     const takesBack = kind === "undo" && offer !== undefined ? this.offers.get(offer) : undefined;
@@ -223,10 +237,15 @@ export class PressWitness {
     const asked = useAppStore.getState().execute.lockConflict;
     // A press that asks at once has sent nothing; its answer is a press of its own.
     const hasAsked = asked !== null && asked !== execute.lockConflict;
+    if (!hasAsked && (kind === "mark" || kind === "group")) {
+      const { groups } = useAppStore.getState().manifest;
+      this.clips.pressed(manifest.groups, groups, marks?.paths ?? []);
+    }
     this.presses[at] = {
       kind: hasAsked ? "none" : kind,
       list,
-      about: marks ? about(marks.paths, marks.value) : "",
+      about: marks ? this.aboutMark(list, marks.paths, marks.value) : "",
+      named,
       deletes: new Set(deletesShown()),
       offer,
       takesBack,
@@ -265,7 +284,10 @@ export class PressWitness {
       return result;
     }
     marks.paths.forEach((path) => this.lastSet.set(`${list} ${path}`, marks.value));
-    const isSame = (mark: Mark) => mark.list === list && marks.paths.includes(mark.path);
+    // Of a clip that he marked by himself before, the photo has the last word now.
+    const along = marks.paths.flatMap((path) => this.clips.clipsOf(list, path));
+    const isSame = (mark: Mark) =>
+      mark.list === list && [...marks.paths, ...along].includes(mark.path);
     this.lastMarks = [
       ...this.lastMarks.filter((mark) => !isSame(mark)),
       ...marks.paths.map((path) => ({ list, path, value: marks.value, at })),
@@ -337,22 +359,40 @@ export class PressWitness {
         opened: pathsWhere((r) => !r.locked && wasLocked.has(r.path)),
       });
       const isLock = this.isUndoOfLock(name, route, body);
-      const [kind, what] = isLock ? (["undo", ""] as const) : kindOf(route, body);
+      const kind = isLock ? "undo" : kindOf(route, body);
       if (kind !== "none") {
         // Also those that it marks once more: an answer to this one tells them as well.
         const { decisions = [], file_paths = [] } = body as Partial<MarkRequest>;
+        const what =
+          kind === "mark"
+            ? this.aboutMark(name, decisions.map((d) => d.file_path), decisions[0].decision)
+            : "";
         const named = new Set([...file_paths, ...decisions.map((d) => d.file_path), ...changes.keys()]);
         const marked = list.rows.filter((r) => named.has(r.path) && r.decision === "delete");
         this.brought.saved(name, kind, [...named], marked.map((r) => r.path));
         this.saved(name, kind, what, changes);
+        if (kind === "mark" || kind === "group") {
+          const by = this.lastSavedBy.map((i) => this.presses[i]);
+          this.clips.saved(
+            name,
+            before,
+            by.flatMap((one) => one.named),
+            (path) => this.elsewhere.has(`${name} ${path}`),
+            (path) => by.every((one) => one.deletes.has(path))
+          );
+        }
       }
-      if (kind === "undo" && !isLock) this.checkTouched(name, body as MarkRequest & object);
+      if (kind === "undo" && !isLock) this.checkTouched(name, body as MarkRequest & object, before);
       return said;
     };
   }
 
   /** An Undo was saved: did it leave alone what was pressed after its action? */
-  private checkTouched(list: string, body: MarkRequest & object): void {
+  private checkTouched(
+    list: string,
+    body: MarkRequest & object,
+    before: ReadonlyMap<string, DecisionValue>
+  ): void {
     const touches = this.touches.slice(0, this.touchesThen.get(body));
     const isOff = ({ offer, takesBack }: Seen, at: number, path: string, isDelete: boolean) =>
       takesBack !== undefined &&
@@ -365,8 +405,11 @@ export class PressWitness {
           (one.repeats === undefined || one.repeats !== offer)
       );
     const undos = this.lastSavedBy;
+    const isPressed = (path: string, isDelete: boolean) =>
+      undos.length > 0 && undos.every((i) => isOff(this.presses[i], i, path, isDelete));
+    this.clips.undone(list, before, (path) => isPressed(path, true));
     for (const { file_path: path, decision } of body.decisions) {
-      if (undos.length === 0 || !undos.every((i) => isOff(this.presses[i], i, path, decision === "delete"))) continue;
+      if (!isPressed(path, decision === "delete")) continue;
       this.wrong.push(`an Undo set ${path}, which the user had pressed something on since`);
     }
   }

@@ -23,11 +23,13 @@ export function unconfirmedLocks(
   paths: readonly string[],
   confirmed: readonly string[]
 ): string[] {
-  const locked = groups.flatMap((group) => group.items.filter((row) => row.is_locked));
-  if (locked.length === 0) return [];
   const [named, known] = [new Set(paths), new Set(confirmed)];
-  const found = locked
-    .map((row) => row.file_path)
-    .filter((path) => named.has(path) && !known.has(path));
-  return [...new Set(found)];
+  const found = new Set<string>();
+  // Plain loops: every mark in a list of 25,000 files comes through here.
+  for (const { items } of groups) {
+    for (const { is_locked, file_path } of items) {
+      if (is_locked && named.has(file_path) && !known.has(file_path)) found.add(file_path);
+    }
+  }
+  return [...found];
 }

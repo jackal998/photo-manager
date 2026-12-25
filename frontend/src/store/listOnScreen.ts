@@ -201,7 +201,8 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
     show(change(shown), args.pressed);
     return inOrder(list, async () => {
       try {
-        const isRead = mustKnow && inDoubt.has(list);
+        // Of a list that was closed meanwhile nobody has kept what the server said.
+        const isRead = mustKnow && (inDoubt.has(list) || !isOpen(list));
         const isKnown = isRead || (isOpen(list) && !inDoubt.has(list));
         const known = isRead ? await readAgain(list) : isOpen(list) ? serverHas(list) : shown;
         const answer = await send(known, isKnown ? known : withoutDeletes(known), isKnown);

@@ -1,6 +1,7 @@
 // Changes to a few files of a long list. Pure: the groups that do not change stay
 // the same objects, so nothing on the screen but the changed rows is drawn again.
 import type { FileRow, Group, RowState } from "../api/types";
+import { clipMarkOf, clipsAlong, groupsWithLive } from "./clipsInList";
 import { onePerFile, rowsAfter, type GroupState } from "./groupState";
 
 /** Gives the list with one change in it. */
@@ -53,14 +54,19 @@ function remembered(change: Change): Change {
 const withHandled = (group: Group, handled: boolean): Group =>
   (group.handled ?? false) === handled ? group : { ...group, handled };
 
+const patchedBy =
+  (patches: ReadonlyMap<string, RowPatch>): Change =>
+  (groups) =>
+    patchGroups(groups, patches, (group) => patchItems(group, patches));
+
 /** The same mark on every file. A locked file the user confirmed loses its lock. */
-export function markFiles(
+function marksFor(
   paths: readonly string[],
   decision: FileRow["user_decision"],
-  confirmedLocked: readonly string[] = []
-): Change {
+  confirmedLocked: readonly string[]
+): Map<string, RowPatch> {
   const confirmed = new Set(confirmedLocked);
-  const patches = new Map<string, RowPatch>(
+  return new Map(
     paths.map((path) => [
       path,
       confirmed.has(path)
@@ -68,9 +74,87 @@ export function markFiles(
         : { user_decision: decision },
     ])
   );
-  return remembered((groups) =>
-    patchGroups(groups, patches, (group) => patchItems(group, patches))
+}
+
+export function markFiles(
+  paths: readonly string[],
+  decision: FileRow["user_decision"],
+  confirmedLocked: readonly string[] = []
+): Change {
+  return remembered(patchedBy(marksFor(paths, decision, confirmedLocked)));
+}
+
+/** A mark on chosen files, and what it does to the clips of the Live Photos among them. */
+export interface MarkWithClips {
+  /** The clips that go along in this list. */
+  clipsIn(groups: Group[]): readonly FileRow[];
+  change: Change;
+  /** The same mark on the files and on exactly these clips. */
+  savedAs(clips: readonly string[]): Change;
+  /** What it does depends on the marks of other files: a clip belongs to a named photo. */
+  isAboutClips: boolean;
+}
+
+/**
+ * @param shown the list as the user sees it when he presses. A clip that he does not see
+ *   go is never marked, also when the list turns out to be another one.
+ * @param stays clips that must not move
+ */
+export function markWithClips(
+  shown: Group[],
+  paths: readonly string[],
+  decision: FileRow["user_decision"],
+  confirmedLocked: readonly string[],
+  stays: (row: FileRow) => boolean
+): MarkWithClips {
+  const named = new Set(paths);
+  const live = groupsWithLive(shown, named);
+  if (live.length === 0) {
+    const change = markFiles(paths, decision, confirmedLocked);
+    return { clipsIn: () => [], change, savedAs: () => change, isAboutClips: false };
+  }
+  const goesTo = clipMarkOf(decision);
+  const files = marksFor(paths, decision, confirmedLocked);
+  const mark = (clips: readonly string[]) =>
+    patchedBy(new Map([...files, ...marksFor(clips, goesTo, confirmedLocked)]));
+  const clipsOf = (groups: readonly Group[]) =>
+    groupsWithLive(groups, named).flatMap(({ items }) =>
+      clipsAlong(items, named, decision, stays)
+    );
+  const seen = clipsOf(live);
+  // Also a clip that a press before this one has marked: that one may not get saved.
+  const seenMarked = new Set(
+    [...seen, ...live.flatMap(({ items }) => items.filter((row) => row.user_decision === "delete"))]
+      .map((row) => row.file_path)
   );
+  // The answer asks for what the press has made already: the same objects (`remembered`).
+  let last: { from: Group[]; clips: readonly FileRow[]; to?: Group[] } = {
+    from: shown,
+    clips: seen,
+  };
+  const lookAt = (groups: Group[]) => {
+    if (last.from !== groups) {
+      const clips = clipsOf(groups);
+      const isShown = (row: FileRow) => goesTo === "" || seenMarked.has(row.file_path);
+      last = { from: groups, clips: clips.filter(isShown) };
+    }
+    return last;
+  };
+  return {
+    clipsIn: (groups) => lookAt(groups).clips,
+    change: (groups) => {
+      const now = lookAt(groups);
+      now.to ??= mark(now.clips.map((row) => row.file_path))(groups);
+      return now.to;
+    },
+    savedAs: (clips) => (groups) => {
+      const { from, to, clips: known } = last;
+      const isSame =
+        known.length === clips.length && known.every((row, i) => row.file_path === clips[i]);
+      return groups === from && isSame && to !== undefined ? to : mark(clips)(groups);
+    },
+    isAboutClips: true,
+  };
 }
 
 export function lockFiles(paths: readonly string[], locked: boolean): Change {

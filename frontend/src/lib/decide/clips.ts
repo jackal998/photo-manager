@@ -3,27 +3,36 @@
 // A clip has no picture in the view only when its photo is in the same group
 // and the same folder. Every other video is shown and decided like a photo.
 // The user never marks a clip here: it follows its photos.
+//
+// The marks of the list go by the same rule: lib/clipsInList.ts.
 
+import type { FileRow } from "@/api/types";
 import type { Choice, DecideRow, Mark } from "./types";
 import { markOf, savedMark } from "./types";
 
-export interface Clip {
-  row: DecideRow;
+/** What the rule reads of a file. */
+export type ClipRow = Pick<
+  FileRow,
+  "file_path" | "folder" | "media_type" | "user_decision" | "is_locked" | "live_capture"
+>;
+
+export interface Clip<Row extends ClipRow = DecideRow> {
+  row: Row;
   /** The stills it belongs to: same capture, same folder. Never empty. */
   photoPaths: readonly string[];
 }
 
-export interface SplitGroup {
+export interface SplitGroup<Row extends ClipRow = DecideRow> {
   /** Every row that has a picture, in list order. */
-  pictures: readonly DecideRow[];
-  clips: readonly Clip[];
+  pictures: readonly Row[];
+  clips: readonly Clip<Row>[];
 }
 
-const isVideo = (row: DecideRow) => row.media_type === "video";
+export const isVideo = (row: ClipRow) => row.media_type === "video";
 
-export function splitClips(items: readonly DecideRow[]): SplitGroup {
-  const pictures: DecideRow[] = [];
-  const clips: Clip[] = [];
+export function splitClips<Row extends ClipRow>(items: readonly Row[]): SplitGroup<Row> {
+  const pictures: Row[] = [];
+  const clips: Clip<Row>[] = [];
   for (const row of items) {
     const photoPaths =
       isVideo(row) && row.live_capture
@@ -43,18 +52,18 @@ export function splitClips(items: readonly DecideRow[]): SplitGroup {
 }
 
 /** What a clip does when nothing but its own photos counts. */
-function followedMark(clip: Clip, choice: Choice): Mark {
+function followedMark(clip: Clip<ClipRow>, choice: Choice): Mark {
   return clip.photoPaths.every((path) => markOf(choice, path) === "delete")
     ? "delete"
     : "keep";
 }
 
 /** The kept stills of a capture, in the order of `pictures`. */
-function keptStills(
-  pictures: readonly DecideRow[],
-  capture: string | null,
+function keptStills<Row extends ClipRow>(
+  pictures: readonly Row[],
+  capture: string | null | undefined,
   choice: Choice
-): DecideRow[] {
+): Row[] {
   return pictures.filter(
     (row) =>
       !isVideo(row) &&
@@ -63,32 +72,39 @@ function keptStills(
   );
 }
 
+/** Which clip is spared first: the one that takes the least change, and no lock. */
+const changeToSpare = (row: ClipRow) =>
+  savedMark(row) === "keep" ? (row.is_locked ? 0 : 1) : row.is_locked ? 3 : 2;
+
 /**
  * The mark of every clip under `choice`, by path.
  *
- * A locked clip stays as it is. Any other clip is marked only when all its
- * photos are. One clip is spared when a copy of the photo in another folder is
+ * A clip that `stays` (a locked one) is as it is. Any other clip is marked only when
+ * all its photos are. One clip is spared when a copy of the photo in another folder is
  * kept and no other video of that capture stays: a kept Live Photo must not
  * lose its only clip.
  */
-export function clipMarks(
-  { pictures, clips }: SplitGroup,
-  choice: Choice
+export function clipMarks<Row extends ClipRow>(
+  { pictures, clips }: SplitGroup<Row>,
+  choice: Choice,
+  stays: (row: Row) => boolean = (row) => row.is_locked
 ): ReadonlyMap<string, Mark> {
   const marks = new Map<string, Mark>(
     clips.map((clip) => [
       clip.row.file_path,
-      clip.row.is_locked ? savedMark(clip.row) : followedMark(clip, choice),
+      stays(clip.row) ? savedMark(clip.row) : followedMark(clip, choice),
     ])
   );
 
-  // By path, not by list order: sorting the list must not change which clip is
-  // spared, or a group the user handled would open as changed.
+  // By what is saved and by path, not by list order: sorting the list must not change
+  // which clip is spared, or a group the user handled would open as changed.
   const candidates = clips
-    .filter(
-      ({ row }) => !row.is_locked && marks.get(row.file_path) === "delete"
-    )
-    .sort((a, b) => (a.row.file_path < b.row.file_path ? -1 : 1));
+    .filter(({ row }) => !stays(row) && marks.get(row.file_path) === "delete")
+    .sort(
+      (a, b) =>
+        changeToSpare(a.row) - changeToSpare(b.row) ||
+        (a.row.file_path < b.row.file_path ? -1 : 1)
+    );
 
   for (const { row } of candidates) {
     const capture = row.live_capture;

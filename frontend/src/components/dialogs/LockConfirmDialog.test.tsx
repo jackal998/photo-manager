@@ -351,7 +351,8 @@ describe("LockConfirmDialog", () => {
     await user.click(screen.getByTestId(LOCK_CONFIRM_BTN_UNLOCKED_ONLY));
     expect(setDecisionsMock).toHaveBeenCalledWith(
       ["/photos/ok.jpg", "/photos/also-ok.jpg"],
-      "ignore"
+      "ignore",
+      { leaveClips: lockedPaths }
     );
     expect(executeDecisionsMock).not.toHaveBeenCalled();
     expect(removeFromListMock).not.toHaveBeenCalled();

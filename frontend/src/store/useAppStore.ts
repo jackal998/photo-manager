@@ -22,6 +22,7 @@ import {
 } from "../api/client";
 import type {
   DecisionValue,
+  FileRow,
   Group,
   ScanFailedEvent,
   ScanFinishedEvent,
@@ -37,6 +38,7 @@ import type {
   ImmerSetFn,
   KeepBestSnapshotRow,
   ManifestState,
+  MarksGoOut,
   PreviewMode,
   PreviewState,
   ResultViewState,
@@ -56,7 +58,8 @@ import { unconfirmedLocks } from "../lib/confirmedLocks";
 import { listState } from "../lib/listState";
 import { normalizePrunePref } from "../lib/prune";
 import type { PrunePref } from "../lib/prune";
-import { lockFiles, markFiles, setRows } from "../lib/patchGroups";
+import { clipMarkOf, withItsClips } from "../lib/clipsInList";
+import { lockFiles, markWithClips, setRows } from "../lib/patchGroups";
 import { createGroupDecisionActions } from "./groupDecision";
 import { createListOnScreen, textOf } from "./listOnScreen";
 import { aboutFiles, createPresses, isLockRefusal, stoppedByLock } from "./presses";
@@ -395,33 +398,54 @@ export const useAppStore = create<AppStore>()(
     async setDecisions(paths, decision, opts = {}) {
       const manifestPath = get().manifest.path;
       if (manifestPath === null || paths.length === 0) return true;
-      const { confirmedLocked = [] } = opts;
+      const { confirmedLocked = [], leaveClips } = opts;
+      const { groups: shown } = get().manifest;
+      // Every mark on chosen files comes through here, and so do the clips of the Live
+      // Photos among them: in the same request, or a photo could go without its clip.
+      const markOn = (stays: (row: FileRow) => boolean) =>
+        markWithClips(shown, paths, decision, confirmedLocked, stays);
+      const left = new Set(Array.isArray(leaveClips) ? leaveClips : []);
+      let mark = markOn((row) => left.has(row.file_path));
+      let lockedClips: string[] = [];
+      if (leaveClips === "locked") {
+        const isLocked = (row: FileRow) => row.is_locked;
+        lockedClips = mark.clipsIn(shown).filter(isLocked).map((row) => row.file_path);
+        if (lockedClips.length > 0) mark = markOn(isLocked);
+      }
+      const clips = mark.clipsIn(shown).map((row) => row.file_path);
+      const files = clips.length > 0 ? [...paths, ...clips] : paths;
       const ask = (lockedPaths: readonly string[]) =>
         presses.ask({
-          ...aboutFiles(manifestPath, paths, lockedPaths, confirmedLocked),
+          ...aboutFiles(manifestPath, files, lockedPaths, confirmedLocked),
           op: "decision",
           pendingDecision: decision,
+          ...(clips.length > 0 ? { clipPaths: clips } : {}),
         });
-      const locked = unconfirmedLocks(get().manifest.groups, paths, confirmedLocked);
+      const locked = unconfirmedLocks(shown, files, confirmedLocked);
       if (locked.length > 0) {
         ask(locked);
         return false;
       }
 
-      const change = markFiles(paths, decision, confirmedLocked);
-      const { is } = await presses.send({
+      const { is } = await presses.send<readonly string[]>({
         list: manifestPath,
-        files: paths,
+        files,
         undoId: opts.undoId,
-        sets: () => paths,
+        // A clip depends on the marks of its photos, so those have to be known.
+        mustKnow: mark.isAboutClips,
+        sets: (along) => (along === undefined ? files : [...paths, ...along]),
         ask: (refusal) => ask(refusal.lockedPaths ?? []),
-        change,
-        send: (_groups, undoTo) => {
-          opts.sending?.(undoTo);
+        change: mark.change,
+        send: async (groups, undoTo) => {
+          const along = mark.clipsIn(groups).map((row) => row.file_path);
+          opts.sending?.(undoTo, { clips: along, lockedClips });
           const decisions = paths.map((p) => ({ file_path: p, decision }));
-          return patchDecisions(manifestPath, decisions, { confirmedLocked });
+          const clipDecision = clipMarkOf(decision);
+          const ofClips = along.map((p) => ({ file_path: p, decision: clipDecision }));
+          await patchDecisions(manifestPath, [...decisions, ...ofClips], { confirmedLocked });
+          return along;
         },
-        saved: (_answer, groups) => change(groups),
+        saved: (along, groups) => mark.savedAs(along)(groups),
       });
       return is === "saved";
     },
@@ -1433,7 +1457,7 @@ export const useAppStore = create<AppStore>()(
           if (toast !== null) {
             const seen = rowsOf(groupsSeen, toast.snapshot.map((row) => row.file_path));
             const snapshot = withoutUnseenDeletes(toast.snapshot, seen);
-            state.toast = { ...toast, snapshot, id: undoId };
+            state.toast = { ...toast, snapshot: withItsClips(groupsSeen, snapshot), id: undoId };
           }
         },
       });
@@ -1491,6 +1515,8 @@ export const useAppStore = create<AppStore>()(
       const writable: string[] = [];
       let snapshot: KeepBestSnapshotRow[] = [];
       const locked: string[] = [];
+      /** The clips that go along with their photos; see setDecisions. */
+      let clips: readonly string[] = [];
       for (const path of selected) {
         const row = rowByPath.get(path);
         // Not in the manifest any more (a reload landed between the click and
@@ -1514,12 +1540,21 @@ export const useAppStore = create<AppStore>()(
         // that is not open any more, would be worse than no toast.
         // Undo goes back to what the file held, not to a mark that failed meanwhile.
         const seen = get().manifest.groups;
-        const sending = (groups: Group[]) => {
+        const sending: MarksGoOut = (groups, along) => {
+          clips = along.clips;
+          for (const path of along.lockedClips) if (!locked.includes(path)) locked.push(path);
+          const seenClips = clips.map((path) => ({ file_path: path, ...rowByPath.get(path)! }));
+          snapshot = [...snapshot, ...seenClips];
           if (groups === seen) return;
-          snapshot = withoutUnseenDeletes(rowsOf(groups, writable), snapshot);
+          snapshot = withoutUnseenDeletes(rowsOf(groups, [...writable, ...clips]), snapshot);
         };
-        const isSaved = await get().setDecisions(writable, decision, { sending, undoId: id });
+        const isSaved = await get().setDecisions(writable, decision, {
+          sending,
+          undoId: id,
+          leaveClips: "locked",
+        });
         if (!isSaved || !listOnScreen.isOpen(manifestPath)) return;
+        snapshot = withItsClips(seen, snapshot, { clips, made: clipMarkOf(decision) });
       }
 
       set((state) => {
@@ -1530,7 +1565,7 @@ export const useAppStore = create<AppStore>()(
           // to name — which is also what makes undo walk every group.
           groupNumber: null,
           decision,
-          affectedCount: writable.length,
+          affectedCount: writable.length + clips.length,
           lockedCount: locked.length,
           snapshot,
           undoing: false,

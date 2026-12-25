@@ -202,7 +202,22 @@ export interface KeepBestSnapshotRow {
   file_path: string;
   decision: DecisionValue;
   locked: boolean;
+  /** A clip that went along with its photos: the mark it got. The others got the toast's. */
+  made?: DecisionValue;
+  /** A clip that was marked for delete: its photos. See `FileChange.photos`. */
+  photos?: string[];
 }
+
+/** The marks go out: the list that an Undo may go back to, and the clips. */
+export type MarksGoOut = (
+  groups: Group[],
+  along: {
+    /** They go along with their photos. */
+    clips: readonly string[];
+    /** They would, but `leaveClips` keeps them as they are. */
+    lockedClips: readonly string[];
+  }
+) => void;
 
 /**
  * The single-slot undo toast.
@@ -370,6 +385,8 @@ export interface GroupDecision {
   after: RowState[];
   handledBefore: boolean;
   lockedLeft: number;
+  /** The photos of each clip in the group; see `FileChange.photos`. */
+  photos?: Readonly<Record<string, readonly string[]>>;
   /** True while its Undo is on its way. */
   undoing: boolean;
 }
@@ -412,6 +429,11 @@ export interface LockConflict {
    * "Unlock & Apply" / "Unlocked Only". Undefined for every other op.
    */
   pendingDecision?: DecisionValue;
+  /**
+   * ``op === "decision"``: those of ``originalPaths`` that are clips and only go along
+   * with their photos. The answer does not name them as files the user has chosen.
+   */
+  clipPaths?: string[];
   /**
    * Set only when ``op === "decide-group"``: the group, and the wanted state its
    * two answers are built from.
@@ -629,6 +651,10 @@ export interface AppActions {
    * ``opts.sending`` gets the list that an Undo may go back to when the marks go out, and
    * ``opts.undoId`` is the message that will offer to take them back.
    *
+   * The clip of a Live Photo goes along with its photos, in the same request
+   * (lib/clipsInList.ts). A locked one is asked about like any locked file, except with
+   * ``opts.leaveClips``: "locked" leaves every locked clip as it is, a list these ones.
+   *
    * Resolves ``true`` when the marks are saved (or there was nothing to do).
    */
   setDecisions(
@@ -636,8 +662,9 @@ export interface AppActions {
     decision: DecisionValue,
     opts?: {
       confirmedLocked?: string[];
-      sending?: (groups: Group[]) => void;
+      sending?: MarksGoOut;
       undoId?: number;
+      leaveClips?: "locked" | string[];
     }
   ): Promise<boolean>;
 

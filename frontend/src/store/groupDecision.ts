@@ -16,9 +16,9 @@ import {
   onePerFile,
   rowsAfter,
   rowState,
-  withoutLocked,
   type GroupState,
 } from "../lib/groupState";
+import { photosOfClips, withClips, withLockedLeft } from "../lib/clipsInList";
 import { groupNeedsLook } from "../lib/needsLook";
 import { decideGroupOf, setRows } from "../lib/patchGroups";
 import {
@@ -196,6 +196,7 @@ export function createGroupDecisionActions(
       handledBefore: wasHandled,
       lockedLeft,
       undoing: false,
+      photos: Object.fromEntries(photosOfClips([group], new Set(filePaths))),
     };
     // Nothing the user can see changes: nothing to report and nothing to undo.
     const isReported = rowsChange || wasLeft;
@@ -292,12 +293,12 @@ export function createGroupDecisionActions(
 
     async keepBest(groupNumber, opts) {
       const items = itemsOf(groupNumber, opts.pressed);
-      const best = keepBestState(items);
+      const best = withClips(items, keepBestState(items));
       // Ruling Q5: the header button never overrides a lock and never opens a
       // dialog; its message counts the locked files. The menu item asks.
       const left = opts.askAboutLocks ? [] : lockedThatWouldChange(items, best);
       await decideGroup({
-        ...withoutLocked(items, best, left),
+        ...withLockedLeft(items, best, left),
         groupNumber,
         lockedLeft: left.length,
         source: "keep-best",
@@ -408,7 +409,7 @@ export function createGroupDecisionActions(
 
 /** What the decision made of each file; the shared rule says what its Undo touches. */
 function changesOf(
-  { before, after }: GroupDecision,
+  { before, after, photos = {} }: GroupDecision,
   excludePaths: readonly string[] = []
 ): FileChange[] {
   const made = new Map(after.map((row) => [row.file_path, row]));
@@ -416,7 +417,13 @@ function changesOf(
     const now = made.get(row.file_path);
     return now === undefined || excludePaths.includes(row.file_path)
       ? []
-      : [{ before: row, after: { decision: now.decision, locked: now.locked } }];
+      : [
+          {
+            before: row,
+            after: { decision: now.decision, locked: now.locked },
+            photos: photos[row.file_path],
+          },
+        ];
   });
 }
 

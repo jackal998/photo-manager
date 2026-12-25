@@ -24,6 +24,11 @@ export interface SavedRow {
   locked: boolean;
   suggestion: "keep" | "delete" | null;
   outcome: "" | "ignored" | "deleted";
+  /** "/" when it is not given. */
+  folder?: string;
+  isVideo?: boolean;
+  /** The Live Photo it is a still or the clip of. */
+  capture?: string;
 }
 
 interface DecisionPatch {
@@ -31,6 +36,13 @@ interface DecisionPatch {
   confirmed_locked: string[];
   handled?: { file_paths: string[]; value: boolean };
 }
+
+/** Only a group that shows a still and a video of a capture says so (review_view.py). */
+const liveCapture = ({ capture }: SavedRow, shown: readonly SavedRow[]): string | null => {
+  const own = shown.filter((row) => capture !== undefined && row.capture === capture);
+  const isLive = own.some((row) => row.isVideo) && own.some((row) => !row.isVideo);
+  return isLive ? capture! : null;
+};
 
 /** What goes wrong with a request, if anything. */
 export type Trouble = "refused" | "answer-lost" | null;
@@ -74,7 +86,9 @@ export class SavedList {
             ({
               file_path: row.path,
               basename: row.path.slice(1),
-              folder: "/",
+              folder: row.folder ?? "/",
+              media_type: row.isVideo ? "video" : "image",
+              live_capture: liveCapture(row, rows),
               user_decision: row.decision,
               is_locked: row.locked,
               suggestion: row.suggestion,

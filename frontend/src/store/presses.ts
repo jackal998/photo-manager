@@ -117,6 +117,21 @@ export const aboutFiles = (
   notSaved: stoppedByLock(filesNotSaved(files.length)),
 });
 
+/**
+ * What an answer to the question about marks sends (`setDecisions`): the files that the
+ * user has chosen. Their clips go along again by themselves, except the locked ones when
+ * only the unlocked files are to change.
+ */
+export function answeredMarks(question: LockConflict, isUnlocking: boolean) {
+  const { paths: locked, originalPaths, clipPaths = [], pendingDecision = "" } = question;
+  const left = new Set(isUnlocking ? clipPaths : [...clipPaths, ...locked]);
+  return {
+    paths: (originalPaths ?? []).filter((path) => !left.has(path)),
+    decision: pendingDecision,
+    opts: isUnlocking ? { confirmedLocked: [...locked] } : { leaveClips: [...locked] },
+  };
+}
+
 /** Nobody has answered it: what it was about is not saved. The caller tells that. */
 function closeQuestion({ execute }: AppStore): void {
   execute.lockConflict = null;

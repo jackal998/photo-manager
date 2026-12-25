@@ -29,7 +29,11 @@ function madeOf({ kind, decision }: UndoToast): MadeOf {
 }
 
 const changesOf = (toast: UndoToast): FileChange[] =>
-  toast.snapshot.map((before) => ({ before, after: madeOf(toast) }));
+  toast.snapshot.map(({ made, photos, ...before }) => ({
+    before,
+    after: made === undefined ? madeOf(toast) : { decision: made, locked: false },
+    photos,
+  }));
 
 const touchedAfter = (list: string, toast: UndoToast | null): Touched =>
   toast === null ? UNTOUCHED : touchedSince(list, toast.id);

@@ -1,0 +1,193 @@
+"""Web scenario s85 — in the list, the clip of a Live Photo goes with its photo.
+
+WEB-ONLY. There is no Qt driver: the desktop client was removed in #646. What only a
+live run settles is that a press on the photo alone reaches the clip in the list file,
+in one request, and that Execute then leaves no clip behind (R-REVIEW-7). The marks are
+read from the SQLite file after every press, not from the page.
+
+Fixture: a list file with three groups, written here. It is not scanned, because the
+files of a Live Photo are joined by an identifier that only a camera writes. The files
+are made in a temp folder; Execute sends some of them to the recycle bin.
+
+  1. The toolbar marks the photo of a Live Photo for delete: the clip is marked too, on
+     the page and in the file, by one request, and the message counts two files. Undo
+     takes both back.
+  2. The Delete button of the row does the same, and its Keep button frees both.
+  3. "Keep best · delete rest" marks the other Live Photo with its clip.
+  4. A locked clip: the question names it. "Unlocked only" marks the photo alone.
+  5. Execute deletes the marked photos and clips. The kept ones and the locked clip stay.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import sqlite3
+import tempfile
+from contextlib import closing
+from pathlib import Path
+
+from PIL import Image
+from playwright.sync_api import expect
+
+from qa.web._invariants import (
+    await_execute,
+    click_row,
+    open_execute_dialog,
+    open_manifest_via_picker,
+    set_row_decision,
+)
+from qa.web._pw import PWContext
+from qa.web.testid_constants import (
+    EXECUTE_BTN_EXECUTE,
+    LOCK_CONFIRM_BTN_UNLOCKED_ONLY,
+    LOCK_CONFIRM_DIALOG,
+    MAIN_BULK_VERB_DELETE,
+    MAIN_TOAST,
+    MAIN_TOAST_UNDO,
+    group_keep_best_testid,
+    row_decision_option_testid,
+    row_decision_testid,
+    row_file_testid,
+    row_lock_testid,
+)
+from scanner.dedup import ManifestRow
+from scanner.manifest import write_manifest
+
+# Three groups of two Live Photos each: a0 with its clip is the best of group 1, and so on.
+_GROUPS = {1: "a", 2: "b", 3: "c"}
+
+
+def _make_list(folder: Path, db_path: str) -> None:
+    rows = []
+    for group, letter in _GROUPS.items():
+        for number in (0, 1):
+            for suffix in (".jpg", ".mov"):
+                path = folder / f"{letter}{number}{suffix}"
+                is_clip, is_best = suffix == ".mov", number == 0
+                if is_clip:
+                    path.write_bytes(path.name.encode() * 512)  # Nothing plays it.
+                else:
+                    Image.new("RGB", (640, 480), (60 * group, 90 * number, 120)).save(path, "JPEG")
+                rows.append(
+                    ManifestRow(
+                        source_path=str(path),
+                        source_label="A",
+                        action="" if is_best or is_clip else "REVIEW_DUPLICATE",
+                        source_hash=path.name,
+                        phash=None,
+                        hamming_distance=None if is_best else 2,
+                        duplicate_of=None,
+                        reason="",
+                        file_size_bytes=path.stat().st_size,
+                        shot_date=f"2026-04-0{group}T10:00:00",
+                        mtime=f"2026-04-0{group}T10:00:00",
+                        group_id=f"group-{group}",
+                        pixel_width=None if is_clip else 640,
+                        pixel_height=None if is_clip else 480,
+                        score=None if is_clip else 0.9 - number / 10,
+                        match_confidence=None if is_best else "medium",
+                        content_identifier=f"SHOT-{path.stem.upper()}",
+                        similarity=None if is_clip else 100 if is_best else 96,
+                    )
+                )
+    write_manifest(rows, Path(db_path))
+
+
+def _marked(db_path: str) -> list[str]:
+    """The files that the list file holds as marked for delete."""
+    with closing(sqlite3.connect(f"file:{Path(db_path).as_posix()}?mode=ro", uri=True)) as conn:
+        rows = conn.execute(
+            "SELECT source_path FROM migration_manifest WHERE user_decision = 'delete' AND outcome = ''"
+        ).fetchall()
+    return sorted(Path(path).name for (path,) in rows)
+
+
+def _expect_mark(page, group: int, name: str, option: str) -> None:
+    button = page.get_by_test_id(row_decision_option_testid(str(group), name, option))
+    expect(button).to_have_attribute("aria-pressed", "true")
+
+
+def _toolbar_and_undo(page, db_path: str, writes: list[str]) -> None:
+    """Step 1, on group 1."""
+    click_row(page, row_file_testid("1", "a1.jpg"))
+    writes.clear()
+    with page.expect_response(lambda r: "/api/decision" in r.url):
+        page.get_by_test_id(MAIN_BULK_VERB_DELETE).click()
+    print(f"probe_status: s85 toolbar Delete on a1.jpg = {_marked(db_path)} by {len(writes)} request(s)")
+    assert _marked(db_path) == ["a1.jpg", "a1.mov"]
+    assert len(writes) == 1, f"photo and clip went out in {len(writes)} requests"
+    _expect_mark(page, 1, "a1.mov", "delete")
+    expect(page.get_by_test_id(MAIN_TOAST)).to_contain_text("2 files")
+
+    with page.expect_response(lambda r: "/api/decision" in r.url):
+        page.get_by_test_id(MAIN_TOAST_UNDO).click()
+    assert _marked(db_path) == [], "Undo must take back the photo and the clip"
+    _expect_mark(page, 1, "a1.mov", "none")
+
+
+def _row_buttons(page, db_path: str) -> None:
+    """Step 2, on group 1. It ends with the photo marked."""
+    control = row_decision_testid("1", "a1.jpg")
+    for label, marked in (("Delete", ["a1.jpg", "a1.mov"]), ("Keep", []), ("Delete", ["a1.jpg", "a1.mov"])):
+        set_row_decision(page, control, label)
+        assert _marked(db_path) == marked, f"{label} on a1.jpg gave {_marked(db_path)}"
+
+
+def _keep_best(page, db_path: str) -> None:
+    """Step 3, on group 2."""
+    with page.expect_response(lambda r: "/api/action/decide-group" in r.url) as answer:
+        page.get_by_test_id(group_keep_best_testid("2")).click()
+    assert answer.value.ok, answer.value.text()
+    print(f"probe_status: s85 after Keep best on group 2 = {_marked(db_path)}")
+    assert _marked(db_path) == ["a1.jpg", "a1.mov", "b1.jpg", "b1.mov"]
+
+
+def _locked_clip(page, db_path: str) -> None:
+    """Step 4, on group 3."""
+    before = _marked(db_path)
+    with page.expect_response(lambda r: "/api/lock" in r.url):
+        page.get_by_test_id(row_lock_testid("3", "c1.mov")).click()
+    page.get_by_test_id(row_decision_option_testid("3", "c1.jpg", "delete")).click()
+    question = page.get_by_test_id(LOCK_CONFIRM_DIALOG)
+    expect(question).to_contain_text("c1.mov")
+    expect(question).not_to_contain_text("c1.jpg")
+    assert _marked(db_path) == before, "written before the answer"
+    with page.expect_response(lambda r: "/api/decision" in r.url):
+        page.get_by_test_id(LOCK_CONFIRM_BTN_UNLOCKED_ONLY).click()
+    expect(question).to_have_count(0)
+    assert _marked(db_path) == [*before, "c1.jpg"]
+
+
+def run(*, base_url: str) -> None:
+    """Mark Live Photos in the list, undo, mark again, and execute."""
+    tmpdir = tempfile.mkdtemp(prefix="qa_s85_")
+    folder = Path(tmpdir) / "pictures"
+    folder.mkdir()
+    db_path = os.path.join(folder, "manifest.db")
+    _make_list(folder, db_path)
+    try:
+        with PWContext(base_url=base_url) as ctx:
+            page = ctx.new_page()
+            page.set_viewport_size({"width": 1280, "height": 800})
+            page.goto("/")
+            open_manifest_via_picker(page, db_path, timeout=30_000)
+            writes: list[str] = []
+            page.on(
+                "request",
+                lambda r: writes.append(r.url) if r.method == "PATCH" and "/api/decision" in r.url else None,
+            )
+            _toolbar_and_undo(page, db_path, writes)
+            _row_buttons(page, db_path)
+            _keep_best(page, db_path)
+            _locked_clip(page, db_path)
+
+            open_execute_dialog(page)
+            with await_execute(page):
+                page.get_by_test_id(EXECUTE_BTN_EXECUTE).click()
+            left = sorted(path.name for path in folder.iterdir() if path.suffix != ".db")
+            print(f"probe_status: s85 files on disk after Execute = {left}")
+            assert [name for name in left if name.endswith((".jpg", ".mov"))] == [
+                "a0.jpg", "a0.mov", "b0.jpg", "b0.mov", "c0.jpg", "c0.mov", "c1.mov",
+            ], left
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)

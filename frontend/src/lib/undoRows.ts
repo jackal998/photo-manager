@@ -27,6 +27,9 @@ export type MadeOf = "gone" | { decision?: DecisionValue; locked: boolean };
 export interface FileChange {
   before: RowState;
   after: MadeOf;
+  /** Of a clip: the photos it belongs to. Its delete mark comes back only when nothing
+   *  was pressed on them since either: it must not go without a photo that stays. */
+  photos?: readonly string[];
 }
 
 export interface Undo {
@@ -68,10 +71,13 @@ export function withoutUnseenDeletes(
   );
 }
 
-const isChange = ({ before, after }: FileChange) =>
-  after === "gone" ||
-  after.locked !== before.locked ||
-  (after.decision !== undefined && after.decision !== before.decision);
+const isMarkChanged = ({ before, after }: FileChange) =>
+  after !== "gone" && after.decision !== undefined && after.decision !== before.decision;
+
+const isChange = (change: FileChange) =>
+  change.after === "gone" ||
+  change.after.locked !== change.before.locked ||
+  isMarkChanged(change);
 
 function stillHolds(row: FileRow, after: Exclude<MadeOf, "gone">): boolean {
   if (after.decision === undefined) return row.is_locked === after.locked;
@@ -110,9 +116,10 @@ export function undoOf(
     }
   }
   const undo: Undo = { rows: [], left: [] };
+  const markedClips: FileChange[] = [];
   changes.forEach((change, i) => {
     if (!isChange(change)) return;
-    const { before, after } = change;
+    const { before, after, photos } = change;
     const place = isOnePerFile ? i : places.get(before.file_path)!;
     const isDelete = before.decision === "delete";
     const isHeld = holds[place] ?? (after === "gone" || (leftThen !== undefined && !isDelete));
@@ -125,9 +132,17 @@ export function undoOf(
     const isTouched =
       touched.files.has(before.file_path) &&
       (!isBuiltOn || leftThen.has(before.file_path));
-    if (isHeld && !isUnseen && !isTouched) undo.rows.push(before);
-    else undo.left.push(before.file_path);
+    if (!isHeld || isUnseen || isTouched) undo.left.push(before.file_path);
+    else if (isDelete && photos !== undefined && isMarkChanged(change)) markedClips.push(change);
+    else undo.rows.push(before);
   });
+  if (markedClips.length === 0) return undo;
+  const leftPhotos = new Set(undo.left);
+  for (const { before, photos = [] } of markedClips) {
+    const isLeft = photos.some((path) => leftPhotos.has(path) || touched.files.has(path));
+    if (isLeft) undo.left.push(before.file_path);
+    else undo.rows.push(before);
+  }
   return undo;
 }
 

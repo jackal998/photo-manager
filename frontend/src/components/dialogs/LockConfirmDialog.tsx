@@ -50,11 +50,12 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import type { Group } from "@/api/types";
+import { withLockedLeft } from "@/lib/clipsInList";
 import { findGroup, withoutLocked } from "@/lib/groupState";
 import { useAppStore } from "@/store/useAppStore";
 import type { DecideGroupArgs, LockConflict, UndoOpts } from "@/store/types";
 import { useDecideView, type LockAnswer } from "@/store/decideView";
-import { stillStands } from "@/store/presses";
+import { answeredMarks, stillStands } from "@/store/presses";
 import { useT } from "@/i18n/useT";
 import {
   LOCK_CONFIRM_BTN_CANCEL,
@@ -180,7 +181,7 @@ export function LockConfirmDialog() {
     //   - decision: re-running with only lockedPaths would leave the unlocked
     //     rows' decision unset (silent under-action), same reasoning as remove.
     const original = lockConflict?.originalPaths ?? [];
-    const pendingDecision = lockConflict?.pendingDecision ?? "";
+    const marks = lockConflict && answeredMarks(lockConflict, true);
     const pressed = pressedGroup(lockConflict);
     const undoable = lockConflict?.undoable;
     const { relock, agreed } = lockConflict ?? {};
@@ -192,9 +193,7 @@ export function LockConfirmDialog() {
     } else if (op === "decision") {
       // A6: name the rows this dialog showed. A row locked after it opened is
       // not in lockedPaths, so the server answers a second 409 for it alone.
-      void setDecisions(original, pendingDecision, {
-        confirmedLocked: lockedPaths,
-      });
+      if (marks !== null) void setDecisions(marks.paths, marks.decision, marks.opts);
     } else if (op === "decide-group") {
       if (pressed !== null) {
         void decideGroup({ ...pressed, confirmedLocked: lockedPaths });
@@ -225,7 +224,7 @@ export function LockConfirmDialog() {
     // Capture before clearConflict() nulls the store field.
     const lockedSet = new Set(lockedPaths);
     const original = lockConflict?.originalPaths ?? [];
-    const pendingDecision = lockConflict?.pendingDecision ?? "";
+    const marks = lockConflict && answeredMarks(lockConflict, false);
     const pressed = pressedGroup(lockConflict);
     const undoable = lockConflict?.undoable;
     const { relock, agreed } = lockConflict ?? {};
@@ -238,17 +237,19 @@ export function LockConfirmDialog() {
     } else if (op === "decision") {
       // Re-run setDecisions with only the unlocked subset; nothing to do if
       // every original path was locked.
-      if (unlockedPaths.length > 0) {
-        void setDecisions(unlockedPaths, pendingDecision);
+      if (marks !== null && marks.paths.length > 0) {
+        void setDecisions(marks.paths, marks.decision, marks.opts);
       }
     } else if (op === "decide-group") {
-      // The same decision with the locked rows left as they are now.
+      // The same decision with the locked rows left as they are now. Of Keep best, the
+      // clip of a photo that stays for its lock stays too.
       if (pressed !== null) {
         const items =
           findGroup(groups, pressed.groupNumber, original)?.items ?? [];
+        const withoutThem = pressed.source === "keep-best" ? withLockedLeft : withoutLocked;
         void decideGroup({
           ...pressed,
-          ...withoutLocked(items, pressed, lockedPaths),
+          ...withoutThem(items, pressed, lockedPaths),
           lockedLeft: lockedPaths.length,
         });
       }

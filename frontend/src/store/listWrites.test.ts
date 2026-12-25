@@ -12,7 +12,9 @@ import {
   type Trouble,
 } from "../test/fakeReviewServer";
 import { PressWitness } from "../test/pressWitness";
-import { stillStands } from "./presses";
+import { withLockedLeft } from "../lib/clipsInList";
+import { findGroup } from "../lib/groupState";
+import { answeredMarks, stillStands } from "./presses";
 import { useAppStore } from "./useAppStore";
 
 const LIST = "/data/scan.db";
@@ -299,6 +301,43 @@ function randomFrom(seed: number): () => number {
   };
 }
 
+/**
+ * The duplicate of each group is a Live Photo with its clip. The best copy can be one
+ * too, and the third file can be another still of the duplicate, next to it or in
+ * another folder, there with a clip of its own or without.
+ */
+function withLivePhotos(
+  lists: Record<string, SavedRow[]>,
+  random: () => number
+): Record<string, SavedRow[]> {
+  const isSo = (p: number) => random() < p;
+  const clipOf = (still: SavedRow): SavedRow => ({
+    ...still,
+    path: still.path.replace("/", "/clip-"),
+    isVideo: true,
+    suggestion: null,
+    decision: isSo(0.15) ? "delete" : isSo(0.1) ? "ignore" : "",
+    locked: isSo(0.15),
+  });
+  const live = (row: SavedRow): SavedRow[] => {
+    const name = row.group;
+    if (row.path.startsWith("/dup")) {
+      const still = { ...row, capture: `dup${name}` };
+      return [still, clipOf(still)];
+    }
+    if (row.path.startsWith("/best")) {
+      const still = { ...row, capture: `best${name}` };
+      return isSo(0.5) ? [still, clipOf(still)] : [row];
+    }
+    if (isSo(0.4)) return [row];
+    const still = { ...row, capture: `dup${name}`, folder: isSo(0.5) ? "/copy" : "/" };
+    return still.folder === "/copy" && isSo(0.5) ? [still, clipOf(still)] : [still];
+  };
+  return Object.fromEntries(
+    Object.entries(lists).map(([name, rows]) => [name, rows.flatMap(live)])
+  );
+}
+
 type Press = [name: string, press: () => unknown];
 
 class RandomUser {
@@ -319,11 +358,19 @@ class RandomUser {
   /** The connection is gone: so many reads of the list fail. */
   private outage = 0;
 
-  /** @param isOnBadLine an answer that gets lost takes the reads after it along */
-  constructor(seed: number, private readonly isOnBadLine: boolean) {
+  /**
+   * @param isOnBadLine an answer that gets lost takes the reads after it along
+   * @param hasClips his photos are Live Photos
+   */
+  constructor(
+    seed: number,
+    private readonly isOnBadLine: boolean,
+    private readonly hasClips: boolean
+  ) {
     this.random = randomFrom(seed);
     this.line = randomFrom(seed + 0x5bd1e995);
-    serve(this.lists());
+    const lists = this.lists();
+    serve(hasClips ? withLivePhotos(lists, randomFrom(seed + 0x2545f491)) : lists);
     server.settings["ui.prune_singletons"] = this.pick(["never", "always"]);
     this.witness = new PressWitness(server);
     server.lists.forEach((list) => this.watchDeletes(list));
@@ -378,8 +425,12 @@ class RandomUser {
     return this.witness.press("group", run);
   }
 
-  private mark(paths: string[], value: DecisionValue, confirmedLocked: string[] = []): unknown {
-    const run = () => store().setDecisions(paths, value, { confirmedLocked });
+  private mark(
+    paths: string[],
+    value: DecisionValue,
+    opts: Parameters<typeof start.setDecisions>[2] = {}
+  ): unknown {
+    const run = () => store().setDecisions(paths, value, opts);
     return this.witness.press("mark", run, { paths, value });
   }
 
@@ -451,8 +502,8 @@ class RandomUser {
         return this.witness.press("undo", () => undo(answered), undefined, yes ? paths : []);
       }
       if (op === "decision") {
-        if (yes) return this.mark(all, rest.pendingDecision!, paths);
-        return unlocked.length > 0 && this.mark(unlocked, rest.pendingDecision!);
+        const marks = answeredMarks(question, yes);
+        return marks.paths.length > 0 && this.mark(marks.paths, marks.decision, marks.opts);
       }
       if (op === "remove") {
         const names = yes ? all : unlocked;
@@ -475,9 +526,14 @@ class RandomUser {
         ...rest.decide!,
         groupNumber: rest.groupNumber!,
         pressed: { manifestPath: rest.manifestPath, filePaths: all },
-        confirmedLocked: paths,
       };
-      return yes && this.decide(all, () => store().decideGroup(decide));
+      if (yes) {
+        return this.decide(all, () => store().decideGroup({ ...decide, confirmedLocked: paths }));
+      }
+      if (!this.hasClips) return undefined;
+      const { items } = findGroup(store().manifest.groups, decide.groupNumber, all)!;
+      const left = withLockedLeft(items, decide, paths);
+      return this.decide(all, () => store().decideGroup({ ...decide, ...left }));
     };
     return [`lock dialog ${op} ${yes ? "yes" : "unlocked only"}`, act];
   }
@@ -630,12 +686,13 @@ class RandomUser {
 
 async function play(
   seed: number,
-  { isOnBadLine = false, steps = 14 } = {}
+  { isOnBadLine = false, hasClips = false, steps = 14 } = {}
 ): Promise<{ story: string; window: string; file: string }[]> {
-  const user = new RandomUser(seed, isOnBadLine);
+  const user = new RandomUser(seed, isOnBadLine, hasClips);
   useAppStore.setState(start, true);
   const wrong: { story: string; window: string; file: string }[] = [];
-  const story = () => `seed ${seed}${isOnBadLine ? ", bad line" : ""}\n${user.story.join("\n")}`;
+  const how = `${isOnBadLine ? ", bad line" : ""}${hasClips ? ", clips" : ""}`;
+  const story = () => `seed ${seed}${how}\n${user.story.join("\n")}`;
   const compare = () => {
     const { path } = store().manifest;
     if (path === null || user.readFailed) return;
@@ -681,12 +738,12 @@ async function play(
 }
 
 describe("any order of presses, answers and failures", () => {
-  it("ends with the window showing what the list file holds, and that is what the user wanted", async () => {
+  async function playMany(has: { hasClips: boolean }): Promise<void> {
     const SEQUENCES = 2500;
     const wrong: Awaited<ReturnType<typeof play>> = [];
     let bad = 0;
     for (let seed = 1; seed <= SEQUENCES; seed++) {
-      const found = [...(await play(seed)), ...(await play(seed, { isOnBadLine: true }))];
+      const found = [...(await play(seed, has)), ...(await play(seed, { ...has, isOnBadLine: true }))];
       if (found.length > 0) bad += 1;
       wrong.push(...found.slice(0, 1));
     }
@@ -694,6 +751,14 @@ describe("any order of presses, answers and failures", () => {
     expect(`${bad} of ${SEQUENCES} sequences end wrong`, JSON.stringify(shortest, null, 1)).toBe(
       `0 of ${SEQUENCES} sequences end wrong`
     );
+  }
+
+  it("ends with the window showing what the list file holds, and that is what the user wanted", async () => {
+    await playMany({ hasClips: false });
+  }, 120_000);
+
+  it("the same with Live Photos: a clip goes where its photo goes", async () => {
+    await playMany({ hasClips: true });
   }, 120_000);
 
   it.each([
