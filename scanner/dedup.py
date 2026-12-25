@@ -13,6 +13,9 @@ Classification rules:
   pHash hamming 1–threshold AND dHash agrees → REVIEW_DUPLICATE (#524 gate)
   the same with dHash apart, but the pictures fit after a small shift
                                          → one group, no verdict (GROUPING 21)
+  pHash 12-16 or only dHash near, or a dark picture with one of them near, and
+  the pictures fit very well after a small shift
+                                         → one group, no verdict (GROUPING 22)
   pHash near-dup, shot times disagree or both PNG → REVIEW_DUPLICATE, confidence
                                             low (dedup-core research 2026-11-05 class B)
   no EXIF date                           → UNDATED
@@ -40,11 +43,10 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from datetime import datetime
-from functools import lru_cache
+from functools import lru_cache, partial
+from itertools import chain
 from pathlib import Path
-from typing import Callable, Optional
-
-import numpy as np
+from typing import Callable, Iterable, Iterator, Optional
 
 try:
     import imagehash
@@ -53,8 +55,9 @@ except ImportError:
     _IMAGEHASH_AVAILABLE = False
 
 from scanner.facts import Fingerprint
-from scanner.camera_moved import Scene, same_scene
+from scanner.camera_moved import Scene, same_scene, surely_same_scene
 from scanner.grey_store import GREY_SIDE, GREY_SIG_BYTES, GreySig
+from scanner.hash_search import _near_dup_neighbors, far_pairs
 from scanner.thumb_store import Thumb
 from scanner.media import RAW_EXTENSIONS, is_video
 from scanner.walker import FileRecord
@@ -86,6 +89,9 @@ Edge = tuple[str, str, str]
 # A low-confidence match, (path_a, path_b, detail). It never groups anything;
 # ``_mark_hints`` names it in the reason of both files.
 Hint = tuple[str, str, str]
+
+# Two pictures that may show one scene, and the test that decides (``_moved_edges``).
+Candidate = tuple["HashResult", "HashResult", Callable[[Scene, Scene], bool]]
 
 # ---------------------------------------------------------------------------
 # Data structures
@@ -277,7 +283,7 @@ class ManifestRow:
     # (``similarity`` column).
     similarity: int | None = None
     # GROUPING 20: set only on the rows of a group that a burst or a moved camera
-    # (GROUPING 21) joined. Rows
+    # (GROUPING 21, 22) joined. Rows
     # with the same value are the ones the pictures alone would have grouped (a
     # lone frame carries its own path). Persisted, so ``Keep best`` can protect
     # the best copy of every picture in it, not only the group's keeper.
@@ -368,13 +374,15 @@ def classify(
     screenshot_demotion: bool = True,
     group_bursts: bool = True,
     cancelled: Callable[[], bool] = lambda: False,
+    progress: Callable[[int, int], None] = lambda done, total: None,
 ) -> list[ManifestRow]:
     """Assign an action to every record and return ManifestRows.
 
     ``burst_stacks`` (PR-4a B5) and ``screenshot_demotion`` (PR-4a B7) default
     to the grouping-9 behaviour; the scan passes the user's rule toggles.
     ``cancelled`` is asked before each comparison of the slow last step; once it says
-    yes, that step ends and the caller must throw the rows away.
+    yes, that step ends and the caller must throw the rows away. ``progress`` hears how
+    many of its pictures that step has dealt with.
 
     ``group_bursts`` (GROUPING 20) is the user's burst grouping mode: on, a run of
     shots from one camera with gaps of at most ``BURST_MAX_GAP_S`` is one group;
@@ -478,7 +486,17 @@ def classify(
         if burst_stacks:
             _mark_burst_stacks(rows, spare_exact=True)
     # After the burst stacks: a moved camera must not change any verdict.
-    moved_edges = _moved_edges(rows, dhash_apart, cancelled)
+    moved_edges = _moved_edges(
+        records, rows,
+        chain(
+            ((a, b, same_scene) for a, b in dhash_apart),
+            _far_candidates(
+                records, rows, threshold, min_phash_entropy_bits, min_phash_dimension,
+                min_phash_quality, progress,
+            ),
+        ),
+        cancelled,
+    )
     if moved_edges:
         skipped_pairs = _join_shots(rows, pair_edges, moved_edges, MOVED_JOIN_REASON)
     for path in skipped_pairs:
@@ -1222,18 +1240,10 @@ def _mean_color_passes(a: HashResult, b: HashResult, threshold: int) -> bool:
 # burst it joins groups and never makes a row a duplicate.
 # Found on 19,177 files never used before: of 391 near pairs left apart, 216 were
 # shot within a minute, and all 36 of those looked at were one scene.
-GROUPING_STRATEGY_VERSION = "21"
-
-def _near_dup_neighbors(int_hashes: list[int], threshold: int):
-    """Return ``neighbors(i) -> list[int]``: the indices ``j > i`` whose pHash
-    is within ``threshold`` Hamming of record ``i``, ascending (#526)."""
-    known = np.array(int_hashes, dtype=np.uint64)
-
-    def neighbors(i: int) -> list[int]:
-        apart = np.bitwise_count(known[i + 1:] ^ known[i])
-        return (np.flatnonzero(apart <= threshold) + i + 1).tolist()
-
-    return neighbors
+# "22": the same second look, with stricter limits, for the pairs that "21" never saw:
+# a pHash 12-16 apart, a pHash further off whose dHash agrees, and the dark pictures that
+# the quality gate keeps out (``_far_candidates``, scanner/hash_search.py). Still no verdict.
+GROUPING_STRATEGY_VERSION = "22"
 
 
 def _classify_near_duplicates(
@@ -1491,13 +1501,46 @@ def _burst_edges(records: list[HashResult]) -> list[Edge]:
     return edges
 
 
-def _moved_edges(
+def _far_candidates(
+    records: list[HashResult],
     rows: dict[str, ManifestRow],
-    dhash_apart: list[tuple[HashResult, HashResult]],
+    threshold: int,
+    min_phash_entropy_bits: int,
+    min_phash_dimension: int,
+    min_phash_quality: float,
+    progress: Callable[[int, int], None],
+) -> Iterator[Candidate]:
+    """GROUPING 22: the pairs with a pHash 12 to 16 apart, or with only the dHash near, and
+    the dark pictures (``_phash_quality_ok``) with one of the two hashes near."""
+    pictures = sorted(
+        (
+            hr for hr in records
+            if hr.phash and hr.dhash
+            and _phash_entropy_ok(hr.phash, min_phash_entropy_bits)
+            and _phash_dimension_ok(hr, min_phash_dimension)
+            and rows[str(hr.record.path)].action != "EXACT"  # its original stands for it
+        ),
+        key=lambda hr: str(hr.record.path),
+    )
+    pairs = far_pairs(
+        [int(hr.phash, 16) for hr in pictures],
+        [int(hr.dhash, 16) for hr in pictures],
+        [not _phash_quality_ok(hr, min_phash_quality) for hr in pictures],
+        threshold,
+        progress,
+    )
+    for i, j, dark in pairs:
+        yield pictures[i], pictures[j], partial(surely_same_scene, dark=dark)
+
+
+def _moved_edges(
+    records: list[HashResult],
+    rows: dict[str, ManifestRow],
+    candidates: Iterable[Candidate],
     cancelled: Callable[[], bool],
 ) -> list[Edge]:
-    """GROUPING 21: an edge for a pair with a near pHash and a far dHash, when the two
-    pictures show one scene with the camera moved a little (``same_scene``).
+    """GROUPING 21 and 22: an edge for each candidate pair whose two pictures show one
+    scene with the camera moved a little, by the pair's own test.
 
     A pair that is in one group already, also through another pair, is not compared.
     Neither is a PNG: screens of one app share their frame and would all fit.
@@ -1519,20 +1562,20 @@ def _moved_edges(
             join(row.group_id, path)
     greys = {
         str(hr.record.path): hr.grey128
-        for pair in dhash_apart for hr in pair
+        for hr in records
         if hr.grey128 is not None and hr.record.file_type != "png"
     }
     # About 60 KB a picture.
     scene = lru_cache(maxsize=1024)(lambda path: Scene(greys[path].bytes()))
     edges: list[Edge] = []
-    for hr_a, hr_b in dhash_apart:
+    for hr_a, hr_b, same in candidates:
         if cancelled():
             break
         a, b = str(hr_a.record.path), str(hr_b.record.path)
         if a not in greys or b not in greys or find(a) == find(b):
             continue
         try:
-            fits = same_scene(scene(a), scene(b))
+            fits = same(scene(a), scene(b))
         except OSError:
             continue  # store read failed: counted by the store, logged by scan_runner
         if fits:
@@ -1547,7 +1590,7 @@ def _join_shots(
     shot_edges: list[Edge],
     reason: str,
 ) -> list[str]:
-    """GROUPING 20 and 21: merge the groups that ``shot_edges`` link (a burst, or a
+    """GROUPING 20 to 22: merge the groups that ``shot_edges`` link (a burst, or a
     camera that moved a little).
 
     ``rows`` already carry their groups. Each one goes in whole (every member linked

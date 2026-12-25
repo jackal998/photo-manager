@@ -260,7 +260,7 @@ def _same_file(record: Any, ref: Any | None) -> bool:
 
 def _other_picture(record: Any, ref: Any | None) -> bool:
     """True for a row that is another picture than the Ref, in a group that a
-    burst or a moved camera joined (GROUPING 20, 21). ``content_group_id`` is set only in such a group, and
+    burst or a moved camera joined (GROUPING 20 to 22). ``content_group_id`` is set only in such a group, and
     copies of one picture share it. Without a Ref there is nothing to differ
     from, so no row is marked."""
     picture = getattr(record, "content_group_id", None)
