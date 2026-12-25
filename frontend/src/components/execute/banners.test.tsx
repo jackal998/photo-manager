@@ -186,4 +186,19 @@ describe("caution role on the execute banners", () => {
     expect(failed.className).not.toContain("caution");
     expect(failed.querySelector("p")!.className).toContain("text-danger-warm");
   });
+
+  it("says in words why the clip of a Live Photo was left, and leaves other reasons as they are", () => {
+    const failed: [string, string][] = [
+      ["C:/a.jpg", "in use"],
+      ["C:/a.mov", "clip_photo_not_deleted"],
+      ["C:/b.mov", "clip_photo_not_recorded"],
+    ];
+    render(<ExecuteResultSummary missing={[]} failed={failed} />);
+    const lines = screen.getAllByRole("listitem").map((line) => line.textContent);
+    expect(lines).toEqual([
+      "C:/a.jpg — in use",
+      "C:/a.mov — The photo of this Live Photo was not deleted, so its clip was kept too.",
+      expect.stringMatching(/^C:\/b.mov — The photo of this Live Photo was deleted, but the list/),
+    ]);
+  });
 });

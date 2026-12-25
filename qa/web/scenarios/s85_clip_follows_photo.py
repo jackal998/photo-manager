@@ -19,13 +19,18 @@ are made in a temp folder; Execute sends some of them to the recycle bin.
      loses its mark, the message says so, and the Undo marks both again.
   3. "Keep best · delete rest" marks the other Live Photo with its clip.
   4. A locked clip: the question names it. "Unlocked only" marks the photo alone.
-  5. Execute deletes the marked photos and clips. The kept ones and the locked clip stay.
+  5. Execute while another program holds the marked photo of group 2 open: that photo
+     stays, and so does its clip, and the dialog says why. Windows only: elsewhere an
+     open file can be deleted, so nothing is held open there.
+  6. Execute once more: the marked photos and clips are gone. The kept ones and the
+     locked clip stay.
 """
 from __future__ import annotations
 
 import os
 import shutil
 import sqlite3
+import sys
 import tempfile
 from contextlib import closing
 from pathlib import Path
@@ -46,6 +51,7 @@ from qa.web._pw import PWContext
 from qa.web.testid_constants import (
     CTX_SET_ACTION_REMOVE,
     EXECUTE_BTN_EXECUTE,
+    EXECUTE_RESULT_FAILED,
     LOCK_CONFIRM_BTN_UNLOCKED_ONLY,
     LOCK_CONFIRM_DIALOG,
     MAIN_BULK_VERB_DELETE,
@@ -205,6 +211,26 @@ def _locked_clip(page, db_path: str) -> None:
     assert _marked(db_path) == [*before, "c1.jpg"]
 
 
+def _execute(page, folder: Path) -> list[str]:
+    with await_execute(page):
+        page.get_by_test_id(EXECUTE_BTN_EXECUTE).click()
+    left = sorted(path.name for path in folder.iterdir() if path.suffix in (".jpg", ".mov"))
+    print(f"probe_status: s85 files on disk after Execute = {left}")
+    return left
+
+
+def _execute_with_a_photo_in_use(page, folder: Path, db_path: str) -> None:
+    """Step 5, on group 2."""
+    with open(folder / "b1.jpg", "rb"):
+        left = _execute(page, folder)
+    assert left == [
+        "a0.jpg", "a0.mov", "b0.jpg", "b0.mov", "b1.jpg", "b1.mov", "c0.jpg", "c0.mov", "c1.mov",
+    ], left
+    assert _marked(db_path) == ["b1.jpg", "b1.mov"], "both stay in the list with their marks"
+    clip = page.get_by_test_id(EXECUTE_RESULT_FAILED).get_by_role("listitem").filter(has_text="b1.mov")
+    expect(clip).to_contain_text("The photo of this Live Photo was not deleted")
+
+
 def run(*, base_url: str) -> None:
     """Mark Live Photos in the list, undo, mark again, and execute."""
     tmpdir = tempfile.mkdtemp(prefix="qa_s85_")
@@ -231,11 +257,10 @@ def run(*, base_url: str) -> None:
             _locked_clip(page, db_path)
 
             open_execute_dialog(page)
-            with await_execute(page):
-                page.get_by_test_id(EXECUTE_BTN_EXECUTE).click()
-            left = sorted(path.name for path in folder.iterdir() if path.suffix != ".db")
-            print(f"probe_status: s85 files on disk after Execute = {left}")
-            assert [name for name in left if name.endswith((".jpg", ".mov"))] == [
+            if sys.platform == "win32":
+                _execute_with_a_photo_in_use(page, folder, db_path)
+            left = _execute(page, folder)
+            assert left == [
                 "a0.jpg", "a0.mov", "b0.jpg", "b0.mov", "c0.jpg", "c0.mov", "c1.mov",
             ], left
     finally:

@@ -65,6 +65,8 @@ class Refusal extends Error {
 export class SavedList {
   handled = new Set<string>();
   deleted: string[] = [];
+  /** A file that cannot be deleted now: another program holds it open, say. */
+  isHeldOpen: (path: string) => boolean = () => false;
 
   constructor(public rows: SavedRow[]) {}
 
@@ -347,6 +349,31 @@ export class SavedList {
     };
   }
 
+  /**
+   * What an Execute of `planned` leaves, and why: a file held open, and the clip of such
+   * a photo. The last clip of a Live Photo also stays for a copy in another folder.
+   */
+  private leftByDelete(planned: readonly SavedRow[]): Map<SavedRow, string> {
+    const left = new Map(
+      planned.filter((row) => this.isHeldOpen(row.path)).map((row) => [row, "file is in use"])
+    );
+    const isLeft = (row: SavedRow) => left.has(row);
+    const clips = planned.filter((row) =>
+      this.photosOf(row).some((photo) => planned.includes(photo))
+    );
+    const leave = (clip: SavedRow) => left.set(clip, "clip_photo_not_deleted");
+    clips.filter((clip) => this.photosOf(clip).some(isLeft)).forEach(leave);
+    for (const clip of clips) {
+      const { capture, group } = clip;
+      const files = this.rows.filter((row) => row.capture === capture && row.group === group);
+      const stays = (row: SavedRow) =>
+        row.outcome !== "deleted" && (isLeft(row) || !planned.includes(row));
+      const isPhotoLeft = files.some((row) => !row.isVideo && isLeft(row));
+      if (isPhotoLeft && !files.some((row) => row.isVideo && stays(row))) leave(clip);
+    }
+    return left;
+  }
+
   private execute(body: ExecuteRequest): unknown {
     const scope = body.scope_paths ?? null;
     const planned = this.view()
@@ -358,14 +385,16 @@ export class SavedList {
     if (body.shown_state !== undefined && body.shown_state !== listState(this.view())) {
       throw new Refusal({ code: "list_changed" });
     }
+    const failed = this.leftByDelete(rows.filter((row) => row.decision === "delete"));
     for (const row of rows) {
+      if (failed.has(row)) continue;
       row.outcome = row.decision === "delete" ? "deleted" : "ignored";
       row.locked = false;
       if (row.decision === "delete") this.deleted.push(row.path);
     }
     return {
       success_paths: rows.filter((row) => row.outcome === "deleted").map((row) => row.path),
-      failed: [],
+      failed: [...failed].map(([row, reason]) => [row.path, reason]),
       ignored: rows.filter((row) => row.outcome === "ignored").map((row) => row.path),
       missing: [],
       db_write_failed: [],

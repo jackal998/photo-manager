@@ -369,12 +369,14 @@ class RandomUser {
    * @param isOnBadLine an answer that gets lost takes the reads after it along
    * @param hasClips his photos are Live Photos
    * @param hasTwins and some have five files: see `withLivePhotos`
+   * @param hasFilesInUse Execute cannot delete some of the files
    */
   constructor(
     seed: number,
     private readonly isOnBadLine: boolean,
     private readonly hasClips: boolean,
-    hasTwins: boolean
+    hasTwins: boolean,
+    hasFilesInUse: boolean
   ) {
     this.random = randomFrom(seed);
     this.line = randomFrom(seed + 0x5bd1e995);
@@ -383,6 +385,9 @@ class RandomUser {
     server.settings["ui.prune_singletons"] = this.pick(["never", "always"]);
     this.witness = new PressWitness(server);
     server.lists.forEach((list) => this.watchDeletes(list));
+    if (!hasFilesInUse) return;
+    const chance = randomFrom(seed + 0x3c6ef372);
+    server.lists.forEach((list) => (list.isHeldOpen = () => chance() < 0.3));
   }
 
   /** Execute may only delete what the window showed as delete when it was pressed. */
@@ -691,17 +696,34 @@ class RandomUser {
     }
     this.readFailed = false;
   }
+
+  /** What he has marked goes at the end, and he answers yes to every question. */
+  async executeAtLast(): Promise<void> {
+    this.story.push("execute at last");
+    for (let answer: Parameters<typeof start.executeDecisions>[0]; ; ) {
+      this.witness.pressing();
+      void this.execute(answer);
+      await settle();
+      while (server.travelling.length > 0) {
+        this.move(server.travelling[0], null);
+        await settle();
+      }
+      const question = store().execute.lockConflict;
+      if (question?.op !== "execute") return;
+      answer = answeredExecute(question, true, store().manifest.groups);
+    }
+  }
 }
 
 async function play(
   seed: number,
-  { isOnBadLine = false, hasClips = false, hasTwins = false, steps = 14 } = {}
+  { isOnBadLine = false, hasClips = false, hasTwins = false, hasFilesInUse = false, steps = 14 } = {}
 ): Promise<{ story: string; window: string; file: string }[]> {
-  const user = new RandomUser(seed, isOnBadLine, hasClips, hasTwins);
+  const user = new RandomUser(seed, isOnBadLine, hasClips, hasTwins, hasFilesInUse);
   useAppStore.setState(start, true);
   const wrong: { story: string; window: string; file: string }[] = [];
   const photos = hasTwins ? ", twins" : hasClips ? ", clips" : "";
-  const how = `${isOnBadLine ? ", bad line" : ""}${photos}`;
+  const how = `${isOnBadLine ? ", bad line" : ""}${photos}${hasFilesInUse ? ", files in use" : ""}`;
   const story = () => `seed ${seed}${how}\n${user.story.join("\n")}`;
   const compare = () => {
     const { path } = store().manifest;
@@ -740,6 +762,11 @@ async function play(
   compare();
   user.witness.stop();
   user.witness.checkTold(server);
+  if (hasFilesInUse && store().manifest.path !== null) {
+    // Few of his own Executes meet a Live Photo with a file in use.
+    await user.executeAtLast();
+    compare();
+  }
   for (const what of user.witness.wrong) wrong.push({ story: story(), window: what, file: "" });
   for (const path of user.deletedUnseen) {
     wrong.push({ story: story(), window: `${path} was not marked for delete`, file: "deleted" });
@@ -772,6 +799,10 @@ describe("any order of presses, answers and failures", () => {
 
   it("and with more steps and larger Live Photos, for what takes several presses", async () => {
     await playMany({ hasClips: true, hasTwins: true, steps: 40 }, 600);
+  }, 120_000);
+
+  it("and with files that Execute cannot delete: their clips stay with them", async () => {
+    await playMany({ hasClips: true, hasTwins: true, hasFilesInUse: true, steps: 40 }, 600);
   }, 120_000);
 
   it.each([

@@ -427,8 +427,12 @@ export class PressWitness {
       const { scope_paths: scope = null } = body as Partial<ExecuteRequest>;
       const executed =
         route === "/api/execute" ? this.executions.executing(name, list, scope) : [];
+      const isPlanned = (r: SavedList["rows"][0]) =>
+        r.outcome === "" && r.decision === "delete" && (scope?.includes(r.path) ?? true);
+      const planned = new Set(list.rows.filter(isPlanned).map((r) => r.path));
       const said = answer(route, body); // Throws when it is refused.
       this.wrong.push(...executed);
+      if (route === "/api/execute") this.wrong.push(...this.executions.executed(list, planned));
       const changes: Changes = new Map(
         list.rows
           .filter((r) => r.decision !== before.get(r.path))

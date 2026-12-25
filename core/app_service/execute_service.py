@@ -27,6 +27,7 @@ from typing import Any
 
 from loguru import logger
 
+from core.app_service.live_clips import ClipsOfExecute
 from core.app_service.lock_gate import (
     LockVerdict,
     apply_gated_transition,
@@ -349,14 +350,16 @@ def execute_decisions(
     # --- Per-file delete with D7 consistency ----------------------------
     svc = DeleteService()
     success_paths: list[str] = []
-    failed: list[tuple[str, str]] = list(refused)  # seed with refused rows
-    missing: list[str] = []
+    failed: dict[str, str] = dict(refused)  # path -> reason, seeded with refused rows
+    missing: dict[str, None] = {}
     db_write_failed: list[str] = []
+    # R-REVIEW-7: a clip goes after the photos of its Live Photo, and only with them.
+    clips = ClipsOfExecute(manifest_path, [*safe_delete_paths, *failed])
 
     with repo.delete_session(manifest_path, verb="execute_delete") as session:
-        for path in safe_delete_paths:
+        for path in clips.after_their_photos(safe_delete_paths):
             if not os.path.exists(path):
-                missing.append(path)
+                missing[path] = None
                 logger.warning("File not found, skipping delete: {}", path)
                 # Do NOT write outcome='deleted' for missing files — they
                 # never appeared in the manifest as deleted from disk.
@@ -364,9 +367,11 @@ def execute_decisions(
 
             # A9 (D6): re-check the row's lock, outcome and decision right before its
             # file call. A row changed after the gate is left alone and reported.
-            skip_reason = _recheck_reason(session, path, confirmed)
+            skip_reason = _recheck_reason(session, path, confirmed) or clips.reason_to_stay(
+                path, failed, missing, db_write_failed
+            )
             if skip_reason is not None:
-                failed.append((path, skip_reason))
+                failed[path] = skip_reason
                 logger.warning("Skipped delete of {}: {}", path, skip_reason)
                 continue
 
@@ -383,8 +388,7 @@ def execute_decisions(
                         logger.warning("Failed to write deleted outcome for {}: {}", path, exc)
                         db_write_failed.append(path)
                 else:
-                    reason = result.failed[0][1] if result.failed else "unknown"
-                    failed.append((path, reason))
+                    failed[path] = result.failed[0][1] if result.failed else "unknown"
             else:
                 # recycle=False: direct unlink (for tests / explicit user opt-out).
                 try:
@@ -398,7 +402,7 @@ def execute_decisions(
                         logger.warning("Failed to write deleted outcome for {}: {}", path, exc)
                         db_write_failed.append(path)
                 except OSError as exc:
-                    failed.append((path, str(exc)))
+                    failed[path] = str(exc)
 
     # --- Batch ignore ---------------------------------------------------
     ignored: list[str] = []
@@ -413,8 +417,8 @@ def execute_decisions(
             # #985: the rows keep their lock and stay in review; report them
             # as failed instead of returning them as ignored.
             logger.warning("Failed to write ignored outcomes: {}", exc)
-            failed.extend(
-                (p, f"outcome write failed: {exc}") for p in safe_ignore_paths
+            failed.update(
+                {p: f"outcome write failed: {exc}" for p in safe_ignore_paths}
             )
 
     # --- Audit CSV ------------------------------------------------------
@@ -422,7 +426,7 @@ def execute_decisions(
     # a Reason indicating the DB write failed, so the audit trail is accurate.
     audit_rows: list[tuple[int, str, bool, str]] = (
         [(0, p, True, "") for p in success_paths]
-        + [(0, p, False, r) for p, r in failed]
+        + [(0, p, False, r) for p, r in failed.items()]
         + [(0, p, True, "outcome write failed") for p in db_write_failed]
     )
     log_path: str | None = None
@@ -442,9 +446,9 @@ def execute_decisions(
 
     return {
         "success_paths": success_paths,
-        "failed": [[p, r] for p, r in failed],
+        "failed": [[p, r] for p, r in failed.items()],
         "ignored": ignored,
-        "missing": missing,
+        "missing": list(missing),
         "log_path": log_path,
         "groups": groups,
         "db_write_failed": db_write_failed,

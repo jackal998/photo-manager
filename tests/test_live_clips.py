@@ -1,25 +1,35 @@
-"""R-REVIEW-7 on the server: the clip of a photo that is skipped or kept is not deleted.
+"""R-REVIEW-7 on the server: the clip of a photo that stays on the disk is not deleted.
 
 A skipped photo leaves the review but stays on the disk. The clip of a Live Photo goes
-to the Recycle Bin only with its photo, so its delete mark goes in the same write.
+to the Recycle Bin only with its photo, so its delete mark goes in the same write. A
+photo that Execute could not delete stays too, and its clip with it.
 """
 from __future__ import annotations
 
+import os
+import random
 import sqlite3
+import sys
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
 from core.app_service.action_service import bulk_decide
 from core.app_service.execute_service import (
+    execute_decisions,
     prune_singletons,
     remove_from_review,
     restore_to_review,
 )
+from core.app_service.live_clips import CLIP_PHOTO_NOT_DELETED, CLIP_PHOTO_NOT_RECORDED
 from core.app_service.lock_gate import LockedRowsError
 from core.app_service.review_service import load_review
-from infrastructure.manifest_repository import DecisionWrite, ManifestRepository
+from core.services.interfaces import DeleteResult
+from infrastructure.delete_service import DeleteService
+from infrastructure.manifest_repository import DecisionWrite, DeleteSession, ManifestRepository
 from scanner.dedup import ManifestRow
 from scanner.manifest import write_manifest
 
@@ -66,6 +76,10 @@ class List:
     def to_delete(self) -> list[str]:
         """What Execute would delete."""
         return self._names("outcome = '' AND user_decision = 'delete'")
+
+    def on_disk(self) -> list[str]:
+        files = [file for file in self.folder.rglob("*") if file.suffix in (".jpg", ".heic", ".mov")]
+        return sorted(file.relative_to(self.folder).as_posix() for file in files)
 
     def locked(self) -> list[str]:
         return self._names("is_locked = 1")
@@ -143,6 +157,185 @@ class TestSkipNow:
         live.write("ignore", "dup.mov")
         live.restore("dup.jpg", mark=("dup.mov",))
         assert live.to_delete() == ["dup.jpg"]
+
+
+class Bin:
+    """In place of the Recycle Bin: files go one by one, and ``on`` may stop one."""
+
+    def __init__(self, live: List) -> None:
+        self.live = live
+        self.taken: list[str] = []
+        self.on: dict[str, Callable[[], object]] = {}
+
+    def take(self, paths: list[str]) -> DeleteResult:
+        [path] = paths
+        name = Path(path).relative_to(self.live.folder).as_posix()
+        if (reason := self.on.get(name, lambda: None)()) is not None:
+            return DeleteResult(success_paths=[], failed=[(path, reason)])
+        os.remove(path)
+        self.taken.append(name)
+        return DeleteResult(success_paths=[path], failed=[])
+
+
+class TestExecute:
+    """A photo that could not be deleted keeps its clip."""
+
+    @pytest.fixture(autouse=True)
+    def _own_profile(self, tmp_path_factory, monkeypatch):
+        profile = str(tmp_path_factory.mktemp("profile"))
+        for name in ("USERPROFILE", "HOME", "LOCALAPPDATA", "APPDATA"):
+            monkeypatch.setenv(name, profile)
+
+    @pytest.fixture()
+    def make(self, tmp_path, monkeypatch):
+        """A list with real files, all marked but those that start with ``best``."""
+
+        def made(*names: str) -> tuple[List, Bin]:
+            live = List(tmp_path, names)
+            for name in names:
+                Path(live.full(name)).parent.mkdir(exist_ok=True)
+                Path(live.full(name)).write_bytes(b"x")
+            live.write("delete", *(name for name in names if not name.startswith("best")))
+            trash = Bin(live)
+            monkeypatch.setattr(DeleteService, "delete_to_recycle", trash.take)
+            return live, trash
+
+        return made
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="an open file can be deleted elsewhere")
+    def test_a_photo_that_another_program_holds_open_keeps_its_clip(self, make):
+        """The real failure: nothing stands in for the delete here."""
+        live, _ = make("best.jpg", "best.mov", "dup.mov", "dup.jpg")
+        with open(live.full("dup.jpg"), "rb"):
+            answer = execute_decisions(live.path, recycle=False)
+            assert live.on_disk() == ["best.jpg", "best.mov", "dup.jpg", "dup.mov"]
+        reasons = {Path(path).name: reason for path, reason in answer["failed"]}
+        assert reasons["dup.mov"] == CLIP_PHOTO_NOT_DELETED
+        assert "WinError 32" in reasons["dup.jpg"]
+        assert sorted(live.to_delete()) == ["dup.jpg", "dup.mov"]
+
+        assert execute_decisions(live.path, recycle=False)["failed"] == []
+        assert live.on_disk() == ["best.jpg", "best.mov"]
+
+    def test_a_clip_goes_straight_after_its_photos(self, make):
+        live, trash = make("best.jpg", "a.mov", "b.mov", "a.jpg", "a.heic", "b.jpg", "c.jpg")
+        execute_decisions(live.path)
+        assert trash.taken == ["a.jpg", "a.heic", "a.mov", "b.jpg", "b.mov", "c.jpg"]
+
+    def test_one_of_two_photos_beside_it_is_enough_to_keep_it(self, make):
+        live, trash = make("best.jpg", "dup.mov", "dup.jpg", "dup.heic")
+        trash.on["dup.jpg"] = lambda: "file is in use by another process"
+        execute_decisions(live.path)
+        assert live.on_disk() == ["best.jpg", "dup.jpg", "dup.mov"]
+
+    @pytest.mark.parametrize("change", [lambda live: live.lock("dup.jpg"), lambda live: live.write("", "dup.jpg")])
+    def test_a_photo_that_was_locked_or_kept_meanwhile_keeps_its_clip(self, make, change):
+        live, trash = make("best.jpg", "a.jpg", "dup.jpg", "dup.mov")
+        trash.on["a.jpg"] = lambda: change(live)
+        answer = execute_decisions(live.path)
+        assert trash.taken == ["a.jpg"]
+        assert answer["failed"][-1] == [live.full("dup.mov"), CLIP_PHOTO_NOT_DELETED]
+
+    def test_the_last_clip_stays_for_a_copy_that_could_not_be_deleted(self, make):
+        """Here because the copy lies outside the folders the app may touch."""
+        live, _ = make("best.jpg", "in/dup.jpg", "in/dup.mov", "out/dup.jpg")
+        answer = execute_decisions(live.path, allowed_roots=[live.full("in")])
+        assert live.on_disk() == ["best.jpg", "in/dup.mov", "out/dup.jpg"]
+        assert answer["failed"][-1] == [live.full("in/dup.mov"), CLIP_PHOTO_NOT_DELETED]
+
+    @pytest.mark.parametrize("own", ["copy/dup.mov", "best/dup.mov"])
+    def test_a_copy_that_stays_with_a_clip_needs_no_other(self, make, own):
+        """Its own clip, or one that is not marked."""
+        live, trash = make("best.jpg", "dup.jpg", "dup.mov", "copy/dup.jpg", own)
+        trash.on["copy/dup.jpg"] = lambda: "in use"
+        execute_decisions(live.path)
+        assert live.on_disk() == sorted(["best.jpg", "copy/dup.jpg", own])
+
+    def test_only_one_clip_stays_for_that_copy(self, make):
+        live, trash = make("best.jpg", "a/dup.jpg", "a/dup.mov", "b/dup.jpg", "b/dup.mov", "copy/dup.jpg")
+        trash.on["copy/dup.jpg"] = lambda: "in use"
+        execute_decisions(live.path)
+        assert live.on_disk() == ["a/dup.mov", "best.jpg", "copy/dup.jpg"]
+
+    def test_a_clip_that_was_chosen_alone_goes(self, make):
+        live, trash = make("best.jpg", "dup.jpg", "dup.mov")
+        execute_decisions(live.path, scope_paths=[live.full("dup.mov")])
+        assert trash.taken == ["dup.mov"]
+
+    def test_a_photo_that_was_gone_already_keeps_no_clip(self, make):
+        live, trash = make("best.jpg", "dup.jpg", "dup.mov")
+        os.remove(live.full("dup.jpg"))
+        assert execute_decisions(live.path)["missing"] == [live.full("dup.jpg")]
+        assert trash.taken == ["dup.mov"]
+
+    def test_a_photo_that_the_disk_did_not_show_for_a_moment_keeps_its_clip(self, make, monkeypatch):
+        """The connection to a network drive was gone while the photo had its turn."""
+        live, trash = make("best.jpg", "dup.jpg", "dup.mov")
+        exists, away = os.path.exists, [live.full("dup.jpg")]
+
+        def seen(path: str) -> bool:
+            if path in away:
+                away.remove(path)
+                return False
+            return exists(path)
+
+        monkeypatch.setattr(os.path, "exists", seen)
+        answer = execute_decisions(live.path)
+        assert answer["missing"] == [live.full("dup.jpg")]
+        assert answer["failed"] == [[live.full("dup.mov"), CLIP_PHOTO_NOT_DELETED]]
+        assert trash.taken == []
+
+    def test_a_photo_that_the_list_still_shows_keeps_its_clip_until_the_next_execute(
+        self, make, monkeypatch
+    ):
+        """The photo is deleted, but the list file could not be written."""
+        live, trash = make("best.jpg", "dup.jpg", "dup.mov")
+        with monkeypatch.context() as patch:
+            patch.setattr(DeleteSession, "record_deleted", Mock(side_effect=sqlite3.OperationalError("full")))
+            answer = execute_decisions(live.path)
+        assert answer["failed"] == [[live.full("dup.mov"), CLIP_PHOTO_NOT_RECORDED]]
+        assert live.on_disk() == ["best.jpg", "dup.mov"]
+        execute_decisions(live.path)
+        assert live.on_disk() == ["best.jpg"]
+
+    def test_when_the_app_stops_between_the_two_the_clip_is_left_with_its_mark(self, make):
+        live, trash = make("best.jpg", "best.mov", "dup.jpg", "dup.mov")
+        trash.on["dup.mov"] = Mock(side_effect=KeyboardInterrupt)
+        with pytest.raises(KeyboardInterrupt):
+            execute_decisions(live.path)
+        assert (live.on_disk(), live.to_delete()) == (["best.jpg", "best.mov", "dup.mov"], ["dup.mov"])
+        trash.on.clear()
+        execute_decisions(live.path)
+        assert live.on_disk() == ["best.jpg", "best.mov"]
+
+    @pytest.mark.parametrize("seed", range(60))
+    def test_any_failures_leave_no_photo_without_its_clip(self, make, seed):
+        chance = random.Random(seed)
+        folders = ["", "a/", "b/"][: chance.randint(1, 3)]
+        names = [f"{folder}dup{kind}" for folder in folders for kind in (".jpg", ".heic", ".mov")]
+        names = [name for name in names if chance.random() < 0.8]
+        live, trash = make("best.jpg", *chance.sample(names, len(names)))
+        live.write("", *(name for name in names if chance.random() < 0.2))
+        planned = live.to_delete()
+        trash.on = {name: lambda: "in use" for name in planned if chance.random() < 0.35}
+        answer = execute_decisions(live.path)
+
+        def is_clip(name: str) -> bool:
+            return name.endswith(".mov")
+
+        left = [name for name in planned if name not in trash.taken]
+        with_photo = [
+            clip for clip in filter(is_clip, planned)
+            if any(not is_clip(name) and Path(name).parent == Path(clip).parent for name in planned)
+        ]
+        for clip in with_photo:
+            beside = {clip.replace(".mov", kind) for kind in (".jpg", ".heic")}
+            assert clip in left or beside.isdisjoint(left)
+        if with_photo and any(not is_clip(name) for name in left):
+            assert any(map(is_clip, live.on_disk())), "the last clip went, and a photo stays"
+        if not trash.on:
+            assert left == []
+        assert sorted(live.full(name) for name in left) == sorted(path for path, _ in answer["failed"])
 
 
 class TestThePhotoWasSkippedBefore:

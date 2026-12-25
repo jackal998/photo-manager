@@ -7,6 +7,9 @@
 //     - it was locked, and he has left it as it was,
 //     - another window has marked it,
 //     - an Undo has brought back what was there before: clipWitness.ts looks at those.
+//
+//   And after an Execute: a photo that it was to delete and could not has kept its clip,
+//   and one clip at least when it lies in another folder. Nothing excuses this one.
 
 import type { SavedList, SavedRow } from "./fakeReviewServer";
 
@@ -86,5 +89,28 @@ export class ExecuteWitness {
       .filter((left) => !this.excused.get(name)!.has(keyOf(left)))
       .filter(({ clip, still }) => ![clip, still].some((row) => this.isElsewhere(name, row.path)))
       .map(({ clip, still }) => `Execute would delete ${clip.path}, but its photo ${still.path} stays`);
+  }
+
+  /**
+   * What an Execute has done wrong.
+   * @param planned the files that it was to delete
+   */
+  executed({ rows }: SavedList, planned: ReadonlySet<string>): string[] {
+    const isGone = (row: SavedRow) => row.outcome === "deleted";
+    const isLeft = (row: SavedRow) => planned.has(row.path) && !isGone(row);
+    return rows
+      .filter((clip) => clip.isVideo && planned.has(clip.path) && isGone(clip))
+      .flatMap((clip) => {
+        const files = rows.filter(
+          (row) => row.capture === clip.capture && row.group === clip.group
+        );
+        const photos = files.filter((row) => !row.isVideo);
+        const beside = photos.filter((row) => row.folder === clip.folder);
+        const isLast = files.every((row) => !row.isVideo || isGone(row));
+        const isAlone = !beside.some((row) => planned.has(row.path));
+        return (isLast && !isAlone ? photos : beside)
+          .filter(isLeft)
+          .map((still) => `${clip.path} was deleted, but its photo ${still.path} was not`);
+      });
   }
 }
