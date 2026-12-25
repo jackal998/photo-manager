@@ -285,9 +285,10 @@ def bulk_decide(
     else:
         with repo.write_txn(manifest_path, verb="bulk_decide") as tx:
             left = tx.locked_paths() if skip_locked else set()
-            staying = clips_left_with_photos(groups_objs, set(safe), left, decision_value)
-            safe = [p for p in safe if p not in staying]
-            if decision_value != "delete":
+            if decision_value == "delete":
+                staying = clips_left_with_photos(groups_objs, set(safe), left)
+                safe = [p for p in safe if p not in staying]
+            else:
                 freed = clips_to_free(groups_objs, {p for p in safe if p not in left})
                 if allowed_roots:
                     freed = files_under_roots(freed, allowed_roots)

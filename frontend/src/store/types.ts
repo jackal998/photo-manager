@@ -657,7 +657,7 @@ export interface AppActions {
    * The clip of a Live Photo goes along with its photos, in the same request
    * (lib/clipsInList.ts). A locked one is asked about like any locked file, except with
    * ``opts.leaveLockedClips``. ``opts.leftForLock``: files that were chosen too and stay
-   * as they are for their lock, and with a photo among them the clip beside it.
+   * as they are for their lock. A delete mark leaves the clip of a photo among them too.
    *
    * Resolves ``true`` when the marks are saved (or there was nothing to do).
    */

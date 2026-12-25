@@ -1569,7 +1569,7 @@ export const useAppStore = create<AppStore>()(
       const id = (_toastSeq += 1);
       if (locked.length > 0) touch(manifestPath, locked);
       if (unlocked.length > 0) {
-        // The clip of a photo that is left for its lock is left too.
+        // Delete leaves the clip of a photo that is left for its lock.
         const { groups } = get().manifest;
         writable = chosenFiles(groups, unlocked, new Set(locked), decision).own;
         snapshot = writable.map((path) => ({

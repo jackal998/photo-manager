@@ -286,6 +286,17 @@ class TestExecute:
         assert answer["failed"] == [[live.full("dup.mov"), CLIP_PHOTO_NOT_DELETED]]
         assert trash.taken == []
 
+    def test_a_photo_whose_folder_was_away_and_is_back_keeps_its_clip(self, make):
+        """Also when another clip stays: this one is about the photo beside it."""
+        live, trash = make("best.jpg", "a/dup.jpg", "b/dup.jpg", "a/dup.mov", "best/dup.mov")
+        os.rename(live.full("a"), live.full("away"))
+        trash.on["b/dup.jpg"] = lambda: os.rename(live.full("away"), live.full("a"))
+        answer = execute_decisions(live.path)
+        assert answer["missing"] == [live.full("a/dup.jpg")]
+        assert answer["failed"] == [[live.full("a/dup.mov"), CLIP_PHOTO_NOT_DELETED]]
+        assert trash.taken == ["b/dup.jpg"]
+        assert live.on_disk() == ["a/dup.jpg", "a/dup.mov", "best.jpg", "best/dup.mov"]
+
     def test_a_photo_that_the_list_still_shows_keeps_its_clip_until_the_next_execute(
         self, make, monkeypatch
     ):
@@ -415,6 +426,10 @@ class TestExecute:
         photos = [name for name in names if name not in clips and name not in deleted and name not in taken]
         staying = [name for name in photos if name in disk or not Path(live.full(name)).parent.is_dir()]
         reasons = {Path(path).relative_to(live.folder).as_posix(): reason for path, reason in answer["failed"]}
+        # The user is told of every file that it left behind, and of no other one.
+        assert sorted(reasons) == sorted(name for name in planned if name in disk)
+        gone = [name for name in planned if name not in disk and name not in taken]
+        assert sorted(answer["missing"]) == sorted(map(live.full, gone))
         for clip in clips.intersection(planned):
             beside = [clip.replace(".mov", kind) for kind in (".jpg", ".heic")]
             beside = [name for name in beside if name in names]
@@ -473,14 +488,43 @@ class TestSetAction:
         assert live.set_action(r"^dup\.jpg$", "", skip_locked=True) == []
         assert live.to_delete() == ["dup.jpg", "dup.mov"]
 
-    @pytest.mark.parametrize(("action", "mark"), [("delete", ""), ("", "delete"), ("__ignore__", "delete")])
-    def test_a_clip_that_it_finds_with_its_photo_is_left_with_it_for_its_lock(self, tmp_path, action, mark):
+    @pytest.mark.parametrize("is_clip_marked", [False, True])
+    @pytest.mark.parametrize("is_photo_marked", [False, True])
+    @pytest.mark.parametrize("is_locked", [False, True])
+    @pytest.mark.parametrize("action", ["delete", "", "__ignore__"])
+    def test_a_clip_that_it_finds_with_its_photo_is_always_kept_but_deleted_only_with_it(
+        self, tmp_path, action, is_locked, is_photo_marked, is_clip_marked
+    ):
+        """Delete leaves the clip of a photo that is left for its lock. Keep and Skip do not."""
         live = List(tmp_path, ("best.jpg", "dup.jpg", "dup.mov"))
-        live.write(mark, "dup.jpg", "dup.mov")
-        live.lock("dup.jpg")
+        before = [name for name, is_marked in
+                  (("dup.jpg", is_photo_marked), ("dup.mov", is_clip_marked)) if is_marked]
+        live.write("delete", *before)
+        if is_locked:
+            live.lock("dup.jpg")
         answer = bulk_decide(live.path, "File Name", "^dup", action, skip_locked=True)
-        assert (answer["affected_paths"], answer["matched"]) == ([], 0)
-        assert live.to_delete() == (["dup.jpg", "dup.mov"] if mark else [])
+        changed = [Path(path).name for path in answer["affected_paths"]]
+        assert (answer["matched"], answer["freed_clips"]) == (len(changed), [])
+        if action == "delete":
+            assert changed == ([] if is_locked else ["dup.jpg", "dup.mov"])
+            assert live.to_delete() == (before if is_locked else ["dup.jpg", "dup.mov"])
+        else:
+            assert changed == (["dup.mov"] if is_locked else ["dup.jpg", "dup.mov"])
+            assert live.to_delete() == (["dup.jpg"] if is_locked and is_photo_marked else [])
+
+    @pytest.mark.parametrize("is_locked", [False, True])
+    @pytest.mark.parametrize("marked", [(), ("c/dup.jpg",), ("c/dup.mov",), ("c/dup.jpg", "c/dup.mov")])
+    def test_delete_never_marks_the_last_clip_while_a_copy_stays(self, tmp_path, marked, is_locked):
+        """A clip that is left with its locked photo does not stay when it is marked already."""
+        live = List(tmp_path, ("best.jpg", "a/dup.jpg", "a/dup.mov", "c/dup.jpg", "c/dup.mov"))
+        live.write("delete", *marked)
+        if is_locked:
+            live.lock("c/dup.jpg")
+        live.set_action("^dup", "delete", skip_locked=True)
+        is_copy_staying = is_locked and "c/dup.jpg" not in marked
+        is_last = is_copy_staying and "c/dup.mov" in marked
+        assert ("a/dup.mov" in live.to_delete()) is not is_last
+        assert ("c/dup.jpg" in live.to_delete()) is not is_copy_staying
 
     def test_a_clip_that_it_finds_without_its_photo_was_chosen_by_itself(self, tmp_path):
         live = List(tmp_path, ("best.jpg", "dup.jpg", "dup.mov"))

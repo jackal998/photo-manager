@@ -35,10 +35,10 @@ const marksOf = (rows: readonly ClipRow[]) =>
   new Map(rows.map((row) => [row.file_path, savedMark(row)]));
 
 /**
- * What the user has chosen, for a mark or a Skip. Only a clip that is chosen without its
- * photo is chosen by itself. One that is chosen together with a photo beside it goes where
- * the photo goes: it is left when that photo is left for its lock, and a delete mark
- * reaches it only as a follower (`clipsAlong`).
+ * What the user has chosen, for a mark or a Skip. Every clip among it is kept or skipped
+ * by itself: that only ever deletes less. A delete mark goes by the photo. It reaches a
+ * clip that is chosen together with a photo beside it only as a follower (`clipsAlong`),
+ * and not at all when that photo is left for its lock.
  * @param left files that he has chosen too, and that are left for their lock
  * @returns `live`: the groups with a Live Photo among the chosen files
  */
@@ -52,7 +52,7 @@ export function chosenFiles(
   const followers = new Set<string>();
   const leftToo = new Set<string>();
   const live = groupsWithLive(groups, left.size === 0 ? all : new Set([...chosen, ...left]));
-  for (const { items } of live) {
+  for (const { items } of decision === "delete" ? live : []) {
     if (!items.some((row) => row.live_capture && isVideo(row) && all.has(row.file_path))) continue;
     for (const { row, photoPaths } of splitClips(items).clips) {
       if (!all.has(row.file_path)) continue;
@@ -60,7 +60,6 @@ export function chosenFiles(
       else if (photoPaths.some((path) => all.has(path))) followers.add(row.file_path);
     }
   }
-  if (decision !== "delete") followers.clear();
   if (leftToo.size === 0 && followers.size === 0) return { own: chosen, followers, live };
   return {
     own: chosen.filter((path) => !leftToo.has(path) && !followers.has(path)),

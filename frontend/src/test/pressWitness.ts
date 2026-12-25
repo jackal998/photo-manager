@@ -284,12 +284,12 @@ export class PressWitness {
     const at = this.presses.length;
     const left = marks?.left ?? [];
     const chosen = marks && [...marks.paths, ...left];
-    const withLocked = new Set(marks && this.clips.followers(list, marks.paths, left));
+    const isDelete = marks?.value === "delete";
+    // Delete goes by the photo: a clip stays with one that is left for its lock.
+    const withLocked = new Set(isDelete ? this.clips.followers(list, marks.paths, left) : []);
     const pressed = marks && marks.paths.filter((path) => !withLocked.has(path));
     // A clip that he marks together with its photo goes with it: he pressed on the photo.
-    const along = new Set(
-      marks?.value === "delete" ? this.clips.followers(list, marks.paths, chosen) : []
-    );
+    const along = new Set(isDelete ? this.clips.followers(list, marks.paths, chosen) : []);
     if (pressed !== undefined) this.touching(pressed.filter((path) => !along.has(path)));
     const named = chosen ?? (kind === "group" ? deletesShown() : []);
     const { groupDecision: decided, toast, execute, manifest } = useAppStore.getState();
@@ -383,11 +383,9 @@ export class PressWitness {
       this.lastMarks = this.lastMarks.filter((mark) => mark.list !== list);
       return result;
     }
-    // What becomes of a clip that he has chosen with its photo, the photo says.
-    const followers = new Set(this.clips.followers(list, marks.paths, chosen));
-    const byThemselves = marks.paths.filter(
-      (path) => !followers.has(path) || (marks.value !== "delete" && !withLocked.has(path))
-    );
+    // Whether a clip goes that he has chosen with its photo, the photo says. One that he
+    // keeps or skips is kept or skipped, whatever becomes of its photo.
+    const byThemselves = marks.paths.filter((path) => !along.has(path));
     byThemselves.forEach((path) => {
       this.lastSet.set(`${list} ${path}`, marks.value);
       if (marks.value === "delete") this.ownDeletes.set(`${list} ${path}`, at);

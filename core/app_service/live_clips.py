@@ -43,19 +43,20 @@ def clips_to_free(groups: Iterable[PhotoGroup], kept: Collection[str]) -> list[s
 
 
 def clips_left_with_photos(
-    groups: Iterable[PhotoGroup], chosen: Collection[str], locked: Collection[str], decision: str
+    groups: Iterable[PhotoGroup], chosen: Collection[str], locked: Collection[str]
 ) -> set[str]:
-    """The clips among ``chosen`` that stay as they are although the pattern found them.
+    """The clips among ``chosen`` that a delete mark leaves although the pattern found them.
 
     Only a clip that is chosen without its photo is chosen by itself. One that is chosen
     together with a photo beside it is left when that photo is left for its lock
-    (``locked``), and gets no delete mark that its photos would not give it: while one
-    beside it stays, or when it is the last clip and a copy of the photo stays.
+    (``locked``), and gets no mark that its photos would not give it: while one beside it
+    stays, or when it is the last clip and a copy of the photo stays. Keep and Skip leave
+    no clip: they only ever delete less.
     """
     if not any(map(is_video, chosen)):
         return set()
     return {
-        path for capture in _captures_in(groups) for path in _left_with(capture, chosen, locked, decision)
+        path for capture in _captures_in(groups) for path in _left_with(capture, chosen, locked)
     }
 
 
@@ -70,7 +71,7 @@ def _captures_in(groups: Iterable[PhotoGroup]) -> Iterable[list[PhotoRecord]]:
 
 
 def _left_with(
-    capture: list[PhotoRecord], chosen: Collection[str], locked: Collection[str], decision: str
+    capture: list[PhotoRecord], chosen: Collection[str], locked: Collection[str]
 ) -> list[str]:
     photos = [record for record in capture if not is_video(record.file_path)]
     videos = [record for record in capture if is_video(record.file_path)]
@@ -88,12 +89,12 @@ def _left_with(
         chosen_beside = [photo for photo in beside if photo.file_path in chosen]
         if video.file_path not in chosen or not chosen_beside:
             continue
-        has_one_staying = video.photo_skipped or not all(map(goes, beside))
-        stays = decision == "delete" and has_one_staying
+        stays = video.photo_skipped or not all(map(goes, beside))
         (left if stays or any(map(is_left, chosen_beside)) else followers).append(video)
-    if decision == "delete" and followers and not all(map(goes, photos)):
+    if followers and not all(map(goes, photos)):
+        # One that is left does not stay when it is marked already.
         others = [video for video in videos if video not in followers]
-        if all(goes(video) and video not in left for video in others):
+        if all(video.user_decision == "delete" or (goes(video) and video not in left) for video in others):
             left.append(min(followers, key=lambda v: (v.user_decision == "delete", v.file_path)))
     return [video.file_path for video in left]
 

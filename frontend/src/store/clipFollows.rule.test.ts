@@ -87,11 +87,11 @@ const toolbar = (decision: "" | "delete" | "ignore", ...paths: string[]) => {
   return press(() => store().applyBulkDecision(decision));
 };
 const keepBest = (askAboutLocks = false) => press(() => store().keepBest(1, { askAboutLocks }));
-const setAction = (pattern: string, action: string, skipLocked = false) => {
+const setAction = (pattern: string, action: string, skipLocked = false, lockedCount = 0) => {
   useAppStore.setState((s) => {
     Object.assign(s.action, { field: "File Name", pattern, action });
   });
-  return press(() => store().applyBulkDecide({ skipLocked }));
+  return press(() => store().applyBulkDecide({ skipLocked, lockedCount }));
 };
 const skip = (...paths: string[]) =>
   press(() => store().removeFromList(paths, [], { undoable: true }));
@@ -799,7 +799,7 @@ describe("photo and clip are both chosen, and the photo is left for its lock", (
     ["the toolbar", () => toolbar("delete", ...both)],
     ["'Unlocked only'", () => mark("delete", ...both).then(() => answerQuestion(false))],
     ["Set Action", () => setAction("dup", "delete", true)],
-  ])("%s leaves the clip too", async (_name, run) => {
+  ])("%s marks the clip neither", async (_name, run) => {
     await run();
     expect(question()).toBeNull();
     expect(marked()).toEqual([]);
@@ -813,18 +813,105 @@ describe("photo and clip are both chosen, and the photo is left for its lock", (
     expect(store().toast).toMatchObject({ affectedCount: 2, lockedCount: 1 });
   });
 
-  it("'Unlocked only' of Skip now leaves the clip too", async () => {
-    await press(() => store().removeFromList(both, [], { undoable: true }));
-    const { paths: locked } = question()!;
-    const { paths } = answeredMarks(question()!, false);
-    closeQuestion();
-    await press(() => store().removeFromList(paths, [], { undoable: true, leftForLock: locked }));
-    expect(inReview()).toHaveLength(4);
+  it.each([
+    ["the toolbar", () => toolbar("", ...both)],
+    ["Set Action", () => setAction("dup", "", true, 1)],
+  ])("the message of %s counts the clip that is kept, and the lock", async (_name, run) => {
+    await open(
+      pair().map((row) =>
+        row.capture === "dup" ? { ...row, decision: "delete", locked: !row.isVideo } : row
+      )
+    );
+    await run();
+    expect(marked()).toEqual(["/dup.heic"]);
+    expect(store().toast).toMatchObject({ affectedCount: 1, lockedCount: 1 });
+    await press(() => store().undoBulk());
+    expect(marked()).toEqual(both);
   });
 
   it("a clip that is chosen without its photo is marked by itself", async () => {
     await toolbar("delete", "/dup.mov");
     expect(marked()).toEqual(["/dup.mov"]);
+  });
+});
+
+describe("photo and clip are both chosen, with any marks, and the photo is locked or not", () => {
+  const both = ["/dup.heic", "/dup.mov"];
+  const yesOrNo = [false, true];
+  const states = yesOrNo.flatMap((isLocked) =>
+    yesOrNo.flatMap((isPhotoMarked) =>
+      yesOrNo.map((isClipMarked) => ({ isLocked, isPhotoMarked, isClipMarked }))
+    )
+  );
+  const markOf = (isMarked: boolean) => (isMarked ? "delete" : "");
+  const openWith = ({ isLocked, isPhotoMarked, isClipMarked }: (typeof states)[0]) =>
+    open([
+      file(both[0], { locked: isLocked, decision: markOf(isPhotoMarked) }),
+      file(both[1], { decision: markOf(isClipMarked) }),
+      file("/other.jpg"),
+    ]);
+  type Press = (to: "" | "delete" | "ignore", files?: string[]) => Promise<void>;
+  const ways: Record<string, Press> = {
+    toolbar: (to, files = both) => toolbar(to, ...files),
+    "the lock dialog": async (to, files = both) => {
+      await mark(to, ...files);
+      if (question()) await answerQuestion(false);
+    },
+    "Set Action": (to) => setAction("dup", to === "ignore" ? "__ignore__" : to, true),
+  };
+
+  const cases = Object.entries(ways).flatMap(([name, run]) =>
+    states.map((state) => ({ name, run, state }))
+  );
+
+  const inWords =
+    "photo locked $state.isLocked, marked $state.isPhotoMarked, clip marked $state.isClipMarked";
+  describe.each(cases)(`$name: ${inWords}`, ({ run, state }) => {
+    it("Keep and Skip are always done on the clip", async () => {
+      for (const to of ["", "ignore"] as const) {
+        await openWith(state);
+        await run(to);
+        expect(saved(both[1]).decision).toBe(to);
+        expect(saved(both[0]).decision).toBe(state.isLocked ? markOf(state.isPhotoMarked) : to);
+        expect(markedOnScreen()).toEqual(toDelete());
+      }
+    });
+
+    it("Delete marks the clip only when its photo goes", async () => {
+      await openWith(state);
+      await run("delete");
+      // The clip is left with a locked photo: only its own mark from before is there.
+      const isClipMarked = state.isLocked ? state.isClipMarked : true;
+      expect(saved(both[1]).decision).toBe(markOf(isClipMarked));
+      if (isClipMarked && !state.isClipMarked) expect(saved(both[0]).decision).toBe("delete");
+      expect(markedOnScreen()).toEqual(toDelete());
+    });
+
+    it("Delete never marks the last clip while a copy stays", async () => {
+      await openWith(state);
+      const copy = ["/copy/dup.heic", "/copy/dup.mov"];
+      await open([...list().rows, ...copy.map((path) => file(path))]);
+      await run("delete", [...both, ...copy]);
+      const isPhotoStaying = saved(both[0]).decision === "";
+      expect(isPhotoStaying).toBe(state.isLocked && !state.isPhotoMarked);
+      const isLast = isPhotoStaying && state.isClipMarked;
+      expect(saved(copy[1]).decision).toBe(markOf(!isLast));
+      expect(markedOnScreen()).toEqual(toDelete());
+    });
+  });
+
+  describe.each(states.map((state) => ({ state })))(inWords, ({ state }) => {
+    it("'Skip now' always takes the clip out of the review", async () => {
+      await openWith(state);
+      await skip(...both);
+      if (question()) {
+        const { paths, opts } = answeredMarks(question()!, false);
+        closeQuestion();
+        await press(() => store().removeFromList(paths, [], { undoable: true, ...opts }));
+      }
+      expect(inReview()).toEqual(state.isLocked ? [both[0], "/other.jpg"] : ["/other.jpg"]);
+      expect(store().toast).toMatchObject({ affectedCount: state.isLocked ? 1 : 2, freedCount: 0 });
+    });
   });
 });
 

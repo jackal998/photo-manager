@@ -319,8 +319,9 @@ export class SavedList {
     });
   }
 
-  /** The clips that Set Action leaves although it found them: it found a photo of them too. */
-  private leftWithPhotos(found: readonly SavedRow[], isDelete: boolean, skipLocked: boolean) {
+  /** The clips that Set Action does not mark for delete although it found them: it found a
+   *  photo of them too. */
+  private leftWithPhotos(found: readonly SavedRow[], skipLocked: boolean): SavedRow[] {
     const isLeft = (row: SavedRow) => skipLocked && row.locked;
     const goes = (row: SavedRow) => row.decision === "delete" || (found.includes(row) && !isLeft(row));
     const clips = found.filter((row) => this.photosOf(row).some((photo) => found.includes(photo)));
@@ -328,9 +329,8 @@ export class SavedList {
       const photos = this.photosOf(clip).filter((photo) => photo.outcome !== "deleted");
       const isWithLocked = photos.some((photo) => found.includes(photo) && isLeft(photo));
       const isStaying = (photo: SavedRow) => photo.outcome === "ignored" || !goes(photo);
-      return isWithLocked || (isDelete && photos.some(isStaying));
+      return isWithLocked || photos.some(isStaying);
     });
-    if (!isDelete) return left;
     const others = clips.filter((clip) => !left.includes(clip));
     const lastOf = new Map<string, SavedRow>();
     const order = (row: SavedRow) => `${row.decision === "delete" ? 1 : 0}${row.path}`;
@@ -358,7 +358,8 @@ export class SavedList {
     if (isLockVerb) {
       for (const row of rows) row.locked = locks;
     } else {
-      const staying = this.leftWithPhotos(rows, body.action === "delete", body.skip_locked === true);
+      const staying =
+        body.action === "delete" ? this.leftWithPhotos(rows, body.skip_locked === true) : [];
       rows = rows.filter((row) => !staying.includes(row));
       if (body.skip_locked === true) rows = rows.filter((row) => !row.locked);
       const isLeft = (row: SavedRow) => body.skip_locked === true && row.locked;

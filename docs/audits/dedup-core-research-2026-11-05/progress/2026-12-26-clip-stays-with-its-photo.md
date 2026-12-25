@@ -34,8 +34,11 @@ is decided from the state alone (`R-REVIEW-7`):
   photo beside it is deleted now or was deleted before. It stays while a photo beside it could
   not be deleted, and when it is the last clip and any photo of it in the group stays: failed,
   away with its folder, skipped, or kept. This closes the case of the copy that was skipped earlier.
-- A clip that is chosen together with its photo goes where the photo goes, also when the photo is
-  left for its lock. Only a clip that is chosen without its photo is marked by itself.
+- **Delete** on a clip that is chosen together with its photo goes by the photo: when the photo is
+  left for its lock, the clip is left too. Only a clip that is chosen without its photo is marked
+  for delete by itself. **Keep** and **Skip** are always done on a chosen clip, whatever becomes of
+  its photo. For a short time they left it as well, and then Execute deleted a clip that the user
+  had just kept. A table test in the window and on the server goes through all marks and locks.
 - The way out for a clip that stays: Keep on the clip, or on the copy it stays for.
 - Known and left as it is: the last clip cannot be deleted while a copy of its photo stays, once
   its own photo is deleted. That deletes less.
