@@ -72,6 +72,7 @@ from pathlib import Path
 
 from qa.web._pw import PWContext
 from qa.web._invariants import (
+    await_execute,
     run_scan,
     right_click_row,
     click_context_item,
@@ -280,7 +281,8 @@ def run(*, base_url: str) -> None:
             # the locked row in confirmed_locked, so it is unlocked then deleted.
             unlock_apply_btn = page.get_by_test_id(LOCK_CONFIRM_BTN_UNLOCK_APPLY)
             unlock_apply_btn.wait_for(state="visible", timeout=5_000)
-            unlock_apply_btn.click()
+            with await_execute(page):
+                unlock_apply_btn.click()
 
             # ── Step 11: wait for the execute to COMPLETE ─────────────────
             # The web execute dialog does NOT auto-close (the store keeps

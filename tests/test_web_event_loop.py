@@ -335,7 +335,13 @@ class TestHealthStaysResponsiveUnderBlockingRoute:
                 # taken after the block has ended.
                 t0 = time.perf_counter()
                 slow = asyncio.create_task(client.get("/api/settings"))
-                await asyncio.sleep(0.05)  # let the handler be reached first
+                # Until the handler is reached: a fixed wait was too short on a busy
+                # runner. A handler on the loop blocks right here, and t0 tells.
+                while (
+                    not entered.is_set()
+                    and time.perf_counter() - t0 < self.MAX_BLOCK_S
+                ):
+                    await asyncio.sleep(0.001)
                 health = await client.get("/api/health")
                 health_done = time.perf_counter() - t0
                 reached = entered.is_set()

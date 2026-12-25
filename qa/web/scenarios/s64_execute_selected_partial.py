@@ -64,6 +64,7 @@ from pathlib import Path
 
 from qa.web._pw import PWContext
 from qa.web._invariants import (
+    await_execute,
     run_scan,
     right_click_row,
     ctrl_click_row,
@@ -382,7 +383,8 @@ def run(*, base_url: str) -> None:
             page.get_by_test_id(EXECUTE_ALL_DELETE_CONFIRM_YES).wait_for(
                 state="visible", timeout=5_000
             )
-            page.get_by_test_id(EXECUTE_ALL_DELETE_CONFIRM_YES).click()
+            with await_execute(page):
+                page.get_by_test_id(EXECUTE_ALL_DELETE_CONFIRM_YES).click()
 
             # Wait until all 5 files have been processed (total_files==0).
             _poll_until_empty(base_url, db_path, timeout_s=30.0)

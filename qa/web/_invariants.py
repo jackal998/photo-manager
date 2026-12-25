@@ -601,7 +601,11 @@ _CTX_ITEM_WRITES: "dict[str, tuple[str, str]]" = {
 
 @contextlib.contextmanager
 def _await_write(
-    page: "Page", method: str, url_fragment: str, what: str
+    page: "Page",
+    method: str,
+    url_fragment: str,
+    what: str,
+    timeout_ms: int = _WRITE_RESPONSE_TIMEOUT_MS,
 ) -> "Iterator[None]":
     """Run the wrapped click and block until ITS API write has responded.
 
@@ -628,16 +632,14 @@ def _await_write(
     def _matches(response: "Response") -> bool:
         return url_fragment in response.url and response.request.method == method
 
-    with page.expect_response(
-        _matches, timeout=_WRITE_RESPONSE_TIMEOUT_MS
-    ) as response_info:
+    with page.expect_response(_matches, timeout=timeout_ms) as response_info:
         yield
     try:
         response = response_info.value
     except PlaywrightTimeoutError as exc:
         raise AssertionError(
             f"{what}: no {method} {url_fragment} response within "
-            f"{_WRITE_RESPONSE_TIMEOUT_MS} ms — the click never reached the API "
+            f"{timeout_ms} ms — the click never reached the API "
             f"(handler not wired, or the endpoint moved)"
         ) from exc
     if response.status >= 500:
@@ -645,6 +647,16 @@ def _await_write(
             f"{what}: {method} {url_fragment} returned {response.status} — the "
             f"staged state was never written"
         )
+
+
+def await_execute(page: "Page") -> "contextlib.AbstractContextManager[None]":
+    """Run the click that starts an Execute and block until it has answered.
+
+    The list is NOT the signal: it shows only groups of two or more files, so
+    it is empty while the last file of a group is still being deleted. The
+    answer comes after the last file, for the files that stay as well.
+    """
+    return _await_write(page, "POST", "/api/execute", "Execute", timeout_ms=30_000)
 
 
 # ---------------------------------------------------------------------------
