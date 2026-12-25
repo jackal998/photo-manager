@@ -16,6 +16,7 @@
 
 import { ApiConflictError, getManifest } from "../api/client";
 import type { Group, ManifestResponse } from "../api/types";
+import { frozenAsOne } from "../lib/frozenAsOne";
 import {
   changedHere,
   keepSameGroups,
@@ -74,6 +75,8 @@ type BesideWrites<T> = Omit<ListWrite<T>, "change" | "pressed" | "send" | "saved
 
 export interface ListOnScreen {
   isOpen(list: string): boolean;
+  /** The open list as the user sees it. */
+  shown(): readonly Group[];
   /**
    * After a failure other than a refusal nobody knows whether the write landed: the
    * server may have saved it and then failed to answer. The caller reads again.
@@ -133,9 +136,7 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
   function show(groups: Group[], also?: StoreChange): void {
     const isNew = groups !== get().manifest.groups;
     if (!isNew && also === undefined) return;
-    // Immer freezes each row of a new list, unless the list is frozen itself: a tenth
-    // of the time to open 25,000 files. Tests and the dev server keep the frozen rows.
-    if (import.meta.env.PROD) Object.freeze(groups);
+    frozenAsOne(groups);
     set((state) => {
       if (isNew) state.manifest.groups = groups;
       also?.(state);
@@ -326,7 +327,9 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
     });
   }
 
-  return { isOpen, write, load, reread, onceRead, besideWrites, report };
+  const shown = () => get().manifest.groups;
+
+  return { isOpen, shown, write, load, reread, onceRead, besideWrites, report };
 }
 
 /** Questions, messages and Undo are about the list that was open until now. */

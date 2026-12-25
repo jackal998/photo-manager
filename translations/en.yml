@@ -552,6 +552,9 @@ web:
     file_plural: "files"
     locked_unchanged_singular: "{count} locked file unchanged"
     locked_unchanged_plural: "{count} locked files unchanged"
+    # After Skip now on the photo of a Live Photo that was marked for delete with its clip.
+    clips_freed_singular: "1 clip no longer marked for delete"
+    clips_freed_plural: "{count} clips no longer marked for delete"
     # After an Undo that left files alone, because they were touched since.
     undone: "Undone for {count} {fileWord}"
     undone_group: "Undone: group {g} is open again"
@@ -919,6 +922,10 @@ web:
   execute_dialog:
     files_not_found_title: "Files Not Found"
     files_failed_title: "Files Failed to Delete"
+    # Why the clip of a Live Photo is in that list.
+    reason:
+      clip_photo_not_deleted: "A photo of this Live Photo stays, so its clip was kept too."
+      clip_photo_not_recorded: "The photo of this Live Photo was deleted, but the list could not be updated. The next Execute will delete the clip."
     # Dialog chrome (web audit fix 5 — was hardcoded English).
     # "— Review" restored from Qt's execute_dialog.title (copy audit E6): the
     # dialog is a review gate before a destructive run, and the bare

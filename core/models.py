@@ -77,6 +77,9 @@ class PhotoRecord:
     source_hash: str | None = None
     # Apple ContentIdentifier: a Live Photo's still and video carry the same one.
     content_identifier: str | None = None
+    # A video whose photo (same folder, same ContentIdentifier) was skipped: the photo
+    # stays on the disk, although it is in the review no more.
+    photo_skipped: bool = False
     # The user decided this row's whole group; the same on every row of it.
     group_handled: bool = False
     # The classifier's reason for this row's grouping (dedup's reason string,

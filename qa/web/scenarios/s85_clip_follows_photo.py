@@ -13,15 +13,24 @@ are made in a temp folder; Execute sends some of them to the recycle bin.
      the page and in the file, by one request, and the message counts two files. Undo
      takes both back.
   2. The Delete button of the row does the same, and its Keep button frees both.
+     Then the marked clip is dropped from the review, its photo goes back to Keep, and the
+     drop is undone: the clip comes back into the list without its delete mark.
+     Then the marked photo is dropped from the review: it stays on the disk, so its clip
+     loses its mark, the message says so, and the Undo marks both again.
   3. "Keep best · delete rest" marks the other Live Photo with its clip.
   4. A locked clip: the question names it. "Unlocked only" marks the photo alone.
-  5. Execute deletes the marked photos and clips. The kept ones and the locked clip stay.
+  5. Execute while another program holds the marked photo of group 2 open: that photo
+     stays, and so does its clip, and the dialog says why. Windows only: elsewhere an
+     open file can be deleted, so nothing is held open there.
+  6. Execute once more: the marked photos and clips are gone. The kept ones and the
+     locked clip stay.
 """
 from __future__ import annotations
 
 import os
 import shutil
 import sqlite3
+import sys
 import tempfile
 from contextlib import closing
 from pathlib import Path
@@ -31,14 +40,18 @@ from playwright.sync_api import expect
 
 from qa.web._invariants import (
     await_execute,
+    click_context_item,
     click_row,
     open_execute_dialog,
     open_manifest_via_picker,
+    right_click_row,
     set_row_decision,
 )
 from qa.web._pw import PWContext
 from qa.web.testid_constants import (
+    CTX_SET_ACTION_REMOVE,
     EXECUTE_BTN_EXECUTE,
+    EXECUTE_RESULT_FAILED,
     LOCK_CONFIRM_BTN_UNLOCKED_ONLY,
     LOCK_CONFIRM_DIALOG,
     MAIN_BULK_VERB_DELETE,
@@ -133,6 +146,46 @@ def _row_buttons(page, db_path: str) -> None:
         assert _marked(db_path) == marked, f"{label} on a1.jpg gave {_marked(db_path)}"
 
 
+def _undo_of_skip_now(page, db_path: str) -> None:
+    """Still step 2, on group 1. It begins and ends with the photo marked."""
+    clip = page.get_by_test_id(row_file_testid("1", "a1.mov"))
+    right_click_row(page, row_file_testid("1", "a1.mov"))
+    with page.expect_response(lambda r: "/api/remove" in r.url):
+        click_context_item(page, CTX_SET_ACTION_REMOVE)
+    expect(clip).to_have_count(0)
+    page.get_by_test_id(MAIN_TOAST).hover()  # It stays while the pointer is on it.
+    control = row_decision_testid("1", "a1.jpg")
+    set_row_decision(page, control, "Keep")
+    with page.expect_response(lambda r: "/api/restore" in r.url):
+        page.get_by_test_id(MAIN_TOAST_UNDO).click()
+    expect(clip).to_have_count(1)
+    print(f"probe_status: s85 after the Undo of Skip now on a1.mov = {_marked(db_path)}")
+    assert _marked(db_path) == [], "the photo stays, so its clip must not come back marked"
+    _expect_mark(page, 1, "a1.mov", "none")
+    set_row_decision(page, control, "Delete")
+    assert _marked(db_path) == ["a1.jpg", "a1.mov"]
+
+
+def _skip_now_of_the_photo(page, db_path: str) -> None:
+    """Still step 2, on group 1. It begins and ends with the photo marked."""
+    photo = page.get_by_test_id(row_file_testid("1", "a1.jpg"))
+    right_click_row(page, row_file_testid("1", "a1.jpg"))
+    with page.expect_response(lambda r: "/api/remove" in r.url):
+        click_context_item(page, CTX_SET_ACTION_REMOVE)
+    expect(photo).to_have_count(0)
+    print(f"probe_status: s85 after Skip now on a1.jpg = {_marked(db_path)}")
+    assert _marked(db_path) == [], "the skipped photo stays, so its clip must not be deleted"
+    _expect_mark(page, 1, "a1.mov", "none")
+    toast = page.get_by_test_id(MAIN_TOAST)
+    expect(toast).to_contain_text("1 clip no longer marked for delete")
+    toast.hover()  # It stays while the pointer is on it.
+    with page.expect_response(lambda r: "/api/restore" in r.url):
+        page.get_by_test_id(MAIN_TOAST_UNDO).click()
+    expect(photo).to_have_count(1)
+    assert _marked(db_path) == ["a1.jpg", "a1.mov"], "Undo must mark the photo and the clip again"
+    _expect_mark(page, 1, "a1.mov", "delete")
+
+
 def _keep_best(page, db_path: str) -> None:
     """Step 3, on group 2."""
     with page.expect_response(lambda r: "/api/action/decide-group" in r.url) as answer:
@@ -158,6 +211,26 @@ def _locked_clip(page, db_path: str) -> None:
     assert _marked(db_path) == [*before, "c1.jpg"]
 
 
+def _execute(page, folder: Path) -> list[str]:
+    with await_execute(page):
+        page.get_by_test_id(EXECUTE_BTN_EXECUTE).click()
+    left = sorted(path.name for path in folder.iterdir() if path.suffix in (".jpg", ".mov"))
+    print(f"probe_status: s85 files on disk after Execute = {left}")
+    return left
+
+
+def _execute_with_a_photo_in_use(page, folder: Path, db_path: str) -> None:
+    """Step 5, on group 2."""
+    with open(folder / "b1.jpg", "rb"):
+        left = _execute(page, folder)
+    assert left == [
+        "a0.jpg", "a0.mov", "b0.jpg", "b0.mov", "b1.jpg", "b1.mov", "c0.jpg", "c0.mov", "c1.mov",
+    ], left
+    assert _marked(db_path) == ["b1.jpg", "b1.mov"], "both stay in the list with their marks"
+    clip = page.get_by_test_id(EXECUTE_RESULT_FAILED).get_by_role("listitem").filter(has_text="b1.mov")
+    expect(clip).to_contain_text("A photo of this Live Photo stays")
+
+
 def run(*, base_url: str) -> None:
     """Mark Live Photos in the list, undo, mark again, and execute."""
     tmpdir = tempfile.mkdtemp(prefix="qa_s85_")
@@ -178,15 +251,16 @@ def run(*, base_url: str) -> None:
             )
             _toolbar_and_undo(page, db_path, writes)
             _row_buttons(page, db_path)
+            _undo_of_skip_now(page, db_path)
+            _skip_now_of_the_photo(page, db_path)
             _keep_best(page, db_path)
             _locked_clip(page, db_path)
 
             open_execute_dialog(page)
-            with await_execute(page):
-                page.get_by_test_id(EXECUTE_BTN_EXECUTE).click()
-            left = sorted(path.name for path in folder.iterdir() if path.suffix != ".db")
-            print(f"probe_status: s85 files on disk after Execute = {left}")
-            assert [name for name in left if name.endswith((".jpg", ".mov"))] == [
+            if sys.platform == "win32":
+                _execute_with_a_photo_in_use(page, folder, db_path)
+            left = _execute(page, folder)
+            assert left == [
                 "a0.jpg", "a0.mov", "b0.jpg", "b0.mov", "c0.jpg", "c0.mov", "c1.mov",
             ], left
     finally:

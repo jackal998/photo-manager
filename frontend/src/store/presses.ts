@@ -15,6 +15,7 @@
 import { ApiConflictError } from "../api/client";
 import type { Group } from "../api/types";
 import { filesNotSaved } from "../lib/apiErrorText";
+import { clipsLeftWith } from "../lib/clipsInList";
 import { accumulateConfirmed } from "../lib/confirmedLocks";
 import { NOT_LOADED, textOf, type ListOnScreen, type ListWrite } from "./listOnScreen";
 import { areIn, foundIn, type Found } from "./pressInList";
@@ -122,9 +123,26 @@ export const aboutFiles = (
 });
 
 /**
- * What an answer to the question about marks sends (`setDecisions`): the files that the
- * user has chosen. Their clips go along again by themselves, except the locked ones when
- * only the unlocked files are to change.
+ * What an answer to Execute's question sends. A photo that is left out for its lock
+ * stays, so a clip that was marked with it is left out too.
+ */
+export function answeredExecute(
+  { paths: locked, originalPaths, agreed }: LockConflict,
+  isUnlocking: boolean,
+  groups: readonly Group[]
+) {
+  const scope = originalPaths ?? [];
+  if (isUnlocking) return { scopePaths: scope, confirmedLocked: locked, agreed };
+  const lockedOnes = new Set(locked);
+  const left = new Set([...locked, ...clipsLeftWith(groups, lockedOnes)]);
+  return { scopePaths: scope.filter((path) => !left.has(path)), agreed };
+}
+
+/**
+ * What an answer to the question about marks, about a Skip or about its Undo sends
+ * (`setDecisions`, `removeFromList`, `restoreToReview`): the files that the user has
+ * chosen. Their clips go along again by themselves, except the locked ones when only the
+ * unlocked files are to change.
  */
 export function answeredMarks(question: LockConflict, isUnlocking: boolean) {
   const { paths: locked, originalPaths, clipPaths = [], pendingDecision = "" } = question;
@@ -132,7 +150,7 @@ export function answeredMarks(question: LockConflict, isUnlocking: boolean) {
   return {
     paths: (originalPaths ?? []).filter((path) => !left.has(path)),
     decision: pendingDecision,
-    opts: isUnlocking ? { confirmedLocked: [...locked] } : { leaveClips: [...locked] },
+    opts: isUnlocking ? { confirmedLocked: [...locked] } : { leftForLock: [...locked] },
   };
 }
 
@@ -354,7 +372,11 @@ export function createPresses(set: ImmerSetFn, listOnScreen: ListOnScreen): Pres
   async function send<T>(args: Press<T>): Promise<Outcome> {
     const mine = next();
     const { list, files, sets = () => [], ask, failed, pressed, isTail = false } = args;
-    if (!isTail && args.isUndo !== true && files.length > 0) touch(list, files, args);
+    if (!isTail && args.isUndo !== true && files.length > 0) {
+      const { undoId, isDecision } = args;
+      const action = undoId === undefined ? undefined : { undoId, shown: listOnScreen.shown() };
+      touch(list, files, { action, isDecision });
+    }
     let mySets: ReadonlySet<string> | undefined;
     const own: Sent = {
       at: mine,

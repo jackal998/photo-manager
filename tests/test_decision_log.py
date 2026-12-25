@@ -254,7 +254,8 @@ class TestDecisionWrites:
         with contextlib.closing(sqlite3.connect(manifest)) as conn:
             decision_log.snapshot_paths(conn, [str(tmp_path / "a.jpg")], ())
             values = dict.fromkeys(
-                ("path", "decision", "lock_after", "confirmed", "locked", "to_outcome", "executed", "from_outcome")
+                ("path", "decision", "lock_after", "confirmed", "locked", "to_outcome", "executed", "from_outcome",
+                 "unmark", "mark")
             )
             plan = conn.execute("EXPLAIN QUERY PLAN " + getattr(manifest_repository, name), values).fetchall()
         assert any("dl_before_path" in step[3] for step in plan), plan

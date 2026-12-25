@@ -143,6 +143,16 @@ describe("Toast", () => {
   // #909 — the immediate Skip finalizes `outcome`; a decision PATCH (what
   // undoBulk sends) cannot bring the rows back, so its Undo must route to
   // the restore action, and its sentence must say the rows LEFT, with a count.
+  it("an immediate Skip also counts the clips it has freed", () => {
+    seedToast({ kind: "skip-now", groupNumber: null, affectedCount: 1, freedCount: 1 });
+    const { unmount } = render(<Toast />);
+    expect(screen.getByTestId(MAIN_TOAST)).toHaveTextContent("1 clip no longer marked for delete");
+    unmount();
+    seedToast({ kind: "skip-now", groupNumber: null, affectedCount: 1, freedCount: 0 });
+    render(<Toast />);
+    expect(screen.getByTestId(MAIN_TOAST)).not.toHaveTextContent("clip");
+  });
+
   it("an immediate Skip says how many files left the review, in both locales", () => {
     seedToast({ kind: "skip-now", groupNumber: null, affectedCount: 3 });
     const { unmount } = render(<Toast />);
