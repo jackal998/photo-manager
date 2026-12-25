@@ -12,8 +12,11 @@
 //     delete mark comes back.
 //   - A mark that the user set last and that is not in the file has been told. So
 //     has a decision about a group, or an Undo, when it was the last press.
+//   - A delete mark that a read of the list brings to the screen, after a read that
+//     failed, has a message next to it, or the Undo of what made it.
 
 import type { DecisionValue } from "../api/types";
+import type { AppStore } from "../store/types";
 import { useAppStore } from "../store/useAppStore";
 import type { FakeReviewServer, SavedList } from "./fakeReviewServer";
 
@@ -30,6 +33,8 @@ interface Seen {
   /** Of an Undo: the message it belongs to; the press it takes back is one of these. */
   offer?: number;
   takesBack?: readonly number[];
+  /** Its promise is done: whatever it had to send has been sent. */
+  isOver?: boolean;
 }
 
 /** The user has pressed something on these files. */
@@ -78,10 +83,9 @@ const groupsShown = (): Shown["groups"] =>
     marks: g.items.map((row) => [row.file_path, row.user_decision]),
   }));
 
-const deletesShown = () =>
-  useAppStore
-    .getState()
-    .manifest.groups.flatMap((g) => g.items)
+const deletesShown = ({ manifest } = useAppStore.getState()) =>
+  manifest.groups
+    .flatMap((g) => g.items)
     .filter((row) => row.user_decision === "delete")
     .map((row) => row.file_path);
 
@@ -116,8 +120,13 @@ export class PressWitness {
   private touches: Touch[] = [];
   /** How many touches there were when a request was sent. */
   private readonly touchesThen = new WeakMap<object, number>();
-  /** A list could not be read: the window may show what is not in the file. */
-  isBlind = false;
+  /** By list: how many reads of it have failed. */
+  private readonly failedReads = new Map<string, number>();
+  /** By list and file: that number when the window showed its delete mark last. */
+  private readonly lastDelete = new Map<string, number>();
+  /** The delete marks that the read which has just been answered has brought. */
+  private broughtByRead: string[] | null = null;
+  private toastThen: number | undefined;
   /** Files that another window has marked. This one cannot know. */
   private readonly elsewhere = new Set<string>();
   readonly stop: () => void;
@@ -126,6 +135,7 @@ export class PressWitness {
     server.lists.forEach((list, name) => this.watch(name, list));
     server.onSent = (body) => void this.touchesThen.set(body, this.touches.length);
     this.stop = useAppStore.subscribe((now, before) => {
+      if (now.manifest.groups !== before.manifest.groups) this.seeDeletes(now, before);
       const says = [
         [now.manifest.error, before.manifest.error],
         [now.execute.lockConflict, before.execute.lockConflict],
@@ -145,7 +155,51 @@ export class PressWitness {
 
   /** Any press at all, also one that is not told to `press`. */
   pressing(): void {
+    this.checkBrought();
     this.lastShown = null;
+  }
+
+  /** A request goes a stage further. `isRead`: the window gets the list now. */
+  travelling(isRead: boolean): void {
+    this.checkBrought();
+    this.broughtByRead = isRead ? [] : null;
+    this.toastThen = useAppStore.getState().toast?.id;
+  }
+
+  readFails(list: string): void {
+    this.failedReads.set(list, (this.failedReads.get(list) ?? 0) + 1);
+  }
+
+  private seeDeletes(now: AppStore, before: AppStore): void {
+    const list = now.manifest.path ?? "";
+    const failed = this.failedReads.get(list) ?? 0;
+    const isOpened = before.manifest.loading && !now.manifest.loading;
+    const inList = new Set(before.manifest.groups.flatMap((g) => g.items.map((r) => r.file_path)));
+    const wasShown = new Set(deletesShown(before));
+    wasShown.forEach((path) => this.lastDelete.set(`${list} ${path}`, failed));
+    for (const path of deletesShown(now)) {
+      const key = `${list} ${path}`;
+      const isNew = !isOpened && inList.has(path) && !wasShown.has(path);
+      const isLate = this.lastDelete.get(key) !== failed;
+      if (isNew && isLate && !this.elsewhere.has(key)) this.broughtByRead?.push(path);
+    }
+  }
+
+  /** What the last read has brought is explained by now, for nobody has pressed since. */
+  private checkBrought(): void {
+    const { manifest, toast, groupDecision, execute } = useAppStore.getState();
+    const isAboutGroup = toast !== null && toast.groupNumber !== null && toast.kind !== "undone";
+    const decided = isAboutGroup ? groupDecision?.after : undefined;
+    const undoable = new Set(
+      [...(toast?.snapshot ?? []), ...(decided ?? [])].map((row) => row.file_path)
+    );
+    const isUndone = toast?.kind === "undone" && toast.id !== this.toastThen;
+    const isTold = manifest.error !== null || execute.lockConflict !== null || isUndone;
+    for (const path of isTold ? [] : (this.broughtByRead ?? [])) {
+      if (undoable.has(path)) continue;
+      this.wrong.push(`a delete mark came up on ${path}, without a message or an Undo`);
+    }
+    this.broughtByRead = null;
   }
 
   /** Just before the press; a mark tells its own files. */
@@ -190,6 +244,8 @@ export class PressWitness {
       offer,
       takesBack,
     };
+    const isOver = () => void (this.presses[at] = { ...this.presses[at], isOver: true });
+    if (result instanceof Promise) result.then(isOver, isOver);
     const { groupDecision } = useAppStore.getState();
     if (kind === "group" && groupDecision?.id === decided?.id) {
       this.touches
@@ -231,6 +287,7 @@ export class PressWitness {
 
   /** All answers are here: is every mark in its file, or told as not saved? */
   checkTold(server: FakeReviewServer): void {
+    this.checkBrought();
     for (const { list, path, value, at } of this.lastMarks) {
       const row = server.lists.get(list)!.rows.find((r) => r.path === path)!;
       if (this.elsewhere.has(`${list} ${path}`)) continue;
@@ -242,7 +299,7 @@ export class PressWitness {
 
   /** The last press was about a group, or an Undo: is all it showed in the file, or told? */
   private checkLastPress(server: FakeReviewServer): void {
-    if (this.isBlind || this.lastShown === null || this.toldAt >= this.lastShown.at) return;
+    if (this.lastShown === null || this.toldAt >= this.lastShown.at) return;
     const { kind, list, groups, notAbout } = this.lastShown;
     const { rows, handled } = server.lists.get(list)!;
     for (const shown of groups) {
@@ -307,6 +364,7 @@ export class PressWitness {
     const from = this.sent.get(list) ?? 0;
     const canBe = (press: Seen, i: number) =>
       i >= from &&
+      press.isOver !== true &&
       press.list === list &&
       press.kind === kind &&
       (kind !== "mark" || press.about === what) &&
@@ -329,7 +387,7 @@ export class PressWitness {
         const made = saved.changes.get(path);
         return made?.from === "delete" && made.to === changes.get(path)!.from;
       });
-      if (isOwn || this.isBlind || this.elsewhere.has(`${list} ${path}`)) continue;
+      if (isOwn || this.failedReads.size > 0 || this.elsewhere.has(`${list} ${path}`)) continue;
       this.wrong.push(`an Undo marked ${path} for delete, which its own action had not changed`);
     }
   }

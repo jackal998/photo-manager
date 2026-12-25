@@ -50,6 +50,7 @@ import { isDecisionSortStale, snapshotDecisions } from "../lib/decisionSort";
 import { loadPanelWidths, savePanelWidths, clampPanelWidth } from "../lib/panelWidths";
 import { loadDensity, saveDensity, type Density } from "../lib/density";
 import { visibleSelection } from "../lib/rowFilter";
+import { saidOf } from "../lib/apiErrorText";
 import { bulkApplyToast } from "../lib/bulkApplyToast";
 import { unconfirmedLocks } from "../lib/confirmedLocks";
 import { mergeGroups } from "../lib/mergeGroups";
@@ -200,7 +201,6 @@ const listOnScreen = createListOnScreen(
 
 const presses = createPresses(
   (change) => useAppStore.setState(change),
-  () => useAppStore.getState(),
   listOnScreen
 );
 
@@ -1389,8 +1389,14 @@ export const useAppStore = create<AppStore>()(
           refusal = error;
           return presses.ask(null);
         },
-        tell: (error) =>
-          tellInDialog(isLockRefusal(error) ? stoppedByLock(name) : textOf(error)),
+        tell: (error, said) =>
+          tellInDialog(
+            isLockRefusal(error)
+              ? stoppedByLock(name)
+              : said === "not known"
+                ? `${saidOf(name, said)}: ${textOf(error)}`
+                : textOf(error)
+          ),
         send: async (groups) => {
           groupsBefore = groups;
           const answer = await bulkDecide({

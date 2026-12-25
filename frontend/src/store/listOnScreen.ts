@@ -39,6 +39,15 @@ export interface ListWrite<T> {
   done?: (state: AppStore, answer: T) => void;
 }
 
+/** Waits for the next read of a list. */
+export interface Look {
+  list: string;
+  /** What the file holds; gives what the window has to say about it at that moment. */
+  read: (groups: Group[]) => StoreChange;
+  /** A read has failed; the next one may do. */
+  failed: () => void;
+}
+
 export interface ListOnScreen {
   isOpen(list: string): boolean;
   /**
@@ -53,6 +62,8 @@ export interface ListOnScreen {
   ): Promise<void>;
   /** Read the open list again; the view stays as it is. False: it could not be read. */
   reread(list: string): Promise<boolean>;
+  /** @returns to take it back */
+  onceRead(look: Look): () => void;
   /** A request that must not wait for the writes before it, or hold up later ones. */
   besideWrites<T>(args: Omit<ListWrite<T>, "change" | "pressed">): Promise<T>;
   /** Put a failure on the screen, and say so when it is about another list. */
@@ -84,6 +95,7 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
   const rereads = new Map<string, Promise<boolean>>();
   /** Lists that were not read since a write that may or may not have landed. */
   const inDoubt = new Set<string>();
+  let looks: readonly Look[] = [];
 
   const isOpen = (list: string) => get().manifest.path === list;
   const waitingFor = (list: string) => waiting.filter((write) => write.list === list);
@@ -122,6 +134,15 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
     return locked.length > 0 ? lockFiles(locked, true)(groups) : groups;
   }
 
+  async function readList(list: string): Promise<ManifestResponse> {
+    try {
+      return await getManifest(list);
+    } catch (error) {
+      looks.filter((one) => one.list === list).forEach((one) => one.failed());
+      throw error;
+    }
+  }
+
   async function groupsAgain(list: string): Promise<Group[]> {
     try {
       return (await getManifest(list)).groups;
@@ -130,11 +151,27 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
     }
   }
 
+  function onceRead(look: Look): () => void {
+    looks = [...looks, look];
+    return () => void (looks = looks.filter((other) => other !== look));
+  }
+
+  /** The list has been read: nothing about it is in doubt any more. */
+  function wasRead(list: string, groups: Group[]): StoreChange | undefined {
+    inDoubt.delete(list);
+    const mine = looks.filter((one) => one.list === list);
+    if (mine.length === 0) return undefined;
+    looks = looks.filter((one) => one.list !== list);
+    const changes = mine.map((one) => one.read(groups));
+    return (state) => changes.forEach((change) => change(state));
+  }
+
   /** Read the list after a write that got no answer. */
   async function readAgain(list: string): Promise<Group[]> {
-    const { groups } = await getManifest(list);
-    inDoubt.delete(list);
-    if (isOpen(list)) learn(list, groups);
+    const { groups } = await readList(list);
+    const also = wasRead(list, groups);
+    if (isOpen(list)) learn(list, groups, also);
+    else if (also !== undefined) set(also);
     return groups;
   }
 
@@ -185,16 +222,17 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
       // After the writes before it: an older answer would take back what they saved.
       await inOrder(list, async () => {
         if (turn !== loads) return;
-        const data = await getManifest(list);
+        const data = await readList(list);
         if (turn !== loads) return;
         const { manifest_path: path, groups } = data;
         const isOther = !isOpen(path);
-        inDoubt.delete(path);
+        const also = wasRead(path, groups);
         confirmed = groups;
         show(withWaiting(path, groups), (state) => {
           state.manifest.path = path;
           if (isOther) leaveList(state);
           opened(state, data);
+          also?.(state);
         });
       });
     } catch (error) {
@@ -249,7 +287,7 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
     });
   }
 
-  return { isOpen, write, load, reread, besideWrites, report };
+  return { isOpen, write, load, reread, onceRead, besideWrites, report };
 }
 
 /** Questions, messages and Undo are about the list that was open until now. */

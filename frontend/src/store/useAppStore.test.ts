@@ -360,7 +360,8 @@ describe("setDecision – reverts on PATCH failure", () => {
     const row = useAppStore.getState().manifest.groups[0].items[0];
     // Should have reverted to ""
     expect(row.user_decision).toBe("");
-    expect(useAppStore.getState().manifest.error).toBe("1 file not saved: server error");
+    // The list cannot be read here either, so nobody knows.
+    expect(useAppStore.getState().manifest.error).toBe("1 file not known: server error");
   });
 });
 

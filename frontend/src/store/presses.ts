@@ -5,17 +5,21 @@
 //     since. Otherwise nothing is asked, and nothing is ever sent again by itself.
 //   - What was not saved is told, unless a later press that was saved has set the
 //     same files.
+//   - Without an answer nobody knows. The list is read then, and says whether it is
+//     there. While it cannot be read either, that is told, and what can take the
+//     press back stays; the next read of the list says how it was.
 //
 // `last` counts the presses and the questions of the whole app: no question can
 // stand over something newer.
 
 import { ApiConflictError } from "../api/client";
 import type { Group } from "../api/types";
-import { ALSO, filesNotSaved } from "../lib/apiErrorText";
+import { filesNotSaved } from "../lib/apiErrorText";
 import { accumulateConfirmed } from "../lib/confirmedLocks";
 import { NOT_LOADED, textOf, type ListOnScreen, type ListWrite } from "./listOnScreen";
+import { createPressMessages, type PressMessage } from "./pressMessages";
 import { touch } from "./touches";
-import type { AppStore, ImmerSetFn, LockConflict } from "./types";
+import type { AppStore, ImmerSetFn, LockConflict, UndoToast } from "./types";
 
 export interface Press<T> extends ListWrite<T> {
   /** The files it is about. */
@@ -33,8 +37,8 @@ export interface Press<T> extends ListWrite<T> {
   failed?: (state: AppStore) => void;
   /** It was saved, and only its answer got lost. */
   landed?: (state: AppStore) => void;
-  /** Tells the failure somewhere else; false: it could not. */
-  tell?: (error: unknown) => boolean;
+  /** Tells it somewhere else; false: it could not. */
+  tell?: (error: unknown, said: PressMessage["said"]) => boolean;
   /** Not the user's: it follows a press by itself and leaves its message alone. */
   isTail?: boolean;
   /** The message that will offer its Undo. */
@@ -47,10 +51,11 @@ export interface Press<T> extends ListWrite<T> {
 
 /**
  * "replaced": not saved, and a later press has set all of it. `isLast`: no later
- * press was about it, saved or not.
+ * press was about it, saved or not. `later`: as soon as it is known; null: never.
  */
 export type Outcome =
   | { is: "saved" | "asked" | "replaced" }
+  | { is: "not known"; later: Promise<Outcome> | null }
   | { is: "failed"; error: unknown; isLast: boolean };
 
 export interface Presses {
@@ -66,13 +71,21 @@ interface Sent {
   list: string;
   sets: () => ReadonlySet<string>;
   isLast: boolean;
+  /** Not saved, or not known: what no later press has set. */
+  left: readonly string[];
+  /** Without an answer: what the next read of the list says about it. */
+  found?: Found;
+  /** It was missing for longer: the list could not be read at once, or the user has
+   *  pressed on without it. When it turns up, that needs a word. */
+  isMissed?: boolean;
 }
 
-interface Unsaved {
+type Found = "here" | "not here" | "cannot tell";
+
+interface Waiting {
   own: Sent;
-  /** What no later press has set. */
-  left: readonly string[];
-  settled: (left: readonly string[]) => void;
+  untilSet: boolean;
+  settled: () => void;
 }
 
 /** What a group decision sets besides the marks. */
@@ -99,9 +112,8 @@ export const aboutFiles = (
   notSaved: stoppedByLock(filesNotSaved(files.length)),
 });
 
-/** Nobody has answered it: what it was about is not saved, and that is told. */
-function dropQuestion({ manifest, execute }: AppStore): void {
-  manifest.error = execute.lockConflict?.notSaved ?? manifest.error;
+/** Nobody has answered it: what it was about is not saved. The caller tells that. */
+function closeQuestion({ execute }: AppStore): void {
   execute.lockConflict = null;
   execute.prunePending = null;
 }
@@ -121,66 +133,190 @@ function areIn(groups: readonly Group[], files: readonly string[]): boolean {
   return files.every((path) => inList.has(path));
 }
 
-export function createPresses(
-  set: ImmerSetFn,
-  get: () => AppStore,
-  listOnScreen: ListOnScreen
-): Presses {
+/** The message on the screen that offers this Undo. A decision has a new one when it is
+ *  pressed again. */
+function toastOf({ toast, groupDecision }: AppStore, undoId?: number): UndoToast | null {
+  if (toast === null || undoId === undefined || toast.kind === "undone") return null;
+  const isAboutGroup = toast.groupNumber !== null && groupDecision?.id === undoId;
+  return toast.id === undoId || isAboutGroup ? toast : null;
+}
+
+/** Is it in the list? Only what no later press has set (`left`) can tell. */
+function foundIn<T>(
+  groups: Group[],
+  { change, files, sets }: Press<T>,
+  left: readonly string[]
+): Found {
+  if (change === undefined || !areIn(groups, files)) return "cannot tell";
+  const wanted = change(groups);
+  if (wanted === groups) return "here";
+  if (sets === undefined) return "not here";
+  const mustBe = new Set(left);
+  const isHere = groups.every((group, i) => {
+    const want = wanted[i];
+    if (want === group) return true;
+    const isLooked = group.items.some((row) => mustBe.has(lookAt([row.file_path])));
+    if (isLooked && (want.handled ?? false) !== (group.handled ?? false)) return false;
+    return group.items.every(
+      (row, at) =>
+        !mustBe.has(row.file_path) || want.items[at].user_decision === row.user_decision
+    );
+  });
+  return isHere ? "here" : "not here";
+}
+
+export function createPresses(set: ImmerSetFn, listOnScreen: ListOnScreen): Presses {
   let last = 0;
   /** Without an answer, oldest first. */
   let onTheirWay: readonly Sent[] = [];
-  let unsaved: readonly Unsaved[] = [];
-  /** The messages on the screen, and the files that one of them counts. */
-  let told: ReadonlyMap<string, string> = new Map();
-  let toldFiles: ReadonlySet<string> = new Set();
+  /** With an error for an answer, until it is known what became of them. */
+  let unsaved: readonly Sent[] = [];
+  /** Those of them that wait for a later press. */
+  let waiting: readonly Waiting[] = [];
+  const messages = createPressMessages();
 
   const next = () => (last += 1);
   const hasSome = ({ sets }: Sent, files: readonly string[]) =>
     files.length > 0 && files.some((file) => sets().has(file));
+
+  /** A later press was saved and has set all that this one did. */
+  const isReplaced = (own: Sent) => own.left.length === 0 && own.sets().size > 0;
 
   /** A press has its answer: what was not saved before it may be known for good now. */
   function answered(own: Sent, nowSet: readonly string[]): void {
     onTheirWay = onTheirWay.filter((other) => other !== own);
     if (unsaved.length === 0) return;
     const now = new Set(nowSet);
-    const all = unsaved.map((one) =>
-      one.own.list === own.list ? { ...one, left: one.left.filter((f) => !now.has(f)) } : one
-    );
-    const waits = ({ own: { list }, left }: Unsaved) =>
-      onTheirWay.some((other) => other.list === list && hasSome(other, left));
-    unsaved = all.filter(waits);
-    all.filter((one) => !waits(one)).forEach((one) => one.settled(one.left));
+    for (const one of unsaved) {
+      if (one.list === own.list) one.left = one.left.filter((file) => !now.has(file));
+    }
+    const waits = ({ own: one, untilSet }: Waiting) =>
+      untilSet
+        ? !isReplaced(one)
+        : onTheirWay.some((other) => other.list === one.list && hasSome(other, one.left));
+    const settled = waiting.filter((one) => !waits(one));
+    waiting = waiting.filter(waits);
+    settled.forEach((one) => one.settled());
   }
 
-  function tell<T>({ list, files, name, sets, tell }: Press<T>, left: readonly string[], error: unknown) {
-    if (tell?.(error)) return;
-    if (get().manifest.error === null) [told, toldFiles] = [new Map(), new Set()];
-    if (name === undefined) toldFiles = new Set([...toldFiles, ...(sets ? left : files)]);
-    const what = name?.() ?? filesNotSaved(toldFiles.size);
-    told = new Map(told).set(name ? what : "files", `${what}: ${textOf(error)}`);
-    listOnScreen.report(list, [...told.values()].join(ALSO));
+  /** @param untilSet wait for a later press that sets it all, however long that takes */
+  const laterOnes = (own: Sent, untilSet = false) =>
+    new Promise<void>((settled) => {
+      waiting = [...waiting, { own, untilSet, settled }];
+      answered(own, []);
+    });
+
+  function say<T>(args: Press<T>, own: Sent, said: PressMessage["said"], error?: unknown) {
+    const { list, name, files, sets } = args;
+    const isOpen = said === "not known" && own.found === undefined;
+    const [what, about] = [name?.(), sets ? own.left : files];
+    set((state) =>
+      messages.say(state, { about: own, list, said, name: what, files: about, error, isOpen })
+    );
+  }
+
+  /**
+   * The list has been read after a press that got no answer. What it says about the
+   * press is on the screen together with the marks: the Undo of the press, or a message.
+   */
+  function lookFor<T>(args: Press<T>, own: Sent, error: unknown, groups: Group[]) {
+    const { list, name, files, sets, undoId, isUndo, failed, landed, tell } = args;
+    const found = foundIn(groups, args, own.left);
+    own.found = found;
+    const isToldThere = found === "cannot tell" && !isReplaced(own) && tell?.(error, "not known");
+    const [what, about] = [name?.(), sets ? own.left : files];
+    const message = { about: own, list, name: what, files: about };
+    return (state: AppStore) => {
+      const before = state.toast?.id;
+      if (found === "not here" && isUndo !== true) failed?.(state);
+      if (found === "here" || (found === "cannot tell" && isUndo !== true)) landed?.(state);
+      const toast = toastOf(state, undoId);
+      if (toast !== null) toast.isUnsure = false;
+      if (found === "cannot tell" && isToldThere !== true && !isReplaced(own)) {
+        messages.say(state, { ...message, said: "not known", error });
+      }
+      if (own.isMissed !== true || found !== "here") return;
+      if (toast !== null || (state.toast !== null && state.toast.id !== before)) {
+        messages.drop(state, own);
+      } else {
+        messages.say(state, { ...message, said: "saved after all" });
+      }
+    };
   }
 
   async function notSaved<T>(args: Press<T>, own: Sent, error: unknown): Promise<Outcome> {
-    const { list, change, sets = () => [], failed, landed } = args;
-    const isRefused = error instanceof ApiConflictError;
-    const read = isRefused ? undefined : listOnScreen.reread(list);
-    const left = await new Promise<readonly string[]>((settled) => {
-      unsaved = [...unsaved, { own, left: sets(), settled }];
-      answered(own, []);
-    });
-    const isReplaced = left.length === 0 && sets().length > 0;
-    if (!isReplaced && (await read)) {
-      const { path, groups } = get().manifest;
-      const isThere = change && path === list && areIn(groups, args.files);
-      if (isThere && change(groups) === groups) {
-        if (landed) set(landed);
-        return { is: "saved" };
-      }
+    own.left = args.sets?.() ?? [];
+    unsaved = [...unsaved, own];
+    const isDone = () => void (unsaved = unsaved.filter((one) => one !== own));
+    if (error instanceof ApiConflictError) {
+      await laterOnes(own);
+      isDone();
+      return notHere(args, own, error);
     }
-    if (failed && !isRefused) set(failed);
-    if (isReplaced) return { is: "replaced" };
-    tell(args, left, error);
+    const outcome = await lookAgain(args, own, error);
+    if (outcome.is === "not known" && outcome.later !== null) void outcome.later.then(isDone);
+    else isDone();
+    return outcome;
+  }
+
+  /** Only the list can say what became of a press without an answer. */
+  async function lookAgain<T>(args: Press<T>, own: Sent, error: unknown): Promise<Outcome> {
+    const { list, undoId, isUndo, change, failed, tell } = args;
+    let wasRead = () => {};
+    const read = new Promise<void>((resolve) => (wasRead = resolve));
+    const stop = listOnScreen.onceRead({
+      list,
+      read: (groups) => {
+        wasRead();
+        return lookFor(args, own, error, groups);
+      },
+      failed: () => void (own.isMissed = true),
+    });
+    const tried = listOnScreen.reread(list);
+    await laterOnes(own);
+    await Promise.race([read, tried]);
+    // What can take it back stays, and so does the message.
+    const mayRetry = isUndo === true || change === undefined;
+    if (own.found !== undefined || isReplaced(own)) {
+      stop();
+      if (failed && mayRetry && own.found === "cannot tell") set(failed);
+      return known(args, own, error);
+    }
+    set((state) => {
+      if (mayRetry) failed?.(state);
+      const toast = toastOf(state, undoId);
+      if (toast !== null) toast.isUnsure = true;
+    });
+    if (tell?.(error, "not known") !== true) say(args, own, "not known", error);
+    const later = Promise.race([read, laterOnes(own, true)]).then(() => {
+      stop();
+      waiting = waiting.filter((one) => one.own !== own);
+      return known(args, own, error);
+    });
+    return { is: "not known", later };
+  }
+
+  /** The list has been read, or a later press has set it all. */
+  async function known<T>(args: Press<T>, own: Sent, error: unknown): Promise<Outcome> {
+    if (own.found === "here" && !isReplaced(own)) return { is: "saved" };
+    await laterOnes(own);
+    return own.found !== "cannot tell" || isReplaced(own)
+      ? notHere(args, own, error)
+      : { is: "not known", later: null };
+  }
+
+  function notHere<T>(args: Press<T>, own: Sent, error: unknown): Outcome {
+    // A refusal has done this at once.
+    if (args.failed && !(error instanceof ApiConflictError)) set(args.failed);
+    if (isReplaced(own)) {
+      set((state) => {
+        const toast = toastOf(state, args.undoId);
+        if (toast !== null) toast.isUnsure = false;
+        messages.drop(state, own);
+      });
+      return { is: "replaced" };
+    }
+    if (args.tell?.(error, "not saved") !== true) say(args, own, "not saved", error);
     return { is: "failed", error, isLast: own.isLast };
   }
 
@@ -189,9 +325,16 @@ export function createPresses(
     const { list, files, sets = () => [], ask, failed, pressed, isTail = false } = args;
     if (!isTail && args.isUndo !== true && files.length > 0) touch(list, files, args);
     let mySets: ReadonlySet<string> | undefined;
-    const own: Sent = { list, sets: () => (mySets ??= new Set(sets())), isLast: true };
-    for (const other of [...onTheirWay, ...unsaved.map((one) => one.own)]) {
-      if (other.list === list && hasSome(other, sets())) other.isLast = false;
+    const own: Sent = {
+      list,
+      sets: () => (mySets ??= new Set(sets())),
+      isLast: true,
+      left: [],
+    };
+    for (const other of [...onTheirWay, ...unsaved]) {
+      if (other.list !== list || !hasSome(other, sets())) continue;
+      other.isLast = false;
+      if (args.isUndo !== true && unsaved.includes(other)) other.isMissed = true;
     }
     onTheirWay = [...onTheirWay, own];
     try {
@@ -200,8 +343,8 @@ export function createPresses(
         pressed: (state) => {
           // An error of an earlier press must not stand next to this one (#718).
           if (!isTail) {
-            state.manifest.error = null;
-            dropQuestion(state);
+            messages.startAgain(state, list, state.execute.lockConflict?.notSaved);
+            closeQuestion(state);
           }
           pressed?.(state);
         },
@@ -209,7 +352,7 @@ export function createPresses(
       answered(own, sets(answer));
       return { is: "saved" };
     } catch (error) {
-      // Only a refusal is sure to have saved nothing; for the others see `notSaved`.
+      // Only a refusal is sure to have saved nothing; for the others see `lookFor`.
       if (failed && error instanceof ApiConflictError) set(failed);
       if (textOf(error) === NOT_LOADED) {
         answered(own, sets());
@@ -236,7 +379,9 @@ export function createPresses(
         touch(question.manifestPath, question.originalPaths, { isDecision });
       }
       set((state) => {
-        dropQuestion(state);
+        const notSaved = state.execute.lockConflict?.notSaved;
+        if (notSaved !== undefined) messages.startAgain(state, state.manifest.path, notSaved);
+        closeQuestion(state);
         state.execute.lockConflict = question;
         also?.(state);
       });

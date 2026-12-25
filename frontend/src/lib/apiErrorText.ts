@@ -30,12 +30,15 @@ type Translate = (
 
 const CONFLICT_RE = /^409 Conflict:\s*(\S+)\s*$/;
 const OTHER_LIST_RE = /^Other list: ([\s\S]*)$/;
-/** What the store says was not saved, and why. */
+/** What the store says about a press without a good answer, and why. */
 const NOT_SAVED_RE =
-  /^(?:(\d+) files?|Group (\d+)|(Undo|Set Action)) not saved(, still left)?: ([\s\S]*)$/;
+  /^(?:(\d+) files?|Group (\d+)|(Undo|Set Action)) (not saved(?:, still left)?|not known|saved after all)(?:: ([\s\S]*))?$/;
 /** Between two messages about presses that were not saved. */
 export const ALSO = "\nAlso: ";
 export const filesNotSaved = (n: number) => `${n} ${n === 1 ? "file" : "files"} not saved`;
+/** "Group 1 not saved" with something else said about it. */
+export const saidOf = (notSaved: string, said: string) =>
+  said === "not saved" ? notSaved : notSaved.replace(/ not saved(, still left)?$/, ` ${said}`);
 const HTTP_RE =/^HTTP (\d+):\s*([\s\S]*)$/;
 
 /**
@@ -175,7 +178,46 @@ function codeFromDetail(detail: string): { code: string; text: string | null } |
   return null;
 }
 
-function notSavedText([, n, g, verb, isLeft]: RegExpExecArray, t: Translate): string {
+/** Nobody knows whether it was saved: no read of the list could tell. */
+function notKnownText([, n, g, verb]: RegExpExecArray, t: Translate): string {
+  if (n === "1") {
+    return t(
+      "web.error.file_not_known",
+      "It is not known whether the change to 1 file was saved."
+    );
+  }
+  if (n !== undefined) {
+    return t(
+      "web.error.files_not_known",
+      "It is not known whether the change to {n} files was saved.",
+      { n }
+    );
+  }
+  if (verb === "Undo") {
+    return t("web.error.undo_not_known", "It is not known whether the Undo was saved.");
+  }
+  return verb !== undefined
+    ? t("web.error.bulk_decide_not_known", "It is not known whether the bulk action was applied.")
+    : t("web.error.group_not_known", "It is not known whether group {g} was saved.", { g });
+}
+
+/** That was not known, and now it is in the list. */
+function afterAllText([, n, g, verb]: RegExpExecArray, t: Translate): string {
+  if (n === "1") {
+    return t("web.error.file_after_all", "The change to 1 file was saved after all.");
+  }
+  if (n !== undefined) {
+    return t("web.error.files_after_all", "The change to {n} files was saved after all.", { n });
+  }
+  return verb !== undefined
+    ? t("web.error.undo_after_all", "The Undo was saved after all.")
+    : t("web.error.group_after_all", "Group {g} was saved after all.", { g });
+}
+
+function notSavedText(what: RegExpExecArray, t: Translate): string {
+  const [, n, g, verb, said] = what;
+  if (said === "not known") return notKnownText(what, t);
+  if (said === "saved after all") return afterAllText(what, t);
   if (n === "1") {
     return t("web.error.file_not_saved", "The change to 1 file could not be saved.");
   }
@@ -186,7 +228,7 @@ function notSavedText([, n, g, verb, isLeft]: RegExpExecArray, t: Translate): st
   if (verb !== undefined) {
     return t("web.error.bulk_decide_failed", "The bulk action could not be applied.");
   }
-  return isLeft === undefined
+  return said === "not saved"
     ? t("web.error.group_not_saved", "Group {g} could not be saved.", { g })
     : t(
         "web.error.group_not_saved_left",
@@ -225,11 +267,15 @@ export function describeApiError(raw: string, t: Translate): ApiErrorText {
   // Why it was not saved is the detail.
   const what = NOT_SAVED_RE.exec(raw);
   if (what !== null) {
+    const message = notSavedText(what, t);
+    if (what[5] === undefined) return { message, detail: null };
     const reason = describeApiError(what[5], t);
-    return {
-      message: notSavedText(what, t),
-      detail: [reason.message, reason.detail].filter(Boolean).join(" "),
-    };
+    // The sentence of the reason can say "not saved", which nobody knows.
+    const isKnown = what[4] !== "not known";
+    const detail = isKnown
+      ? [reason.message, reason.detail].filter(Boolean).join(" ")
+      : (reason.detail ?? reason.message);
+    return { message, detail };
   }
 
   const conflict = CONFLICT_RE.exec(raw);

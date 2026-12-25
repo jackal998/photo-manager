@@ -4,7 +4,13 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DecisionValue, Group } from "../api/types";
-import { FakeReviewServer, SavedList, type SavedRow } from "../test/fakeReviewServer";
+import {
+  FakeReviewServer,
+  SavedList,
+  type SavedRow,
+  type Travelling,
+  type Trouble,
+} from "../test/fakeReviewServer";
 import { PressWitness } from "../test/pressWitness";
 import { stillStands } from "./presses";
 import { useAppStore } from "./useAppStore";
@@ -183,7 +189,7 @@ describe("opening another list while an answer is on its way", () => {
 
     expect(shown()).toBe(read(saved(OTHER).view()));
     expect(store().manifest.error).toBe(
-      "Other list: 1 file not saved: HTTP 500: database is locked"
+      "Other list: 1 file not known: HTTP 500: database is locked"
     );
   });
 
@@ -195,7 +201,7 @@ describe("opening another list while an answer is on its way", () => {
     await answerAll();
 
     expect(store().manifest.error).toBe(
-      "Other list: Group 2 not saved, still left: HTTP 500: database is locked"
+      "Other list: Group 2 not known: HTTP 500: database is locked"
     );
   });
 
@@ -308,9 +314,15 @@ class RandomUser {
   /** A try to read a list did not get through. */
   readFailed = false;
   private readonly random: () => number;
+  /** Of its own, so the same seed makes the same user with and without it. */
+  private readonly line: () => number;
+  /** The connection is gone: so many reads of the list fail. */
+  private outage = 0;
 
-  constructor(seed: number) {
+  /** @param isOnBadLine an answer that gets lost takes the reads after it along */
+  constructor(seed: number, private readonly isOnBadLine: boolean) {
     this.random = randomFrom(seed);
+    this.line = randomFrom(seed + 0x5bd1e995);
     serve(this.lists());
     server.settings["ui.prune_singletons"] = this.pick(["never", "always"]);
     this.witness = new PressWitness(server);
@@ -567,23 +579,57 @@ class RandomUser {
     return store().executeDecisions(answer);
   }
 
+  private troubleOnLine(isGoing: boolean, isRead: boolean): "answer-lost" | null {
+    if (!this.isOnBadLine || !isGoing) return null;
+    if (!isRead && this.line() < 0.2) this.outage = 1 + Math.floor(this.line() * 4);
+    else if (!isRead || this.outage === 0) return null;
+    else this.outage -= 1;
+    return "answer-lost";
+  }
+
   /** One of the requests goes a stage further; some fail. */
   travel(): void {
     const request = this.pick(server.travelling);
-    const trouble = request.isGoing && this.chance(0.2)
+    const own = request.isGoing && this.chance(0.2)
       ? this.pick(["refused", "answer-lost"] as const)
       : null;
-    if (request.route === "/api/manifest" && trouble) this.readFailed = this.witness.isBlind = true;
+    const isRead = request.route === "/api/manifest";
+    const trouble = own ?? this.troubleOnLine(request.isGoing, isRead);
+    if (isRead && trouble) {
+      this.readFailed = true;
+      this.witness.readFails(request.list);
+    }
+    this.move(request, trouble);
+  }
+
+  private move(request: Travelling, trouble: Trouble): void {
+    this.witness.travelling(request.route === "/api/manifest" && !request.isGoing);
     this.story.push(`  ${request.route} ${trouble ?? (request.isGoing ? "arrives" : "is answered")}`);
     request.step(trouble);
   }
+
+  /** The next press after a read that failed: nothing goes wrong any more. */
+  async pressAtLast(): Promise<void> {
+    this.witness.travelling(false);
+    this.story.push("lock /best1");
+    void store().setLocks(["/best1"], true);
+    await settle();
+    while (server.travelling.length > 0) {
+      this.move(server.travelling[0], null);
+      await settle();
+    }
+    this.readFailed = false;
+  }
 }
 
-async function play(seed: number): Promise<{ story: string; window: string; file: string }[]> {
-  const user = new RandomUser(seed);
+async function play(
+  seed: number,
+  { isOnBadLine = false, steps = 14 } = {}
+): Promise<{ story: string; window: string; file: string }[]> {
+  const user = new RandomUser(seed, isOnBadLine);
   useAppStore.setState(start, true);
   const wrong: { story: string; window: string; file: string }[] = [];
-  const story = () => `seed ${seed}\n${user.story.join("\n")}`;
+  const story = () => `seed ${seed}${isOnBadLine ? ", bad line" : ""}\n${user.story.join("\n")}`;
   const compare = () => {
     const { path } = store().manifest;
     if (path === null || user.readFailed) return;
@@ -598,7 +644,7 @@ async function play(seed: number): Promise<{ story: string; window: string; file
     running += 1;
     void Promise.resolve(press()).then(() => (running -= 1));
   };
-  for (let i = 0; i < 14; i++) {
+  for (let i = 0; i < steps; i++) {
     if (server.travelling.length > 0 && user.chance(0.55)) user.travel();
     else pressNext();
     // Two presses can also come before anything else runs.
@@ -616,9 +662,7 @@ async function play(seed: number): Promise<{ story: string; window: string; file
   }
   if (user.readFailed && store().manifest.path !== null) {
     // Nothing may have told the window what the file holds. The next press does.
-    void store().setLocks(["/best1"], true);
-    await answerAll();
-    user.readFailed = false;
+    await user.pressAtLast();
   }
   compare();
   user.witness.stop();
@@ -636,7 +680,7 @@ describe("any order of presses, answers and failures", () => {
     const wrong: Awaited<ReturnType<typeof play>> = [];
     let bad = 0;
     for (let seed = 1; seed <= SEQUENCES; seed++) {
-      const found = await play(seed);
+      const found = [...(await play(seed)), ...(await play(seed, { isOnBadLine: true }))];
       if (found.length > 0) bad += 1;
       wrong.push(...found.slice(0, 1));
     }
@@ -645,4 +689,11 @@ describe("any order of presses, answers and failures", () => {
       `0 of ${SEQUENCES} sequences end wrong`
     );
   }, 120_000);
+
+  it.each([
+    [902609, "a Set Action that was refused did not send what a later one saved"],
+    [2033961, "an Undo that did nothing did not send what a later one saved"],
+  ])("longer, seed %i: %s", async (seed) => {
+    expect(await play(seed, { steps: 40 })).toEqual([]);
+  });
 });

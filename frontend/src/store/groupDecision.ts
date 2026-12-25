@@ -21,7 +21,13 @@ import {
 } from "../lib/groupState";
 import { groupNeedsLook } from "../lib/needsLook";
 import { decideGroupOf, setRows } from "../lib/patchGroups";
-import { undoOf, undoOnItsWay, withoutUnseenDeletes, type FileChange } from "../lib/undoRows";
+import {
+  rowsOf,
+  undoOf,
+  undoOnItsWay,
+  withoutUnseenDeletes,
+  type FileChange,
+} from "../lib/undoRows";
 import type { ListOnScreen } from "./listOnScreen";
 import {
   aboutFiles,
@@ -191,6 +197,7 @@ export function createGroupDecisionActions(
     const shownAs = new Map(after.map((row) => [row.file_path, row.decision]));
     const sent: NonNullable<typeof lastSent> = { id, saved: null, lost: null };
     if (isReported) lastSent = sent;
+    let [had, hadHandled] = [before, wasHandled];
     const outcome = await presses.send<GroupDecision>({
       list: manifestPath,
       files: filePaths,
@@ -208,14 +215,21 @@ export function createGroupDecisionActions(
       },
       ask: (refusal) => askAboutLocks(refusal.lockedPaths ?? []),
       failed: (state) => {
+        sent.lost = null;
         if (state.groupDecision?.id !== id) return;
         state.groupDecision = null;
         if (isGroupToast(state.toast)) state.toast = null;
       },
-      // Its Undo stays offered, for what the window showed.
-      landed: () => {
-        sent.saved = decision;
+      // Its Undo stays offered, for what the list had when it was sent.
+      landed: (state) => {
+        sent.saved = {
+          ...decision,
+          before: withoutUnseenDeletes(had, before),
+          handledBefore: wasHandled && hadHandled,
+        };
         sent.lost = null;
+        if (state.groupDecision?.id !== id) return;
+        state.groupDecision = { ...sent.saved, undoing: state.groupDecision.undoing };
       },
       change: decideGroupOf(filePaths[0], wanted, confirmedLocked),
       pressed: (state) => {
@@ -224,7 +238,8 @@ export function createGroupDecisionActions(
         if (source !== "view") state.toast = decisionToast(decision, id);
         else if (isGroupToast(state.toast)) state.toast = null;
       },
-      send: async (): Promise<GroupDecision> => {
+      send: async (now): Promise<GroupDecision> => {
+        [had, hadHandled] = [rowsOf(now, filePaths), groupOf(now, filePaths)?.handled === true];
         const saved = await postDecideGroup({
           manifest_path: manifestPath,
           file_paths: filePaths,
@@ -449,6 +464,9 @@ const pathOf = (row: RowState) => row.file_path;
 
 function resultOf(outcome: Outcome): GroupDecisionResult {
   if (outcome.is === "saved") return { ok: true };
+  if (outcome.is === "not known") {
+    return { ok: false, reason: "not_known", later: outcome.later?.then(resultOf) };
+  }
   if (outcome.is === "failed") {
     const { error, isLast } = outcome;
     return { ok: false, reason: "failed", isLast, isLocked: isLockRefusal(error) };

@@ -480,20 +480,27 @@ describe("an Undo leaves alone what the user has pressed something on since", ()
 });
 
 describe("an Undo pressed before the decision it takes back is answered", () => {
-  it("is told as not saved when that answer is lost, and stays offered", async () => {
+  it("reads the list when that answer is lost, and takes back what it finds there", async () => {
     void store().keepBest(1, { askAboutLocks: false });
     const undo = store().undoGroupDecision();
     await step("answer-lost");
     await answerAll();
 
-    expect(marks("/dup1")).toEqual(["delete"]);
-    expect(await undo).toMatchObject({ ok: false });
-    expect(error()).toContain("Undo not saved");
-    expect(store().toast).toMatchObject({ kind: "keep-best", undoing: false });
-
-    await slowly(() => store().undoGroupDecision());
+    expect(await undo).toMatchObject({ ok: true });
     expect(marks("/dup1")).toEqual([""]);
     expect(list().handled.has("1")).toBe(false);
+    expect([error(), store().groupDecision]).toEqual([null, null]);
+  });
+
+  it("brings back no delete mark that the list never had, also when that answer is lost", async () => {
+    mark("/best1", "delete");
+    void store().keepBest(1, { askAboutLocks: false });
+    void store().undoGroupDecision();
+    await step("refused");
+    await step("answer-lost");
+    await answerAll();
+    expect(marks("/best1", "/dup1")).toEqual(["", ""]);
+    expect(error()).toContain("1 file not saved");
   });
 
   it("a mark pressed in between stays, also when the group is decided again right after", async () => {
