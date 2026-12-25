@@ -122,6 +122,7 @@ def test_no_proof_of_two_shots(change):
     ("000", "294", False),       # emptied
     ("294", "295", False),       # rounded two ways
     ("294", "n/a", False),
+    pytest.param("294", "8" * 5000, False, id="damaged field"),  # int() refuses it
 ])
 def test_which_digits_name_another_moment(one, other, differ):
     a, b = (

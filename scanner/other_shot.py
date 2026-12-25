@@ -15,6 +15,10 @@ if TYPE_CHECKING:
     from scanner.dedup import HashResult
 
 
+# No camera writes more. A longer field is damaged, and int() refuses very long text.
+_MAX_DIGITS = 20
+
+
 def is_other_shot(a: HashResult, b: HashResult) -> bool:
     """True when both files name one camera and a capture time, and the times differ
     below a second. The same bytes, or the same fingerprint of everything but metadata,
@@ -32,6 +36,8 @@ def _differ(one: str | None, other: str | None) -> bool:
     """False for two spellings of one sub-second part: rounded or cut to fewer digits,
     without its zeros, or lost. Only zeros count as lost."""
     if not one or not other or not (one + other).isdecimal():
+        return False
+    if max(len(one), len(other)) > _MAX_DIGITS:
         return False
     bare = one.strip("0"), other.strip("0")
     if not all(bare) or bare[0] == bare[1]:
