@@ -16,6 +16,7 @@ import { listIndex, toDecideGroup, type ListIndex } from "@/lib/decide/listIndex
 import { firstLeft, goNext, goPrevious, nextLeft } from "@/lib/decide/navigation";
 import { buildRequest, lockedThatWouldChange, withoutLocked } from "@/lib/decide/request";
 import {
+  afterAllText,
   CLOSED,
   choiceIn,
   closed,
@@ -25,12 +26,17 @@ import {
   lastShown,
   messageOf,
   noteOf,
+  NOT_KNOWN_GONE,
+  notKnownText,
   openGroup,
   openOrSummary,
   openSummary,
   remember,
+  saysNotKnown,
   undoneText,
   withFailure,
+  withoutNotKnown,
+  type Message,
   type Session,
 } from "@/lib/decide/session";
 import { markOf, type Choice, type DecideGroup } from "@/lib/decide/types";
@@ -58,6 +64,13 @@ interface Pressed {
   isLate: boolean;
   /** The group had a decision before this one: that holds when this is not saved. */
   wasHandled: boolean;
+}
+
+/** What was said at a decision. */
+interface Said {
+  id?: number;
+  groupNumber: number;
+  message: Message;
 }
 
 interface SaveOptions {
@@ -132,6 +145,8 @@ export const useDecideView = create<DecideView>()((set, get) => {
   let asked: Pressed | null = null;
   /** What the pictures showed before the last decision, for its Undo. */
   let undoable: { id: number; choice: Choice } | null = null;
+  /** Nobody knows yet whether this decision was saved. */
+  let unsureId: number | null = null;
 
   const session = () => get().session;
   const step = (change: (now: Session) => Session) => {
@@ -185,31 +200,58 @@ export const useDecideView = create<DecideView>()((set, get) => {
     const id = useAppStore.getState().groupDecision?.id;
     if (id !== undefined && id !== idBefore) undoable = { id, choice: shown };
 
+    const message = messageOf(
+      "decided",
+      decidedMessage(group, saved, options.lockedLeft),
+      orderFiles(group.items).map((row) => ({ row, mark: markOf(saved, row.file_path) }))
+    );
     step((now) => {
-      const told: Session = {
-        ...forget(now, groupNumber),
-        message: messageOf(
-          "decided",
-          decidedMessage(group, saved, options.lockedLeft),
-          orderFiles(group.items).map((row) => ({
-            row,
-            mark: markOf(saved, row.file_path),
-          }))
-        ),
-        note: null,
-      };
+      const told: Session = { ...forget(now, groupNumber), message, note: null };
       return now.isOpen && now.group === groupNumber ? goOn(told, groupNumber) : told;
     });
-    void answer.then((result) => settled(pressed, result));
+    void answer.then((result) => settled(pressed, result, { id, groupNumber, message }));
   }
 
-  function settled(pressed: Pressed, result: GroupDecisionResult): void {
+  function settled(pressed: Pressed, result: GroupDecisionResult, said: Said): void {
     if (result.ok || result.reason === "replaced") return;
     // Another list by now: its own message is on the screen.
     if (pressed.manifestPath !== useAppStore.getState().manifest.path) return;
     if (result.reason === "locked") asked = { ...pressed, isLate: true };
+    else if (result.reason === "not_known") notKnown(pressed, result, said);
     else takeBack(pressed, result);
   }
+
+  /** Nobody knows whether it was saved. Its Undo stays, and the list will tell. */
+  function notKnown(
+    pressed: Pressed,
+    { later }: { later?: Promise<GroupDecisionResult> },
+    said: Said
+  ): void {
+    const g = groupOfFiles(pressed.filePaths)?.group_number;
+    if (g === undefined) return step((now) => withFailure(now, NOT_KNOWN_GONE));
+    unsureId = said.id ?? null;
+    step((now) => stillLeft(withFailure(now, notKnownText("save", g)), g));
+    void later?.then((result) => {
+      if (unsureId === said.id) unsureId = null;
+      if (pressed.manifestPath !== useAppStore.getState().manifest.path) return;
+      const found = groupOfFiles(pressed.filePaths)?.group_number;
+      if (found === undefined) return;
+      step((now) => withoutNotKnown(now, found, ["save"]));
+      if (!result.ok) return settled(pressed, result, said);
+      // Its Undo has been pressed, and says what became of that.
+      if (saysNotKnown(session(), found, ["undo"])) return;
+      const isLast = useAppStore.getState().groupDecision?.id === said.id;
+      step((now) =>
+        isLast && now.message === null && found === said.groupNumber
+          ? { ...now, message: said.message }
+          : withFailure(now, afterAllText(found))
+      );
+    });
+  }
+
+  /** "No group is left" would not be true any more. */
+  const stillLeft = (now: Session, groupNumber: number): Session =>
+    now.isOpen && now.group === null ? openGroup(now, currentIndex(), groupNumber) : now;
 
   /** Not saved: say so, and bring back what the user had chosen. */
   function takeBack(
@@ -232,10 +274,7 @@ export const useDecideView = create<DecideView>()((set, get) => {
         isNewer ? now : remember(now, group, shown),
         failedText(group.handled ? "handled" : "left", groupNumber, isLocked)
       );
-      // "No group is left" would not be true any more.
-      return now.isOpen && now.group === null
-        ? openGroup(told, currentIndex(), groupNumber)
-        : told;
+      return stillLeft(told, groupNumber);
     });
   }
 
@@ -325,6 +364,7 @@ export const useDecideView = create<DecideView>()((set, get) => {
       const { id, manifestPath } = groupDecision;
       const { excludePaths = [] } = opts ?? {};
       const filePaths = groupDecision.after.map((row) => row.file_path);
+      const wasUnsure = unsureId === id;
       const does = undoNow(groupDecision, useAppStore.getState().manifest.groups, excludePaths);
       const answer = undoGroupDecision(opts);
       step((now) => {
@@ -339,26 +379,41 @@ export const useDecideView = create<DecideView>()((set, get) => {
         return {
           ...openGroup(known, currentIndex(), groupNumber),
           note: null,
-          message: messageOf("undone", [undoneText(groupNumber, does, excludePaths.length)]),
+          message: wasUnsure
+            ? messageOf("failed", [notKnownText("undo", groupNumber)])
+            : messageOf("undone", [undoneText(groupNumber, does, excludePaths.length)]),
         };
       });
       const { message: said } = session();
-      void answer.then((result) => {
-        if (!result.ok && (result.reason === "nothing" || result.reason === "replaced")) return;
+      const tell = (result: GroupDecisionResult): void => {
         if (manifestPath !== useAppStore.getState().manifest.path) return;
         const g = groupOfFiles(filePaths)?.group_number;
         if (g === undefined) return;
         if (result.ok) {
           // A file can have changed between the press and the sending.
-          const done = undoneText(g, result.undo ?? does, excludePaths.length);
-          step((now) => (now.message === said ? { ...now, message: messageOf("undone", [done]) } : now));
+          const done = messageOf("undone", [
+            undoneText(g, result.undo ?? does, excludePaths.length),
+          ]);
+          step((now) =>
+            now.message === said || saysNotKnown(now, g) ? { ...now, message: done } : now
+          );
+          return;
+        }
+        if (result.reason === "nothing" || result.reason === "replaced") {
+          step((now) => withoutNotKnown(now, g));
+          return;
+        }
+        if (result.reason === "not_known") {
+          step((now) => withFailure(now, notKnownText("undo", g)));
+          void result.later?.then(tell);
           return;
         }
         // "locked": the decision holds until the question is answered. Then this
         // runs again with the answer.
         const isLocked = result.reason === "locked" || result.isLocked;
         step((now) => withFailure(now, failedText("undo", g, isLocked)));
-      });
+      };
+      void answer.then(tell);
     },
 
     next() {

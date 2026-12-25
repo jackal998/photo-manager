@@ -50,6 +50,7 @@ import { isDecisionSortStale, snapshotDecisions } from "../lib/decisionSort";
 import { loadPanelWidths, savePanelWidths, clampPanelWidth } from "../lib/panelWidths";
 import { loadDensity, saveDensity, type Density } from "../lib/density";
 import { visibleSelection } from "../lib/rowFilter";
+import { ALSO, saidOf } from "../lib/apiErrorText";
 import { bulkApplyToast } from "../lib/bulkApplyToast";
 import { unconfirmedLocks } from "../lib/confirmedLocks";
 import { mergeGroups } from "../lib/mergeGroups";
@@ -200,7 +201,6 @@ const listOnScreen = createListOnScreen(
 
 const presses = createPresses(
   (change) => useAppStore.setState(change),
-  () => useAppStore.getState(),
   listOnScreen
 );
 
@@ -372,8 +372,9 @@ export const useAppStore = create<AppStore>()(
       } catch (err) {
         set((state) => {
           state.manifest.loading = false;
-          state.manifest.error =
-            err instanceof Error ? err.message : String(err);
+          // What was told since the press stays.
+          const told = state.manifest.error === null ? "" : `${state.manifest.error}${ALSO}`;
+          state.manifest.error = told + textOf(err);
         });
       }
     },
@@ -416,8 +417,8 @@ export const useAppStore = create<AppStore>()(
         sets: () => paths,
         ask: (refusal) => ask(refusal.lockedPaths ?? []),
         change,
-        send: (groups) => {
-          opts.sending?.(groups);
+        send: (_groups, undoTo) => {
+          opts.sending?.(undoTo);
           const decisions = paths.map((p) => ({ file_path: p, decision }));
           return patchDecisions(manifestPath, decisions, { confirmedLocked });
         },
@@ -1389,10 +1390,16 @@ export const useAppStore = create<AppStore>()(
           refusal = error;
           return presses.ask(null);
         },
-        tell: (error) =>
-          tellInDialog(isLockRefusal(error) ? stoppedByLock(name) : textOf(error)),
-        send: async (groups) => {
-          groupsBefore = groups;
+        tell: (error, said) =>
+          tellInDialog(
+            isLockRefusal(error)
+              ? stoppedByLock(name)
+              : said === "not known"
+                ? `${saidOf(name, said)}: ${textOf(error)}`
+                : textOf(error)
+          ),
+        send: async (groups, undoTo) => {
+          groupsBefore = undoTo;
           const answer = await bulkDecide({
             manifest_path: manifestPath,
             field,

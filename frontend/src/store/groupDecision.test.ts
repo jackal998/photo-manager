@@ -580,12 +580,16 @@ describe("the answer to the lock question", () => {
 
 describe("another list opened while a decision is on its way", () => {
   it("stays as it is, whatever the late answer says, and a failure names the other list", async () => {
+    // Nothing reads a list that is not open, so after a 500 nobody knows.
     const cases: [Response | null, string | null][] = [
       [null, null],
-      [json({ detail: "busy" }, 500), "HTTP 500: busy"],
-      [conflict({ code: "locked_paths", locked_paths: ["/dup1"] }), "409 Conflict: locked_paths"],
+      [json({ detail: "busy" }, 500), "Group 1 not known: HTTP 500: busy"],
+      [
+        conflict({ code: "locked_paths", locked_paths: ["/dup1"] }),
+        "Group 1 not saved, still left: 409 Conflict: locked_paths",
+      ],
     ];
-    for (const [refusal, reason] of cases) {
+    for (const [refusal, told] of cases) {
       open([usual()]);
       calls = [];
       gates = [];
@@ -599,9 +603,7 @@ describe("another list opened while a decision is on its way", () => {
       await decided;
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(shown()).toBe("best1 dup1 other1");
-      expect(store().manifest.error).toBe(
-        reason && `Other list: Group 1 not saved, still left: ${reason}`
-      );
+      expect(store().manifest.error).toBe(told && `Other list: ${told}`);
       expect(store().execute.lockConflict).toBeNull();
       expect(store().toast).toBeNull();
     }

@@ -2,9 +2,10 @@
 
 import { Undo2 } from "lucide-react";
 
-import type { Message } from "@/lib/decide/session";
+import { isNotKnown, type Message } from "@/lib/decide/session";
 import { cn } from "@/lib/utils";
 import { useDecideView } from "@/store/decideView";
+import { useAppStore } from "@/store/useAppStore";
 import { DECIDE_MESSAGE, DECIDE_MESSAGE_UNDO } from "@/testids";
 import { Keycap, MarkSign, Sign } from "./parts";
 import { useCanUndo } from "./useCanUndo";
@@ -64,6 +65,11 @@ export function MessageLine({ message, withPictures }: MessageLineProps) {
   const { say, render } = useDecideText();
   const undo = useDecideView((s) => s.undo);
   const canUndo = useCanUndo();
+  const lastGroup = useAppStore((s) => s.groupDecision?.groupNumber);
+  // Also while nobody knows whether it was saved.
+  const isAboutLast =
+    message?.kind === "decided" ||
+    message?.texts.some((value) => isNotKnown(value) && value.params.g === lastGroup);
   const isQuiet = message === null || message.kind === "note";
   const count = message?.pictures.length ?? 0;
   return (
@@ -89,7 +95,7 @@ export function MessageLine({ message, withPictures }: MessageLineProps) {
           ? say("message.nothing_yet")
           : message.texts.map(render).join(" ")}
       </span>
-      {message?.kind === "decided" && canUndo ? (
+      {isAboutLast && canUndo ? (
         <button
           type="button"
           data-testid={DECIDE_MESSAGE_UNDO}

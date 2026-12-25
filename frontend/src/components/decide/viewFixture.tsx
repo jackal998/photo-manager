@@ -74,6 +74,10 @@ export const server = {
   /** Set: answers wait here until the test lets them through. */
   gates: null as (() => void)[] | null,
   refuseNext: null as Response | null,
+  /** The next answer gets lost after the work was done. */
+  loseNext: false,
+  /** The list cannot be read. */
+  isUnreadable: false,
   /** What the server has under OTHER_LIST; opening that list makes it `saved`. */
   other: [] as Group[],
 };
@@ -165,9 +169,16 @@ async function answer(...[input, init]: Parameters<typeof fetch>): Promise<Respo
   const route = String(input);
   const refused = server.refuseNext;
   server.refuseNext = null;
+  const isLost = server.loseNext;
+  server.loseNext = false;
   if (server.gates) await new Promise<void>((go) => server.gates!.push(go));
   if (refused) return refused;
   const body = init?.body ? JSON.parse(String(init.body)) : null;
+  if (isLost) {
+    if (route.endsWith("/api/action/decide-group")) decide(body);
+    throw new TypeError("Failed to fetch");
+  }
+  if (server.isUnreadable && route.includes("/api/manifest")) throw new TypeError("Failed to fetch");
   if (route.endsWith("/api/action/decide-group")) return decide(body);
   if (route.endsWith("/api/decision")) return patch(body);
   if (route.includes("/api/manifest")) return readList(route);
@@ -248,6 +259,7 @@ export function setUp(): void {
   vi.stubGlobal("Image", FakeImage);
   vi.stubGlobal("fetch", vi.fn(answer));
   Object.assign(server, { decided: [], gates: null, refuseNext: null, other: [] });
+  Object.assign(server, { loseNext: false, isUnreadable: false });
   Object.assign(pictures, {
     slow: () => false,
     broken: () => false,

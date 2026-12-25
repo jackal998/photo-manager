@@ -16,7 +16,7 @@
 
 import { ApiConflictError, getManifest } from "../api/client";
 import type { Group, ManifestResponse } from "../api/types";
-import { keepSameGroups, lockFiles, type Change } from "../lib/patchGroups";
+import { keepSameGroups, lockFiles, withoutDeletes, type Change } from "../lib/patchGroups";
 import type { AppStore, ImmerSetFn } from "./types";
 import { inOrder, tasksStarted, writesOnTheirWay } from "./writeQueue";
 
@@ -31,13 +31,31 @@ export interface ListWrite<T> {
   pressed?: StoreChange;
   /** What it sends depends on the list: when a write before it got no answer, read first. */
   mustKnow?: boolean;
-  /** @param groups the list as the server has it when this request goes out */
-  send: (groups: Group[]) => Promise<T>;
+  /**
+   * @param groups the list as the server has it when this request goes out
+   * @param undoTo what an Undo of it may go back to: without the delete marks when the
+   *   list is in doubt or closed, for the user can have cleared them
+   */
+  send: (groups: Group[], undoTo: Group[]) => Promise<T>;
   /** The list after the write; null when the answer does not fit the list shown. */
   saved: (answer: T, groups: Group[]) => Group[] | null;
   /** Store changes that belong to the answer; not called when another list is open. */
   done?: (state: AppStore, answer: T) => void;
 }
+
+/** Waits for the next read of a list. */
+export interface Look {
+  list: string;
+  /** What the file holds; gives what the window has to say about it at that moment. */
+  read: (groups: Group[]) => StoreChange;
+  /** The window will be without it for longer: a read has failed, or it was closed. */
+  missed: () => void;
+}
+
+/** `besideWrites`: nothing to go back to. */
+type BesideWrites<T> = Omit<ListWrite<T>, "change" | "pressed" | "send"> & {
+  send: (groups: Group[]) => Promise<T>;
+};
 
 export interface ListOnScreen {
   isOpen(list: string): boolean;
@@ -53,8 +71,10 @@ export interface ListOnScreen {
   ): Promise<void>;
   /** Read the open list again; the view stays as it is. False: it could not be read. */
   reread(list: string): Promise<boolean>;
+  /** @returns to take it back */
+  onceRead(look: Look): () => void;
   /** A request that must not wait for the writes before it, or hold up later ones. */
-  besideWrites<T>(args: Omit<ListWrite<T>, "change" | "pressed">): Promise<T>;
+  besideWrites<T>(args: BesideWrites<T>): Promise<T>;
   /** Put a failure on the screen, and say so when it is about another list. */
   report(list: string, error: unknown): void;
 }
@@ -84,6 +104,7 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
   const rereads = new Map<string, Promise<boolean>>();
   /** Lists that were not read since a write that may or may not have landed. */
   const inDoubt = new Set<string>();
+  let looks: readonly Look[] = [];
 
   const isOpen = (list: string) => get().manifest.path === list;
   const waitingFor = (list: string) => waiting.filter((write) => write.list === list);
@@ -122,6 +143,18 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
     return locked.length > 0 ? lockFiles(locked, true)(groups) : groups;
   }
 
+  const missed = (list: string) =>
+    looks.filter((one) => one.list === list).forEach((one) => one.missed());
+
+  async function readList(list: string): Promise<ManifestResponse> {
+    try {
+      return await getManifest(list);
+    } catch (error) {
+      missed(list);
+      throw error;
+    }
+  }
+
   async function groupsAgain(list: string): Promise<Group[]> {
     try {
       return (await getManifest(list)).groups;
@@ -130,11 +163,27 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
     }
   }
 
+  function onceRead(look: Look): () => void {
+    looks = [...looks, look];
+    return () => void (looks = looks.filter((other) => other !== look));
+  }
+
+  /** The list has been read: nothing about it is in doubt any more. */
+  function wasRead(list: string, groups: Group[]): StoreChange | undefined {
+    inDoubt.delete(list);
+    const mine = looks.filter((one) => one.list === list);
+    if (mine.length === 0) return undefined;
+    looks = looks.filter((one) => one.list !== list);
+    const changes = mine.map((one) => one.read(groups));
+    return (state) => changes.forEach((change) => change(state));
+  }
+
   /** Read the list after a write that got no answer. */
   async function readAgain(list: string): Promise<Group[]> {
-    const { groups } = await getManifest(list);
-    inDoubt.delete(list);
-    if (isOpen(list)) learn(list, groups);
+    const { groups } = await readList(list);
+    const also = wasRead(list, groups);
+    if (isOpen(list)) learn(list, groups, also);
+    else if (also !== undefined) set(also);
     return groups;
   }
 
@@ -147,13 +196,10 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
     show(change(shown), args.pressed);
     return inOrder(list, async () => {
       try {
-        const known =
-          mustKnow && inDoubt.has(list)
-            ? await readAgain(list)
-            : isOpen(list)
-              ? serverHas(list)
-              : shown;
-        const answer = await send(known);
+        const isRead = mustKnow && inDoubt.has(list);
+        const isKnown = isRead || (isOpen(list) && !inDoubt.has(list));
+        const known = isRead ? await readAgain(list) : isOpen(list) ? serverHas(list) : shown;
+        const answer = await send(known, isKnown ? known : withoutDeletes(known));
         const groups = isOpen(list)
           ? (saved(answer, serverHas(list)) ?? (await groupsAgain(list)))
           : undefined;
@@ -185,16 +231,18 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
       // After the writes before it: an older answer would take back what they saved.
       await inOrder(list, async () => {
         if (turn !== loads) return;
-        const data = await getManifest(list);
+        const data = await readList(list);
         if (turn !== loads) return;
         const { manifest_path: path, groups } = data;
         const isOther = !isOpen(path);
-        inDoubt.delete(path);
+        if (isOther) missed(path);
+        const also = wasRead(path, groups);
         confirmed = groups;
         show(withWaiting(path, groups), (state) => {
           state.manifest.path = path;
           if (isOther) leaveList(state);
           opened(state, data);
+          also?.(state);
         });
       });
     } catch (error) {
@@ -223,7 +271,7 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
     return read;
   }
 
-  async function besideWrites<T>(args: Omit<ListWrite<T>, "change" | "pressed">): Promise<T> {
+  async function besideWrites<T>(args: BesideWrites<T>): Promise<T> {
     const { list, send, saved, done } = args;
     const isBusy = () => writesOnTheirWay(list) !== null;
     const [wasBusy, started] = [isBusy(), tasksStarted()];
@@ -234,7 +282,10 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
         learn(list, groups, (state) => done?.(state, answer));
       }
       // This answer and the one of a write next to it can each miss the other.
-      if (wasBusy || isBusy() || tasksStarted() !== started) void reread(list);
+      if (wasBusy || isBusy() || tasksStarted() !== started) {
+        inDoubt.add(list);
+        void reread(list);
+      }
       return answer;
     } catch (error) {
       if (inDoubt.has(list) || !(error instanceof ApiConflictError)) void reread(list);
@@ -249,7 +300,7 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
     });
   }
 
-  return { isOpen, write, load, reread, besideWrites, report };
+  return { isOpen, write, load, reread, onceRead, besideWrites, report };
 }
 
 /** Questions, messages and Undo are about the list that was open until now. */

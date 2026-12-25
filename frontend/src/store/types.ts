@@ -277,6 +277,8 @@ export interface UndoToast {
   snapshot: KeepBestSnapshotRow[];
   /** True while an Undo is in flight, so the button cannot fire twice. */
   undoing: boolean;
+  /** Nobody knows yet whether its action was saved: it waits for that, with its Undo. */
+  isUnsure?: boolean;
 }
 
 /**
@@ -333,7 +335,16 @@ export type GroupDecisionResult =
       ok: false;
       /** "locked": the question is open. "nothing": there was nothing to undo.
        *  "replaced": not done, and a newer decision on the group was saved. */
-      reason: "no_list" | "locked" | "group_changed" | "failed" | "nothing" | "replaced";
+      reason:
+        | "no_list"
+        | "locked"
+        | "group_changed"
+        | "failed"
+        | "nothing"
+        | "replaced"
+        | "not_known";
+      /** "not_known": comes when the list has been read. Without it: never. */
+      later?: Promise<GroupDecisionResult>;
       /** Of a failed one: no later press was about its files, saved or not. */
       isLast?: boolean;
       /** A lock stopped it, and it is not asked about. */
@@ -615,7 +626,7 @@ export interface AppActions {
    * LockConfirmDialog's "Unlock & Apply" re-run. A second 409 for a row locked
    * after the dialog opened reopens the dialog, naming only that row.
    *
-   * ``opts.sending`` gets the list as the server has it when the marks go out, and
+   * ``opts.sending`` gets the list that an Undo may go back to when the marks go out, and
    * ``opts.undoId`` is the message that will offer to take them back.
    *
    * Resolves ``true`` when the marks are saved (or there was nothing to do).
