@@ -32,6 +32,7 @@ import contextlib
 import dataclasses
 import json
 import os
+import signal
 import sqlite3
 import sys
 import time
@@ -199,7 +200,9 @@ def read_facts(
     with _reading(source) as db:
         about = db.execute("SELECT * FROM about").fetchone()
         if json.loads(about["shape"]) != _shape():
-            raise ReplayError("the facts were kept by another version: export them again")
+            raise ReplayError("the facts were kept by a version with another recipe, field or"
+                              " setting: export them again. Two versions that differ in this"
+                              " cannot be compared on one facts file")
         results, extracts = [], {}
         for row in db.execute("SELECT * FROM file ORDER BY id"):
             result = _real(json.loads(row["facts"]))
@@ -263,10 +266,11 @@ def _print_steps(bus: _Bus) -> None:
         print(f"  {name}: {last - first:.1f} s")
 
 
-def export(request: Path, facts: Path, out: Path) -> int:
+def export(request: Path, facts: Path, out: Path, cancel: _CancelToken) -> int:
     facts, out = _new_file(facts), _new_file(out)
-    if facts == out:
-        raise ReplayError("the facts and the list need two names")
+    names = sorted((facts, out), key=lambda path: len(path.name))
+    if names[1] in [names[0].with_name(names[0].name + end) for end in _BESIDE]:
+        raise ReplayError("the facts and the list need names that differ by more than an ending")
     try:
         body = json.loads(request.read_text(encoding="utf-8-sig")) | {"output_path": str(out)}
         config = WebScanRequest(**body).resolved_with({}).to_config()
@@ -278,7 +282,7 @@ def export(request: Path, facts: Path, out: Path) -> int:
         write_facts(facts, config, results, extracts)
         kept.append(len(results))
 
-    run_pipeline(config, _CancelToken(), bus, keep_facts=keep)
+    run_pipeline(config, cancel, bus, keep_facts=keep)
     if not (bus.done and kept):
         raise ReplayError("the scan did not finish or found no file")
     print(f"Scanned and kept the facts of {kept[0]:,} files.")
@@ -286,14 +290,14 @@ def export(request: Path, facts: Path, out: Path) -> int:
     return 0
 
 
-def replay(facts: Path, out: Path) -> int:
+def replay(facts: Path, out: Path, cancel: _CancelToken) -> int:
     out = _new_file(out)
     greys, thumbs, bus = GreySigStore(), ThumbStore(), _Bus()
     try:
         settings, grouping, results, extracts = read_facts(facts, greys)
         config = ScanConfig(sources={}, output_path=out, **settings)
         decide_and_write(
-            config, _CancelToken(), bus, results, extracts, greys, thumbs, read_photos=False
+            config, cancel, bus, results, extracts, greys, thumbs, read_photos=False
         )
     finally:
         greys.close_and_delete()
@@ -379,7 +383,8 @@ def compare(before: Path, after: Path, same: bool = False) -> int:
     print(f"Delete marks: {len(old_marks):,} -> {len(new_marks):,}"
           f" ({added:,} added, {len(old_marks - new_marks):,} gone)")
     if not (old_marks or new_marks):
-        print("  Neither list has a mark: export with auto_select_aggressive_delete to judge marks")
+        print("  Neither list has a mark, so this says nothing about marks"
+              " (was auto_select_aggressive_delete on?)")
     print(f"Keep best would mark: {len(old_best):,} -> {len(new_best):,}"
           f" ({best_added:,} added, {len(old_best - new_best):,} gone)")
     print(f"Groups with every file marked: {whole:,}")
@@ -415,9 +420,17 @@ def compare(before: Path, after: Path, same: bool = False) -> int:
         good = not (missing or extra or differs or other_columns)
         print("RESULT: the same" if good else "RESULT: NOT the same")
     else:
-        good = not (split or added or best_added or whole or missing or extra)
-        print("RESULT: safe: no group split or fully marked, no mark added, the same files" if good
-              else "RESULT: NOT safe, see the numbers above")
+        against = [text for count, text in (
+            (split, "a group is split"),
+            (whole, "a group is fully marked"),
+            (added, "the scan marks a file it did not mark"),
+            (missing or extra, "the lists hold different files"),
+            (best_added, "Keep best would mark a file it did not mark (right if that file"
+                         " is a copy: look at them)"),
+        ) if count]
+        good = not against
+        print("RESULT: safe: no group split or fully marked, no mark added, the same files"
+              if good else f"RESULT: NOT safe: {'; '.join(against)}")
     return 0 if good else 1
 
 
@@ -460,20 +473,30 @@ def main(argv: list[str] | None = None) -> int:
     three.add_argument("before", type=Path)
     three.add_argument("after", type=Path)
     three.add_argument("--same", action="store_true", help="fail on any difference")
+    # Ctrl-C asks the scan to stop. The exception would leave its threads running and
+    # print where Python lies.
+    cancel = _CancelToken()
+    before = signal.signal(signal.SIGINT, lambda number, frame: cancel.request())
     try:
         args = vars(parser.parse_args(argv))
         run = {"export": export, "replay": replay, "compare": compare}[args.pop("command")]
+        if run is not compare:
+            args["cancel"] = cancel
         with _silent_log():
             return run(**args)
-    except ReplayError as error:
-        print(f"ERROR: {error}")
-    except KeyboardInterrupt:
-        print("Stopped.")
     except Exception as error:  # noqa: BLE001 - its text may name a file
+        if cancel():
+            print("Stopped.")
+            return 2
+        if isinstance(error, ReplayError):
+            print(f"ERROR: {error}")
+            return 2
         where = traceback.extract_tb(error.__traceback__)[-1]
         print(f"ERROR: {type(error).__name__} in {Path(where.filename).name}:{where.lineno}"
               " (its text is left out, it may name a file)")
-    return 2
+        return 2
+    finally:
+        signal.signal(signal.SIGINT, before)
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ import logging
 import os
 import random
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -211,6 +212,7 @@ def test_nothing_is_overwritten(scanned, tmp_path):
     assert _run("export", "--request", request, "--facts", mine, "--out", tmp_path / "a.sqlite") == 2
     assert _run("export", "--request", request, "--facts", tmp_path / "free", "--out", tmp_path / "a.sqlite") == 2
     assert _run("export", "--request", request, "--facts", tmp_path / "one", "--out", tmp_path / "one") == 2
+    assert _run("export", "--request", request, "--facts", tmp_path / "L.tmp.sqlite", "--out", tmp_path / "L") == 2
     assert mine.read_bytes() == before and beside.read_text() == "mine"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["free.part", "my list.sqlite"]
 
@@ -247,6 +249,22 @@ def test_an_unexpected_error_names_no_file(scanned, tmp_path, capfd, monkeypatch
     assert _run("replay", "--facts", scanned / "facts.sqlite", "--out", tmp_path / "a.sqlite") == 2
     said = capfd.readouterr()
     assert "OSError" in said.out and "secret" not in said.out + said.err
+
+
+def test_ctrl_c_stops_the_run_and_writes_no_list(scanned, tmp_path, capfd, monkeypatch):
+    """It must reach the scan itself: a scan of a network drive would go on for hours."""
+    real = tool.read_facts
+
+    def pressed(*args: object) -> tuple:
+        signal.raise_signal(signal.SIGINT)
+        return real(*args)
+
+    monkeypatch.setattr(tool, "read_facts", pressed)
+    before = signal.getsignal(signal.SIGINT)
+    assert _run("replay", "--facts", scanned / "facts.sqlite", "--out", tmp_path / "a.sqlite") == 2
+    assert capfd.readouterr().out == "Stopped.\n"
+    assert not (tmp_path / "a.sqlite").exists()
+    assert signal.getsignal(signal.SIGINT) is before
 
 
 @pytest.mark.parametrize(("change", "number"), [
