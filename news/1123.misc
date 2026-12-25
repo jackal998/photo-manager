@@ -1,0 +1,1 @@
+Replay grouping and marking on the facts of an earlier scan with scripts/scan_replay.py, to judge a rule change without reading the photos again (#1123).
