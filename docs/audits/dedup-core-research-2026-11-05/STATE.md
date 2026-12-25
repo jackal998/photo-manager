@@ -1,6 +1,7 @@
 # Dedup-core follow-through — single source of truth (STATE)
 
-Maintained by the working session; any session or agent can resume from this file alone.
+Maintained by the working sessions; any session or agent can resume from this file and the notes in
+[`progress/`](progress/README.md), which are newer. New notes go there, one file per pull request.
 Last update: **2026-11-05 23:15** (local). Tracked in git since PR (docs/dedup-state-and-auto-select-prd).
 NEVER write personal paths, hostnames or library folder names into this file — the `*-output.txt` probe outputs that name library folders stay local for that reason.
 The research report lives on branch `docs/dedup-core-research`; the session's project memory
