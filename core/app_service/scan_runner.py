@@ -52,12 +52,13 @@ _EXIF_BATCH_FILES = 500
 
 
 def _backfill_camera(results, extracts) -> None:
-    """GROUPING 20: copy each extract's camera onto its result, for the burst
-    edges. The scan already read the tags; no file is opened again."""
+    """GROUPING 20 and 23: copy each extract's camera and sub-seconds onto its result,
+    for the burst edges and for telling two shots apart. The scan already read the
+    tags; no file is opened again."""
     for r in results:
         extract = extracts.get(r.record.path)
         if extract is not None and r.camera is None:
-            r.camera = extract.camera
+            r.camera, r.subsec = extract.camera, extract.subsec_time_original
 
 
 def _backfill_content_identifier(results, extracts) -> None:
@@ -1515,6 +1516,15 @@ def _run_pipeline(
             )
         keepers = stamped
         non_keepers = deletes or None
+
+    from core.services.auto_select import call_other_shots_similar
+
+    other_shots = call_other_shots_similar(rows, non_keepers or ())
+    if other_shots:
+        bus.log(
+            f"{other_shots:,} file(s) look the same as another one but were taken at"
+            " another moment: similar, not exact."
+        )
 
     # --- 4.7: how alike each grouped picture and its group's Ref look ---
     # After auto-select: a KEEP stamp is Ref tier, so it can move the Ref the
