@@ -166,6 +166,7 @@ from pathlib import Path
 
 from qa.web._pw import PWContext
 from qa.web._invariants import (
+    await_execute,
     run_scan,
     right_click_row,
     click_row,
@@ -562,7 +563,8 @@ def _run_full_delete_phase(base_url: str) -> None:
             # ── Step 8: click Yes to confirm and fire POST /api/execute ───────
             confirm_yes = page.get_by_test_id(EXECUTE_ALL_DELETE_CONFIRM_YES)
             confirm_yes.wait_for(state="visible", timeout=5_000)
-            confirm_yes.click()
+            with await_execute(page):
+                confirm_yes.click()
 
             # ── Step 9: wait for the execute to COMPLETE ──────────────────────
             # The web execute dialog does NOT auto-close on completion — the
@@ -886,7 +888,8 @@ def _run_mixed_manifest_phase(base_url: str) -> None:
             confirm_sheet.wait_for(state="visible", timeout=10_000)
             confirm_yes = page.get_by_test_id(EXECUTE_ALL_DELETE_CONFIRM_YES)
             confirm_yes.wait_for(state="visible", timeout=5_000)
-            confirm_yes.click()
+            with await_execute(page):
+                confirm_yes.click()
 
             # Unscoped commit (scope_paths=null) applies to EVERY decided row —
             # group A's 2 deletes AND group B's 1 ignore row. Poll until BOTH

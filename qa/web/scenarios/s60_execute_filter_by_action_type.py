@@ -95,6 +95,7 @@ from pathlib import Path
 
 from qa.web._pw import PWContext
 from qa.web._invariants import (
+    await_execute,
     run_scan,
     right_click_row,
     click_context_item,
@@ -346,7 +347,8 @@ def run(*, base_url: str) -> None:
             page.get_by_test_id(EXECUTE_ALL_DELETE_CONFIRM).wait_for(
                 state="visible", timeout=10_000
             )
-            page.get_by_test_id(EXECUTE_ALL_DELETE_CONFIRM_YES).click()
+            with await_execute(page):
+                page.get_by_test_id(EXECUTE_ALL_DELETE_CONFIRM_YES).click()
 
             # Poll until group A drops out of the manifest (B's 2 rows remain).
             deadline = time.monotonic() + 30.0
