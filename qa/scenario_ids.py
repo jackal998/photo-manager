@@ -362,6 +362,9 @@ ALL_SCENARIOS = [
     # WEB-ONLY — deciding groups in the list: Keep all, Done as marked and Keep best
     # take a group out of "Needs your look", Undo brings it back, "Handled" shows it.
     "s83_decide_groups",
+    # WEB-ONLY — "Decide one by one": six groups decided by keys, with a held Enter,
+    # Undo, Live Photo clips, a locked file and "keep none".
+    "s84_decide_one_by_one",
 ]
 
 # Scenario ids that exist ONLY as qa/web/ Playwright drivers — the removed
@@ -386,4 +389,5 @@ WEB_ONLY_SCENARIOS: frozenset[str] = frozenset({
     "s81_rule_toggles",
     "s82_burst_grouping",
     "s83_decide_groups",
+    "s84_decide_one_by_one",
 })

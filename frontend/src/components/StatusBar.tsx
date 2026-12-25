@@ -25,6 +25,7 @@ import { describeApiError } from "@/lib/apiErrorText";
 import { formatBytes } from "@/lib/format";
 import { deleteTotals } from "@/lib/deleteTotals";
 import { countLook } from "@/lib/needsLook";
+import { OpenButton } from "@/components/decide/OpenButton";
 import type { Density } from "@/lib/density";
 import {
   MAIN_DENSITY_COMFORTABLE,
@@ -212,6 +213,7 @@ export function StatusBar({ statusText }: StatusBarProps) {
         >
           {t("web.status.handled", "✓ Handled · {count}", { count: look.handled })}
         </button>
+        <OpenButton disabled={look.left + look.handled === 0} />
         {/* «Right-aligned, because it is a view preference and belongs
             furthest from the data.» */}
         <span className="whitespace-nowrap text-ink-hairline">

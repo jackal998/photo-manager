@@ -434,6 +434,12 @@ _TRANSLATION_EXEMPT_KEYS: frozenset[str] = frozenset({
     "web.menu.lang_en",
     # The name of the kept file; every Chinese text calls it Ref too (ruling F6).
     "web.format.similarity_ref",
+    # "Decide one by one": numbers and other texts put together, no words.
+    "web.decide.count",
+    "web.decide.with_clips",
+    "web.decide.top.files",
+    "web.decide.top.files_with_clips",
+    "web.decide.summary.number",
 })
 
 _CJK_RE = re.compile(r"[一-鿿]")
@@ -855,10 +861,14 @@ _CONFIRMED_ALLOWLIST: dict[str, str] = {
     "api/client.ts": "the decision PATCH builder, the one place the wire key is set",
     "store/types.ts": "the setDecisions contract (opts.confirmedLocked)",
     "store/groupDecision.ts": "a group decision and its Undo name their confirmed rows",
+    "store/decideView.ts": "the answer to the lock question of the view names the rows shown",
+    "components/decide/viewFixture.tsx": "test helper: a server that refuses an unnamed locked row",
     "lib/groupState.ts": "a confirmed row loses its lock on the screen as on the server",
     "lib/patchGroups.ts": "the same, for a mark on single rows",
     "test/fakeReviewServer.ts": "test only: answers the requests as the server does",
-    "store/useAppStore.ts": "setDecisions and the Undo of a bulk verb name their confirmed rows",
+    "store/useAppStore.ts": "setDecisions and Set Action name their confirmed rows",
+    "store/undoActions.ts": "the Undo of a bulk verb or a Skip names the rows the dialog showed",
+    "store/presses.ts": "a question asked again keeps the rows confirmed before",
     "components/dialogs/LockConfirmDialog.tsx": "Unlock & Apply names the rows the dialog showed",
     "components/action/ActionDialog.tsx": "bulk decide names the rows Unlock & Apply showed (A8)",
     "components/execute/ExecuteDialog.tsx": "types the execute re-send's confirmed rows (A8)",

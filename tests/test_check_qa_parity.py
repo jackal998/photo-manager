@@ -30,9 +30,9 @@ def test_phase4_target_derives_from_source_count() -> None:
 
 
 def test_phase4_target_matches_todays_real_registry() -> None:
-    """Sanity pin: today's real ALL_SCENARIOS count is 82, and the target
-    tracks it exactly (no slack) since all 82 are already non-todo
-    (78 done + 4 skip). Bumped 71 -> 72 by #893/#894, which added
+    """Sanity pin: today's real ALL_SCENARIOS count is 83, and the target
+    tracks it exactly (no slack) since all 83 are already non-todo
+    (79 done + 4 skip). Bumped 71 -> 72 by #893/#894, which added
     s73_action_seed_and_page_scroll; 72 -> 73 by #878, which added
     s74_daylight_theme; 73 -> 74 by #878's layout slice G, which added
     s75_keep_best_button; 74 -> 75 by #878's layout slice TB, which added
@@ -42,14 +42,15 @@ def test_phase4_target_matches_todays_real_registry() -> None:
     78 -> 79 by PR-3 (#1047), which added s80_needs_your_look;
     79 -> 80 by PR-4a, which added s81_rule_toggles;
     80 -> 81 by GROUPING 20, which added s82_burst_grouping;
-    81 -> 82 by the group decisions, which added s83_decide_groups.
+    81 -> 82 by the group decisions, which added s83_decide_groups;
+    82 -> 83 by "Decide one by one", which added s84_decide_one_by_one.
 
     Not a tautology — this would fail if the formula stopped deriving from
     the live registry count.
     """
     all_scenarios = parity._load_all_scenarios()
-    assert len(all_scenarios) == 82
-    assert parity._phase4_target(len(all_scenarios)) == 82
+    assert len(all_scenarios) == 83
+    assert parity._phase4_target(len(all_scenarios)) == 83
 
 
 def test_new_todo_scenario_fails_phase4_gate(monkeypatch) -> None:

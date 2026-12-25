@@ -86,6 +86,14 @@ def run(*, base_url: str) -> None:
             header.click()
             expect(header).to_have_attribute("aria-expanded", "true")
             member.wait_for(state="visible", timeout=10_000)
+
+            # Space on the focused header does the same (Enter opens the group
+            # in "Decide one by one", see s84).
+            header.press("Space")
+            expect(header).to_have_attribute("aria-expanded", "false")
+            member.wait_for(state="hidden", timeout=10_000)
+            header.press("Space")
+            expect(header).to_have_attribute("aria-expanded", "true")
     finally:
         try:
             os.unlink(db_path)

@@ -158,6 +158,7 @@ function resetStore() {
       lockConflict: null,
       prunePrompt: null,
       prunePending: null,
+      prunedAfterSkip: null,
       onlyPaths: null,
     },
   });

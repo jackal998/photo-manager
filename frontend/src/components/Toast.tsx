@@ -99,7 +99,19 @@ export function Toast() {
   // immediate Skip (#909) writes no decision at all: the rows LEAVE the
   // review, and the sentence says so with the count the issue requires.
   let message: string;
-  if (toast.kind === "skip-now") {
+  if (toast.kind === "undone") {
+    message =
+      toast.affectedCount > 0
+        ? t("web.toast.undone", "Undone for {count} {fileWord}", {
+            count: toast.affectedCount,
+            fileWord,
+          })
+        : toast.groupNumber !== null
+          ? t("web.toast.undone_group", "Undone: group {g} is open again", {
+              g: toast.groupNumber,
+            })
+          : t("web.toast.undone_none", "There is nothing left to undo");
+  } else if (toast.kind === "skip-now") {
     message = t(
       "web.toast.skip_now",
       "{count} {fileWord} dropped from this review",
@@ -169,6 +181,13 @@ export function Toast() {
       : isGroupToast(toast)
         ? undoGroupDecision
         : undoBulk;
+  const leftCount = toast.leftCount ?? 0;
+  const changedNote =
+    leftCount === 1
+      ? t("web.toast.changed_since_singular", "1 file touched since stays as it is")
+      : t("web.toast.changed_since_plural", "{count} files touched since stay as they are", {
+          count: leftCount,
+        });
   const lockedNote =
     toast.lockedCount > 0
       ? t(
@@ -181,6 +200,7 @@ export function Toast() {
           { count: toast.lockedCount }
         )
       : null;
+  const note = leftCount > 0 ? changedNote : lockedNote;
 
   return (
     // Bottom-centre, ABOVE the 30px status strip rather than over it — the
@@ -209,26 +229,30 @@ export function Toast() {
         ].join(" ")}
       >
         <span className="truncate">{message}</span>
-        {lockedNote !== null && (
+        {note !== null && (
           <>
             <span className="text-ink-hairline">·</span>
-            <span className="truncate text-ink-muted">{lockedNote}</span>
+            <span className="truncate text-ink-muted">{note}</span>
           </>
         )}
-        <span className="text-ink-hairline">·</span>
-        <button
-          type="button"
-          data-testid={MAIN_TOAST_UNDO}
-          disabled={toast.undoing}
-          onClick={() => void undo()}
-          className={[
-            "flex-shrink-0 rounded-[6px] px-2 py-0.5 font-semibold text-warm",
-            "hover:bg-panel-hover disabled:opacity-50",
-            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warm",
-          ].join(" ")}
-        >
-          {t("web.toast.undo", "Undo")}
-        </button>
+        {toast.kind !== "undone" && (
+          <>
+            <span className="text-ink-hairline">·</span>
+            <button
+              type="button"
+              data-testid={MAIN_TOAST_UNDO}
+              disabled={toast.undoing}
+              onClick={() => void undo()}
+              className={[
+                "flex-shrink-0 rounded-[6px] px-2 py-0.5 font-semibold text-warm",
+                "hover:bg-panel-hover disabled:opacity-50",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warm",
+              ].join(" ")}
+            >
+              {t("web.toast.undo", "Undo")}
+            </button>
+          </>
+        )}
       </div>
     </div>
   );

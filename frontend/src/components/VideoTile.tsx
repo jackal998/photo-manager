@@ -27,6 +27,7 @@ import { mediaUrl } from "@/api/client";
 import { canPlayHevc, prefersTranscodedVideo } from "@/lib/videoCapabilities";
 import { noteTranscodeChosen } from "@/lib/hevcHint";
 import { useGroupMedia } from "@/hooks/useGroupMedia";
+import { cn } from "@/lib/utils";
 import type { FileRow } from "@/api/types";
 
 // ---------------------------------------------------------------------------
@@ -35,6 +36,8 @@ import type { FileRow } from "@/api/types";
 
 export interface VideoTileProps {
   row: FileRow;
+  /** Fill the space given and show the whole picture; the name stands elsewhere. */
+  isWhole?: boolean;
   "data-testid"?: string;
 }
 
@@ -44,6 +47,7 @@ export interface VideoTileProps {
 
 export function VideoTile({
   row,
+  isWhole = false,
   "data-testid": testId,
 }: VideoTileProps): React.ReactElement {
   const { register, unregister } = useGroupMedia();
@@ -135,7 +139,10 @@ export function VideoTile({
   return (
     <div
       data-testid={testId}
-      className="relative aspect-square bg-neutral-900 rounded overflow-hidden cursor-pointer select-none"
+      className={cn(
+        "relative overflow-hidden cursor-pointer select-none",
+        isWhole ? "h-full w-full" : "aspect-square bg-neutral-900 rounded"
+      )}
       onClick={!playerMounted ? handleClick : undefined}
       title={row.basename}
     >
@@ -148,7 +155,10 @@ export function VideoTile({
               data-testid={testId ? `${testId}-poster` : undefined}
               src={row.thumbnail_url}
               alt=""
-              className="absolute inset-0 w-full h-full object-cover"
+              className={cn(
+                "absolute inset-0 w-full h-full",
+                isWhole ? "object-contain" : "object-cover"
+              )}
               draggable={false}
               onError={() => setPosterFailed(true)}
             />
@@ -200,9 +210,11 @@ export function VideoTile({
       )}
 
       {/* Filename label at the bottom */}
-      <div className="absolute bottom-0 left-0 right-0 bg-black/60 text-white text-xs truncate px-1 py-0.5 pointer-events-none">
-        {row.basename}
-      </div>
+      {!isWhole && (
+        <div className="absolute bottom-0 left-0 right-0 bg-black/60 text-white text-xs truncate px-1 py-0.5 pointer-events-none">
+          {row.basename}
+        </div>
+      )}
     </div>
   );
 }

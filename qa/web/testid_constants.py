@@ -201,6 +201,42 @@ MAIN_STATUS_HANDLED = "main-status-handled"
 """'✓ Handled · N' toggle next to it: the groups the user has decided. The two
 toggles exclude each other."""
 
+MAIN_STATUS_DECIDE = "main-status-decide"
+"""'Decide one by one' in the status strip: opens the full-window view."""
+
+DECIDE_VIEW = "decide-view"
+"""Root of the view "Decide one by one"; ``data-group`` is the open group.
+Inside it ``[data-ready=true]`` says that the large pictures can be seen."""
+
+DECIDE_BACK = "decide-back"
+DECIDE_GROUP = "decide-group"
+DECIDE_FILES = "decide-files"
+DECIDE_LEFT = "decide-left"
+DECIDE_HANDLED = "decide-handled"
+DECIDE_MESSAGE = "decide-message"
+DECIDE_MESSAGE_UNDO = "decide-message-undo"
+
+DECIDE_ENTER = "decide-enter"
+DECIDE_KEEP_ALL = "decide-keep-all"
+DECIDE_UNDO = "decide-undo"
+DECIDE_CLOSE_UP_BTN = "decide-close-up-btn"
+DECIDE_PREVIOUS = "decide-previous"
+DECIDE_NEXT = "decide-next"
+DECIDE_KEYS_BTN = "decide-keys-btn"
+
+DECIDE_STAGE = "decide-stage"
+"""The large pictures; ``data-kind`` is their arrangement."""
+
+DECIDE_STRIP = "decide-strip"
+"""All files of a group of five or more, below the two large pictures."""
+
+DECIDE_CLOSE_UP = "decide-close-up"
+DECIDE_KEYS_PANEL = "decide-keys-panel"
+DECIDE_KEYS_START = "decide-keys-start"
+DECIDE_SUMMARY = "decide-summary"
+DECIDE_SUMMARY_BACK = "decide-summary-back"
+DECIDE_SUMMARY_HANDLED = "decide-summary-handled"
+
 MAIN_LIST_EMPTY = "main-list-empty"
 """The sentence in the list when one of the two toggles leaves nothing to show."""
 
@@ -981,6 +1017,21 @@ def group_done_testid(group_id: str) -> str:
 def group_handled_testid(group_id: str) -> str:
     """``data-testid`` of the "✓ Handled" chip in a group header."""
     return f"group-handled-{group_id}"
+
+
+def decide_picture_testid(number: int) -> str:
+    """``data-testid`` of a large picture in the view, by its number."""
+    return f"decide-picture-{number}"
+
+
+def decide_band_testid(number: int) -> str:
+    """``data-testid`` of the band "Will be kept" of a large picture."""
+    return f"decide-band-{number}"
+
+
+def decide_strip_testid(number: int) -> str:
+    """``data-testid`` of a file in the strip of a large group."""
+    return f"decide-strip-{number}"
 
 
 def row_decision_testid(group_id: str, basename: str) -> str:

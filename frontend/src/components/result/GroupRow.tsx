@@ -24,6 +24,8 @@ interface GroupRowProps {
   items: readonly FileRow[];
   expanded: boolean;
   onToggle: () => void;
+  /** Enter on the header: "Decide one by one" at this group. */
+  onOpen?: () => void;
   /** Q5's "Keep best · delete rest" — omit to render the header without it
    *  (no manifest loaded). */
   onKeepBest?: () => void;
@@ -64,6 +66,7 @@ export function GroupRow({
   items,
   expanded,
   onToggle,
+  onOpen,
   onKeepBest,
   onDone,
   isHandled = false,
@@ -106,13 +109,14 @@ export function GroupRow({
   // React will happily render and assistive tech will not. So the ROW becomes
   // role="button" and keeps every contract that mattered: same testid, same
   // aria-expanded, same click-anywhere-to-collapse, same place in the tab
-  // order (tabIndex 0 = what <button> gave it), plus the Enter/Space handling
-  // the native element was providing for free.
+  // order (tabIndex 0 = what <button> gave it). Space collapses and expands;
+  // Enter opens the group in "Decide one by one", as it does on a file row.
   function handleKeyDown(e: KeyboardEvent) {
     if (e.key !== "Enter" && e.key !== " ") return;
     if (e.target !== e.currentTarget) return; // a key press on the Q5 button
     e.preventDefault();
-    onToggle();
+    if (e.key === " ") onToggle();
+    else if (!e.repeat) onOpen?.();
   }
 
   return (
@@ -137,12 +141,21 @@ export function GroupRow({
         "w-full h-[44px] flex items-center gap-[10px] pl-3 pr-4 bg-group-band hover:bg-subtle",
         "border-t border-t-group-line border-b border-b-group-line",
         "border-l-4 border-l-warm",
-        "text-left cursor-pointer"
+        "text-left cursor-pointer",
+        // The frame of the cursor, also after a click: Enter and Space act here.
+        "focus:shadow-[inset_0_0_0_1px_var(--color-focus-ring)] focus:outline-none"
       )}
       aria-expanded={expanded}
     >
       {/* 16px box, 11px glyph (REPLY: the caret is KEPT, at H2's size) */}
-      <span className="flex h-4 w-4 flex-shrink-0 items-center justify-center text-ink-muted">
+      <span
+        title={
+          expanded
+            ? t("web.decide.list.collapse_tip", "Collapse (Space)")
+            : t("web.decide.list.expand_tip", "Expand (Space)")
+        }
+        className="flex h-4 w-4 flex-shrink-0 items-center justify-center text-ink-muted"
+      >
         {expanded ? (
           <ChevronDown className="h-[11px] w-[11px]" />
         ) : (

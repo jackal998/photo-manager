@@ -20,6 +20,8 @@ import { useT } from "@/i18n/useT";
 import { GroupRow } from "./result/GroupRow";
 import { FileRow } from "./result/FileRow";
 import { ColumnHeaderRow } from "./result/ColumnHeaderRow";
+import { useListPlace } from "./result/useListPlace";
+import { useOpenDecideView } from "./result/useOpenDecideView";
 import { useResortAnimation } from "./result/useResortAnimation";
 import { isDecisionSortStale } from "@/lib/decisionSort";
 import {
@@ -145,7 +147,6 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
   const setLock = useAppStore((s) => s.setLock);
   const keepBest = useAppStore((s) => s.keepBest);
   const keepAsMarked = useAppStore((s) => s.keepAsMarked);
-  const groupDecision = useAppStore((s) => s.groupDecision);
   const setSelectedFile = useAppStore((s) => s.setSelectedFile);
   const setSelectedGroup = useAppStore((s) => s.setSelectedGroup);
   const openFullRes = useAppStore((s) => s.openFullRes);
@@ -546,7 +547,7 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
   // its top-level rows too) but arrowing onto one never expands/collapses it —
   // it only selects the group, the way clicking its header already does.
   const activateIndex = useCallback(
-    (index: number) => {
+    (index: number, align: "auto" | "center" = "auto") => {
       const vrow = vrows[index];
       if (vrow === undefined) return;
       if (vrow.kind === "group-header") {
@@ -562,7 +563,7 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
       }
       // "auto" only scrolls when the row is outside the padded viewport, so an
       // arrow press inside the visible window leaves the scroll position alone.
-      virtualizer.scrollToIndex(index, { align: "auto" });
+      virtualizer.scrollToIndex(index, { align });
     },
     [
       vrows,
@@ -574,40 +575,28 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
     ]
   );
 
-  // A decided group can leave the list (a switch is on). The cursor and the
-  // preview then go to the next group, or to the one before when it was the last,
-  // so the user can go on without looking for the place again.
-  const shownGroupsRef = useRef<readonly number[]>([]);
-  const followedDecisionRef = useRef(groupDecision?.id ?? null);
-  useEffect(() => {
-    const before = shownGroupsRef.current;
-    const shown = groups.map((g) => g.group_number);
-    shownGroupsRef.current = shown;
-    if (groupDecision === null || groupDecision.id === followedDecisionRef.current) return;
-    followedDecisionRef.current = groupDecision.id;
-    const at = before.indexOf(groupDecision.groupNumber);
-    const stays = new Set(shown);
-    if (at < 0 || stays.has(groupDecision.groupNumber)) return;
-    // The pressed button is gone, or it is the next group's button by now (rows
-    // are reused): Space would decide that group unseen. The list takes the focus.
-    const focused = document.activeElement;
-    if (focused === document.body || scrollRef.current?.contains(focused)) {
-      scrollRef.current?.focus({ preventScroll: true });
-    }
-    const next =
-      before.slice(at + 1).find((n) => stays.has(n)) ??
-      before.slice(0, at).reverse().find((n) => stays.has(n));
-    if (next === undefined) {
-      setActiveRow(null);
-      setSelection([]);
-      setSelectedGroup(null);
-      return;
-    }
-    const header = vrows.findIndex(
-      (vrow) => vrow.kind === "group-header" && vrow.groupNumber === next
-    );
-    activateIndex(vrows[header + 1]?.kind === "file" ? header + 1 : header);
-  }, [groups, vrows, groupDecision, activateIndex, setSelection, setSelectedGroup]);
+  const goToGroup = useCallback(
+    (groupNumber: number | null, align: "auto" | "center") => {
+      if (groupNumber === null) {
+        setActiveRow(null);
+        setSelection([]);
+        setSelectedGroup(null);
+        return;
+      }
+      const header = vrows.findIndex(
+        (vrow) => vrow.kind === "group-header" && vrow.groupNumber === groupNumber
+      );
+      activateIndex(vrows[header + 1]?.kind === "file" ? header + 1 : header, align);
+    },
+    [vrows, activateIndex, setSelection, setSelectedGroup]
+  );
+  useListPlace({ scrollRef, allGroups, groups, goToGroup });
+
+  const openDecideView = useOpenDecideView(
+    scrollRef,
+    vrows[activeIndex]?.groupNumber ?? null,
+    lookByGroup
+  );
 
   // Scoped to the tree container, NOT to `document` (which is where the d/k
   // shortcuts had to live — `useDecisionShortcuts.ts:12-18`). That scoping IS
@@ -620,6 +609,14 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
   // (a filter box in the column header, say) would need a target check here.
   const handleKeyDown = useCallback(
     (e: ReactKeyboardEvent<HTMLDivElement>) => {
+      const cursorRow = vrows[activeIndex];
+      if (e.key === " " && e.target === e.currentTarget && cursorRow?.kind === "group-header") {
+        // The frame is on a header that the arrow keys, or closing "Decide one
+        // by one", led to: Space means the same as on a focused header.
+        e.preventDefault();
+        if (!e.repeat) toggleGroup(cursorRow.groupNumber);
+        return;
+      }
       if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
       // Bare arrows only — mirrors the Qt NoModifier guard the d/k shortcuts
       // use, and leaves Shift+arrow free for a future range-extend.
@@ -629,6 +626,9 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
       // The container is scrollable, so an unhandled arrow would ALSO scroll it
       // natively and fight the scrollToIndex below.
       e.preventDefault();
+      // The frame goes with the cursor: a header or a button that had the focus
+      // would take the next Enter.
+      scrollRef.current?.focus({ preventScroll: true });
       const delta = e.key === "ArrowDown" ? 1 : -1;
       const next =
         activeIndex < 0
@@ -638,7 +638,7 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
           : Math.min(vrows.length - 1, Math.max(0, activeIndex + delta));
       activateIndex(next);
     },
-    [activeIndex, vrows.length, activateIndex]
+    [activeIndex, vrows, activateIndex, toggleGroup]
   );
 
   // Decision + lock callbacks — stable references via the store.
@@ -920,6 +920,7 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
                     // mouse and by keyboard leaves the app in one state.
                     activateGroupRow(vrow.groupNumber);
                   }}
+                  onOpen={() => openDecideView(vrow.groupNumber)}
                   onContextMenu={handleGroupContextMenu}
                 />
               ) : (
@@ -956,7 +957,9 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
                 <span
                   aria-hidden="true"
                   data-cursor-caret=""
-                  className="pointer-events-none absolute left-1 top-1/2 z-10 hidden -translate-y-1/2 text-[10px] leading-none text-focus-ring group-focus-visible:block"
+                  // Also while a group header has the focus and the frame: the
+                  // arrow keys go on from here.
+                  className="pointer-events-none absolute left-1 top-1/2 z-10 hidden -translate-y-1/2 text-[10px] leading-none text-focus-ring group-focus-visible:block group-has-[[role=button]:focus-visible]:block"
                 >
                   ▸
                 </span>

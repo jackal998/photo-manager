@@ -5,7 +5,7 @@
 
 import { describe, it, expect, vi } from "vitest";
 
-import { describeApiError } from "./apiErrorText";
+import { ALSO, describeApiError } from "./apiErrorText";
 
 /** Identity translator: returns the English fallback, like a cold catalog. */
 const en = (_key: string, fallback: string, params?: Record<string, string | number>) => {
@@ -36,6 +36,28 @@ describe("describeApiError", () => {
       "In the list you had open before: Group 12 could not be saved. It still needs your look."
     );
     expect(detail).toBe("database is locked");
+  });
+
+  it("names an Undo that was not saved, with the reason as the detail", () => {
+    expect(describeApiError("Undo not saved: 409 Conflict: locked_paths", en)).toEqual({
+      message: "Undo could not be saved.",
+      detail: "Some of the rows in scope are locked.",
+    });
+  });
+
+  it("says each thing that was not saved, and each reason once", () => {
+    const raw = [
+      "2 files not saved: 409 Conflict: locked_paths",
+      "Group 3 not saved, still left: HTTP 500: database is locked",
+      "1 file not saved: 409 Conflict: locked_paths",
+    ].join(ALSO);
+    expect(describeApiError(`Other list: ${raw}`, en)).toEqual({
+      message:
+        "In the list you had open before: The change to 2 files could not be saved. " +
+        "Group 3 could not be saved. It still needs your look. " +
+        "The change to 1 file could not be saved.",
+      detail: "Some of the rows in scope are locked. database is locked",
+    });
   });
 
   it("splits a route's '<verb> failed: {exc}' detail into sentence + detail", () => {

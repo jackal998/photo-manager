@@ -1,3 +1,5 @@
+import type { Group } from "../api/types";
+
 /**
  * A8 (D7, H1): the confirmed set a 409 re-opens the lock dialog with. Rows the
  * request already confirmed (within its scope) stay confirmed, then the rows
@@ -13,4 +15,19 @@ export function accumulateConfirmed(
   const prior = confirmed.filter((p) => scope.includes(p));
   const fresh = lockedPaths.filter((p) => !prior.includes(p));
   return [...prior, ...fresh];
+}
+
+/** Those of `paths` that the window knows as locked and the user has not confirmed. */
+export function unconfirmedLocks(
+  groups: readonly Group[],
+  paths: readonly string[],
+  confirmed: readonly string[]
+): string[] {
+  const locked = groups.flatMap((group) => group.items.filter((row) => row.is_locked));
+  if (locked.length === 0) return [];
+  const [named, known] = [new Set(paths), new Set(confirmed)];
+  const found = locked
+    .map((row) => row.file_path)
+    .filter((path) => named.has(path) && !known.has(path));
+  return [...new Set(found)];
 }

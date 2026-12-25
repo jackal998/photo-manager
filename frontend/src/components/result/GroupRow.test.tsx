@@ -286,14 +286,20 @@ describe("GroupRow accessible name", () => {
     expect(renderRow(5)).toHaveAttribute("aria-label", "群組 3，5 個檔案");
   });
 
-  it("still toggles on a click on the row itself, and on Enter", () => {
+  it("toggles on a click on the row itself and on Space; Enter opens the group", () => {
     const onToggle = vi.fn();
-    const row = renderRow(5, [makeItem()], { onToggle, onKeepBest: vi.fn() });
+    const onOpen = vi.fn();
+    const row = renderRow(5, [makeItem()], { onToggle, onOpen, onKeepBest: vi.fn() });
 
     fireEvent.click(row);
     expect(onToggle).toHaveBeenCalledTimes(1);
-    fireEvent.keyDown(row, { key: "Enter" });
+    fireEvent.keyDown(row, { key: " " });
     expect(onToggle).toHaveBeenCalledTimes(2);
+    fireEvent.keyDown(row, { key: "Enter" });
+    fireEvent.keyDown(row, { key: "Enter", repeat: true });
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(onToggle).toHaveBeenCalledTimes(2);
+    expect(screen.getByTitle("Collapse (Space)")).toBeInTheDocument();
     // aria-expanded is the collapse contract every keyboard scenario reads.
     expect(row).toHaveAttribute("aria-expanded", "true");
   });

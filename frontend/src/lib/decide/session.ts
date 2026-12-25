@@ -1,0 +1,212 @@
+// What the view knows while it is open: the group, the cursor, the messages, the
+// groups seen, and the choices that were not saved. Pure steps from one state to
+// the next; store/decideView.ts adds saving and the outside world.
+
+import type { GroupUndo } from "@/store/types";
+import type { Point } from "./closeUp";
+import { initialChoice, orderFiles } from "./choice";
+import type { ListIndex } from "./listIndex";
+import { toDecideGroup } from "./listIndex";
+import type { SeenHistory } from "./navigation";
+import { startHistory, visit } from "./navigation";
+import { firstCursor } from "./pictures";
+import type { Text } from "./text";
+import { text } from "./text";
+import type { Choice, DecideGroup, DecideRow, Mark } from "./types";
+
+export interface Message {
+  /** "before": this group was decided earlier. "note": there is nothing to go to. */
+  kind: "decided" | "undone" | "failed" | "before" | "note";
+  texts: readonly Text[];
+  /** What was kept and marked, for the small pictures. */
+  pictures: readonly { row: DecideRow; mark: Mark }[];
+}
+
+interface Remembered {
+  choice: Choice;
+  /** What the list said about the group then. Something else now: forget it. */
+  basis: string;
+}
+
+export interface Session {
+  isOpen: boolean;
+  /** The list all of this is about. */
+  listPath: string | null;
+  /** The open group; null: no group is left, the summary is shown. */
+  group: number | null;
+  /** Another number each time a group opens, also the same group again. */
+  opening: number;
+  cursor: string;
+  isArmed: boolean;
+  /** The place the close-up opened at; null: whole pictures. */
+  closeUp: Point | null;
+  history: SeenHistory | null;
+  remembered: ReadonlyMap<number, Remembered>;
+  /** About the last decision. Stays until the next one. */
+  message: Message | null;
+  /** About where the user is; gone with the next group. */
+  note: Message | null;
+}
+
+export const CLOSED: Session = {
+  isOpen: false,
+  listPath: null,
+  group: null,
+  opening: 0,
+  cursor: "",
+  isArmed: false,
+  closeUp: null,
+  history: null,
+  remembered: new Map(),
+  message: null,
+  note: null,
+};
+
+export const messageOf = (
+  kind: Message["kind"],
+  texts: readonly Text[],
+  pictures: Message["pictures"] = []
+): Message => ({ kind, texts, pictures });
+
+export const noteOf = (key: string): Message => messageOf("note", [text(key)]);
+
+/** What was not saved. The first two also say why, when it was a lock. */
+const FAILED = {
+  left: ["message.save_failed", "message.save_failed_locked"],
+  handled: ["message.save_failed_handled", "message.save_failed_handled_locked"],
+  undo: ["message.undo_failed", "message.undo_failed_locked"],
+} as const;
+
+/** "left": the group still needs a look. "handled": its earlier decision holds. */
+export const failedText = (what: keyof typeof FAILED, g: number, isLocked = false): Text =>
+  text(FAILED[what][isLocked ? 1 : 0], { g });
+
+/** What an Undo did. @param locked files that the user left out, for their lock */
+export function undoneText(g: number, does: GroupUndo, locked: number): Text {
+  const n = does.left + locked;
+  if (n === 0) return text("message.undone", { g });
+  return does.restored > 0 || does.isReopened
+    ? text("message.undone_part", { g, n })
+    : text("message.undone_none", { g });
+}
+
+/** The group has left the list. */
+export const GONE = text("message.save_failed_gone");
+
+/** Several can fail before the user presses again: each one is told. */
+export function withFailure(session: Session, failed: Text): Session {
+  const { message } = session;
+  const others = message?.kind === "failed" ? message.texts : [];
+  const texts = [...others.filter(({ params }) => params.g !== failed.params.g), failed];
+  return { ...session, note: null, message: messageOf("failed", texts) };
+}
+
+const isAbout = (value: Text, what: keyof typeof FAILED) =>
+  FAILED[what].some((key) => value.key === text(key).key);
+
+/** Its group has gone: a choice that was not saved is not forgotten with it. */
+export const withoutGroup = (value: Text): Text | null =>
+  isAbout(value, "left") || isAbout(value, "handled") ? GONE : null;
+
+/** What a failure says about its group ends when the group is decided or undone. */
+export function withoutOldFailure(session: Session, index: ListIndex): Session {
+  const { message } = session;
+  if (message?.kind !== "failed") return session;
+  const texts = message.texts.filter((value) => {
+    const { g } = value.params;
+    const group = typeof g === "number" ? index.find(g) : undefined;
+    return group === undefined || isAbout(value, "left") !== (group.handled ?? false);
+  });
+  if (texts.length === message.texts.length) return session;
+  return { ...session, message: texts.length > 0 ? { ...message, texts } : null };
+}
+
+/** What the list says about a group, without its number. */
+export const basisOf = (group: DecideGroup) =>
+  [
+    group.handled,
+    ...group.items.map((row) => `${row.user_decision}|${row.file_path}`),
+  ].join("\n");
+
+/** What the pictures of the group show: a choice from before, or how it opens. */
+export function choiceIn(session: Pick<Session, "remembered">, group: DecideGroup): Choice {
+  const known = session.remembered.get(group.group_number);
+  return known !== undefined && known.basis === basisOf(group)
+    ? known.choice
+    : initialChoice(group);
+}
+
+export function remember(session: Session, group: DecideGroup, choice: Choice): Session {
+  const remembered = new Map(session.remembered);
+  remembered.set(group.group_number, { choice, basis: basisOf(group) });
+  return { ...session, remembered };
+}
+
+export function forget(session: Session, groupNumber: number): Session {
+  if (!session.remembered.has(groupNumber)) return session;
+  const remembered = new Map(session.remembered);
+  remembered.delete(groupNumber);
+  return { ...session, remembered };
+}
+
+export function openGroup(
+  session: Session,
+  index: ListIndex,
+  groupNumber: number,
+  history: SeenHistory = session.history
+    ? visit(session.history, groupNumber)
+    : startHistory(groupNumber)
+): Session {
+  const group = index.find(groupNumber);
+  if (group === undefined) return openSummary(session);
+  return {
+    ...session,
+    group: groupNumber,
+    opening: session.opening + 1,
+    cursor: firstCursor(orderFiles(toDecideGroup(group).items)),
+    isArmed: false,
+    closeUp: null,
+    history,
+    note: group.handled
+      ? messageOf("before", [text("message.decided_before")])
+      : null,
+  };
+}
+
+export function openSummary(session: Session): Session {
+  return {
+    ...session,
+    group: null,
+    opening: session.opening + 1,
+    cursor: "",
+    isArmed: false,
+    closeUp: null,
+    note: null,
+  };
+}
+
+/** A group by number, or the summary when there is none. */
+export function openOrSummary(
+  session: Session,
+  index: ListIndex,
+  groupNumber: number | null
+): Session {
+  return groupNumber === null
+    ? openSummary(session)
+    : openGroup(session, index, groupNumber);
+}
+
+/**
+ * Close the view. What was not saved, and the groups seen, stay known. A failure
+ * told by now is not: one that is there at the next opening came in between.
+ */
+export function closed(session: Session): Session {
+  const message = session.message?.kind === "failed" ? null : session.message;
+  return { ...session, isOpen: false, isArmed: false, closeUp: null, note: null, message };
+}
+
+/** The group the list goes to: the open one, or the last one before the summary. */
+export function lastShown(session: Session): number | null {
+  if (session.group !== null) return session.group;
+  return session.history ? (session.history.seen[session.history.at] ?? null) : null;
+}

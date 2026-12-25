@@ -4,6 +4,33 @@
 import type { BulkDecideResult, DecisionValue, Group } from "../api/types";
 import type { KeepBestSnapshotRow, UndoToast } from "../store/types";
 
+/**
+ * The message after an Undo, when there is something to say: fewer files went back than
+ * the action's message had named, or there was nothing to take back any more.
+ *
+ * @param left files that stay as they are, because they were touched since
+ * @param groupNumber the group that is open again, when it was a decision about one
+ */
+export function undoneToast(
+  nextId: () => number,
+  { restored, left, named = restored }: { restored: number; left: number; named?: number },
+  groupNumber: number | null = null
+): UndoToast | null {
+  const isWhole = left === 0 && restored >= named;
+  if (isWhole && (restored > 0 || groupNumber !== null)) return null;
+  return {
+    id: nextId(),
+    kind: "undone",
+    groupNumber,
+    decision: null,
+    affectedCount: restored,
+    leftCount: left,
+    lockedCount: 0,
+    snapshot: [],
+    undoing: false,
+  };
+}
+
 const DECISION_BY_ACTION: Record<string, DecisionValue> = {
   "": "",
   delete: "delete",
@@ -65,7 +92,5 @@ export function bulkApplyToast(
     decision: null,
     affectedCount: snapshot.length,
     snapshot,
-    // Undo of a lock clears it, which needs the row named (R-LOCK-1).
-    actionLocked: locks ? snapshot.map((row) => row.file_path) : [],
   };
 }

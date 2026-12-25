@@ -3,8 +3,10 @@
 // compare the window with the server.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Group } from "../api/types";
+import type { DecisionValue, Group } from "../api/types";
 import { FakeReviewServer, SavedList, type SavedRow } from "../test/fakeReviewServer";
+import { PressWitness } from "../test/pressWitness";
+import { stillStands } from "./presses";
 import { useAppStore } from "./useAppStore";
 
 const LIST = "/data/scan.db";
@@ -180,7 +182,9 @@ describe("opening another list while an answer is on its way", () => {
     await answerAll();
 
     expect(shown()).toBe(read(saved(OTHER).view()));
-    expect(store().manifest.error).toBe("Other list: HTTP 500: database is locked");
+    expect(store().manifest.error).toBe(
+      "Other list: 1 file not saved: HTTP 500: database is locked"
+    );
   });
 
   it("names the group whose decision could not be saved", async () => {
@@ -195,15 +199,37 @@ describe("opening another list while an answer is on its way", () => {
     );
   });
 
-  it("asks no question about a file of the list that is gone", async () => {
-    serve({ [LIST]: group("1", { dup: { locked: true } }), [OTHER]: group("9") });
+  it("still reads it again when an answer about the list that is gone gets lost too", async () => {
     await open();
+    void store().setLocks(["/dup1"], true);
+    await openOther();
+    const [old] = server.travelling;
+    void store().setDecisions(["/dup9"], "delete");
+    await settle();
+    server.travelling.find((r) => r !== old)!.step("answer-lost");
+    await settle();
+    server.travelling.find((r) => r !== old)!.step("refused"); // so it could not be read
+    await settle();
+    old.step("answer-lost");
+    await answerAll();
+    expect(shown()).not.toBe(read(saved(OTHER).view()));
+
+    void store().setLocks(["/best8"], true); // the next write has it read
+    await answerAll();
+    expect(shown()).toBe(read(saved(OTHER).view()));
+  });
+
+  it("asks no question about a file of the list that is gone", async () => {
+    await open();
+    saved().rows.find((row) => row.path === "/dup1")!.locked = true; // another window
     void store().setDecisions(["/dup1"], "delete");
     await openOther();
     await answerAll();
 
     expect(store().execute.lockConflict).toBeNull();
-    expect(store().manifest.error).toBe("Other list: 409 Conflict: locked_paths");
+    expect(store().manifest.error).toBe(
+      "Other list: 1 file not saved: 409 Conflict: locked_paths"
+    );
   });
 
   it.each([
@@ -272,12 +298,35 @@ type Press = [name: string, press: () => unknown];
 class RandomUser {
   readonly story: string[] = [];
   readonly deletedUnseen: string[] = [];
+  /** Files another window has locked. This one may or may not have read it. */
+  readonly lockedElsewhere = new Set<string>();
+  /** Files another window has marked, which only Execute can find out. */
+  private readonly markedElsewhere = new Set<string>();
+  /** The delete marks on the screen when Execute was pressed; its question is about these. */
+  private agreedDeletes: string[] = [];
+  readonly witness: PressWitness;
   /** A try to read a list did not get through. */
   readFailed = false;
   private readonly random: () => number;
 
   constructor(seed: number) {
     this.random = randomFrom(seed);
+    serve(this.lists());
+    server.settings["ui.prune_singletons"] = this.pick(["never", "always"]);
+    this.witness = new PressWitness(server);
+    server.lists.forEach((list) => this.watchDeletes(list));
+  }
+
+  /** Execute may only delete what the window showed as delete when it was pressed. */
+  private watchDeletes(list: SavedList): void {
+    const answer = list.answer.bind(list);
+    list.answer = (route, body) => {
+      const before = list.deleted.length;
+      const said = answer(route, body);
+      const deleted = list.deleted.slice(before);
+      this.deletedUnseen.push(...deleted.filter((path) => !this.agreedDeletes.includes(path)));
+      return said;
+    };
   }
 
   chance(p: number): boolean {
@@ -288,7 +337,7 @@ class RandomUser {
     return from[Math.floor(this.random() * from.length)];
   }
 
-  lists(): Record<string, SavedRow[]> {
+  private lists(): Record<string, SavedRow[]> {
     const rows = (names: string[]) =>
       names.flatMap((name) =>
         group(name, {
@@ -301,6 +350,62 @@ class RandomUser {
     return { [LIST]: rows(["1", "2", "3"]), [OTHER]: rows(["1", "9"]) };
   }
 
+  /** A press about these files that is no mark. */
+  private on<T>(paths: string[], run: () => T): T {
+    this.witness.touching(paths);
+    return run();
+  }
+
+  private decide(files: readonly string[], run: () => unknown): unknown {
+    this.witness.touching(files, { isDecision: true });
+    return this.witness.press("group", run);
+  }
+
+  private mark(paths: string[], value: DecisionValue, confirmedLocked: string[] = []): unknown {
+    const run = () => store().setDecisions(paths, value, { confirmedLocked });
+    return this.witness.press("mark", run, { paths, value });
+  }
+
+  private lockInAnotherWindow(): void {
+    const list = store().manifest.path!;
+    const row = this.pick(saved(list).rows);
+    if (row.outcome !== "" || row.locked) return;
+    row.locked = true;
+    this.lockedElsewhere.add(`${list} ${row.path}`);
+  }
+
+  /** Another window marks a file, and then the user presses Execute here. */
+  private markInAnotherWindow(): void {
+    const list = store().manifest.path!;
+    const row = this.pick(saved(list).rows);
+    if (row.outcome !== "") return;
+    row.decision = "delete";
+    this.markedElsewhere.add(`${list} ${row.path}`);
+    this.witness.markedElsewhere(list, row.path);
+  }
+
+  /** The window, with the locks and marks of the other one that it cannot know of yet. */
+  shownWithLocks(list: string): string {
+    const isLocked = (path: string) =>
+      this.lockedElsewhere.has(`${list} ${path}`) &&
+      saved(list).rows.some((row) => row.path === path && row.locked);
+    return read(
+      store().manifest.groups.map((g) => ({
+        ...g,
+        items: g.items.map((row) =>
+          isLocked(row.file_path) ? { ...row, is_locked: true } : row
+        ).map((row) =>
+          this.markedElsewhere.has(`${list} ${row.file_path}`)
+            ? {
+                ...row,
+                user_decision: saved(list).rows.find((r) => r.path === row.file_path)!.decision,
+              }
+            : row
+        ),
+      }))
+    );
+  }
+
   private somePaths(): string[] {
     const paths = store().manifest.groups.flatMap((g) => g.items.map((row) => row.file_path));
     return [...new Set([this.pick(paths), this.pick(paths)])];
@@ -308,7 +413,8 @@ class RandomUser {
 
   /** The three buttons of the lock dialog (LockConfirmDialog.tsx). */
   private lockDialog(): Press {
-    const { paths, op, originalPaths, ...rest } = store().execute.lockConflict!;
+    const question = store().execute.lockConflict!;
+    const { paths, op, originalPaths, ...rest } = question;
     const all = originalPaths ?? [];
     const unlocked = all.filter((path) => !paths.includes(path));
     const yes = this.chance(0.7);
@@ -319,13 +425,22 @@ class RandomUser {
     const undo = rest.undoesGroup === true ? store().undoGroupDecision : store().undoBulk;
     const act = (): unknown => {
       if (op === "prune") return store().resolvePruneLock(yes ? "unlock-apply" : "unlocked-only");
+      const isTooLate = !stillStands(question, store());
       close();
-      if (op === "undo") return undo(yes ? { confirmedLocked: paths } : { excludePaths: paths });
-      if (op === "decision") {
-        if (yes) return store().setDecisions(all, rest.pendingDecision!, { confirmedLocked: paths });
-        return unlocked.length > 0 && store().setDecisions(unlocked, rest.pendingDecision!);
+      if (isTooLate) return undefined; // The dialog says so.
+      if (op === "undo") {
+        const answered = yes ? { confirmedLocked: paths } : { excludePaths: paths };
+        return this.witness.press("undo", () => undo(answered));
       }
-      if (op === "remove") return store().removeFromList(yes ? all : unlocked, yes ? paths : [], rest);
+      if (op === "decision") {
+        if (yes) return this.mark(all, rest.pendingDecision!, paths);
+        return unlocked.length > 0 && this.mark(unlocked, rest.pendingDecision!);
+      }
+      if (op === "remove") {
+        const names = yes ? all : unlocked;
+        this.witness.touching(names);
+        return store().removeFromList(names, yes ? paths : [], rest);
+      }
       if (op === "restore") {
         return store().restoreToReview(yes ? all : unlocked, {
           confirmedLocked: yes ? paths : [],
@@ -333,47 +448,66 @@ class RandomUser {
         });
       }
       if (op === "execute") {
-        return store().executeDecisions(
-          yes ? { scopePaths: all, confirmedLocked: paths } : { scopePaths: unlocked }
+        const { agreed } = rest;
+        return this.execute(
+          yes ? { scopePaths: all, confirmedLocked: paths, agreed } : { scopePaths: unlocked, agreed }
         );
       }
-      return (
-        yes &&
-        store().decideGroup({
-          ...rest.decide!,
-          groupNumber: rest.groupNumber!,
-          pressed: { manifestPath: rest.manifestPath!, filePaths: all },
-          confirmedLocked: paths,
-        })
-      );
+      const decide = {
+        ...rest.decide!,
+        groupNumber: rest.groupNumber!,
+        pressed: { manifestPath: rest.manifestPath, filePaths: all },
+        confirmedLocked: paths,
+      };
+      return yes && this.decide(all, () => store().decideGroup(decide));
     };
     return [`lock dialog ${op} ${yes ? "yes" : "unlocked only"}`, act];
   }
 
   press(): Press {
     const { manifest, toast, execute } = store();
-    if (execute.lockConflict !== null) return this.lockDialog();
+    // Now and then something comes in between, as a press before the dialog is drawn.
+    if (execute.lockConflict !== null && this.chance(0.8)) return this.lockDialog();
+    const { witness } = this;
     const list = this.pick([LIST, LIST, OTHER]);
     const load: Press = [`load ${list}`, () => store().loadManifest(list)];
     if (manifest.groups.length === 0) return load;
     const paths = this.somePaths();
-    const n = this.pick(manifest.groups).group_number;
+    const { group_number: n, items } = this.pick(manifest.groups);
+    const files = items.map((row) => row.file_path);
     const mark = this.pick(["delete", "", "ignore"] as const);
     const verb = this.pick(["delete", "", "__ignore__", "__lock__", "__unlock__"]);
     const presses: Press[] = [
       load,
-      [`mark ${paths} ${mark}`, () => store().setDecisions(paths, mark)],
-      [`mark ${paths[0]} delete`, () => store().setDecision(paths[0], "delete")],
-      [`lock ${paths}`, () => store().setLocks(paths, true)],
-      [`unlock ${paths[0]}`, () => store().setLock(paths[0], false)],
-      [`skip ${paths}`, () => store().removeFromList(paths, [], { undoable: true })],
-      [`keep best ${n}`, () => store().keepBest(n, { askAboutLocks: this.chance(0.5) })],
-      [`as marked ${n}`, () => store().keepAsMarked(n)],
+      ["lock in another window", () => this.lockInAnotherWindow()],
+      [`mark ${paths} ${mark}`, () => this.mark(paths, mark)],
+      [`mark ${paths[0]} delete`, () => this.mark([paths[0]], "delete")],
+      [`lock ${paths}`, () => this.on(paths, () => store().setLocks(paths, true))],
+      [`unlock ${paths[0]}`, () => this.on([paths[0]], () => store().setLock(paths[0], false))],
+      [
+        `skip ${paths}`,
+        () => this.on(paths, () => store().removeFromList(paths, [], { undoable: true })),
+      ],
+      [
+        `keep best ${n}`,
+        () =>
+          this.decide(files, () =>
+            store().keepBest(n, { askAboutLocks: this.chance(0.5) })
+          ),
+      ],
+      [`as marked ${n}`, () => this.decide(files, () => store().keepAsMarked(n))],
       [
         `toolbar ${paths} ${mark}`,
         () => {
           store().setSelection(paths);
-          return store().applyBulkDecision(mark);
+          const locked = manifest.groups.flatMap((g) => g.items.filter((row) => row.is_locked));
+          const lockedPaths = locked.map((row) => row.file_path);
+          const written = paths.filter((path) => !lockedPaths.includes(path));
+          const run = () => store().applyBulkDecision(mark);
+          this.witness.touching(paths);
+          return written.length === 0
+            ? run()
+            : witness.press("mark", run, { paths: written, value: mark });
         },
       ],
       [
@@ -387,8 +521,14 @@ class RandomUser {
           const names = saved(manifest.path!)
             .rows.filter((row) => row.locked)
             .map((row) => row.path);
-          return store()
-            .applyBulkDecide(this.pick([{}, { skipLocked: true }, { confirmedLocked: names }]))
+          const how = this.pick([{}, { skipLocked: true }, { confirmedLocked: names }]);
+          const dups = manifest.groups
+            .flatMap((g) => g.items.map((row) => row.file_path))
+            .filter((path) => path.startsWith("/dup"));
+          // It says which files it found, but not which ones it left out for their lock.
+          if (!("skipLocked" in how)) witness.touching(dups, { isMaybe: true });
+          return witness
+            .press("action", () => store().applyBulkDecide(how))
             .catch(() => undefined); // the dialog asks about the locked files
         },
       ],
@@ -400,25 +540,31 @@ class RandomUser {
           : toast.kind === "keep-best" || toast.kind === "group-done"
             ? store().undoGroupDecision
             : store().undoBulk;
-      presses.push(["undo", () => undo()], ["undo", () => undo()], ["undo", () => undo()]);
+      const press: Press = ["undo", () => witness.press("undo", () => undo())];
+      presses.push(press, press, press);
     }
     if (!execute.executeRunning && this.chance(0.3)) {
       presses.push(["execute", () => this.execute()]);
+      presses.push([
+        "execute, after a mark in another window",
+        () => {
+          this.markInAnotherWindow();
+          return this.execute();
+        },
+      ]);
     }
     return this.pick(presses);
   }
 
-  /** Execute may only delete what the window showed as delete when it was pressed. */
-  private async execute(): Promise<void> {
-    const list = saved(store().manifest.path!);
-    const agreed = store()
-      .manifest.groups.flatMap((g) => g.items)
-      .filter((row) => row.user_decision === "delete")
-      .map((row) => row.file_path);
-    const before = list.deleted.length;
-    await store().executeDecisions();
-    const deleted = list.deleted.slice(before);
-    this.deletedUnseen.push(...deleted.filter((path) => !agreed.includes(path)));
+  /** @param answer to its question about locks: the user agrees to no more than before */
+  private execute(answer?: Parameters<typeof start.executeDecisions>[0]): Promise<void> {
+    if (answer === undefined) {
+      this.agreedDeletes = store()
+        .manifest.groups.flatMap((g) => g.items)
+        .filter((row) => row.user_decision === "delete")
+        .map((row) => row.file_path);
+    }
+    return store().executeDecisions(answer);
   }
 
   /** One of the requests goes a stage further; some fail. */
@@ -427,7 +573,7 @@ class RandomUser {
     const trouble = request.isGoing && this.chance(0.2)
       ? this.pick(["refused", "answer-lost"] as const)
       : null;
-    if (request.route === "/api/manifest" && trouble) this.readFailed = true;
+    if (request.route === "/api/manifest" && trouble) this.readFailed = this.witness.isBlind = true;
     this.story.push(`  ${request.route} ${trouble ?? (request.isGoing ? "arrives" : "is answered")}`);
     request.step(trouble);
   }
@@ -436,26 +582,25 @@ class RandomUser {
 async function play(seed: number): Promise<{ story: string; window: string; file: string }[]> {
   const user = new RandomUser(seed);
   useAppStore.setState(start, true);
-  serve(user.lists());
-  server.settings["ui.prune_singletons"] = user.pick(["never", "always"]);
   const wrong: { story: string; window: string; file: string }[] = [];
   const story = () => `seed ${seed}\n${user.story.join("\n")}`;
   const compare = () => {
     const { path } = store().manifest;
     if (path === null || user.readFailed) return;
-    const [window, file] = [shown(), read(saved(path).view())];
+    const [window, file] = [user.shownWithLocks(path), read(saved(path).view())];
     if (window !== file) wrong.push({ story: story(), window, file });
   };
   let running = 0;
+  const pressNext = () => {
+    const [name, press] = user.press();
+    user.story.push(name);
+    user.witness.pressing();
+    running += 1;
+    void Promise.resolve(press()).then(() => (running -= 1));
+  };
   for (let i = 0; i < 14; i++) {
-    if (server.travelling.length > 0 && user.chance(0.55)) {
-      user.travel();
-    } else {
-      const [name, press] = user.press();
-      user.story.push(name);
-      running += 1;
-      void Promise.resolve(press()).then(() => (running -= 1));
-    }
+    if (server.travelling.length > 0 && user.chance(0.55)) user.travel();
+    else pressNext();
     // Two presses can also come before anything else runs.
     if (user.chance(0.8)) await settle();
     if (running > 0 || server.travelling.length > 0) continue;
@@ -466,6 +611,7 @@ async function play(seed: number): Promise<{ story: string; window: string; file
     await settle();
     if (running === 0 && server.travelling.length === 0) continue;
     if (server.travelling.length > 0) user.travel();
+    else if (store().execute.lockConflict !== null) pressNext();
     idle = -1;
   }
   if (user.readFailed && store().manifest.path !== null) {
@@ -475,6 +621,9 @@ async function play(seed: number): Promise<{ story: string; window: string; file
     user.readFailed = false;
   }
   compare();
+  user.witness.stop();
+  user.witness.checkTold(server);
+  for (const what of user.witness.wrong) wrong.push({ story: story(), window: what, file: "" });
   for (const path of user.deletedUnseen) {
     wrong.push({ story: story(), window: `${path} was not marked for delete`, file: "deleted" });
   }
@@ -482,7 +631,7 @@ async function play(seed: number): Promise<{ story: string; window: string; file
 }
 
 describe("any order of presses, answers and failures", () => {
-  it("ends with the window showing what the list file holds", async () => {
+  it("ends with the window showing what the list file holds, and that is what the user wanted", async () => {
     const SEQUENCES = 2500;
     const wrong: Awaited<ReturnType<typeof play>> = [];
     let bad = 0;

@@ -26,6 +26,7 @@ import { Button } from "@/components/ui/button";
 import { OverlayResizeHandle } from "@/components/ui/overlay-resize-handle";
 
 import { useAppStore } from "@/store/useAppStore";
+import type { BulkDecideQuestion } from "@/store/types";
 import { useT } from "@/i18n/useT";
 import { useOverlayGeometry } from "@/hooks/useOverlayGeometry";
 import { ApiConflictError, getSettings, patchSettings } from "@/api/client";
@@ -36,6 +37,7 @@ import {
   RECENT_PATTERNS_KEY,
   type RecentPatternEntry,
 } from "@/lib/recentPatterns";
+import { describeApiError } from "@/lib/apiErrorText";
 import { buildPatternSummary } from "@/lib/patternSummary";
 import {
   ACTION_DIALOG,
@@ -136,6 +138,8 @@ export function ActionDialog() {
   // Local state for confirm dialogs
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [lockConflictPaths, setLockConflictPaths] = useState<string[]>([]);
+  /** What the question is about: its answer sends exactly this. */
+  const [lockConflictAsked, setLockConflictAsked] = useState<BulkDecideQuestion>();
   const [lockConfirmOpen, setLockConfirmOpen] = useState(false);
   // Full matched count from the 409 (#674) — sizes the unlocked subset so the
   // "Apply to Unlocked Only" button enables/disables without a stale preview.
@@ -219,9 +223,17 @@ export function ActionDialog() {
       confirmedLocked?: string[];
       skipLocked?: boolean;
       lockedCount?: number;
+      asked?: BulkDecideQuestion;
     }) => {
+      const { action: now, manifest } = useAppStore.getState();
+      const asked = opts.asked ?? {
+        list: manifest.path,
+        field: now.field,
+        pattern: now.pattern,
+        action: now.action,
+      };
       try {
-        await applyBulkDecide(opts);
+        await applyBulkDecide({ ...opts, asked });
         // It failed: nothing was applied, and the message is only shown in here.
         if (useAppStore.getState().action.actionError !== null) return;
         // Recent patterns (#741 sub-item B): record AFTER a successful apply
@@ -230,9 +242,9 @@ export function ActionDialog() {
         // their __cmp__:/__top_n__: pseudo-patterns would be meaningless in
         // the Recent list, which only ever re-fills the regex/simple input
         // (mirrors Qt's `if not self._field_panel_is_numeric()` gate).
-        if (!isNumeric) {
+        if (!NUMERIC_FIELDS.has(asked.field)) {
           setRecentPatterns((prev) => {
-            const next = recordRecentPattern(prev, field, pattern);
+            const next = recordRecentPattern(prev, asked.field, asked.pattern);
             if (next !== prev) {
               void patchSettings({ [RECENT_PATTERNS_KEY]: next });
             }
@@ -247,6 +259,7 @@ export function ActionDialog() {
           const prior = opts.confirmedLocked ?? [];
           const fresh = (err.lockedPaths ?? []).filter((p) => !prior.includes(p));
           setLockConflictPaths([...prior, ...fresh]);
+          setLockConflictAsked(asked);
           // matched_total (#674) sizes the unlocked subset; null when absent.
           setLockConfirmMatchedTotal(err.matchedTotal);
           setLockConfirmOpen(true);
@@ -254,13 +267,11 @@ export function ActionDialog() {
         // Other errors are handled via store.actionError — no throw needed
       }
     },
-    [applyBulkDecide, closeActionDialog, isNumeric, field, pattern],
+    [applyBulkDecide, closeActionDialog],
   );
 
   // Apply button: "delete" opens the confirm gate; every other action applies
-  // directly. Depends on doApply (not just action) so it never closes over a
-  // stale pattern — doApply's identity changes with field/pattern, so an
-  // [action]-only dep list recorded a stale/empty Recent entry (#741 fix).
+  // directly. doApply reads the condition from the store when it runs (#741).
   const handleApply = useCallback(async () => {
     if (action === "delete") {
       // The question names the number of files, so it waits for the count. -1 is
@@ -291,15 +302,19 @@ export function ActionDialog() {
   // Unlock & Apply — re-run naming the locked rows this dialog showed (A8).
   const handleLockConfirmForce = useCallback(async () => {
     setLockConfirmOpen(false);
-    await doApply({ confirmedLocked: lockConflictPaths });
-  }, [doApply, lockConflictPaths]);
+    await doApply({ confirmedLocked: lockConflictPaths, asked: lockConflictAsked });
+  }, [doApply, lockConflictPaths, lockConflictAsked]);
 
   // Apply to Unlocked Only — re-run applying to the unlocked subset; locked
   // rows stay locked + undecided (#674, mirrors Qt APPLY_UNLOCKED_ONLY).
   const handleLockConfirmUnlockedOnly = useCallback(async () => {
     setLockConfirmOpen(false);
-    await doApply({ skipLocked: true, lockedCount: lockConflictPaths.length });
-  }, [doApply, lockConflictPaths]);
+    await doApply({
+      skipLocked: true,
+      lockedCount: lockConflictPaths.length,
+      asked: lockConflictAsked,
+    });
+  }, [doApply, lockConflictPaths, lockConflictAsked]);
 
   const handleLockConfirmCancel = useCallback(() => {
     setLockConfirmOpen(false);
@@ -520,6 +535,8 @@ export function ActionDialog() {
             className="flex-auto min-h-0 overflow-y-auto"
           >
 
+          {/* While a save runs, what is on the screen is what is being saved. */}
+          <fieldset disabled={actionRunning} className="contents">
           {/* Recent patterns (#741 sub-item B) — mirrors Qt's Recent row
               positioned above the Field combo. A jump-menu <select>: picking
               a real entry fills the pattern input then resets back to the
@@ -623,6 +640,8 @@ export function ActionDialog() {
             </select>
           </div>
 
+          </fieldset>
+
           {/* Match counter */}
           <div className="flex items-center gap-2 mt-3">
             <span
@@ -639,7 +658,8 @@ export function ActionDialog() {
           {/* Error */}
           {actionError !== null && (
             <p role="alert" className="text-sm text-danger-warm mt-1">
-              {actionError}
+              {describeApiError(actionError, t).message}{" "}
+              {describeApiError(actionError, t).detail}
             </p>
           )}
 

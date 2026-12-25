@@ -73,6 +73,18 @@ def render_testids_ts() -> str:
     lines.append("  return `group-handled-${groupId}`;")
     lines.append("}")
     lines.append("")
+    lines.append("export function decidePictureTestid(number: number): string {")
+    lines.append("  return `decide-picture-${number}`;")
+    lines.append("}")
+    lines.append("")
+    lines.append("export function decideBandTestid(number: number): string {")
+    lines.append("  return `decide-band-${number}`;")
+    lines.append("}")
+    lines.append("")
+    lines.append("export function decideStripTestid(number: number): string {")
+    lines.append("  return `decide-strip-${number}`;")
+    lines.append("}")
+    lines.append("")
     lines.append(
         "export function rowDecisionTestid(groupId: string, basename: string): string {"
     )

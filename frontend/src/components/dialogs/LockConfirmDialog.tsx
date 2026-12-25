@@ -52,7 +52,9 @@ import { Button } from "@/components/ui/button";
 import type { Group } from "@/api/types";
 import { findGroup, withoutLocked } from "@/lib/groupState";
 import { useAppStore } from "@/store/useAppStore";
-import type { DecideGroupArgs, LockConflict } from "@/store/types";
+import type { DecideGroupArgs, LockConflict, UndoOpts } from "@/store/types";
+import { useDecideView, type LockAnswer } from "@/store/decideView";
+import { stillStands } from "@/store/presses";
 import { useT } from "@/i18n/useT";
 import {
   LOCK_CONFIRM_BTN_CANCEL,
@@ -90,9 +92,8 @@ function countExecuteFates(
 
 /** The group decision the question is about, ready to be sent again. */
 function pressedGroup(conflict: LockConflict | null): DecideGroupArgs | null {
-  const { groupNumber, manifestPath, decide, originalPaths } = conflict ?? {};
-  if (groupNumber === undefined || manifestPath === undefined) return null;
-  if (decide === undefined) return null;
+  if (conflict?.groupNumber === undefined || conflict.decide === undefined) return null;
+  const { groupNumber, manifestPath, decide, originalPaths } = conflict;
   return {
     ...decide,
     groupNumber,
@@ -111,7 +112,13 @@ export function LockConfirmDialog() {
   const restoreToReview = useAppStore((s) => s.restoreToReview);
   const undoBulk = useAppStore((s) => s.undoBulk);
   const undoGroupDecision = useAppStore((s) => s.undoGroupDecision);
-  const undo = lockConflict?.undoesGroup ? undoGroupDecision : undoBulk;
+  // The view tells what became of its Undo, and brings the choice back.
+  const undoGroup = (opts: UndoOpts) =>
+    useAppStore.getState().groupDecision?.source === "view" ||
+    useDecideView.getState().session.isOpen
+      ? useDecideView.getState().undo(opts)
+      : undoGroupDecision(opts);
+  const undo = lockConflict?.undoesGroup ? undoGroup : undoBulk;
   const set = useAppStore.setState;
   const t = useT();
 
@@ -130,7 +137,26 @@ export function LockConfirmDialog() {
     }));
   }
 
+  /** The files, the list or the Undo it is about are not there any more: write nothing. */
+  function isTooLate(): boolean {
+    if (lockConflict === null || stillStands(lockConflict, useAppStore.getState())) return false;
+    set((s) => ({
+      ...s,
+      manifest: { ...s.manifest, error: lockConflict.notSaved ?? null },
+      execute: { ...s.execute, lockConflict: null },
+    }));
+    return true;
+  }
+
+  // "Decide one by one" asked: it knows what the pictures showed, and it has to
+  // go on to the next group after the answer.
+  const isFromView = lockConflict?.decide?.source === "view";
+  const answerView = (answer: LockAnswer) =>
+    useDecideView.getState().answerLocks(answer, lockedPaths);
+
   function handleUnlockApply() {
+    if (isFromView) return answerView("unlock");
+    if (isTooLate()) return;
     // Prune-context gate (#686): resolvePruneLock reads lockConflict.paths then
     // clears it — must NOT pre-clear here, or it would see an empty locked set.
     if (op === "prune") {
@@ -157,12 +183,12 @@ export function LockConfirmDialog() {
     const pendingDecision = lockConflict?.pendingDecision ?? "";
     const pressed = pressedGroup(lockConflict);
     const undoable = lockConflict?.undoable;
-    const relock = lockConflict?.relock;
+    const { relock, agreed } = lockConflict ?? {};
     clearConflict();
     if (op === "execute") {
       // A8: name the rows this dialog showed. A row locked after it opened is
       // not named, so the server answers a second 409 for it alone.
-      void executeDecisions({ scopePaths: original, confirmedLocked: lockedPaths });
+      void executeDecisions({ scopePaths: original, confirmedLocked: lockedPaths, agreed });
     } else if (op === "decision") {
       // A6: name the rows this dialog showed. A row locked after it opened is
       // not in lockedPaths, so the server answers a second 409 for it alone.
@@ -182,6 +208,8 @@ export function LockConfirmDialog() {
   }
 
   function handleUnlockedOnly() {
+    if (isFromView) return answerView("unlocked-only");
+    if (isTooLate()) return;
     if (op === "prune") {
       // Hold the locked singletons; continue pruning the unlocked buckets.
       void resolvePruneLock("unlocked-only");
@@ -200,13 +228,13 @@ export function LockConfirmDialog() {
     const pendingDecision = lockConflict?.pendingDecision ?? "";
     const pressed = pressedGroup(lockConflict);
     const undoable = lockConflict?.undoable;
-    const relock = lockConflict?.relock;
+    const { relock, agreed } = lockConflict ?? {};
     // Filter the original scope to exclude locked paths, then re-run.
     const unlockedPaths = original.filter((p) => !lockedSet.has(p));
     clearConflict();
     if (op === "execute") {
       // Re-run execute with only the unlocked subset in scope.
-      void executeDecisions({ scopePaths: unlockedPaths });
+      void executeDecisions({ scopePaths: unlockedPaths, agreed });
     } else if (op === "decision") {
       // Re-run setDecisions with only the unlocked subset; nothing to do if
       // every original path was locked.
@@ -234,6 +262,7 @@ export function LockConfirmDialog() {
   }
 
   function handleCancel() {
+    if (isFromView) return answerView("cancel");
     if (op === "prune") {
       // Cancel does NOT abort the prune (Qt parity; pre-request gate only: a
       // late 409's Cancel writes nothing) — it holds the locked singletons and

@@ -64,7 +64,15 @@ _WEB_SETTINGS_KEYS: tuple[str, ...] = (
     # at the same settings.json. Read on the web ActionDialog's open,
     # written after a successful non-numeric-field Apply.
     "ui.action_dialog.recent_patterns",
+    # The keys panel of "Decide one by one" opens by itself once; the view sets
+    # this when the user closes it. The server never reads it.
+    "ui.decide_view.keys_seen",
 )
+
+def _validate_switch(value: object) -> None:
+    if not isinstance(value, bool):
+        raise ValueError("expected true or false")
+
 
 # Served in place of None when the key has never been written. The cloud-
 # analysis opt-in defaults OFF; the confirm threshold defaults to "high".
@@ -73,6 +81,7 @@ _WEB_SETTINGS_DEFAULTS: dict[str, object] = {
     "scan.auto_select.confirm_below": DEFAULT_CONFIRM_BELOW,
     "scan.auto_select.rules": DEFAULT_RULES.to_dict(),
     "scan.burst_grouping": DEFAULT_BURST_GROUPING,
+    "ui.decide_view.keys_seen": False,
 }
 
 # Keys whose value is checked before anything is written. A ValueError from
@@ -80,6 +89,7 @@ _WEB_SETTINGS_DEFAULTS: dict[str, object] = {
 _WEB_SETTINGS_VALIDATORS: dict[str, Callable[[object], None]] = {
     "scan.auto_select.rules": validate_rule_toggles,
     "scan.burst_grouping": validate_burst_grouping,
+    "ui.decide_view.keys_seen": _validate_switch,
 }
 
 

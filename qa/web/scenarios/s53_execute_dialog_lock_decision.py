@@ -19,7 +19,7 @@ Web slice — cluster B (the execute-dialog row context menu, ExecuteContextMenu
   Lock/decision writes go through PATCH /api/lock and PATCH /api/decision (the
   same store actions the result menu uses) and are asserted via GET /api/manifest.
 
-LOCKED-ROW DECISION phase (#733 — PATCH /api/decision now lock-gated):
+LOCKED-ROW DECISION phase (#733 — a locked row is never overwritten silently):
   Qt intent (#417 parity): setting a decision on a locked row from the
   execute-dialog row menu must NEVER silently overwrite it. Before #733 the
   web PATCH /api/decision had no lock gate at all — right-clicking a locked
@@ -30,10 +30,9 @@ LOCKED-ROW DECISION phase (#733 — PATCH /api/decision now lock-gated):
     (d) Re-lock the q88 row (already decision='delete' from step (a)/(c)
         above) via the execute-menu CTX_LOCK.
     (e) Right-click the SAME locked row -> CTX_SET_ACTION_DELETE (the exact
-        path that previously silently overwrote the decision). PATCH
-        /api/decision now returns 409 locked_paths -> the store reverts its
-        optimistic apply and opens LOCK_CONFIRM_DIALOG with op="decision"
-        DEFERRED wording ("...Nothing is deleted yet — this only queues the
+        path that previously silently overwrote the decision). The window
+        knows this lock, so it sends nothing and opens LOCK_CONFIRM_DIALOG
+        (R-LOCK-1) with op="decision" DEFERRED wording ("...Nothing is deleted yet — this only queues the
         decision...", LockConfirmDialog.tsx line ~144).
     (f) Drive LOCK_CONFIRM_BTN_CANCEL -> GET /api/manifest proves q88's
         user_decision and is_locked are BYTE-FOR-BYTE unchanged (the
@@ -81,6 +80,8 @@ import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+from playwright.sync_api import Page, Request
 
 from qa.web._pw import PWContext
 from qa.web._invariants import (
@@ -142,6 +143,25 @@ def _await(base_url: str, db_path: str, predicate, *, timeout: float = 6.0) -> d
             return rows
         time.sleep(0.1)
     return rows
+
+
+def _delete_is_asked_first(page: Page) -> None:
+    """Set Action > Delete on a row the window knows is locked: it asks, and sends nothing.
+
+    Not ``click_context_item``: that one waits for the write, and there is none.
+    """
+    sent: list[str] = []
+
+    def note(request: Request) -> None:
+        if "/api/decision" in request.url:
+            sent.append(request.method)
+
+    page.on("request", note)
+    page.get_by_test_id(CTX_SET_ACTION_DELETE).click()
+    page.get_by_test_id(LOCK_CONFIRM_DIALOG).wait_for(state="visible", timeout=15_000)
+    page.wait_for_timeout(300)
+    page.remove_listener("request", note)
+    assert sent == [], f"the decision was sent before the user answered: {sent}"
 
 
 def _first_group_id(base_url: str, db_path: str) -> str:
@@ -241,11 +261,10 @@ def run(*, base_url: str) -> None:
             pre_gate = dict(state)
 
             # ── (e) Right-click the SAME locked row -> Set Action > Delete.
-            #     PATCH /api/decision now returns 409 locked_paths (#733) ────
+            #     The dialog opens before anything is sent (#733, R-LOCK-1) ──
             right_click_row(page, execute_row_testid(gid, _Q88))
-            click_context_item(page, CTX_SET_ACTION_DELETE)
             lock_confirm = page.get_by_test_id(LOCK_CONFIRM_DIALOG)
-            lock_confirm.wait_for(state="visible", timeout=15_000)
+            _delete_is_asked_first(page)
 
             # DEFERRED wording (op="decision" — Qt #417 parity): setting a
             # decision never deletes anything by itself, so the body must NOT
@@ -294,8 +313,7 @@ def run(*, base_url: str) -> None:
 
             # ── (g) Repeat -> Unlock & Apply: writes 'delete' AND unlocks ───
             right_click_row(page, execute_row_testid(gid, _Q88))
-            click_context_item(page, CTX_SET_ACTION_DELETE)
-            lock_confirm.wait_for(state="visible", timeout=15_000)
+            _delete_is_asked_first(page)
             unlock_apply_btn = page.get_by_test_id(LOCK_CONFIRM_BTN_UNLOCK_APPLY)
             unlock_apply_btn.wait_for(state="visible", timeout=5_000)
             # A6: the re-send must name the locked row, not carry a boolean force.

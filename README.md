@@ -279,6 +279,12 @@ or **Unlock & Apply**.
   It changes no mark. Every group you decide is then *handled*: it leaves the
   **Needs your look** list, and the **Handled** switch in the status bar shows
   it again. **Undo** in the toast brings it back.
+- *One group after the other, with the keyboard*: **Decide one by one** in the
+  status bar, or **Enter** on a row or a group header, shows one group in the
+  whole window with a suggestion already chosen. **Enter** saves it and opens
+  the next group, **1**–**9** change it, **A** keeps all, **U** takes the last
+  decision back and **?** shows all keys. It only marks files; they are deleted
+  later, from the list. **Space** collapses and expands a group in the list.
 - *In bulk*: the toolbar's **Set Action…** button, **Action › Set Action by
   Field…**, or the right-click **Set Action by Field…** (which pre-fills the
   field from the column you clicked and seeds the pattern from that row) — pick
