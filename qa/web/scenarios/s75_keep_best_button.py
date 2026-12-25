@@ -25,6 +25,8 @@ button, none of which a unit test can settle:
      a live run proves the decisions and locks come BACK — including the lock
      Keep best put on the keeper, which is the thing that would otherwise
      refuse the undo's own write.
+  4. **It never leaves a group without a file (R-REVIEW-8).** With the best copy marked
+     for delete and locked, the button writes nothing, and the status bar says why.
 
 Fixture: qa/sandbox/near-duplicates/ (5 JPEGs, one group) — the same fixture
 s72/s73/s74 use, and the same keeper/non-keeper split s57 pins.
@@ -40,12 +42,14 @@ import urllib.request
 from pathlib import Path
 
 from qa.web._pw import PWContext
-from qa.web._invariants import run_scan
+from qa.web._invariants import run_scan, set_row_decision
 from qa.web.testid_constants import (
     MAIN_LANG_TOGGLE,
+    MAIN_STATUS_ERROR,
     MAIN_TOAST,
     MAIN_TOAST_UNDO,
     group_keep_best_testid,
+    row_decision_testid,
     row_group_testid,
     row_lock_testid,
 )
@@ -135,6 +139,57 @@ def _click_keep_best(page, group_id: str) -> None:
     ):
         button.click()
     page.wait_for_timeout(400)
+
+
+def _click_lock(page, group_id: str, name: str) -> None:
+    with page.expect_response(
+        lambda r: "/api/lock" in r.url and r.request.method == "PATCH",
+        timeout=15_000,
+    ):
+        page.get_by_test_id(row_lock_testid(group_id, name)).click()
+
+
+def _best_is_locked_and_marked(
+    page, base_url: str, db_path: str, group_id: str, locked_victim: str
+) -> None:
+    """R-REVIEW-8: Keep best on a group where no file would stay writes nothing.
+
+    The best copy is marked for delete and locked, and no other file is locked. It ends
+    with the list as it began.
+    """
+    control = row_decision_testid(group_id, _EXPECTED_KEEPER)
+    began = _collect(_get_manifest(base_url, db_path))
+    _click_lock(page, group_id, locked_victim)
+    set_row_decision(page, control, "Delete")
+    _click_lock(page, group_id, _EXPECTED_KEEPER)
+    before = _collect(_get_manifest(base_url, db_path))
+    assert before[_EXPECTED_KEEPER]["user_decision"] == "delete", before
+    assert before[_EXPECTED_KEEPER]["is_locked"] is True, before
+
+    writes: list[str] = []
+
+    def see(request) -> None:
+        if "/api/action/decide-group" in request.url:
+            writes.append(request.url)
+
+    page.on("request", see)
+    page.get_by_test_id(group_keep_best_testid(group_id)).click()
+    message = page.get_by_test_id(MAIN_STATUS_ERROR)
+    message.wait_for(state="visible", timeout=5_000)
+    said = message.inner_text()
+    page.remove_listener("request", see)
+    after = _collect(_get_manifest(base_url, db_path))
+    print(f"probe_status: s75 Keep best with the best copy locked and marked = {said!r}")
+    assert "No file of this group would be kept, so nothing was marked" in said, said
+    assert "unlock it to keep it" in said, said
+    assert writes == [], f"Keep best was sent: {writes}"
+    assert after == before, f"Keep best changed the list.\n  before: {before}\n  after: {after}"
+
+    _click_lock(page, group_id, _EXPECTED_KEEPER)
+    set_row_decision(page, control, "Keep")
+    _click_lock(page, group_id, locked_victim)
+    ended = _collect(_get_manifest(base_url, db_path))
+    assert ended == began, f"The list is not as before.\n  before: {began}\n  now: {ended}"
 
 
 def run(*, base_url: str) -> None:
@@ -361,6 +416,8 @@ def run(*, base_url: str) -> None:
                 "the write it was reversing."
             )
             page.get_by_test_id(MAIN_TOAST).wait_for(state="detached", timeout=5_000)
+
+            _best_is_locked_and_marked(page, base_url, db_path, group_id, locked_victim)
 
             # ── 4b. The Shot Date cell follows the APP's locale ─────────────
             # `formatDate(iso, locale?)` takes an OPTIONAL locale, and every

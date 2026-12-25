@@ -25,7 +25,10 @@ export function changedHere(groups: Group[], change: Change, answer: Group[] = [
   const [had, answered] = [findSameFiles(groups), findSameFiles(answer)];
   let isOther = false;
   const known = next.map((group, i) => {
-    if (group === groups[i] || had(group) !== undefined) return group;
+    // A mark leaves all where it is, so most lists need no search.
+    const old = groups[i];
+    if (group === old || (old !== undefined && hasSameFiles(old, group))) return group;
+    if (had(group) !== undefined) return group;
     isOther = true;
     const said = answered(group);
     return said === undefined ? withoutSuggestion(group) : withMarksOf(group, said);
@@ -39,15 +42,13 @@ function findSameFiles(groups: readonly Group[]): (group: Group) => Group | unde
   return (group) => {
     if (group.items.length === 0) return undefined;
     byFirstFile ??= groupedByFirstFile(groups);
-    return byFirstFile
-      .get(group.items[0].file_path)
-      ?.find(
-        ({ items }) =>
-          items.length === group.items.length &&
-          items.every((row, i) => row.file_path === group.items[i].file_path)
-      );
+    return byFirstFile.get(group.items[0].file_path)?.find((one) => hasSameFiles(one, group));
   };
 }
+
+const hasSameFiles = (a: Group, b: Group) =>
+  a.items.length === b.items.length &&
+  a.items.every((row, i) => row.file_path === b.items[i].file_path);
 
 function groupedByFirstFile(groups: readonly Group[]): Map<string, Group[]> {
   const byFirstFile = new Map<string, Group[]>();

@@ -244,7 +244,7 @@ export function createPresses(set: ImmerSetFn, listOnScreen: ListOnScreen): Pres
     const sent = unsaved.filter((other) => other.sentTo !== undefined);
     const sure = own.left.filter((file) => !isSetBy(sent, file));
     const left = sure.length > 0 ? sure : own.left;
-    const inList = foundIn(groups, args, left, own.sentTo);
+    const inList = foundIn(groups, args, left, own.sentTo, own.left);
     const neverLeft: Found = inList === "here" ? "no need" : "not here";
     return { found: own.sentTo !== undefined ? inList : neverLeft, left };
   }
@@ -305,6 +305,10 @@ export function createPresses(set: ImmerSetFn, listOnScreen: ListOnScreen): Pres
   /** Only the list can say what became of a press without an answer. */
   async function lookAgain<T>(args: Press<T>, own: Sent, error: unknown): Promise<Outcome> {
     const { list, undoId, isUndo, change, failed, tell } = args;
+    // The list could not be read before it, so it never went out. The screen is without it
+    // already, and older marks can be back there: do not wait for one more read.
+    const isUnsent = own.sentTo === undefined;
+    if (isUnsent && tell?.(error, "not known") !== true) say(args, own, "not known", error);
     let wasRead = () => {};
     const read = new Promise<void>((resolve) => (wasRead = resolve));
     const stop = listOnScreen.onceRead({

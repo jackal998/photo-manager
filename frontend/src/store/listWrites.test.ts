@@ -1077,6 +1077,8 @@ describe("any order of presses, answers and failures", () => {
     [5010441, "the answer of Execute hid a delete mark, which came up later", {}],
     [2001456, "Keep best after Execute marked the best of the files left", {}],
     [300012364, "Keep best marked every file: the best one was locked and marked", {}],
+    [61001991, "a group was called not saved, and one of its delete marks was", { isOnBadLine: true, steps: 40 }],
+    [8302204, "an older delete mark was back before anything was said", { hasClips: true, hasTwins: true, hasFilesInUse: true, isOnBadLine: true, steps: 40 }],
     [91010015, "the Undo of a Skip brought a clip back marked, its photo stayed", { hasClips: true, steps: 40 }],
     [6083, "a photo that stayed lost its last clip", { hasClips: true, hasTwins: true, steps: 40 }],
     [5228, "a mark on a copy took a clip that the user had kept", { hasClips: true, hasTwins: true, steps: 40 }],

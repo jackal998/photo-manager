@@ -51,6 +51,9 @@ interface Seen {
   agreed: readonly string[];
   /** "Done as marked", or the answer to its question about locks: it takes no suggestion. */
   isAsMarked?: boolean;
+  /** Of a decision for a group: `named`, and what the window showed as marked when "Done as
+   *  marked" was pressed that this is the answer for. */
+  shownThen?: readonly string[];
   /** Its promise is done: whatever it had to send has been sent. */
   isOver?: boolean;
 }
@@ -327,12 +330,13 @@ export class PressWitness {
     const asked = useAppStore.getState().execute.lockConflict;
     // A press that asks at once has sent nothing; its answer is a press of its own.
     const hasAsked = asked !== null && asked !== execute.lockConflict;
-    if (kind === "group" && !hasAsked) {
-      groupsShown().forEach((g) => this.checkOneIsKept(g.marks, named, "on the screen"));
-    }
     const now = useAppStore.getState();
     // "Done as marked" saves the marks that it was pressed on, and moves no clip.
     const isAsMarked = kind === "group" && now.groupDecision?.source === "as-marked";
+    const shownThen = [...named, ...(isAsMarked ? this.markedAtTheQuestion(list, at) : [])];
+    if (kind === "group" && !hasAsked) {
+      groupsShown().forEach((g) => this.checkOneIsKept(g.marks, shownThen, "on the screen"));
+    }
     if (!hasAsked && !isAsMarked && (kind === "mark" || kind === "group")) {
       const { groups } = now.manifest;
       const about = chosen === undefined ? null : { named: chosen, left };
@@ -360,6 +364,7 @@ export class PressWitness {
       takesBack,
       agreed,
       isAsMarked,
+      shownThen,
     };
     const isOver = () => void (this.presses[at] = { ...this.presses[at], isOver: true });
     if (result instanceof Promise) result.then(isOver, isOver);
@@ -408,6 +413,23 @@ export class PressWitness {
       ...byThemselves.map((path) => ({ list, path, value: marks.value, at })),
     ];
     return result;
+  }
+
+  /**
+   * "Done as marked" can ask about a lock when its answer comes, and a mark that was not
+   * saved is off the screen by then. The yes is for the marks that it was pressed on: these,
+   * without the files that he has pressed something on in between.
+   */
+  private markedAtTheQuestion(list: string, at: number): string[] {
+    const asked = this.presses
+      .slice(0, at)
+      .map((press) => press.list === list && press.isAsMarked === true)
+      .lastIndexOf(true);
+    if (asked < 0) return [];
+    // The last touch is the one of this press.
+    const since = this.touches.slice(0, -1).filter((one) => one.list === list && one.at > asked);
+    const isPressed = (path: string) => since.some((one) => one.paths.has(path));
+    return [...this.presses[asked].deletes].filter((path) => !isPressed(path));
   }
 
   /** @param before what the window showed as marked for delete before the press */
@@ -533,7 +555,8 @@ export class PressWitness {
               .filter((r) => file_paths.includes(r.path))
               .map((r) => [r.path, r.decision] as [string, DecisionValue]);
             const named = by.flatMap((one) => one.named);
-            this.checkOneIsKept(marks, named, "in the file");
+            const shownThen = by.flatMap((one) => one.shownThen ?? one.named);
+            this.checkOneIsKept(marks, shownThen, "in the file");
             list.view().flatMap((g) => g.items)
               .filter((row) => file_paths.includes(row.file_path) && !named.includes(row.file_path))
               .filter((row) => row.suggestion === "keep" && row.user_decision === "delete")
