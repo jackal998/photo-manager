@@ -18,6 +18,9 @@ Classification rules:
                                          → one group, no verdict (GROUPING 22)
   pHash near-dup, shot times disagree or both PNG → REVIEW_DUPLICATE, confidence
                                             low (dedup-core research 2026-11-05 class B)
+  EXACT with other bytes, and one camera's clock says another shot
+                                         → REVIEW_DUPLICATE after auto-select
+                                            (GROUPING 23)
   no EXIF date                           → UNDATED
   otherwise                              → "" (undecided non-duplicate file)
 
@@ -60,6 +63,7 @@ from scanner.grey_store import GREY_SIDE, GREY_SIG_BYTES, GreySig
 from scanner.hash_search import _near_dup_neighbors, far_pairs
 from scanner.thumb_store import Thumb
 from scanner.media import RAW_EXTENSIONS, is_video
+from scanner.other_shot import is_other_shot
 from scanner.walker import FileRecord
 
 # ---------------------------------------------------------------------------
@@ -76,6 +80,7 @@ LOSSY_TYPES = {"jpeg", "heic", "png", "gif", "webp"}
 # no content decision reads shot time; the content gates (SHA, pHash, dHash,
 # mean colour, pixel identity) decide alone. GROUPING 20: with burst grouping on
 # it is also the gap that joins two shots of one camera (``_burst_edges``).
+# GROUPING 23: the camera's clock may turn an EXACT into a REVIEW, never a group.
 BURST_MAX_GAP_S = 2
 
 # A union-find edge: (path_a, path_b, confidence), confidence "high" or "pair".
@@ -142,6 +147,8 @@ class HashResult:
     # GROUPING 20: make and model (``scanner.exif.camera_text``), backfilled from
     # the extract in scan_runner. Scan-time only. None = never part of a burst.
     camera: Optional[str] = None
+    # GROUPING 23: the digits of SubSecTimeOriginal, backfilled with the camera.
+    subsec: Optional[str] = None
     # Fingerprint of the picture without its metadata (``scanner.picture_digest``).
     # Scan-time only. None = never the same picture as anything.
     picture_digest: Fingerprint | None = None
@@ -291,6 +298,10 @@ class ManifestRow:
     # ``HashResult.picture_digest``, for auto-select at the end of the scan. NOT
     # written to the DB.
     picture_digest: Fingerprint | None = None
+    # GROUPING 23: an EXACT row that the camera's clock shows to be another shot than
+    # its original. Turned into REVIEW_DUPLICATE after auto-select
+    # (``core.services.auto_select.call_other_shots_similar``). NOT written to the DB.
+    other_shot: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -499,12 +510,22 @@ def classify(
     )
     if moved_edges:
         skipped_pairs = _join_shots(rows, pair_edges, moved_edges, MOVED_JOIN_REASON)
+    _note_other_shots(records, rows)
     for path in skipped_pairs:
         rows[path].reason += _PAIR_SKIPPED_SUFFIX
     # GROUPING 10: hints run last, so a burst reason stays first in the text.
     _mark_hints(rows, phash_hints)
 
     return list(rows.values())
+
+
+def _note_other_shots(records: list[HashResult], rows: dict[str, ManifestRow]) -> None:
+    """GROUPING 23: note on every EXACT row whether it is another shot than its original."""
+    by_path = {str(hr.record.path): hr for hr in records}
+    for path, row in rows.items():
+        if row.action == "EXACT" and is_other_shot(by_path[path], by_path[row.duplicate_of]):
+            row.other_shot = True
+            row.reason = f"looks like {Path(row.duplicate_of).name}, taken at another moment"
 
 
 def _priority(label: str, source_priority: dict[str, int]) -> int:
@@ -953,7 +974,8 @@ def _format_verdict(
     that is not pixel-identical and an unknown second signal are hints. EXACT
     still means pixel-identical (GROUPING "8"). GROUPING 14: shot time is not
     read here any more; a re-shot of the same scene is a REVIEW row (same
-    pHash, pixels differ), never an EXACT one."""
+    pHash, pixels differ). One that looks equal on the small pictures is EXACT
+    here and noted later (GROUPING 23, ``_note_other_shots``)."""
     if not _gates_pass(keeper, duplicate, mean_color_threshold, dhash_threshold):
         return None
     vote = _dhash_vote(keeper, duplicate, dhash_threshold)
@@ -1243,7 +1265,13 @@ def _mean_color_passes(a: HashResult, b: HashResult, threshold: int) -> bool:
 # "22": the same second look, with stricter limits, for the pairs that "21" never saw:
 # a pHash 12-16 apart, a pHash further off whose dHash agrees, and the dark pictures that
 # the quality gate keeps out (``_far_candidates``, scanner/hash_search.py). Still no verdict.
-GROUPING_STRATEGY_VERSION = "22"
+# "23": two shots of one scene may look equal on the small grey pictures. A pair that the
+# camera's own clock tells apart is REVIEW, not EXACT (owner decision 2026-12-25;
+# scanner/other_shot.py). It reads only the part of the time below a second, which no
+# time zone, wrong date or moment of saving changes. Groups and delete marks stay as they were.
+# Measured on 64 EXACT pairs with other times: 3 were other shots, 61 were copies with a
+# rewritten date, and this told all of them apart.
+GROUPING_STRATEGY_VERSION = "23"
 
 
 def _classify_near_duplicates(
