@@ -7,7 +7,7 @@
 
 import { ALSO, filesNotSaved, saidOf } from "../lib/apiErrorText";
 import { inOtherList, textOf } from "./listOnScreen";
-import type { AppStore } from "./types";
+import type { AppStore, LockConflict } from "./types";
 
 type Said = "not saved" | "not known" | "saved after all";
 
@@ -22,6 +22,13 @@ export interface PressMessage {
   error?: unknown;
   /** It stays when the user presses on. */
   isOpen?: boolean;
+}
+
+/** A question about files is counted together with the other files, so it has no name. */
+function leftOpen({ notSaved, originalPaths }: LockConflict): Partial<PressMessage> {
+  const files = [...(originalPaths ?? [])]; // The state it is from is only a draft.
+  const [what, error] = [`${filesNotSaved(files.length)}: `, notSaved ?? ""];
+  return error.startsWith(what) ? { files, error: error.slice(what.length) } : { name: error };
 }
 
 export function createPressMessages() {
@@ -55,10 +62,10 @@ export function createPressMessages() {
 
   return {
     /** The user presses: `question` is one that he has left without an answer. */
-    startAgain(state: AppStore, list: string | null, question?: string): void {
+    startAgain(state: AppStore, list: string | null, question: LockConflict | null): void {
       all = stillOpen(list);
-      if (question !== undefined) {
-        all = [...all, { about: {}, list, said: "not saved", name: question }];
+      if (question?.notSaved !== undefined) {
+        all = [...all, { about: {}, list, said: "not saved", ...leftOpen(question) }];
       }
       show(state, list);
     },

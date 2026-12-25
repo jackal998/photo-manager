@@ -1,0 +1,1 @@
+Keep a lock closed when an Undo cannot know who set it: after a lost answer, undoing a bulk lock or a group decision no longer opens your own locks (#1119)

@@ -322,6 +322,70 @@ describe("a delete mark that was cleared, and only that answer got lost", () => 
   });
 });
 
+describe("a lock of the user's own, of which nobody knows whether it was saved", () => {
+  /** Saved; its answer gets lost, and the list cannot be read. */
+  async function lockUnseen(path: string) {
+    void store().setLocks([path], true);
+    await lose();
+    expect(inFile(path).locked).toBe(true);
+  }
+  const mark = async (path: string) => {
+    void store().setDecisions([path], "delete");
+    await answerAll();
+  };
+
+  it("is not opened by the Undo of Set Action, so Execute still asks about it", async () => {
+    await mark("/dup1");
+    await lockUnseen("/dup1");
+    setAction("__lock__");
+    await answerAll();
+    const { toast } = store();
+    void store().undoBulk();
+    await answerAll();
+    expect(inFile("/dup1").locked).toBe(true);
+    void store().executeDecisions();
+    await answerAll();
+    expect(store().execute.lockConflict).toMatchObject({ op: "execute", paths: ["/dup1"] });
+    expect(list().deleted).toEqual([]);
+    expect(toast).toBeNull(); // It would offer to take back what stays as it is.
+  });
+
+  it("is not opened by the Undo of a decision whose answer got lost as well", async () => {
+    await lockUnseen("/best1");
+    keepBest(1);
+    await lose();
+    pressElsewhere();
+    await answerAll();
+    const undone = store().undoGroupDecision();
+    await answerAll();
+    expect(await undone).toMatchObject({ ok: true, undo: { restored: 1, left: 0 } });
+    expect([inFile("/best1").locked, inFile("/dup1").decision]).toEqual([true, ""]);
+  });
+
+  it("is asked about before a Skip, and comes back with its Undo", async () => {
+    await lockUnseen("/dup1");
+    void store().removeFromList(["/dup1"], [], { undoable: true });
+    await answerAll();
+    expect(store().execute.lockConflict).toMatchObject({ op: "remove", paths: ["/dup1"] });
+    void store().removeFromList(["/dup1"], ["/dup1"], { undoable: true });
+    await answerAll();
+    void store().undoSkipNow();
+    await answerAll();
+    expect(inFile("/dup1")).toMatchObject({ outcome: "", locked: true });
+  });
+});
+
+it("a question left open and the next refusal are counted together, not said twice", async () => {
+  ["/dup1", "/dup2", "/best1", "/best2"].forEach((path) => (inFile(path).locked = true)); // In another window.
+  void store().setDecisions(["/dup1", "/dup2"], "delete");
+  await answerAll();
+  expect(store().execute.lockConflict).toMatchObject({ op: "decision" });
+  void store().setDecisions(["/best1", "/best2"], "ignore");
+  void store().setDecisions(["/dup1"], ""); // It asks at once, so the one before is only told.
+  await answerAll();
+  expect(error()).toBe("4 files not saved: 409 Conflict: locked_paths");
+});
+
 describe("Undo of a decision of which nobody knows whether it was saved", () => {
   const undo = () => store().undoGroupDecision();
 

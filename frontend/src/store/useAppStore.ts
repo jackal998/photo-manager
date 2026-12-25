@@ -1398,8 +1398,9 @@ export const useAppStore = create<AppStore>()(
                 ? `${saidOf(name, said)}: ${textOf(error)}`
                 : textOf(error)
           ),
-        send: async (groups, undoTo) => {
-          groupsBefore = undoTo;
+        send: async (groups, undoTo, isKnown) => {
+          // Which locks were there before is not known: then there is no Undo of these.
+          groupsBefore = isKnown || actionValue !== "__lock__" ? undoTo : [];
           const answer = await bulkDecide({
             manifest_path: manifestPath,
             field,

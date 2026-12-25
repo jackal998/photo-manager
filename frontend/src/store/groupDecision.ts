@@ -200,6 +200,8 @@ export function createGroupDecisionActions(
     // Nothing the user can see changes: nothing to report and nothing to undo.
     const isReported = rowsChange || wasLeft;
     const shownAs = new Map(after.map((row) => [row.file_path, row.decision]));
+    const endsLocked = ({ file_path }: RowState) =>
+      after.some((row) => row.file_path === file_path && row.locked);
     const sent: NonNullable<typeof lastSent> = { id, saved: null, lost: null };
     if (isReported) lastSent = sent;
     let [had, hadHandled] = [before, wasHandled];
@@ -243,8 +245,10 @@ export function createGroupDecisionActions(
         if (source !== "view") state.toast = decisionToast(decision, id);
         else if (isGroupToast(state.toast)) state.toast = null;
       },
-      send: async (now, undoTo): Promise<GroupDecision> => {
+      send: async (now, undoTo, isKnown): Promise<GroupDecision> => {
         [had, hadHandled] = [rowsOf(undoTo, filePaths), groupOf(now, filePaths)?.handled === true];
+        // A lock that may have been there before is not one that this decision has set.
+        if (!isKnown) had = had.map((row) => ({ ...row, locked: row.locked || endsLocked(row) }));
         const saved = await postDecideGroup({
           manifest_path: manifestPath,
           file_paths: filePaths,

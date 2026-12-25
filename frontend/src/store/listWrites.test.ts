@@ -362,6 +362,11 @@ class RandomUser {
     return { [LIST]: rows(["1", "2", "3"]), [OTHER]: rows(["1", "9"]) };
   }
 
+  private lock(paths: string[], locked: boolean): unknown {
+    this.witness.locking(paths, locked);
+    return store().setLocks(paths, locked);
+  }
+
   /** A press about these files that is no mark. */
   private on<T>(paths: string[], run: () => T): T {
     this.witness.touching(paths);
@@ -384,6 +389,7 @@ class RandomUser {
     if (row.outcome !== "" || row.locked) return;
     row.locked = true;
     this.lockedElsewhere.add(`${list} ${row.path}`);
+    this.witness.lockedElsewhere.add(`${list} ${row.path}`);
   }
 
   /** Another window marks a file, and then the user presses Execute here. */
@@ -442,7 +448,7 @@ class RandomUser {
       if (isTooLate) return undefined; // The dialog says so.
       if (op === "undo") {
         const answered = yes ? { confirmedLocked: paths } : { excludePaths: paths };
-        return this.witness.press("undo", () => undo(answered));
+        return this.witness.press("undo", () => undo(answered), undefined, yes ? paths : []);
       }
       if (op === "decision") {
         if (yes) return this.mark(all, rest.pendingDecision!, paths);
@@ -494,8 +500,8 @@ class RandomUser {
       ["lock in another window", () => this.lockInAnotherWindow()],
       [`mark ${paths} ${mark}`, () => this.mark(paths, mark)],
       [`mark ${paths[0]} delete`, () => this.mark([paths[0]], "delete")],
-      [`lock ${paths}`, () => this.on(paths, () => store().setLocks(paths, true))],
-      [`unlock ${paths[0]}`, () => this.on([paths[0]], () => store().setLock(paths[0], false))],
+      [`lock ${paths}`, () => this.lock(paths, true)],
+      [`unlock ${paths[0]}`, () => this.lock([paths[0]], false)],
       [
         `skip ${paths}`,
         () => this.on(paths, () => store().removeFromList(paths, [], { undoable: true })),
@@ -612,7 +618,7 @@ class RandomUser {
   async pressAtLast(): Promise<void> {
     this.witness.messagesEnd();
     this.story.push("lock /best1");
-    void store().setLocks(["/best1"], true);
+    void this.lock(["/best1"], true);
     await settle();
     while (server.travelling.length > 0) {
       this.move(server.travelling[0], null);
@@ -701,6 +707,8 @@ describe("any order of presses, answers and failures", () => {
     [26188, "the marks that come with opening a list, when their answer got lost", {}],
     [6377, "a mark that comes up next to a message about something else", {}],
     [9225, "an Undo after a read that failed", { isOnBadLine: true, steps: 40 }],
+    [21021937, "the Undo of Set Action opened a lock of the user's own", { isOnBadLine: true, steps: 40 }],
+    [22000817, "the Undo of a decision opened a lock that the decision had not set", { steps: 40 }],
   ])("seed %i, which once went wrong unseen: %s", async (seed, _what, how) => {
     expect(await play(seed, how)).toEqual([]);
   });
