@@ -88,7 +88,9 @@ def _after_write(vm, manifest_path: str) -> tuple[list[PhotoGroup], bool]:
     shown = sum(size for size in sizes.values() if size > 1)
 
     def still_together(group: PhotoGroup) -> bool:
-        ids = {fresh[record.file_path][1] for record in group.items if record.file_path in fresh}
+        if not all(record.file_path in fresh for record in group.items):
+            return False
+        ids = {fresh[record.file_path][1] for record in group.items}
         return len(ids) == 1 and sizes[ids.pop()] == len(group.items)
 
     if not (

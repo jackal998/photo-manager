@@ -179,6 +179,22 @@ def test_a_file_that_left_the_review_meanwhile_is_not_shown(manifest, act, name,
 
 
 @pytest.mark.parametrize("act", ACTIONS.values(), ids=ACTIONS)
+def test_a_file_that_took_the_place_of_another_meanwhile_is_shown(manifest, act, monkeypatch):
+    """A new scan finds one file under a new name while this action runs, so all counts
+    stay. Catches: the window is told that the action failed, although it was saved."""
+    real = action_service._after_write
+
+    def later(vm, path):
+        _change(path, "UPDATE migration_manifest SET source_path = replace(source_path, 'a3.jpg', 'a4.jpg')")
+        return real(vm, path)
+
+    monkeypatch.setattr(action_service, "_after_write", later)
+    answer = act(manifest, load_review(manifest)["groups"])
+    assert answer["groups"] == load_review(manifest)["groups"]
+    assert [row["basename"] for row in answer["groups"][0]["items"]] == ["a1.jpg", "a2.jpg", "a4.jpg"]
+
+
+@pytest.mark.parametrize("act", ACTIONS.values(), ids=ACTIONS)
 def test_a_group_that_came_back_meanwhile_is_shown(manifest, act, monkeypatch):
     """Another window takes back its "Skip now" while this action runs."""
     load_review(manifest)  # brings the file to the current schema
