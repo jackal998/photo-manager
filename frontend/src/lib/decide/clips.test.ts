@@ -46,6 +46,34 @@ describe("which rows are clips without a picture", () => {
   });
 });
 
+describe("which of two clips is spared for a copy that is kept", () => {
+  const marksWith = (first: Partial<DecideRow>, second: Partial<DecideRow>) => {
+    const items = [
+      live("x", "/a"),
+      clip("x", "/a", first),
+      live("x", "/b"),
+      clip("x", "/b", second),
+      live("x", "/c"),
+    ];
+    const choice = choiceOf({ "/a/x.heic": "delete", "/b/x.heic": "delete", "/c/x.heic": "keep" });
+    return Object.fromEntries(clipMarks(splitClips(items), choice, () => false));
+  };
+  const marked = { user_decision: "delete" as const };
+  const FIRST = { "/a/x.mov": "keep", "/b/x.mov": "delete" };
+  const SECOND = { "/a/x.mov": "delete", "/b/x.mov": "keep" };
+
+  it("the one that is not marked yet, before the first by path", () => {
+    expect(marksWith(marked, {})).toEqual(SECOND);
+    expect(marksWith({}, marked)).toEqual(FIRST);
+    expect(marksWith({}, {})).toEqual(FIRST);
+  });
+
+  it("a locked one that is not marked first, a locked one that is marked last", () => {
+    expect(marksWith({}, { is_locked: true })).toEqual(SECOND);
+    expect(marksWith({ ...marked, is_locked: true }, marked)).toEqual(SECOND);
+  });
+});
+
 describe("a clip follows its photos", () => {
   it("two Live Photos, the first one kept: one clip on each band", () => {
     const items = [

@@ -13,6 +13,8 @@ are made in a temp folder; Execute sends some of them to the recycle bin.
      the page and in the file, by one request, and the message counts two files. Undo
      takes both back.
   2. The Delete button of the row does the same, and its Keep button frees both.
+     Then the marked clip is dropped from the review, its photo goes back to Keep, and the
+     drop is undone: the clip comes back into the list without its delete mark.
   3. "Keep best · delete rest" marks the other Live Photo with its clip.
   4. A locked clip: the question names it. "Unlocked only" marks the photo alone.
   5. Execute deletes the marked photos and clips. The kept ones and the locked clip stay.
@@ -31,13 +33,16 @@ from playwright.sync_api import expect
 
 from qa.web._invariants import (
     await_execute,
+    click_context_item,
     click_row,
     open_execute_dialog,
     open_manifest_via_picker,
+    right_click_row,
     set_row_decision,
 )
 from qa.web._pw import PWContext
 from qa.web.testid_constants import (
+    CTX_SET_ACTION_REMOVE,
     EXECUTE_BTN_EXECUTE,
     LOCK_CONFIRM_BTN_UNLOCKED_ONLY,
     LOCK_CONFIRM_DIALOG,
@@ -133,6 +138,26 @@ def _row_buttons(page, db_path: str) -> None:
         assert _marked(db_path) == marked, f"{label} on a1.jpg gave {_marked(db_path)}"
 
 
+def _undo_of_skip_now(page, db_path: str) -> None:
+    """Still step 2, on group 1. It begins and ends with the photo marked."""
+    clip = page.get_by_test_id(row_file_testid("1", "a1.mov"))
+    right_click_row(page, row_file_testid("1", "a1.mov"))
+    with page.expect_response(lambda r: "/api/remove" in r.url):
+        click_context_item(page, CTX_SET_ACTION_REMOVE)
+    expect(clip).to_have_count(0)
+    page.get_by_test_id(MAIN_TOAST).hover()  # It stays while the pointer is on it.
+    control = row_decision_testid("1", "a1.jpg")
+    set_row_decision(page, control, "Keep")
+    with page.expect_response(lambda r: "/api/restore" in r.url):
+        page.get_by_test_id(MAIN_TOAST_UNDO).click()
+    expect(clip).to_have_count(1)
+    print(f"probe_status: s85 after the Undo of Skip now on a1.mov = {_marked(db_path)}")
+    assert _marked(db_path) == [], "the photo stays, so its clip must not come back marked"
+    _expect_mark(page, 1, "a1.mov", "none")
+    set_row_decision(page, control, "Delete")
+    assert _marked(db_path) == ["a1.jpg", "a1.mov"]
+
+
 def _keep_best(page, db_path: str) -> None:
     """Step 3, on group 2."""
     with page.expect_response(lambda r: "/api/action/decide-group" in r.url) as answer:
@@ -178,6 +203,7 @@ def run(*, base_url: str) -> None:
             )
             _toolbar_and_undo(page, db_path, writes)
             _row_buttons(page, db_path)
+            _undo_of_skip_now(page, db_path)
             _keep_best(page, db_path)
             _locked_clip(page, db_path)
 

@@ -6,7 +6,6 @@
 // A clip on Skip stays on Skip.
 
 import type { DecisionValue, FileRow, Group } from "../api/types";
-import type { KeepBestSnapshotRow } from "../store/types";
 import { clipMarks, isVideo, splitClips } from "./decide/clips";
 import { savedMark } from "./decide/types";
 import { onePerFile, rowsAfter, withoutLocked, type GroupState } from "./groupState";
@@ -52,11 +51,13 @@ export function clipsAlong(
   if (changed.length === 0) return [];
   const captures = new Set(changed.map((row) => row.live_capture));
   const changedPaths = new Set(changed.map((row) => row.file_path));
-  // As they are after the press; a capture never says anything about another one.
+  // A capture never says anything about another one.
+  const before = onePerFile(
+    items.filter((row) => row.live_capture && captures.has(row.live_capture))
+  );
+  const stayedBefore = before.filter((row) => isVideo(row) && !isMarked(row));
   const split = splitClips(
-    onePerFile(items.filter((row) => row.live_capture && captures.has(row.live_capture))).map(
-      (row) => (named.has(row.file_path) ? { ...row, user_decision: decision } : row)
-    )
+    before.map((row) => (named.has(row.file_path) ? { ...row, user_decision: decision } : row))
   );
   const choice = marksOf(split.pictures);
   const capturesLeft = new Set(
@@ -68,21 +69,29 @@ export function clipsAlong(
     split.clips
       .filter(({ row, photoPaths }) => {
         if (named.has(row.file_path) || stays(row) || row.user_decision === "ignore") return false;
+        // Where it is already it stays: a clip that is marked does not count as one that
+        // another photo keeps, for a delete mark frees none.
+        if (isMarked(row) === toDelete) return false;
         if (photoPaths.some((path) => changedPaths.has(path))) return true;
-        // Its own photos went before. It was the last clip of a copy that goes now too,
-        // or it is the one that a copy which comes back needs.
+        // Its own photos went before. It is the clip that a copy which comes back needs,
+        // or it was left as the last one of copies that are all gone now. When another
+        // clip was there as well, it is the user who has kept it.
         const isAlone = photoPaths.every((path) => choice.get(path) === "delete");
-        return isAlone && !(toDelete && capturesLeft.has(row.live_capture));
+        if (!isAlone || !toDelete) return isAlone;
+        const isLeftOver = !stayedBefore.some(
+          (other) => other.live_capture === row.live_capture && other.file_path !== row.file_path
+        );
+        return isLeftOver && !capturesLeft.has(row.live_capture);
       })
       .map(({ row }) => row.file_path)
   );
   const marks = clipMarks(split, choice, (row) => !movable.has(row.file_path));
   return split.clips
     .map(({ row }) => row)
-    .filter((row) => {
-      const isDelete = marks.get(row.file_path) === "delete";
-      return movable.has(row.file_path) && isDelete === toDelete && isMarked(row) !== toDelete;
-    });
+    .filter(
+      ({ file_path }) =>
+        movable.has(file_path) && (marks.get(file_path) === "delete") === toDelete
+    );
 }
 
 /**
@@ -134,42 +143,3 @@ export function withLockedLeft(
 /** What a press makes of the clips that go along with its photos. */
 export const clipMarkOf = (decision: DecisionValue): DecisionValue =>
   decision === "delete" ? "delete" : "";
-
-/**
- * The files of a message, with what its Undo has to know about the clips among them.
- * @param along the clips that only went along, and the mark they got
- */
-export function withItsClips(
-  groups: readonly Group[],
-  snapshot: KeepBestSnapshotRow[],
-  along: { clips: readonly string[]; made?: DecisionValue } = { clips: [] }
-): KeepBestSnapshotRow[] {
-  const marked = snapshot.filter((row) => row.decision === "delete").map((row) => row.file_path);
-  const photos = marked.length > 0 ? photosOfClips(groups, new Set(marked)) : new Map();
-  if (photos.size === 0 && along.clips.length === 0) return snapshot;
-  const clips = new Set(along.clips);
-  return snapshot.map((row) => ({
-    ...row,
-    ...(clips.has(row.file_path) ? { made: along.made } : {}),
-    ...(photos.has(row.file_path) ? { photos: photos.get(row.file_path) } : {}),
-  }));
-}
-
-/**
- * The photos of each clip among `paths`, in any folder of its group. An Undo needs them:
- * the delete mark of a clip comes back only together with theirs (undoRows.ts).
- */
-export function photosOfClips(
-  groups: readonly Pick<Group, "items">[],
-  paths: Paths
-): ReadonlyMap<string, string[]> {
-  const photos = new Map<string, string[]>();
-  for (const { items } of groups) {
-    for (const row of items) {
-      if (!row.live_capture || !isVideo(row) || !paths.has(row.file_path)) continue;
-      const own = items.filter((one) => isLivePhoto(one) && one.live_capture === row.live_capture);
-      photos.set(row.file_path, own.map((one) => one.file_path));
-    }
-  }
-  return photos;
-}

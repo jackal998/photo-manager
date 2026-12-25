@@ -122,13 +122,15 @@ export class SavedList {
     confirmed: readonly string[],
     from: SavedRow["outcome"],
     to: SavedRow["outcome"],
-    relock: readonly string[] = []
+    relock: readonly string[] = [],
+    unmark: readonly string[] = []
   ): string[] {
     const rows = this.named(paths).filter((row) => row.outcome === from);
     this.refuseLocked(rows, confirmed);
     for (const row of rows) {
       row.outcome = to;
       row.locked = relock.includes(row.path);
+      if (row.decision === "delete" && unmark.includes(row.path)) row.decision = "";
     }
     return rows.map((row) => row.path);
   }
@@ -161,8 +163,8 @@ export class SavedList {
         return { removed: removed.length, groups: this.view() };
       }
       case "/api/restore": {
-        const { file_paths, confirmed_locked = [], relock } = body as RestoreRequest;
-        const back = this.move(file_paths, confirmed_locked, "ignored", "", relock);
+        const { file_paths, confirmed_locked = [], relock, unmark } = body as RestoreRequest;
+        const back = this.move(file_paths, confirmed_locked, "ignored", "", relock, unmark);
         return { restored: back.length, groups: this.view() };
       }
       case "/api/prune/candidates": {

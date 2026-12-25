@@ -61,6 +61,8 @@ type BesideWrites<T> = Omit<ListWrite<T>, "change" | "pressed" | "send"> & {
 
 export interface ListOnScreen {
   isOpen(list: string): boolean;
+  /** The open list as the user sees it. */
+  shown(): readonly Group[];
   /**
    * After a failure other than a refusal nobody knows whether the write landed: the
    * server may have saved it and then failed to answer. The caller reads again.
@@ -306,7 +308,9 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
     });
   }
 
-  return { isOpen, write, load, reread, onceRead, besideWrites, report };
+  const shown = () => get().manifest.groups;
+
+  return { isOpen, shown, write, load, reread, onceRead, besideWrites, report };
 }
 
 /** Questions, messages and Undo are about the list that was open until now. */

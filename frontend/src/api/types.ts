@@ -320,6 +320,8 @@ export interface RestoreRequest {
   confirmed_locked?: string[];
   /** Rows that were locked before the skip: they come back locked (#1007). */
   relock?: string[];
+  /** Rows that come back without their delete mark: clips of photos that stay by now. */
+  unmark?: string[];
 }
 
 export interface RestoreResult {

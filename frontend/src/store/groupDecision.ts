@@ -18,7 +18,7 @@ import {
   rowState,
   type GroupState,
 } from "../lib/groupState";
-import { photosOfClips, withClips, withLockedLeft } from "../lib/clipsInList";
+import { withClips, withLockedLeft } from "../lib/clipsInList";
 import { groupNeedsLook } from "../lib/needsLook";
 import { decideGroupOf, setRows } from "../lib/patchGroups";
 import {
@@ -196,7 +196,6 @@ export function createGroupDecisionActions(
       handledBefore: wasHandled,
       lockedLeft,
       undoing: false,
-      photos: Object.fromEntries(photosOfClips([group], new Set(filePaths))),
     };
     // Nothing the user can see changes: nothing to report and nothing to undo.
     const isReported = rowsChange || wasLeft;
@@ -325,9 +324,9 @@ export function createGroupDecisionActions(
       const sent = lastSent?.id === id ? lastSent : { saved: decision, lost: null };
       const now = () => sent.saved ?? decision;
       const undo = undoOnItsWay(
-        get().manifest.groups,
         () => changesOf(now(), opts.excludePaths),
-        () => touchedSince(manifestPath, id)
+        () => touchedSince(manifestPath, id),
+        () => get().manifest.groups
       );
       const filePaths = decision.after.map(pathOf);
       const change = (groups: Group[]) =>
@@ -409,7 +408,7 @@ export function createGroupDecisionActions(
 
 /** What the decision made of each file; the shared rule says what its Undo touches. */
 function changesOf(
-  { before, after, photos = {} }: GroupDecision,
+  { before, after }: GroupDecision,
   excludePaths: readonly string[] = []
 ): FileChange[] {
   const made = new Map(after.map((row) => [row.file_path, row]));
@@ -417,13 +416,7 @@ function changesOf(
     const now = made.get(row.file_path);
     return now === undefined || excludePaths.includes(row.file_path)
       ? []
-      : [
-          {
-            before: row,
-            after: { decision: now.decision, locked: now.locked },
-            photos: photos[row.file_path],
-          },
-        ];
+      : [{ before: row, after: { decision: now.decision, locked: now.locked } }];
   });
 }
 
@@ -439,7 +432,7 @@ export function decidedAgain(
   if (manifest.path === null) return;
   const isLast = groupDecision?.groupNumber === groupNumber;
   touch(manifest.path, filePaths, {
-    undoId: isLast ? groupDecision.id : undefined,
+    action: isLast ? { undoId: groupDecision.id, shown: manifest.groups } : undefined,
     isDecision: true,
   });
 }

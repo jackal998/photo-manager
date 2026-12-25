@@ -204,8 +204,6 @@ export interface KeepBestSnapshotRow {
   locked: boolean;
   /** A clip that went along with its photos: the mark it got. The others got the toast's. */
   made?: DecisionValue;
-  /** A clip that was marked for delete: its photos. See `FileChange.photos`. */
-  photos?: string[];
 }
 
 /** The marks go out: the list that an Undo may go back to, and the clips. */
@@ -385,8 +383,6 @@ export interface GroupDecision {
   after: RowState[];
   handledBefore: boolean;
   lockedLeft: number;
-  /** The photos of each clip in the group; see `FileChange.photos`. */
-  photos?: Readonly<Record<string, readonly string[]>>;
   /** True while its Undo is on its way. */
   undoing: boolean;
 }
@@ -440,7 +436,7 @@ export interface LockConflict {
    */
   groupNumber?: number;
   decide?: { deletePaths: string[]; lockPaths: string[]; source: GroupDecisionSource };
-  /** `op === "undo"`: the toast or the group decision that is undone. */
+  /** `op === "undo"` or `"restore"`: the toast or the group decision that is undone. */
   undoId?: number;
   /** `op === "undo"`: it is the Undo of a group decision, not of a bulk verb. */
   undoesGroup?: boolean;
@@ -1056,7 +1052,7 @@ export interface AppActions {
    */
   restoreToReview(
     paths: string[],
-    opts?: { confirmedLocked?: string[]; relock?: string[] }
+    opts?: { confirmedLocked?: string[]; relock?: string[]; undoId?: number }
   ): Promise<void>;
 
   /** Clear the toast (its timer expired, or Undo finished). */

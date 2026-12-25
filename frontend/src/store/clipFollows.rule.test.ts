@@ -166,6 +166,26 @@ describe("a clip stays while a photo of it stays", () => {
     expect(marked()).toEqual(["/dup.heic"]);
   });
 
+  const besideAMarkedClip = (also: Partial<SavedRow>) => [
+    file("/dup.heic"),
+    file("/dup.jpg"),
+    file("/dup.mov", { decision: "delete", ...also }),
+    file("/copy/dup.heic"),
+    file("/copy/dup.mov"),
+  ];
+
+  it("the last clip of a photo whose own clip is marked already", async () => {
+    await open(besideAMarkedClip({}));
+    await mark("delete", "/dup.jpg", "/copy/dup.heic"); // `/dup.heic` stays.
+    expect(marked()).toEqual(["/dup.jpg", "/dup.mov", "/copy/dup.heic"]);
+  });
+
+  it("the last clip of a photo whose own clip is marked and locked", async () => {
+    await open(besideAMarkedClip({ locked: true }));
+    await mark("delete", "/dup.jpg", "/copy/dup.heic");
+    expect(marked()).toEqual(["/dup.jpg", "/dup.mov", "/copy/dup.heic"]);
+  });
+
   it("a clip that is marked by itself marks no photo", async () => {
     await mark("delete", "/dup.mov");
     expect(marked()).toEqual(["/dup.mov"]);
@@ -207,6 +227,23 @@ describe("a photo that is not to be deleted any more frees its clip", () => {
     await mark("", "/dup.mov");
     await mark("delete", "/dup.heic");
     expect(marked()).toEqual(["/dup.heic"]);
+  });
+
+  it("Keep best does mark that clip: it decides the whole group, and has an Undo", async () => {
+    await mark("delete", "/dup.heic");
+    await mark("", "/dup.mov");
+    await keepBest();
+    expect(marked()).toEqual(["/dup.heic", "/dup.mov"]);
+    await press(() => store().undoGroupDecision());
+    expect(marked()).toEqual(["/dup.heic"]);
+  });
+
+  it("nor does a mark on the copy of the photo take the clip that he has kept", async () => {
+    await open([...pair(), file("/copy/dup.heic"), file("/copy/dup.mov")]);
+    await mark("delete", "/dup.heic");
+    await mark("", "/dup.mov");
+    await mark("delete", "/copy/dup.heic");
+    expect(marked()).toEqual(["/dup.heic", "/copy/dup.heic", "/copy/dup.mov"]);
   });
 
   it("a clip on Skip stays on Skip", async () => {
@@ -318,12 +355,188 @@ describe("Undo", () => {
     expect(marked()).toEqual([]);
   });
 
+  it("of Keep best: the clip it has freed is not marked again when its photo stays", async () => {
+    await mark("delete", "/best.heic");
+    await keepBest();
+    await mark("", "/best.heic");
+    await press(() => store().undoGroupDecision());
+    expect(marked()).toEqual([]);
+  });
+
+  it("of a decided group: the same", async () => {
+    await mark("delete", "/best.heic");
+    const deletePaths = ["/dup.heic", "/dup.mov"];
+    await press(() =>
+      store().decideGroup({ groupNumber: 1, deletePaths, lockPaths: [], source: "view" })
+    );
+    await mark("", "/best.heic");
+    await press(() => store().undoGroupDecision());
+    expect(marked()).toEqual([]);
+  });
+
+  it("a copy in another folder that stays with a clip of its own does not count", async () => {
+    await open([...pair(), file("/copy/dup.heic"), file("/copy/dup.mov")]);
+    await mark("delete", "/dup.heic");
+    await toolbar("", "/dup.heic");
+    await mark("", "/copy/dup.heic");
+    await press(() => store().undoBulk());
+    expect(marked()).toEqual(["/dup.heic", "/dup.mov"]);
+  });
+
+  it("the last clip of a copy that stays is not marked again", async () => {
+    await open([...pair(), file("/copy/dup.heic")]);
+    await mark("delete", "/dup.heic", "/copy/dup.heic");
+    await toolbar("", "/dup.heic");
+    await mark("", "/copy/dup.heic");
+    await press(() => store().undoBulk());
+    expect(marked()).toEqual(["/dup.heic"]);
+  });
+
   it("of a lock on a marked clip does not depend on what was pressed on its photo", async () => {
     await mark("delete", "/dup.heic");
     await setAction("dup.mov", "__lock__");
     await mark("delete", "/dup.heic");
     await press(() => store().undoBulk());
     expect(list().rows.find((row) => row.path === "/dup.mov")!.locked).toBe(false);
+  });
+});
+
+describe("Undo of 'Skip now' and the delete mark of a clip", () => {
+  const skip = (...paths: string[]) =>
+    press(() => store().removeFromList(paths, [], { undoable: true }));
+  const undoSkip = () => press(() => store().undoSkipNow());
+  const saved = (path: string) => list().rows.find((row) => row.path === path)!;
+  const inReview = () => list().rows.filter((row) => row.outcome === "").map((row) => row.path);
+  /** The buttons of the question about files that were locked meanwhile. */
+  const answerRestore = (isUnlocking: boolean) => {
+    const { originalPaths, paths, relock, undoId } = question()!;
+    useAppStore.setState((s) => {
+      s.execute.lockConflict = null;
+      s.toast = null; // It can have gone while the question was open.
+    });
+    const [files, confirmedLocked] = isUnlocking
+      ? [originalPaths!, paths]
+      : [originalPaths!.filter((path) => !paths.includes(path)), []];
+    return press(() => store().restoreToReview(files, { confirmedLocked, relock, undoId }));
+  };
+
+  it("the clip comes back unmarked when its photo was kept meanwhile", async () => {
+    await mark("delete", "/dup.heic");
+    await skip("/dup.mov");
+    await mark("", "/dup.heic");
+    await undoSkip();
+    expect(marked()).toEqual([]);
+    expect(markedOnScreen()).toEqual([]);
+    expect(inReview()).toHaveLength(4);
+    expect(store().toast).toBeNull(); // It is back: nothing was left out.
+  });
+
+  it("the clip comes back marked when its photo is marked", async () => {
+    await mark("delete", "/dup.heic");
+    await skip("/dup.mov");
+    await undoSkip();
+    expect(marked()).toEqual(["/dup.heic", "/dup.mov"]);
+
+    await skip("/dup.mov");
+    await mark("", "/dup.heic");
+    await mark("delete", "/dup.heic");
+    await undoSkip();
+    expect(marked()).toEqual(["/dup.heic", "/dup.mov"]);
+  });
+
+  it("photo and clip that were skipped together come back as they were", async () => {
+    await mark("delete", "/dup.heic");
+    await skip("/dup.heic", "/dup.mov");
+    await undoSkip();
+    expect(marked()).toEqual(["/dup.heic", "/dup.mov"]);
+    expect(inReview()).toHaveLength(4);
+  });
+
+  it("a clip the user had marked by itself comes back marked", async () => {
+    await mark("delete", "/dup.mov");
+    await skip("/dup.mov");
+    await undoSkip();
+    expect(marked()).toEqual(["/dup.mov"]);
+  });
+
+  it("but not when he has pressed Keep on its photo since", async () => {
+    await mark("delete", "/dup.mov");
+    await skip("/dup.mov");
+    await mark("", "/dup.heic");
+    await undoSkip();
+    expect(marked()).toEqual([]);
+  });
+
+  it("the clip comes back unmarked when its photo is kept while the Undo is on its way", async () => {
+    // Before the server has it, and after.
+    for (const stages of [0, 1]) {
+      await open(pair());
+      await mark("delete", "/dup.heic");
+      await skip("/dup.mov");
+      void store().undoSkipNow();
+      for (let i = 0; i < stages; i++) await step();
+      await mark("", "/dup.heic");
+      expect(inReview()).toHaveLength(4);
+      expect(marked()).toEqual([]);
+    }
+  });
+
+  it("Keep best while the Undo is on its way is refused and told: the group has the clip again", async () => {
+    for (const stages of [0, 1]) {
+      await open(pair());
+      await mark("delete", "/best.heic");
+      await skip("/best.mov");
+      void store().undoSkipNow();
+      for (let i = 0; i < stages; i++) await step();
+      await keepBest();
+      expect(marked()).toEqual(["/best.heic", "/best.mov"]);
+      expect(store().manifest.error).toMatch(/409 Conflict: group_changed$/);
+    }
+  });
+
+  it("the same after the question about a file that was locked meanwhile", async () => {
+    await mark("delete", "/dup.heic");
+    await skip("/dup.mov");
+    await mark("", "/dup.heic");
+    saved("/dup.mov").locked = true; // in another window
+    await undoSkip();
+    expect(question()).toMatchObject({ op: "restore", paths: ["/dup.mov"] });
+    await answerRestore(true);
+    expect(marked()).toEqual([]);
+    expect(inReview()).toHaveLength(4);
+  });
+
+  it("the clip comes back unmarked when the answer leaves its photo out", async () => {
+    await mark("delete", "/dup.heic");
+    await skip("/dup.heic", "/dup.mov");
+    saved("/dup.heic").locked = true;
+    await undoSkip();
+    await answerRestore(false);
+    expect(inReview()).toEqual(["/best.heic", "/best.mov", "/dup.mov"]);
+    expect(saved("/dup.mov").decision).toBe("");
+  });
+
+  it("a clip that the prune took along comes back as it was, with its photo", async () => {
+    await open([file("/best.jpg"), file("/dup.heic"), file("/dup.mov")]);
+    server.settings["ui.prune_singletons"] = "always";
+    await mark("delete", "/dup.heic");
+    await skip("/best.jpg", "/dup.heic");
+    expect(inReview()).toEqual([]);
+    await undoSkip();
+    expect(inReview()).toHaveLength(3);
+    expect(marked()).toEqual(["/dup.heic", "/dup.mov"]);
+  });
+
+  it("a clip that the prune took along comes back unmarked without its photo", async () => {
+    await open([file("/best.jpg"), file("/dup.heic"), file("/dup.mov")]);
+    server.settings["ui.prune_singletons"] = "always";
+    await mark("delete", "/dup.heic");
+    await skip("/best.jpg", "/dup.heic");
+    saved("/dup.heic").locked = true;
+    await undoSkip();
+    await answerRestore(false);
+    expect(inReview()).toEqual(["/best.jpg", "/dup.mov"]);
+    expect(saved("/dup.mov").decision).toBe("");
   });
 });
 

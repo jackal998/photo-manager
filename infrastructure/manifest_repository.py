@@ -273,7 +273,9 @@ _TRANSITION_SQL = f"""
 UPDATE migration_manifest
    SET outcome = :to_outcome,
        executed = :executed,
-       is_locked = :lock_after
+       is_locked = :lock_after,
+       user_decision = CASE WHEN :unmark = 1 AND user_decision = 'delete' THEN ''
+                            ELSE user_decision END
  WHERE {ROWS_OF_PATH}
    AND outcome = :from_outcome
    AND (is_locked = 0 OR :confirmed = 1)
@@ -751,6 +753,7 @@ class ManifestTxn:
         to_outcome: str,
         confirmed: Collection[str],
         relock: Collection[str] = (),
+        unmark: Collection[str] = (),
     ) -> int:
         """Move rows from ``from_outcome`` to ``to_outcome``. Returns rows changed.
 
@@ -758,7 +761,8 @@ class ManifestTxn:
         raises ``LockedRowsError``, and the transaction rolls back (BE-7: only
         locks in ``from_outcome`` count). Then the guarded UPDATE runs, one
         statement per row, with ``executed`` derived from the target outcome.
-        A moved row ends unlocked unless ``relock`` names it (#1007).
+        A moved row ends unlocked unless ``relock`` names it (#1007). It keeps
+        its mark, but not a delete mark when ``unmark`` names it.
         """
         batch = list(paths)
         confirmed_set = frozenset(confirmed)
@@ -767,11 +771,13 @@ class ManifestTxn:
             return 0
         executed = int(to_outcome == "deleted")
         relock_set = frozenset(relock)
+        unmark_set = frozenset(unmark)
         params = [
             {
                 "to_outcome": to_outcome,
                 "executed": executed,
                 "lock_after": int(path in relock_set),
+                "unmark": int(path in unmark_set),
                 "from_outcome": from_outcome,
                 "confirmed": int(path in confirmed_set),
                 "path": path,

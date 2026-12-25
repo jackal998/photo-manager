@@ -173,6 +173,7 @@ def _transition_outcome(
     verb: str,
     named: Collection[str] | None = None,
     relock: Collection[str] = (),
+    unmark: Collection[str] = (),
 ) -> int:
     """Plan, refuse and write one outcome transition in one IMMEDIATE txn (A4).
 
@@ -189,6 +190,7 @@ def _transition_outcome(
             to_outcome=to_outcome,
             named=named,
             relock=relock,
+            unmark=unmark,
         )
 
 
@@ -491,6 +493,7 @@ def restore_to_review(
     allowed_roots: list[str] | None = None,
     confirmed_locked: Collection[str] = (),
     relock: Collection[str] = (),
+    unmark: Collection[str] = (),
 ) -> dict[str, Any]:
     """Undo an immediate Skip: put dismissed rows back in review (#909).
 
@@ -516,6 +519,8 @@ def restore_to_review(
             A locked dismissed row that is not named raises ValueError.
         relock: Rows that were locked before the skip; each one that is
             restored comes back locked.
+        unmark: Rows that come back without their delete mark: the clip of a
+            photo that stays by now (R-REVIEW-7). Any other mark is kept.
 
     Returns:
         Dict with keys: restored (rows changed), groups.
@@ -544,7 +549,7 @@ def restore_to_review(
     restored = _transition_outcome(
         repo, manifest_path, safe_paths, verdict,
         from_outcome="ignored", to_outcome="", named=named, verb="restore",
-        relock=relock,
+        relock=relock, unmark=unmark,
     )
 
     from core.app_service.review_service import load_review

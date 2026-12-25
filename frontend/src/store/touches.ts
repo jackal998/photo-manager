@@ -8,13 +8,22 @@
 // store/presses.ts writes down every press that it sends or asks about. An Undo is
 // no press on a file here, and neither is a prune that follows a Skip by itself.
 
+import type { Group } from "../api/types";
+import { clipsThen, liveGroupsOf, type ClipsThen } from "../lib/clipsThen";
 import { UNTOUCHED, type Touched } from "../lib/undoRows";
+
+/** What has an Undo. */
+interface Action {
+  /** The message whose Undo takes the press back. */
+  undoId: number;
+  /** The list just before the press. Without it an Undo would not know its clips. */
+  shown: readonly Group[];
+}
 
 interface Touch {
   list: string;
   /** null: the server has not said which files yet, or it never will. */
   files: readonly string[] | null;
-  /** The message whose Undo takes this press back. */
   undoId?: number;
   /** It is a decision for the whole group of these files. */
   isDecision?: boolean;
@@ -22,8 +31,8 @@ interface Touch {
 
 /** Only ever gets longer: a press costs the same after an hour as at the start. */
 const touches: Touch[] = [];
-/** By message: where its action is in `touches`. */
-const actions = new Map<number, number>();
+/** By message: where its action is in `touches`, and its groups with Live Photos. */
+const actions = new Map<number, { place: number; live: readonly Group[]; clips?: ClipsThen }>();
 let version = 0;
 let last: { version: number; list: string; undoId: number; since: Touched } | null = null;
 
@@ -31,16 +40,28 @@ let last: { version: number; list: string; undoId: number; since: Touched } | nu
 export function touch(
   list: string,
   files: readonly string[] | null,
-  { undoId, isDecision }: Pick<Touch, "undoId" | "isDecision"> = {}
+  { action, isDecision }: { action?: Action; isDecision?: boolean } = {}
 ): (files: readonly string[]) => void {
   const place = touches.length;
+  const undoId = action?.undoId;
   const write = (known: readonly string[] | null) => {
     touches[place] = { list, files: known, undoId, isDecision };
     version += 1;
   };
   write(files);
-  if (undoId !== undefined && !actions.has(undoId)) actions.set(undoId, place);
+  if (action !== undefined && !actions.has(action.undoId)) {
+    actions.set(action.undoId, { place, live: liveGroupsOf(action.shown, files) });
+  }
   return write;
+}
+
+/**
+ * A prune took these files out of the review.
+ * @param undoId the message of the Skip that it belongs to, if its Undo is still offered
+ */
+export function tookAlong(list: string, files: readonly string[], undoId?: number): void {
+  touches.push({ list, files, undoId });
+  version += 1;
 }
 
 /**
@@ -58,10 +79,8 @@ export function touchedSince(list: string, undoId: number): Touched {
 function since(list: string, undoId: number): Touched {
   const action = actions.get(undoId);
   if (action === undefined) return UNTOUCHED;
-  const later = touches
-    .slice(action)
-    .filter((one) => one.list === list && one.undoId !== undoId);
-  if (later.length === 0) return UNTOUCHED;
+  const here = touches.slice(action.place).filter((one) => one.list === list);
+  const later = here.filter((one) => one.undoId !== undoId);
   const filesOf = (some: readonly Touch[]) => new Set(some.flatMap((one) => one.files ?? []));
   const byName = filesOf(later.filter((one) => one.isDecision !== true));
   const files = filesOf(later);
@@ -69,5 +88,7 @@ function since(list: string, undoId: number): Touched {
     files,
     decided: new Set([...files].filter((path) => !byName.has(path))),
     hasUnknown: later.some((one) => one.files === null),
+    own: filesOf(here.filter((one) => one.undoId === undoId)),
+    clips: (action.clips ??= clipsThen(action.live)),
   };
 }

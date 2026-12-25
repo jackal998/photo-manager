@@ -8,10 +8,35 @@
 //     press on the screen, and by the same request in the file. A clip that is locked,
 //     on Skip, or the last one of a photo that stays is as it was.
 //   - When a press takes a still back from its delete mark, its clip does not stay marked.
-//   - An Undo does not mark a clip again whose photo stays because the user pressed on it.
+//   - A clip that stays although all its own stills are marked has been kept by the user,
+//     or for a copy of its photo. A mark on such a copy does not take it, unless it was
+//     the only clip that stayed.
+//   - After an Undo no clip that it has marked, or brought back marked, belongs to a photo
+//     that stays on the disk. Only a photo that stayed already before the press that is
+//     taken back does not count, until the user presses something on it.
 
 import type { DecisionValue, Group } from "../api/types";
-import type { SavedList } from "./fakeReviewServer";
+import type { SavedList, SavedRow } from "./fakeReviewServer";
+
+/** The marks that the window shows. A file that it does not show is not in here. */
+export type MarksShown = ReadonlyMap<string, DecisionValue>;
+
+export const marksShown = (groups: readonly Group[]): MarksShown =>
+  new Map(groups.flatMap((g) => g.items.map((row) => [row.file_path, row.user_decision])));
+
+/** A press that an Undo may have taken back. */
+export interface TakenBack {
+  shownBefore: MarksShown;
+  /** The user has pressed something on this file since. */
+  isPressed(path: string): boolean;
+}
+
+/** The stills that stay and would lose their clip with this one. */
+function leftAlone(clip: SavedRow, capture: readonly SavedRow[], isMarkedRow: (row: SavedRow) => boolean) {
+  const staying = capture.filter((row) => !isMarkedRow(row));
+  const isLast = !staying.some((row) => row.isVideo && row !== clip);
+  return staying.filter((row) => !row.isVideo && (isLast || row.folder === clip.folder));
+}
 
 interface File {
   path: string;
@@ -62,6 +87,8 @@ export class ClipWitness {
     private readonly lists: ReadonlyMap<string, SavedList>
   ) {}
 
+  listOf = (name: string): SavedList => this.lists.get(name)!;
+
   /** The other files of the Live Photos that `path` belongs to, as far as they are clips. */
   clipsOf(list: string, path: string): string[] {
     const rows = this.lists.get(list)?.rows ?? [];
@@ -78,13 +105,19 @@ export class ClipWitness {
     return paths.filter((path) => !along.has(path));
   }
 
-  /** @param named the files the user pressed on; of a decision for a group, none */
-  pressed(before: readonly Group[], after: readonly Group[], named: readonly string[]): void {
-    this.compare(filesOf(before).flat(), filesOf(after), named, "on the screen");
+  /** @param named the files the user pressed on; null: he decided a whole group */
+  pressed(
+    before: readonly Group[],
+    after: readonly Group[],
+    named: readonly string[] | null
+  ): void {
+    const isMark = named !== null;
+    this.compare(filesOf(before).flat(), filesOf(after), named ?? [], isMark, "on the screen");
   }
 
   /**
    * A request was saved.
+   * @param isMark it is no decision for a whole group
    * @param isExcused another window has pressed on this file
    * @param isPromised the press had shown this file as marked for delete. Where it had
    *   not, as for a clip whose Skip was not saved after all, the clip stays: that is told.
@@ -93,24 +126,50 @@ export class ClipWitness {
     list: string,
     before: ReadonlyMap<string, DecisionValue>,
     named: readonly string[],
+    isMark: boolean,
     isExcused: (path: string) => boolean,
     isPromised: (path: string) => boolean
   ): void {
     const now = this.filesIn(list);
     const old = now.flat().map((file) => ({ ...file, decision: before.get(file.path)! }));
-    this.compare(old, now, named, "in the file", isExcused, isPromised);
+    this.compare(old, now, named, isMark, "in the file", isExcused, isPromised);
   }
 
-  /** An Undo was saved. `isPressed`: the user has pressed on this file since its action. */
+  /**
+   * An Undo was saved.
+   * @param marked the files it has marked, or brought back marked
+   * @param presses the ones it may have taken back: it is wrong only if it is for all
+   * @param isExcused another window has pressed on this file
+   */
   undone(
     list: string,
-    before: ReadonlyMap<string, DecisionValue>,
-    isPressed: (path: string) => boolean
+    marked: readonly string[],
+    presses: readonly TakenBack[],
+    isExcused: (path: string) => boolean
   ): void {
-    for (const { clip, own } of this.filesIn(list).flatMap(clipsIn)) {
-      if (!isMarked(clip) || before.get(clip.path) === "delete") continue;
-      const stays = own.find((still) => !isMarked(still) && isPressed(still.path));
-      if (stays) this.wrong.push(`an Undo marked ${clip.path}, but ${stays.path} stays`);
+    // Skipped files are on the disk like all others.
+    const rows = this.lists.get(list)!.rows.filter((row) => row.outcome !== "deleted");
+    for (const clip of rows) {
+      if (!clip.isVideo || clip.capture === undefined || !marked.includes(clip.path)) continue;
+      const capture = rows.filter(
+        (row) => row.capture === clip.capture && row.group === clip.group
+      );
+      if (capture.some((row) => isExcused(row.path))) continue;
+      const now = leftAlone(
+        clip,
+        capture,
+        (row) => row.outcome === "" && row.decision === "delete"
+      );
+      const newlyLeft = presses.map(({ shownBefore, isPressed }) => {
+        const own = capture.filter((row) => !row.isVideo && row.folder === clip.folder);
+        // Without a still of its own on the screen it was a video like any other.
+        if (!own.some((row) => shownBefore.has(row.path))) return undefined;
+        const before = leftAlone(clip, capture, (row) => shownBefore.get(row.path) === "delete");
+        return now.find((still) => !before.includes(still) || isPressed(still.path));
+      });
+      const [still] = newlyLeft;
+      if (still === undefined || newlyLeft.includes(undefined)) continue;
+      this.wrong.push(`an Undo left ${clip.path} marked, but ${still.path} stays`);
     }
   }
 
@@ -122,6 +181,7 @@ export class ClipWitness {
     before: readonly File[],
     after: readonly File[][],
     named: readonly string[],
+    isMark: boolean,
     where: string,
     isExcused: (path: string) => boolean = () => false,
     isPromised: (path: string) => boolean = () => true
@@ -133,15 +193,21 @@ export class ClipWitness {
       if (named.includes(clip.path) || isOthers || !wasMarked.has(clip.path)) continue;
       const tell = (what: string) => void this.wrong.push(`${clip.path} ${what} ${where}`);
       const isGone = own.every(isMarked);
+      const isPressGone = isGone && own.some((still) => wasMarked.get(still.path) === false);
+      const othersStayed = capture.some(
+        (file) => file.isVideo && file !== clip && wasMarked.get(file.path) === false
+      );
       if (isMarked(clip)) {
         const isNew = wasMarked.get(clip.path) === false;
         if (isNew && !isGone) tell("is marked, but a still of it stays,");
         else if (isNew && isNeeded) tell("is marked, but it is the last clip of a photo that stays,");
+        else if (isNew && isMark && !isPressGone && othersStayed) {
+          tell("was kept after its photo went, and is marked by a press on a copy");
+        }
         const isBack = own.some((still) => !isMarked(still) && wasMarked.get(still.path));
         if (isBack && !wasLocked.has(clip.path)) tell("stays marked, but its photo is back");
         continue;
       }
-      const isPressGone = isGone && own.some((still) => wasMarked.get(still.path) === false);
       const mayStay = wasLocked.has(clip.path) || clip.decision === "ignore" || isNeeded;
       if (isPressGone && !mayStay && isPromised(clip.path)) tell("is left behind by its photo");
     }

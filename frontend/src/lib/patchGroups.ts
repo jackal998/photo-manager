@@ -109,11 +109,11 @@ export function markWithClips(
 ): MarkWithClips {
   const named = new Set(paths);
   const live = groupsWithLive(shown, named);
-  if (live.length === 0) {
+  const goesTo = clipMarkOf(decision);
+  if (live.length === 0 && goesTo === "delete") {
     const change = markFiles(paths, decision, confirmedLocked);
     return { clipsIn: () => [], change, savedAs: () => change, isAboutClips: false };
   }
-  const goesTo = clipMarkOf(decision);
   const files = marksFor(paths, decision, confirmedLocked);
   const mark = (clips: readonly string[]) =>
     patchedBy(new Map([...files, ...marksFor(clips, goesTo, confirmedLocked)]));
@@ -135,7 +135,10 @@ export function markWithClips(
   const lookAt = (groups: Group[]) => {
     if (last.from !== groups) {
       const clips = clipsOf(groups);
-      const isShown = (row: FileRow) => goesTo === "" || seenMarked.has(row.file_path);
+      // A clip can also come back only now, by an Undo of its Skip: it is freed as well.
+      // When it is locked, the user has not been asked about it.
+      const isShown = (row: FileRow) =>
+        seenMarked.has(row.file_path) || (goesTo === "" && !row.is_locked);
       last = { from: groups, clips: clips.filter(isShown) };
     }
     return last;
@@ -153,7 +156,7 @@ export function markWithClips(
         known.length === clips.length && known.every((row, i) => row.file_path === clips[i]);
       return groups === from && isSame && to !== undefined ? to : mark(clips)(groups);
     },
-    isAboutClips: true,
+    isAboutClips: live.length > 0,
   };
 }
 

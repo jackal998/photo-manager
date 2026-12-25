@@ -25,7 +25,11 @@ from core.app_service.execute_service import (
 from core.app_service.review_service import load_review
 from core.services.interfaces import DeleteResult
 from infrastructure.delete_service import DeleteService
-from infrastructure.manifest_repository import ManifestRepository, ManifestTxn
+from infrastructure.manifest_repository import (
+    DecisionWrite,
+    ManifestRepository,
+    ManifestTxn,
+)
 from scanner.manifest import _DDL as _MANIFEST_DDL
 
 
@@ -937,6 +941,25 @@ class TestRestoreToReview:
         restore_to_review(str(manifest), [str(f0), str(f1)], relock=[str(f1)])
 
         assert _read_col(manifest, str(f1), "is_locked") == 0
+
+    def test_unmark_clears_the_delete_mark_of_the_row_it_names_only(self, tmp_path):
+        """R-REVIEW-7: the clip of a photo that stays comes back unmarked. A row
+        that is not restored keeps its mark, whatever is named."""
+        manifest, (f0, f1, f2) = self._three_row_group(tmp_path)
+        repo = ManifestRepository()
+        with repo.write_txn(str(manifest), verb="set_decision") as txn:
+            txn.write_decisions(
+                [DecisionWrite(str(f), "delete") for f in (f0, f1, f2)], confirmed=()
+            )
+        remove_from_review(str(manifest), [str(f0), str(f1)])
+
+        restore_to_review(
+            str(manifest), [str(f0), str(f1)], unmark=[str(f1), str(f2)]
+        )
+
+        marks = {f: _read_col(manifest, str(f), "user_decision") for f in (f0, f1, f2)}
+        assert marks == {f0: "delete", f1: "", f2: "delete"}
+        assert _read_col(manifest, str(f1), "outcome") == ""
 
     def test_never_returns_a_deleted_row_to_review(self, tmp_path):
         # A 'deleted' row's file is in the Recycle Bin; putting it back in

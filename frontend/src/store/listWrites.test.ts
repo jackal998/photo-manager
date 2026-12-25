@@ -305,10 +305,12 @@ function randomFrom(seed: number): () => number {
  * The duplicate of each group is a Live Photo with its clip. The best copy can be one
  * too, and the third file can be another still of the duplicate, next to it or in
  * another folder, there with a clip of its own or without.
+ * @param hasTwins the duplicate has a second still next to it, and a whole copy elsewhere
  */
 function withLivePhotos(
   lists: Record<string, SavedRow[]>,
-  random: () => number
+  random: () => number,
+  hasTwins: boolean
 ): Record<string, SavedRow[]> {
   const isSo = (p: number) => random() < p;
   const clipOf = (still: SavedRow): SavedRow => ({
@@ -323,11 +325,16 @@ function withLivePhotos(
     const name = row.group;
     if (row.path.startsWith("/dup")) {
       const still = { ...row, capture: `dup${name}` };
-      return [still, clipOf(still)];
+      const twin: SavedRow = { ...still, path: `/twin${name}`, decision: "", locked: false };
+      return [still, clipOf(still), ...(hasTwins ? [twin] : [])];
     }
     if (row.path.startsWith("/best")) {
       const still = { ...row, capture: `best${name}` };
       return isSo(0.5) ? [still, clipOf(still)] : [row];
+    }
+    if (hasTwins) {
+      const still = { ...row, capture: `dup${name}`, folder: "/copy" };
+      return [still, clipOf(still)];
     }
     if (isSo(0.4)) return [row];
     const still = { ...row, capture: `dup${name}`, folder: isSo(0.5) ? "/copy" : "/" };
@@ -361,16 +368,18 @@ class RandomUser {
   /**
    * @param isOnBadLine an answer that gets lost takes the reads after it along
    * @param hasClips his photos are Live Photos
+   * @param hasTwins and some have five files: see `withLivePhotos`
    */
   constructor(
     seed: number,
     private readonly isOnBadLine: boolean,
-    private readonly hasClips: boolean
+    private readonly hasClips: boolean,
+    hasTwins: boolean
   ) {
     this.random = randomFrom(seed);
     this.line = randomFrom(seed + 0x5bd1e995);
     const lists = this.lists();
-    serve(hasClips ? withLivePhotos(lists, randomFrom(seed + 0x2545f491)) : lists);
+    serve(hasClips ? withLivePhotos(lists, randomFrom(seed + 0x2545f491), hasTwins) : lists);
     server.settings["ui.prune_singletons"] = this.pick(["never", "always"]);
     this.witness = new PressWitness(server);
     server.lists.forEach((list) => this.watchDeletes(list));
@@ -414,12 +423,6 @@ class RandomUser {
     return store().setLocks(paths, locked);
   }
 
-  /** A press about these files that is no mark. */
-  private on<T>(paths: string[], run: () => T): T {
-    this.witness.touching(paths);
-    return run();
-  }
-
   private decide(files: readonly string[], run: () => unknown): unknown {
     this.witness.touching(files, { isDecision: true });
     return this.witness.press("group", run);
@@ -431,7 +434,8 @@ class RandomUser {
     opts: Parameters<typeof start.setDecisions>[2] = {}
   ): unknown {
     const run = () => store().setDecisions(paths, value, opts);
-    return this.witness.press("mark", run, { paths, value });
+    const left = Array.isArray(opts.leaveClips) ? opts.leaveClips : [];
+    return this.witness.press("mark", run, { paths, value, left });
   }
 
   private lockInAnotherWindow(): void {
@@ -507,13 +511,14 @@ class RandomUser {
       }
       if (op === "remove") {
         const names = yes ? all : unlocked;
-        this.witness.touching(names);
+        this.witness.skipping(names);
         return store().removeFromList(names, yes ? paths : [], rest);
       }
       if (op === "restore") {
         return store().restoreToReview(yes ? all : unlocked, {
           confirmedLocked: yes ? paths : [],
           relock: rest.relock,
+          undoId: rest.undoId,
         });
       }
       if (op === "execute") {
@@ -531,7 +536,7 @@ class RandomUser {
         return this.decide(all, () => store().decideGroup({ ...decide, confirmedLocked: paths }));
       }
       if (!this.hasClips) return undefined;
-      const { items } = findGroup(store().manifest.groups, decide.groupNumber, all)!;
+      const items = findGroup(store().manifest.groups, decide.groupNumber, all)?.items ?? [];
       const left = withLockedLeft(items, decide, paths);
       return this.decide(all, () => store().decideGroup({ ...decide, ...left }));
     };
@@ -560,7 +565,10 @@ class RandomUser {
       [`unlock ${paths[0]}`, () => this.lock([paths[0]], false)],
       [
         `skip ${paths}`,
-        () => this.on(paths, () => store().removeFromList(paths, [], { undoable: true })),
+        () => {
+          witness.skipping(paths);
+          return store().removeFromList(paths, [], { undoable: true });
+        },
       ],
       [
         `keep best ${n}`,
@@ -686,12 +694,13 @@ class RandomUser {
 
 async function play(
   seed: number,
-  { isOnBadLine = false, hasClips = false, steps = 14 } = {}
+  { isOnBadLine = false, hasClips = false, hasTwins = false, steps = 14 } = {}
 ): Promise<{ story: string; window: string; file: string }[]> {
-  const user = new RandomUser(seed, isOnBadLine, hasClips);
+  const user = new RandomUser(seed, isOnBadLine, hasClips, hasTwins);
   useAppStore.setState(start, true);
   const wrong: { story: string; window: string; file: string }[] = [];
-  const how = `${isOnBadLine ? ", bad line" : ""}${hasClips ? ", clips" : ""}`;
+  const photos = hasTwins ? ", twins" : hasClips ? ", clips" : "";
+  const how = `${isOnBadLine ? ", bad line" : ""}${photos}`;
   const story = () => `seed ${seed}${how}\n${user.story.join("\n")}`;
   const compare = () => {
     const { path } = store().manifest;
@@ -738,12 +747,11 @@ async function play(
 }
 
 describe("any order of presses, answers and failures", () => {
-  async function playMany(has: { hasClips: boolean }): Promise<void> {
-    const SEQUENCES = 2500;
+  async function playMany(how: Parameters<typeof play>[1], SEQUENCES = 2500): Promise<void> {
     const wrong: Awaited<ReturnType<typeof play>> = [];
     let bad = 0;
     for (let seed = 1; seed <= SEQUENCES; seed++) {
-      const found = [...(await play(seed, has)), ...(await play(seed, { ...has, isOnBadLine: true }))];
+      const found = [...(await play(seed, how)), ...(await play(seed, { ...how, isOnBadLine: true }))];
       if (found.length > 0) bad += 1;
       wrong.push(...found.slice(0, 1));
     }
@@ -754,11 +762,15 @@ describe("any order of presses, answers and failures", () => {
   }
 
   it("ends with the window showing what the list file holds, and that is what the user wanted", async () => {
-    await playMany({ hasClips: false });
+    await playMany({});
   }, 120_000);
 
   it("the same with Live Photos: a clip goes where its photo goes", async () => {
     await playMany({ hasClips: true });
+  }, 120_000);
+
+  it("and with more steps and larger Live Photos, for what takes several presses", async () => {
+    await playMany({ hasClips: true, hasTwins: true, steps: 40 }, 600);
   }, 120_000);
 
   it.each([
@@ -774,6 +786,9 @@ describe("any order of presses, answers and failures", () => {
     [9225, "an Undo after a read that failed", { isOnBadLine: true, steps: 40 }],
     [21021937, "the Undo of Set Action opened a lock of the user's own", { isOnBadLine: true, steps: 40 }],
     [22000817, "the Undo of a decision opened a lock that the decision had not set", { steps: 40 }],
+    [91010015, "the Undo of a Skip brought a clip back marked, its photo stayed", { hasClips: true, steps: 40 }],
+    [6083, "a photo that stayed lost its last clip", { hasClips: true, hasTwins: true, steps: 40 }],
+    [5228, "a mark on a copy took a clip that the user had kept", { hasClips: true, hasTwins: true, steps: 40 }],
   ])("seed %i, which once went wrong unseen: %s", async (seed, _what, how) => {
     expect(await play(seed, how)).toEqual([]);
   });

@@ -1101,6 +1101,26 @@ class TestPostRestore:
         assert _read_is_locked(manifest, str(f1)) is True
         assert _read_is_locked(manifest, str(f2)) is False
 
+    def test_undo_of_a_skip_unmarks_the_row_it_names(self, client_with_roots, tmp_path):
+        """R-REVIEW-7 through HTTP: only the named row loses its delete mark."""
+        client, root = client_with_roots
+        manifest, (f1, f2) = self._locked_skipped_manifest(tmp_path)
+        paths = [str(f1), str(f2)]
+        body = {"manifest_path": str(manifest), "file_paths": paths}
+        client.post("/api/restore", json={**body, "confirmed_locked": paths})
+        marks = [{"file_path": path, "decision": "delete"} for path in paths]
+        client.patch(
+            "/api/decision", json={"manifest_path": str(manifest), "decisions": marks}
+        )
+        client.post("/api/remove", json=body)
+
+        resp = client.post("/api/restore", json={**body, "unmark": [str(f1)]})
+
+        assert resp.status_code == 200, resp.text
+        [group] = resp.json()["groups"]
+        back = {item["file_path"]: item["user_decision"] for item in group["items"]}
+        assert back == {str(f1): "", str(f2): "delete"}
+
     def test_missing_manifest_returns_404(self, client_with_roots, tmp_path):
         client, root = client_with_roots
         resp = client.post("/api/restore", json={

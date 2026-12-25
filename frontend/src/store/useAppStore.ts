@@ -58,12 +58,12 @@ import { unconfirmedLocks } from "../lib/confirmedLocks";
 import { listState } from "../lib/listState";
 import { normalizePrunePref } from "../lib/prune";
 import type { PrunePref } from "../lib/prune";
-import { clipMarkOf, withItsClips } from "../lib/clipsInList";
+import { clipMarkOf } from "../lib/clipsInList";
 import { lockFiles, markWithClips, setRows } from "../lib/patchGroups";
 import { createGroupDecisionActions } from "./groupDecision";
 import { createListOnScreen, textOf } from "./listOnScreen";
 import { aboutFiles, createPresses, isLockRefusal, stoppedByLock } from "./presses";
-import { touch } from "./touches";
+import { tookAlong, touch } from "./touches";
 import { createUndoActions } from "./undoActions";
 import { rowsOf, withoutUnseenDeletes } from "../lib/undoRows";
 import { inOrder, writesOnTheirWay } from "./writeQueue";
@@ -1108,7 +1108,9 @@ export const useAppStore = create<AppStore>()(
           // bring these partners back as well. Only THAT Skip's; a later one gets
           // its own prune.
           const ofSkip = state.execute.prunedAfterSkip;
-          if (ofSkip === null || ofSkip.toastId !== owner) return;
+          const isOfSkip = ofSkip !== null && ofSkip.toastId === owner;
+          tookAlong(manifestPath, answer.pruned, isOfSkip ? ofSkip.toastId : undefined);
+          if (!isOfSkip) return;
           for (const path of answer.pruned) {
             const locked = confirmed.includes(path);
             ofSkip.rows.push({ file_path: path, decision: "", locked });
@@ -1404,7 +1406,7 @@ export const useAppStore = create<AppStore>()(
 
       const undoId = (_toastSeq += 1);
       // The server says which files the pattern finds; not when it refuses.
-      const nameFiles = touch(manifestPath, null, { undoId });
+      const nameFiles = touch(manifestPath, null, { action: { undoId, shown: groupsSeen } });
       await presses.send({
         list: manifestPath,
         files: [],
@@ -1457,7 +1459,7 @@ export const useAppStore = create<AppStore>()(
           if (toast !== null) {
             const seen = rowsOf(groupsSeen, toast.snapshot.map((row) => row.file_path));
             const snapshot = withoutUnseenDeletes(toast.snapshot, seen);
-            state.toast = { ...toast, snapshot: withItsClips(groupsSeen, snapshot), id: undoId };
+            state.toast = { ...toast, snapshot, id: undoId };
           }
         },
       });
@@ -1554,7 +1556,9 @@ export const useAppStore = create<AppStore>()(
           leaveClips: "locked",
         });
         if (!isSaved || !listOnScreen.isOpen(manifestPath)) return;
-        snapshot = withItsClips(seen, snapshot, { clips, made: clipMarkOf(decision) });
+        const wentAlong = new Set(clips);
+        const made = clipMarkOf(decision);
+        snapshot = snapshot.map((row) => (wentAlong.has(row.file_path) ? { ...row, made } : row));
       }
 
       set((state) => {

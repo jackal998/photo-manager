@@ -345,7 +345,11 @@ export function createPresses(set: ImmerSetFn, listOnScreen: ListOnScreen): Pres
   async function send<T>(args: Press<T>): Promise<Outcome> {
     const mine = next();
     const { list, files, sets = () => [], ask, failed, pressed, isTail = false } = args;
-    if (!isTail && args.isUndo !== true && files.length > 0) touch(list, files, args);
+    if (!isTail && args.isUndo !== true && files.length > 0) {
+      const { undoId, isDecision } = args;
+      const action = undoId === undefined ? undefined : { undoId, shown: listOnScreen.shown() };
+      touch(list, files, { action, isDecision });
+    }
     let mySets: ReadonlySet<string> | undefined;
     const own: Sent = {
       at: mine,

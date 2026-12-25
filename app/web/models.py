@@ -60,13 +60,15 @@ class RestoreRequest(BaseModel):
     """Body for POST /api/restore (#909 — the Undo of an immediate Skip).
 
     ``relock`` names the restored rows that come back locked, because the skip
-    cleared a lock they had (#1007).
+    cleared a lock they had (#1007). ``unmark`` names those that come back without
+    their delete mark: a clip whose photo stays by now (R-REVIEW-7).
     """
 
     manifest_path: str
     file_paths: list[str]
     confirmed_locked: list[str] = []
     relock: list[str] = []
+    unmark: list[str] = []
 
 
 class PruneRequest(BaseModel):

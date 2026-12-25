@@ -29,14 +29,13 @@ function madeOf({ kind, decision }: UndoToast): MadeOf {
 }
 
 const changesOf = (toast: UndoToast): FileChange[] =>
-  toast.snapshot.map(({ made, photos, ...before }) => ({
+  toast.snapshot.map(({ made, ...before }) => ({
     before,
     after: made === undefined ? madeOf(toast) : { decision: made, locked: false },
-    photos,
   }));
 
-const touchedAfter = (list: string, toast: UndoToast | null): Touched =>
-  toast === null ? UNTOUCHED : touchedSince(list, toast.id);
+const touchedAfter = (list: string, undoId: number | undefined): Touched =>
+  undoId === undefined ? UNTOUCHED : touchedSince(list, undoId);
 
 const isUndoneBulk = ({ kind }: UndoToast) => kind.startsWith("bulk-");
 
@@ -45,16 +44,23 @@ export function createUndoActions(
   presses: Presses,
   nextToastId: () => number
 ): UndoActions {
-  /** Skipped files come back, and those that the prune after the Skip took along. */
+  /**
+   * Skipped files come back, and those that the prune after the Skip took along.
+   * @param undoId the message of the Skip
+   */
   async function bringBack(
+    undoId: number | undefined,
     changes: () => FileChange[],
     isMine: (toast: UndoToast) => boolean,
     confirmedLocked: readonly string[] = []
   ): Promise<void> {
-    const { manifest, toast } = get();
-    const { path: list, groups } = manifest;
+    const list = get().manifest.path;
     if (list === null) return;
-    const undo = undoOnItsWay(groups, changes, () => touchedAfter(list, toast));
+    const undo = undoOnItsWay(
+      changes,
+      () => touchedAfter(list, undoId),
+      () => get().manifest.groups
+    );
     const setUndoing = (undoing: boolean) => (state: AppStore) => {
       if (state.toast !== null && isMine(state.toast)) state.toast.undoing = undoing;
     };
@@ -79,18 +85,20 @@ export function createUndoActions(
           op: "restore",
           notSaved: stoppedByLock(UNDO),
           relock: relock(),
+          undoId,
         }),
       // The message stays up: it is the only way back.
       failed: setUndoing(false),
       pressed: setUndoing(true),
       send: async (now) => {
-        const { rows } = undo.send(now);
+        const { rows, unmark } = undo.send(now);
         if (rows.length === 0) return null;
         return postRestore({
           manifest_path: list,
           file_paths: rows.map(pathOf),
           ...(confirmedLocked.length > 0 ? { confirmed_locked: [...confirmedLocked] } : {}),
           relock: relock(),
+          ...(unmark === undefined ? {} : { unmark }),
         });
       },
       saved: (answer, now) => (answer === null ? now : answer.groups),
@@ -116,9 +124,9 @@ export function createUndoActions(
 
       const isLockOnly = toast.kind !== "bulk-decision";
       const undo = undoOnItsWay(
-        manifest.groups,
         () => changes,
-        () => touchedAfter(list, toast)
+        () => touchedAfter(list, toast.id),
+        () => get().manifest.groups
       );
       // The Undo of a lock has no opinion on the marks, and sends none.
       const wasLocked = toast.kind === "bulk-unlock";
@@ -187,17 +195,19 @@ export function createUndoActions(
         return rows.map((before) => ({ before, after: "gone" }));
       };
       await bringBack(
+        toast.id,
         () => [...changesOf(toast), ...pruned()],
         ({ id }) => id === toast.id
       );
     },
 
     async restoreToReview(paths, opts = {}) {
-      const { confirmedLocked = [], relock = [] } = opts;
+      const { confirmedLocked = [], relock = [], undoId } = opts;
       // The dialog said a row it named comes back unlocked.
       const isRelocked = (path: string) =>
         relock.includes(path) && !confirmedLocked.includes(path);
       await bringBack(
+        undoId,
         () =>
           paths.map((path) => ({
             before: { file_path: path, decision: "", locked: isRelocked(path) },
