@@ -15,6 +15,7 @@
 import { ApiConflictError } from "../api/client";
 import type { Group } from "../api/types";
 import { filesNotSaved } from "../lib/apiErrorText";
+import { clipsLeftWith } from "../lib/clipsInList";
 import { accumulateConfirmed } from "../lib/confirmedLocks";
 import { NOT_LOADED, textOf, type ListOnScreen, type ListWrite } from "./listOnScreen";
 import { areIn, foundIn, type Found } from "./pressInList";
@@ -118,9 +119,25 @@ export const aboutFiles = (
 });
 
 /**
- * What an answer to the question about marks sends (`setDecisions`): the files that the
- * user has chosen. Their clips go along again by themselves, except the locked ones when
- * only the unlocked files are to change.
+ * What an answer to Execute's question sends. A photo that is left out for its lock
+ * stays, so a clip that was marked with it is left out too.
+ */
+export function answeredExecute(
+  { paths: locked, originalPaths, agreed }: LockConflict,
+  isUnlocking: boolean,
+  groups: readonly Group[]
+) {
+  const scope = originalPaths ?? [];
+  if (isUnlocking) return { scopePaths: scope, confirmedLocked: locked, agreed };
+  const lockedOnes = new Set(locked);
+  const left = new Set([...locked, ...clipsLeftWith(groups, lockedOnes)]);
+  return { scopePaths: scope.filter((path) => !left.has(path)), agreed };
+}
+
+/**
+ * What an answer to the question about marks, or about a Skip, sends (`setDecisions`,
+ * `removeFromList`): the files that the user has chosen. Their clips go along again by
+ * themselves, except the locked ones when only the unlocked files are to change.
  */
 export function answeredMarks(question: LockConflict, isUnlocking: boolean) {
   const { paths: locked, originalPaths, clipPaths = [], pendingDecision = "" } = question;

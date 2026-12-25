@@ -106,6 +106,12 @@ describe("a clip follows its photos", () => {
     expect(outcomes("keep", "keep").named).toEqual(["/fake/x.heic"]);
   });
 
+  it("a photo of it that was skipped stays, although the list does not show it", () => {
+    const items = [live("x"), clip("x", "/fake", { photo_skipped: true })];
+    const { marks } = outcome(items, choiceOf({ "/fake/x.heic": "delete" }));
+    expect(marks).toEqual({ "/fake/x.mov": "keep" });
+  });
+
   it("names the clip on the lowest number, not on the first row", () => {
     const items = [
       photo("x.jpg", { live_capture: "x" }),

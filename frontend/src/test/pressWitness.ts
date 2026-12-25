@@ -16,12 +16,14 @@
 //   - A delete mark that a read of the list brings to the screen, after a read that
 //     failed or after its own answer got lost and another list was opened, has a message
 //     about it next to it, or the Undo of what made it, until the user presses again.
-//   - The clips of Live Photos go where their photos go: see clipWitness.ts.
+//   - The clips of Live Photos go where their photos go: see clipWitness.ts, and for the
+//     moment of Execute executeWitness.ts.
 
-import type { DecisionValue } from "../api/types";
+import type { DecisionValue, ExecuteRequest } from "../api/types";
 import { useAppStore } from "../store/useAppStore";
 import { BroughtMarks, deletesShown, type Kind } from "./broughtMarks";
 import { ClipWitness, marksShown, type MarksShown } from "./clipWitness";
+import { ExecuteWitness, type SavedPress } from "./executeWitness";
 import type { FakeReviewServer, SavedList } from "./fakeReviewServer";
 
 interface Seen {
@@ -33,6 +35,7 @@ interface Seen {
    *  window showed as marked before, as "Done as marked" saves those as they are. */
   named: readonly string[];
   shownBefore: MarksShown;
+  isExecuting: boolean;
   /** What the window showed as marked for delete right after the press. */
   deletes: ReadonlySet<string>;
   /** Of an Undo: the message it belongs to; the press it takes back is one of these. */
@@ -97,6 +100,9 @@ interface MarkRequest {
   handled?: unknown;
 }
 
+/** Of what the list held when he opened it: before the first press. */
+const BEFORE = -1;
+
 const about = (paths: readonly string[], value: string) => `${value}: ${[...paths].sort()}`;
 
 const groupsShown = (): Shown["groups"] =>
@@ -122,6 +128,9 @@ export class PressWitness {
   private lastMarks: Mark[] = [];
   /** By list and file: the mark a press on that file set last. */
   private readonly lastSet = new Map<string, DecisionValue>();
+  /** By list and file: the last press that marked it for delete, and that kept or skipped it. */
+  private readonly ownDeletes = new Map<string, number>();
+  private readonly lastKept = new Map<string, number>();
   private toldAt = -1;
   private lastShown: Shown | null = null;
   /** Set Action shows nothing before its answer: the window is behind until then. */
@@ -147,11 +156,21 @@ export class PressWitness {
   readonly lockedElsewhere = new Set<string>();
   private readonly brought = new BroughtMarks(this.wrong, this.elsewhere);
   private readonly clips: ClipWitness;
+  private readonly executions: ExecuteWitness;
   readonly stop: () => void;
 
   constructor(server: FakeReviewServer) {
     this.clips = new ClipWitness(this.wrong, server.lists);
-    server.lists.forEach((list, name) => this.watch(name, list));
+    this.executions = new ExecuteWitness(
+      server.lists,
+      (list, path) => this.elsewhere.has(`${list} ${path}`),
+      this.isMarkedAlone
+    );
+    server.lists.forEach((list, name) => {
+      const marked = list.rows.filter((row) => row.isVideo && row.decision === "delete");
+      marked.forEach((row) => this.ownDeletes.set(`${name} ${row.path}`, BEFORE));
+      this.watch(name, list);
+    });
     server.onSent = (body) => void this.touchesThen.set(body, this.touches.length);
     server.onLost = (list) => this.brought.answerLost(list);
     this.stop = useAppStore.subscribe((now, before) => {
@@ -212,6 +231,22 @@ export class PressWitness {
     const { path, groups } = useAppStore.getState().manifest;
     const shownBefore = marksShown(groups);
     this.skips.push({ list: path ?? "", paths, shownBefore, touches: this.touches.length });
+    this.photosHaveTheLastWord(path ?? "", paths);
+    paths.forEach((one) => this.lastKept.set(`${path} ${one}`, this.presses.length));
+  }
+
+  /** He has marked this clip by itself, and has not kept or skipped that photo since. */
+  private readonly isMarkedAlone = (list: string, clip: string, still: string): boolean => {
+    const at = this.ownDeletes.get(`${list} ${clip}`);
+    return at !== undefined && at >= (this.lastKept.get(`${list} ${still}`) ?? BEFORE);
+  };
+
+  /** Of a clip that he marked by himself before, a press on its photo says what it does. */
+  private photosHaveTheLastWord(list: string, paths: readonly string[]): void {
+    const along = paths.flatMap((path) => this.clips.clipsOf(list, path));
+    this.lastMarks = this.lastMarks.filter(
+      (mark) => mark.list !== list || !along.includes(mark.path)
+    );
   }
 
   markedElsewhere(list: string, path: string): void {
@@ -248,6 +283,7 @@ export class PressWitness {
       about: "",
       named,
       shownBefore,
+      isExecuting: execute.executeRunning,
       deletes: new Set(),
       agreed,
     });
@@ -272,7 +308,7 @@ export class PressWitness {
     const isAsMarked = kind === "group" && now.groupDecision?.source === "as-marked";
     if (!hasAsked && !isAsMarked && (kind === "mark" || kind === "group")) {
       const { groups } = now.manifest;
-      this.clips.pressed(manifest.groups, groups, chosen ?? null);
+      this.clips.pressed(manifest.groups, groups, chosen ?? null, execute.executeRunning);
     }
     this.presses[at] = {
       kind: hasAsked ? "none" : kind,
@@ -280,6 +316,7 @@ export class PressWitness {
       about: marks ? this.aboutMark(list, marks.paths, marks.value) : "",
       named,
       shownBefore,
+      isExecuting: execute.executeRunning,
       deletes: new Set(deletesShown()),
       offer,
       takesBack,
@@ -317,11 +354,13 @@ export class PressWitness {
       this.lastMarks = this.lastMarks.filter((mark) => mark.list !== list);
       return result;
     }
-    marks.paths.forEach((path) => this.lastSet.set(`${list} ${path}`, marks.value));
-    // Of a clip that he marked by himself before, the photo has the last word now.
-    const along = marks.paths.flatMap((path) => this.clips.clipsOf(list, path));
-    const isSame = (mark: Mark) =>
-      mark.list === list && [...marks.paths, ...along].includes(mark.path);
+    marks.paths.forEach((path) => {
+      this.lastSet.set(`${list} ${path}`, marks.value);
+      if (marks.value === "delete") this.ownDeletes.set(`${list} ${path}`, at);
+      else this.lastKept.set(`${list} ${path}`, at);
+    });
+    this.photosHaveTheLastWord(list, marks.paths);
+    const isSame = (mark: Mark) => mark.list === list && marks.paths.includes(mark.path);
     this.lastMarks = [
       ...this.lastMarks.filter((mark) => !isSame(mark)),
       ...marks.paths.map((path) => ({ list, path, value: marks.value, at })),
@@ -339,6 +378,10 @@ export class PressWitness {
       this.wrong.push(`${path} is "${row.decision}", not "${value}", and nobody said so`);
     }
     this.checkLastPress(server);
+    // As if he pressed Execute now.
+    server.lists.forEach((list, name) => {
+      this.wrong.push(...this.executions.executing(name, list, null));
+    });
   }
 
   /** The last press was about a group, or an Undo: is all it showed in the file, or told? */
@@ -381,7 +424,11 @@ export class PressWitness {
       const wasLocked = new Set(list.rows.filter((r) => r.locked).map((r) => r.path));
       const wasInReview = new Set(list.rows.filter((r) => r.outcome === "").map((r) => r.path));
       this.brought.isAsked();
+      const { scope_paths: scope = null } = body as Partial<ExecuteRequest>;
+      const executed =
+        route === "/api/execute" ? this.executions.executing(name, list, scope) : [];
       const said = answer(route, body); // Throws when it is refused.
+      this.wrong.push(...executed);
       const changes: Changes = new Map(
         list.rows
           .filter((r) => r.decision !== before.get(r.path))
@@ -414,9 +461,12 @@ export class PressWitness {
             by.flatMap((one) => one.named),
             kind === "mark",
             (path) => this.elsewhere.has(`${name} ${path}`),
-            (path) => by.every((one) => one.deletes.has(path))
+            (path) => by.every((one) => one.deletes.has(path) && !this.mayBeLate(one, path))
           );
         }
+      }
+      if (route !== "/api/manifest" && route !== "/api/lock") {
+        this.executions.saved(name, list, wasLocked, this.savedPress(route, body, said));
       }
       if (kind === "undo" && !isLock) this.checkTouched(name, body as MarkRequest & object, before);
       if (route === "/api/restore") {
@@ -426,6 +476,31 @@ export class PressWitness {
       }
       return said;
     };
+  }
+
+  /** Execute was at work, and could skip the photo of this clip for good: the clip may stay. */
+  private mayBeLate({ list, named, shownBefore, isExecuting }: Seen, clip: string): boolean {
+    const onSkip = named.filter((path) => shownBefore.get(path) === "ignore");
+    return isExecuting && onSkip.some((path) => this.clips.clipsOf(list, path).includes(clip));
+  }
+
+  private savedPress(route: string, body: unknown, said: unknown): SavedPress {
+    const kind = kindOf(route, body);
+    const { file_paths = [], action, decisions = [] } = body as Partial<
+      MarkRequest & { action: string }
+    >;
+    const isUndo = kind === "undo" || route === "/api/restore";
+    const press = { isUndo, isGroup: kind === "group", chosen: [], kept: [] };
+    if (route === "/api/remove") return { ...press, kept: file_paths };
+    if (kind === "mark") {
+      return {
+        ...press,
+        chosen: this.lastSavedBy.flatMap((i) => this.presses[i].named),
+        kept: decisions.filter((d) => d.decision !== "delete").map((d) => d.file_path),
+      };
+    }
+    const isKept = kind === "action" && (action === "" || action === "__ignore__");
+    return isKept ? { ...press, kept: (said as { affected_paths: string[] }).affected_paths } : press;
   }
 
   /** An Undo was saved: did it leave alone what was pressed after its action? */

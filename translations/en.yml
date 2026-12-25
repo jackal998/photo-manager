@@ -552,6 +552,9 @@ web:
     file_plural: "files"
     locked_unchanged_singular: "{count} locked file unchanged"
     locked_unchanged_plural: "{count} locked files unchanged"
+    # After Skip now on the photo of a Live Photo that was marked for delete with its clip.
+    clips_freed_singular: "1 clip no longer marked for delete"
+    clips_freed_plural: "{count} clips no longer marked for delete"
     # After an Undo that left files alone, because they were touched since.
     undone: "Undone for {count} {fileWord}"
     undone_group: "Undone: group {g} is open again"

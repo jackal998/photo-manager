@@ -31,6 +31,9 @@ export type MadeOf = "gone" | { decision?: DecisionValue; locked: boolean };
 export interface FileChange {
   before: RowState;
   after: MadeOf;
+  /** The clip of a skipped photo: its group left the list when nothing else was in it.
+   *  The clip itself is still in the review then, and holds what the action made of it. */
+  mayBeHidden?: boolean;
 }
 
 export interface Undo {
@@ -134,7 +137,8 @@ export function undoOf(
     const { before, after } = change;
     const place = isOnePerFile ? i : places.get(before.file_path)!;
     const isDelete = before.decision === "delete";
-    const isHeld = holds[place] ?? (after === "gone" || (leftThen !== undefined && !isDelete));
+    const isOut = after === "gone" || change.mayBeHidden === true;
+    const isHeld = holds[place] ?? (isOut || (leftThen !== undefined && !isDelete));
     // A delete mark comes back only when the press has shown it.
     const isUnseen =
       isDelete && (touched.hasUnknown || leftThen?.has(before.file_path) === true);

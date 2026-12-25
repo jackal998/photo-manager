@@ -274,6 +274,9 @@ export interface UndoToast {
   /** The number the toast reports: rows the write changed; for a group
    *  decision, the files of the group that are marked for delete after it. */
   affectedCount: number;
+  /** "skip-now" only: clips of the skipped photos that lost their delete mark. They are
+   *  still in the review, so they are not in `affectedCount`. */
+  freedCount?: number;
   /** "undone" only: files left alone because they were touched since. */
   leftCount?: number;
   /** Group decision only: files kept, and all files of the group. */
@@ -426,8 +429,8 @@ export interface LockConflict {
    */
   pendingDecision?: DecisionValue;
   /**
-   * ``op === "decision"``: those of ``originalPaths`` that are clips and only go along
-   * with their photos. The answer does not name them as files the user has chosen.
+   * ``op === "decision"`` or ``"remove"``: those of ``originalPaths`` that are clips and
+   * only go along with their photos. The answer does not name them as files the user has chosen.
    */
   clipPaths?: string[];
   /**
@@ -446,6 +449,9 @@ export interface LockConflict {
   undoable?: boolean;
   /** `op === "restore"`: the rows the re-send locks again (#1007). */
   relock?: string[];
+  /** `op === "restore"`: the clips among `originalPaths` that the Skip has freed, and
+   *  that get their delete mark back. */
+  freed?: string[];
 }
 
 /** Prune prompt state — the unlocked buckets shown in the confirmation dialog. */
@@ -841,7 +847,7 @@ export interface AppActions {
   removeFromList(
     paths: string[],
     confirmedLocked?: string[],
-    opts?: { undoable?: boolean }
+    opts?: { undoable?: boolean; leaveClips?: string[] }
   ): Promise<void>;
 
   /**
@@ -1052,7 +1058,7 @@ export interface AppActions {
    */
   restoreToReview(
     paths: string[],
-    opts?: { confirmedLocked?: string[]; relock?: string[]; undoId?: number }
+    opts?: { confirmedLocked?: string[]; relock?: string[]; freed?: string[]; undoId?: number }
   ): Promise<void>;
 
   /** Clear the toast (its timer expired, or Undo finished). */

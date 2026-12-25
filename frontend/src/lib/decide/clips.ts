@@ -13,7 +13,13 @@ import { markOf, savedMark } from "./types";
 /** What the rule reads of a file. */
 export type ClipRow = Pick<
   FileRow,
-  "file_path" | "folder" | "media_type" | "user_decision" | "is_locked" | "live_capture"
+  | "file_path"
+  | "folder"
+  | "media_type"
+  | "user_decision"
+  | "is_locked"
+  | "live_capture"
+  | "photo_skipped"
 >;
 
 export interface Clip<Row extends ClipRow = DecideRow> {
@@ -51,8 +57,9 @@ export function splitClips<Row extends ClipRow>(items: readonly Row[]): SplitGro
   return { pictures, clips };
 }
 
-/** What a clip does when nothing but its own photos counts. */
+/** What a clip does when nothing but its own photos counts, a skipped one included. */
 function followedMark(clip: Clip<ClipRow>, choice: Choice): Mark {
+  if (clip.row.photo_skipped) return "keep";
   return clip.photoPaths.every((path) => markOf(choice, path) === "delete")
     ? "delete"
     : "keep";

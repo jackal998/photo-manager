@@ -55,7 +55,7 @@ from infrastructure.decision_log import (
 )
 from infrastructure.decision_log import read as read_decision_log
 from infrastructure.utils import get_exif_datetime_original, get_filesystem_creation_datetime
-from scanner.media import SKIP_DIRECTORIES
+from scanner.media import SKIP_DIRECTORIES, is_video
 
 
 def _connect(path: str) -> sqlite3.Connection:
@@ -76,6 +76,13 @@ _REVIEW_STATE_SQL = """
 SELECT source_path, group_id, user_decision, is_locked, group_handled
 FROM   migration_manifest
 WHERE  outcome = '' AND group_id <> ''
+"""
+
+# The files of Live Photos that the user has skipped: they stay on the disk.
+_SKIPPED_LIVE_SQL = """
+SELECT group_id, source_path, content_identifier
+FROM   migration_manifest
+WHERE  outcome = 'ignored' AND group_id <> '' AND content_identifier <> ''
 """
 
 # One group's rows in the review, for a decision on the whole group.
@@ -275,6 +282,7 @@ UPDATE migration_manifest
        executed = :executed,
        is_locked = :lock_after,
        user_decision = CASE WHEN :unmark = 1 AND user_decision = 'delete' THEN ''
+                            WHEN :mark = 1 AND COALESCE(user_decision, '') = '' THEN 'delete'
                             ELSE user_decision END
  WHERE {ROWS_OF_PATH}
    AND outcome = :from_outcome
@@ -487,6 +495,15 @@ def _folder_of(source_path: str) -> str:
         folder = str(Path(source_path).parent) + os.sep
         _FOLDER_STRINGS[key] = folder
     return folder
+
+
+def _live_photos(rows: Iterable[tuple[str, str, str]]) -> set[tuple[str, str, str]]:
+    """``(group, folder, ContentIdentifier)`` of the photos among these files."""
+    return {
+        (group_id, _folder_of(path), capture)
+        for group_id, path, capture in rows
+        if not is_video(path)
+    }
 
 
 def _photo_record(row: tuple, group_number: int) -> PhotoRecord:
@@ -727,6 +744,20 @@ class ManifestTxn:
             found.update(row[0] for row in self._conn.execute(sql, chunk))
         return found
 
+    def in_review(self, paths: Iterable[str], decision: str) -> list[str]:
+        """Those of ``paths`` that are still in the review and hold this decision."""
+        wanted = list(dict.fromkeys(paths))
+        found: set[str] = set()
+        for start in range(0, len(wanted), _PATH_CHUNK):
+            chunk = wanted[start:start + _PATH_CHUNK]
+            sql = (
+                "SELECT source_path FROM migration_manifest "
+                "WHERE outcome = '' AND COALESCE(user_decision, '') = ? "
+                f"AND source_path IN ({', '.join('?' * len(chunk))})"
+            )
+            found.update(row[0] for row in self._conn.execute(sql, (decision, *chunk)))
+        return [path for path in wanted if path in found]
+
     def group_rows(self, group_id: str) -> list[tuple[str, str, bool, bool]]:
         """``(path, decision, locked, handled)`` of the group's rows in the review."""
         return [
@@ -754,6 +785,7 @@ class ManifestTxn:
         confirmed: Collection[str],
         relock: Collection[str] = (),
         unmark: Collection[str] = (),
+        mark: Collection[str] = (),
     ) -> int:
         """Move rows from ``from_outcome`` to ``to_outcome``. Returns rows changed.
 
@@ -762,7 +794,8 @@ class ManifestTxn:
         locks in ``from_outcome`` count). Then the guarded UPDATE runs, one
         statement per row, with ``executed`` derived from the target outcome.
         A moved row ends unlocked unless ``relock`` names it (#1007). It keeps
-        its mark, but not a delete mark when ``unmark`` names it.
+        its mark, but not a delete mark when ``unmark`` names it; a row without a
+        mark that ``mark`` names gets a delete mark.
         """
         batch = list(paths)
         confirmed_set = frozenset(confirmed)
@@ -772,12 +805,14 @@ class ManifestTxn:
         executed = int(to_outcome == "deleted")
         relock_set = frozenset(relock)
         unmark_set = frozenset(unmark)
+        mark_set = frozenset(mark)
         params = [
             {
                 "to_outcome": to_outcome,
                 "executed": executed,
                 "lock_after": int(path in relock_set),
                 "unmark": int(path in unmark_set),
+                "mark": int(path in mark_set),
                 "from_outcome": from_outcome,
                 "confirmed": int(path in confirmed_set),
                 "path": path,
@@ -1162,6 +1197,7 @@ class ManifestRepository:
         conn = _connect(manifest_path)
         try:
             all_rows = conn.execute(_LOAD_ALL_SQL).fetchall()
+            skipped_photos = _live_photos(conn.execute(_SKIPPED_LIVE_SQL))
         finally:
             conn.close()
 
@@ -1185,7 +1221,11 @@ class ManifestRepository:
             group_number += 1
             for row in db_rows:
                 try:
-                    yield _photo_record(row, group_number)
+                    record = _photo_record(row, group_number)
+                    if skipped_photos and is_video(record.file_path):
+                        photo = (gid, record.folder_path, record.content_identifier)
+                        record.photo_skipped = photo in skipped_photos
+                    yield record
                 except Exception as exc:  # pylint: disable=broad-exception-caught
                     logger.warning("Skipping {}: {}", row[1], exc)
 

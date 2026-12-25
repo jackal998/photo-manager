@@ -49,11 +49,16 @@ class ExecuteRequest(BaseModel):
 
 
 class RemoveRequest(BaseModel):
-    """Body for POST /api/remove."""
+    """Body for POST /api/remove.
+
+    ``unmark`` names files that stay in the review and lose their delete mark: the
+    clips of the photos that are skipped (R-REVIEW-7).
+    """
 
     manifest_path: str
     file_paths: list[str]
     confirmed_locked: list[str] = []
+    unmark: list[str] = []
 
 
 class RestoreRequest(BaseModel):
@@ -61,7 +66,9 @@ class RestoreRequest(BaseModel):
 
     ``relock`` names the restored rows that come back locked, because the skip
     cleared a lock they had (#1007). ``unmark`` names those that come back without
-    their delete mark: a clip whose photo stays by now (R-REVIEW-7).
+    their delete mark: a clip whose photo stays by now (R-REVIEW-7). ``mark`` names the
+    clips that the skip had freed and that get their delete mark back; one that is
+    still in the review need not be in ``file_paths``.
     """
 
     manifest_path: str
@@ -69,6 +76,7 @@ class RestoreRequest(BaseModel):
     confirmed_locked: list[str] = []
     relock: list[str] = []
     unmark: list[str] = []
+    mark: list[str] = []
 
 
 class PruneRequest(BaseModel):
@@ -259,6 +267,8 @@ class BulkDecideResult(BaseModel):
     matched: int
     affected_paths: list[str]
     action_applied: str
+    # Clips that lost their delete mark, because the action keeps or skips their photo.
+    freed_clips: list[str] = []
     # The whole list, which replaces the one shown; empty when ``changed`` is given.
     groups: list[Any]
     # The files the action changed; the rest of the list is as the window shows it.

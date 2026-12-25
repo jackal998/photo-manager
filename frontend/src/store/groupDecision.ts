@@ -6,6 +6,7 @@
 
 import { ApiConflictError, decideGroup as postDecideGroup, patchDecisions } from "../api/client";
 import type { Group, RowState } from "../api/types";
+import { filesNotSaved } from "../lib/apiErrorText";
 import { undoneToast } from "../lib/bulkApplyToast";
 import {
   asMarkedState,
@@ -18,7 +19,12 @@ import {
   rowState,
   type GroupState,
 } from "../lib/groupState";
-import { withClips, withLockedLeft } from "../lib/clipsInList";
+import {
+  clipsMarkedAlone,
+  withClips,
+  withLockedLeft,
+  withoutFreedClips,
+} from "../lib/clipsInList";
 import { groupNeedsLook } from "../lib/needsLook";
 import { decideGroupOf, setRows } from "../lib/patchGroups";
 import {
@@ -239,6 +245,7 @@ export function createGroupDecisionActions(
         state.groupDecision = { ...sent.saved, undoing: state.groupDecision.undoing };
       },
       change: decideGroupOf(filePaths[0], wanted, confirmedLocked),
+      mustKnow: clipsMarkedAlone(items, wanted.deletePaths).length > 0,
       pressed: (state) => {
         if (!isReported) return;
         state.groupDecision = decision;
@@ -249,10 +256,11 @@ export function createGroupDecisionActions(
         [had, hadHandled] = [rowsOf(undoTo, filePaths), groupOf(now, filePaths)?.handled === true];
         // A lock that may have been there before is not one that this decision has set.
         if (!isKnown) had = had.map((row) => ({ ...row, locked: row.locked || endsLocked(row) }));
+        const rowsNow = groupOf(now, filePaths)?.items ?? [];
         const saved = await postDecideGroup({
           manifest_path: manifestPath,
           file_paths: filePaths,
-          delete_paths: [...wanted.deletePaths],
+          delete_paths: withoutFreedClips(items, rowsNow, wanted.deletePaths),
           lock_paths: [...wanted.lockPaths],
           confirmed_locked: [...confirmedLocked],
         }).catch((error: unknown) => {
@@ -272,6 +280,9 @@ export function createGroupDecisionActions(
       done: (state, saved) => {
         if (state.groupDecision?.id !== id) return;
         state.groupDecision = { ...saved, undoing: state.groupDecision.undoing };
+        const isMarked = new Set(saved.after.filter(isDelete).map(pathOf));
+        const freed = decision.after.filter((row) => isDelete(row) && !isMarked.has(row.file_path));
+        if (freed.length > 0) state.manifest.error ??= filesNotSaved(freed.length);
       },
     });
     if (
@@ -472,6 +483,7 @@ function withoutLost(set: string[], shown: GroupDecision, saved: GroupDecision):
 }
 
 const pathOf = (row: RowState) => row.file_path;
+const isDelete = (row: RowState) => row.decision === "delete";
 
 function resultOf(outcome: Outcome): GroupDecisionResult {
   if (outcome.is === "saved") return { ok: true };

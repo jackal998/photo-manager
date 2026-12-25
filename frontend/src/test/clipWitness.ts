@@ -2,7 +2,7 @@
 // in its own words and nothing of the code that follows it:
 //
 //   - No press on a photo, and no decision for a group, marks a clip while a still of it
-//     in its folder stays, nor the last clip while a copy of the photo stays anywhere in
+//     in its folder stays, a skipped one included, nor the last clip while a copy of the photo stays anywhere in
 //     the group. That holds on the screen and in the file.
 //   - When a press marks the last still of a clip, the clip is marked too: by the same
 //     press on the screen, and by the same request in the file. A clip that is locked,
@@ -45,6 +45,8 @@ interface File {
   capture: string | null;
   decision: DecisionValue;
   isLocked: boolean;
+  /** Of a clip: a still of it in its folder was skipped, so it is on the disk. */
+  isPhotoSkipped: boolean;
 }
 
 const filesOf = (groups: readonly Group[]): File[][] =>
@@ -56,6 +58,7 @@ const filesOf = (groups: readonly Group[]): File[][] =>
       capture: row.live_capture ?? null,
       decision: row.user_decision,
       isLocked: row.is_locked,
+      isPhotoSkipped: row.photo_skipped === true,
     }))
   );
 
@@ -105,14 +108,22 @@ export class ClipWitness {
     return paths.filter((path) => !along.has(path));
   }
 
-  /** @param named the files the user pressed on; null: he decided a whole group */
+  /**
+   * @param named the files the user pressed on; null: he decided a whole group
+   * @param isExecuting Execute is at work, and skips the photos on Skip for good: a delete
+   *   mark can come too late for one, so its clip may stay
+   */
   pressed(
     before: readonly Group[],
     after: readonly Group[],
-    named: readonly string[] | null
+    named: readonly string[] | null,
+    isExecuting: boolean
   ): void {
+    const files = filesOf(before).flat();
     const isMark = named !== null;
-    this.compare(filesOf(before).flat(), filesOf(after), named ?? [], isMark, "on the screen");
+    const mayBeLate = (path: string) =>
+      isExecuting && files.some((file) => file.path === path && file.decision === "ignore");
+    this.compare(files, filesOf(after), named ?? [], isMark, "on the screen", mayBeLate);
   }
 
   /**
@@ -192,7 +203,7 @@ export class ClipWitness {
       const isOthers = capture.some((file) => isExcused(file.path));
       if (named.includes(clip.path) || isOthers || !wasMarked.has(clip.path)) continue;
       const tell = (what: string) => void this.wrong.push(`${clip.path} ${what} ${where}`);
-      const isGone = own.every(isMarked);
+      const isGone = own.every(isMarked) && !clip.isPhotoSkipped;
       const isPressGone = isGone && own.some((still) => wasMarked.get(still.path) === false);
       const othersStayed = capture.some(
         (file) => file.isVideo && file !== clip && wasMarked.get(file.path) === false

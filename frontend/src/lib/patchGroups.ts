@@ -1,7 +1,7 @@
 // Changes to a few files of a long list. Pure: the groups that do not change stay
 // the same objects, so nothing on the screen but the changed rows is drawn again.
 import type { FileRow, Group, RowState } from "../api/types";
-import { clipMarkOf, clipsAlong, groupsWithLive } from "./clipsInList";
+import { clipMarkOf, clipsAlong, clipsOf, groupsWithLive } from "./clipsInList";
 import { onePerFile, rowsAfter, type GroupState } from "./groupState";
 
 /** Gives the list with one change in it. */
@@ -117,11 +117,11 @@ export function markWithClips(
   const files = marksFor(paths, decision, confirmedLocked);
   const mark = (clips: readonly string[]) =>
     patchedBy(new Map([...files, ...marksFor(clips, goesTo, confirmedLocked)]));
-  const clipsOf = (groups: readonly Group[]) =>
+  const alongIn = (groups: readonly Group[]) =>
     groupsWithLive(groups, named).flatMap(({ items }) =>
       clipsAlong(items, named, decision, stays)
     );
-  const seen = clipsOf(live);
+  const seen = alongIn(live);
   // Also a clip that a press before this one has marked: that one may not get saved.
   const seenMarked = new Set(
     [...seen, ...live.flatMap(({ items }) => items.filter((row) => row.user_decision === "delete"))]
@@ -132,9 +132,25 @@ export function markWithClips(
     from: shown,
     clips: seen,
   };
+  // The photo can turn out to be skipped already. It stays then, and its clip is not marked.
+  const ofNamed = new Set(goesTo === "" ? live.flatMap(({ items }) => clipsOf(items, named)) : []);
+  const ofSkipped = (groups: readonly Group[]) =>
+    ofNamed.size === 0
+      ? []
+      : groups.flatMap(({ items }) =>
+          items.filter(
+            (row) =>
+              row.photo_skipped === true &&
+              row.user_decision === "delete" &&
+              ofNamed.has(row.file_path) &&
+              !stays(row)
+          )
+        );
   const lookAt = (groups: Group[]) => {
     if (last.from !== groups) {
-      const clips = clipsOf(groups);
+      const along = alongIn(groups);
+      const others = ofSkipped(groups).filter((row) => !along.includes(row));
+      const clips = [...along, ...others];
       // A clip can also come back only now, by an Undo of its Skip: it is freed as well.
       // When it is locked, the user has not been asked about it.
       const isShown = (row: FileRow) =>

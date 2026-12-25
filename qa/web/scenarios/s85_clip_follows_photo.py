@@ -15,6 +15,8 @@ are made in a temp folder; Execute sends some of them to the recycle bin.
   2. The Delete button of the row does the same, and its Keep button frees both.
      Then the marked clip is dropped from the review, its photo goes back to Keep, and the
      drop is undone: the clip comes back into the list without its delete mark.
+     Then the marked photo is dropped from the review: it stays on the disk, so its clip
+     loses its mark, the message says so, and the Undo marks both again.
   3. "Keep best · delete rest" marks the other Live Photo with its clip.
   4. A locked clip: the question names it. "Unlocked only" marks the photo alone.
   5. Execute deletes the marked photos and clips. The kept ones and the locked clip stay.
@@ -158,6 +160,26 @@ def _undo_of_skip_now(page, db_path: str) -> None:
     assert _marked(db_path) == ["a1.jpg", "a1.mov"]
 
 
+def _skip_now_of_the_photo(page, db_path: str) -> None:
+    """Still step 2, on group 1. It begins and ends with the photo marked."""
+    photo = page.get_by_test_id(row_file_testid("1", "a1.jpg"))
+    right_click_row(page, row_file_testid("1", "a1.jpg"))
+    with page.expect_response(lambda r: "/api/remove" in r.url):
+        click_context_item(page, CTX_SET_ACTION_REMOVE)
+    expect(photo).to_have_count(0)
+    print(f"probe_status: s85 after Skip now on a1.jpg = {_marked(db_path)}")
+    assert _marked(db_path) == [], "the skipped photo stays, so its clip must not be deleted"
+    _expect_mark(page, 1, "a1.mov", "none")
+    toast = page.get_by_test_id(MAIN_TOAST)
+    expect(toast).to_contain_text("1 clip no longer marked for delete")
+    toast.hover()  # It stays while the pointer is on it.
+    with page.expect_response(lambda r: "/api/restore" in r.url):
+        page.get_by_test_id(MAIN_TOAST_UNDO).click()
+    expect(photo).to_have_count(1)
+    assert _marked(db_path) == ["a1.jpg", "a1.mov"], "Undo must mark the photo and the clip again"
+    _expect_mark(page, 1, "a1.mov", "delete")
+
+
 def _keep_best(page, db_path: str) -> None:
     """Step 3, on group 2."""
     with page.expect_response(lambda r: "/api/action/decide-group" in r.url) as answer:
@@ -204,6 +226,7 @@ def run(*, base_url: str) -> None:
             _toolbar_and_undo(page, db_path, writes)
             _row_buttons(page, db_path)
             _undo_of_skip_now(page, db_path)
+            _skip_now_of_the_photo(page, db_path)
             _keep_best(page, db_path)
             _locked_clip(page, db_path)
 

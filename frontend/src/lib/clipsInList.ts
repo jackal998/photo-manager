@@ -45,8 +45,10 @@ export function clipsAlong(
   stays: (row: FileRow) => boolean
 ): FileRow[] {
   const toDelete = decision === "delete";
+  // A photo that is kept or skipped once more stays: that is the last word, also about a
+  // clip that the user had marked by itself before.
   const changed = items.filter(
-    (row) => isLivePhoto(row) && named.has(row.file_path) && isMarked(row) !== toDelete
+    (row) => isLivePhoto(row) && named.has(row.file_path) && !(toDelete && isMarked(row))
   );
   if (changed.length === 0) return [];
   const captures = new Set(changed.map((row) => row.live_capture));
@@ -138,6 +140,100 @@ export function withLockedLeft(
 ): GroupState {
   if (lockedPaths.length === 0) return wanted;
   return withClips(items, withoutLocked(items, wanted, lockedPaths), (row) => row.is_locked);
+}
+
+/**
+ * The clips that are marked with photos that will stay after all: Execute leaves these
+ * photos out for their lock. A clip that the user has marked by itself is not one.
+ */
+export function clipsLeftWith(groups: readonly Group[], left: Paths): string[] {
+  return groupsWithLive(groups, left).flatMap(({ items }) => {
+    const split = splitClips(onePerFile(items));
+    const marks = marksOf(split.pictures);
+    const follow = (choice: typeof marks) => clipMarks(split, choice, () => false);
+    const [asMarked, asLeft] = [
+      follow(marks),
+      follow(new Map([...marks].map(([path, mark]) => [path, left.has(path) ? "keep" : mark]))),
+    ];
+    return split.clips
+      .map(({ row }) => row)
+      .filter(({ file_path }) => asMarked.get(file_path) === "delete" && asLeft.get(file_path) === "keep")
+      .filter(isMarked)
+      .map((row) => row.file_path);
+  });
+}
+
+/**
+ * The clips that a decision for the group leaves marked although a photo of them stays, as
+ * the user has marked them by themselves, or because of their lock.
+ */
+export function clipsMarkedAlone(
+  items: readonly FileRow[],
+  deletePaths: readonly string[]
+): FileRow[] {
+  const deletes = new Set(deletePaths);
+  const besideAPhoto = splitClips(items)
+    .clips.filter(
+      ({ row, photoPaths }) =>
+        deletes.has(row.file_path) && photoPaths.some((path) => !deletes.has(path))
+    )
+    .map(({ row }) => row);
+  const ofASkipped = items.filter(
+    (row) => row.photo_skipped === true && isMarked(row) && deletes.has(row.file_path)
+  );
+  return [...besideAPhoto, ...ofASkipped];
+}
+
+/**
+ * A press just before the decision, whose answer had not come yet, can have kept or
+ * skipped a photo and freed its clip: the decision does not mark that clip again. Or that
+ * press has marked the photo, and the decision takes it back: its clip goes back with it.
+ * @param shown the group as the user saw it when he decided
+ * @param now the group as the server has it when the decision is sent
+ */
+export function withoutFreedClips(
+  shown: readonly FileRow[],
+  now: readonly FileRow[],
+  deletePaths: readonly string[]
+): string[] {
+  const alone = new Set(
+    [shown, now].flatMap((items) =>
+      clipsMarkedAlone(items, deletePaths).map((row) => row.file_path)
+    )
+  );
+  if (alone.size === 0) return [...deletePaths];
+  const deletes = new Set(deletePaths);
+  const takenBack = new Set(
+    now.filter((row) => isMarked(row) && !deletes.has(row.file_path)).map((row) => row.file_path)
+  );
+  const freed = new Set([
+    ...now.filter((row) => !isMarked(row)).map((row) => row.file_path),
+    ...clipsOf(now, takenBack),
+  ]);
+  return deletePaths.filter((path) => !(alone.has(path) && freed.has(path)));
+}
+
+/** The clips of these photos of a group, marked or not. */
+export function clipsOf(items: readonly FileRow[], photos: Paths): string[] {
+  return splitClips(items)
+    .clips.filter(({ photoPaths }) => photoPaths.some((path) => photos.has(path)))
+    .map(({ row }) => row.file_path);
+}
+
+/**
+ * The clips whose photo is on Skip. While Execute runs it takes such a photo out of the
+ * review for good, so a delete mark on the photo can come too late, and must not take its
+ * clip along.
+ */
+export function clipsOnSkip(groups: readonly Group[], named: Paths): Set<string> {
+  return new Set(
+    groupsWithLive(groups, named).flatMap(({ items }) => {
+      const skipped = new Set(
+        items.filter((row) => row.user_decision === "ignore").map((row) => row.file_path)
+      );
+      return clipsOf(items, skipped);
+    })
+  );
 }
 
 /** What a press makes of the clips that go along with its photos. */

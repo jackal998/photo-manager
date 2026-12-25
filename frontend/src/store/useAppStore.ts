@@ -58,7 +58,7 @@ import { unconfirmedLocks } from "../lib/confirmedLocks";
 import { listState } from "../lib/listState";
 import { normalizePrunePref } from "../lib/prune";
 import type { PrunePref } from "../lib/prune";
-import { clipMarkOf } from "../lib/clipsInList";
+import { clipMarkOf, clipsOnSkip } from "../lib/clipsInList";
 import { lockFiles, markWithClips, setRows } from "../lib/patchGroups";
 import { createGroupDecisionActions } from "./groupDecision";
 import { createListOnScreen, textOf } from "./listOnScreen";
@@ -402,15 +402,20 @@ export const useAppStore = create<AppStore>()(
       const { groups: shown } = get().manifest;
       // Every mark on chosen files comes through here, and so do the clips of the Live
       // Photos among them: in the same request, or a photo could go without its clip.
+      const isTooLate = decision === "delete" && get().execute.executeRunning;
+      const left = new Set([
+        ...(Array.isArray(leaveClips) ? leaveClips : []),
+        ...(isTooLate ? clipsOnSkip(shown, new Set(paths)) : []),
+      ]);
       const markOn = (stays: (row: FileRow) => boolean) =>
         markWithClips(shown, paths, decision, confirmedLocked, stays);
-      const left = new Set(Array.isArray(leaveClips) ? leaveClips : []);
-      let mark = markOn((row) => left.has(row.file_path));
+      const isLeft = (row: FileRow) => left.has(row.file_path);
+      let mark = markOn(isLeft);
       let lockedClips: string[] = [];
       if (leaveClips === "locked") {
         const isLocked = (row: FileRow) => row.is_locked;
         lockedClips = mark.clipsIn(shown).filter(isLocked).map((row) => row.file_path);
-        if (lockedClips.length > 0) mark = markOn(isLocked);
+        if (lockedClips.length > 0) mark = markOn((row) => isLocked(row) || isLeft(row));
       }
       const clips = mark.clipsIn(shown).map((row) => row.file_path);
       const files = clips.length > 0 ? [...paths, ...clips] : paths;
@@ -899,6 +904,14 @@ export const useAppStore = create<AppStore>()(
       // actually in the review count — they are what the toast reports and
       // what Undo puts back.
       const snapshot: KeepBestSnapshotRow[] = [];
+      // A skipped photo stays on the disk, so its clip loses its delete mark as when the
+      // photo is kept: by the same rule, in the same request, and with the same Undo.
+      const { groups: shown } = get().manifest;
+      const left = new Set(opts.leaveClips ?? []);
+      const mark = markWithClips(shown, paths, "", confirmedLocked, (row) => left.has(row.file_path));
+      const clipsIn = (groups: Group[]) => mark.clipsIn(groups).map((row) => row.file_path);
+      const files = [...paths, ...clipsIn(shown)];
+      let freed: KeepBestSnapshotRow[] = [];
       if (opts.undoable === true) {
         const wanted = new Set(paths);
         for (const group of get().manifest.groups) {
@@ -921,18 +934,28 @@ export const useAppStore = create<AppStore>()(
         list: manifestPath,
         files: paths,
         undoId,
+        // A clip depends on the marks of its photos, so those have to be known.
+        mustKnow: mark.isAboutClips,
         ask: (refusal) =>
           presses.ask({
-            ...aboutFiles(manifestPath, paths, refusal.lockedPaths ?? [], confirmedLocked),
+            ...aboutFiles(manifestPath, files, refusal.lockedPaths ?? [], confirmedLocked),
             op: "remove",
             undoable: opts.undoable === true,
+            ...(files.length > paths.length ? { clipPaths: clipsIn(shown) } : {}),
           }),
-        send: () =>
-          postRemove({
+        send: (groups, undoTo) => {
+          const clips = clipsIn(groups);
+          const seen = rowsOf(shown, clips);
+          freed = withoutUnseenDeletes(rowsOf(undoTo, clips), seen)
+            .filter((row) => row.decision === "delete")
+            .map((row) => ({ ...row, made: "" }));
+          return postRemove({
             manifest_path: manifestPath,
             file_paths: paths,
             confirmed_locked: confirmedLocked,
-          }),
+            ...(clips.length > 0 ? { unmark: clips } : {}),
+          });
+        },
         saved: (answer) => answer.groups,
         done: (state) => {
           // Removed rows are gone — clear any selection referencing them.
@@ -949,8 +972,9 @@ export const useAppStore = create<AppStore>()(
             groupNumber: null,
             decision: null,
             affectedCount: snapshot.length,
+            freedCount: freed.length,
             lockedCount: 0,
-            snapshot,
+            snapshot: [...snapshot, ...freed],
             undoing: false,
           };
           state.execute.prunedAfterSkip = { toastId: undoToastId, rows: [] };
@@ -1436,7 +1460,7 @@ export const useAppStore = create<AppStore>()(
             preview: false,
             shown_state: listState(groups),
           });
-          nameFiles(answer.affected_paths);
+          nameFiles([...answer.affected_paths, ...(answer.freed_clips ?? [])]);
           return answer;
         },
         saved: ({ changed, groups }, shown) => (changed ? setRows(changed)(shown) : groups),

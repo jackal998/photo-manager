@@ -14,7 +14,7 @@ import {
 import { PressWitness } from "../test/pressWitness";
 import { withLockedLeft } from "../lib/clipsInList";
 import { findGroup } from "../lib/groupState";
-import { answeredMarks, stillStands } from "./presses";
+import { answeredExecute, answeredMarks, stillStands } from "./presses";
 import { useAppStore } from "./useAppStore";
 
 const LIST = "/data/scan.db";
@@ -510,22 +510,23 @@ class RandomUser {
         return marks.paths.length > 0 && this.mark(marks.paths, marks.decision, marks.opts);
       }
       if (op === "remove") {
-        const names = yes ? all : unlocked;
+        const names = answeredMarks(question, yes).paths;
+        const { undoable } = rest;
         this.witness.skipping(names);
-        return store().removeFromList(names, yes ? paths : [], rest);
+        return yes
+          ? store().removeFromList(names, paths, { undoable })
+          : store().removeFromList(names, [], { undoable, leaveClips: paths });
       }
       if (op === "restore") {
         return store().restoreToReview(yes ? all : unlocked, {
           confirmedLocked: yes ? paths : [],
           relock: rest.relock,
+          freed: rest.freed,
           undoId: rest.undoId,
         });
       }
       if (op === "execute") {
-        const { agreed } = rest;
-        return this.execute(
-          yes ? { scopePaths: all, confirmedLocked: paths, agreed } : { scopePaths: unlocked, agreed }
-        );
+        return this.execute(answeredExecute(question, yes, store().manifest.groups));
       }
       const decide = {
         ...rest.decide!,
@@ -789,6 +790,10 @@ describe("any order of presses, answers and failures", () => {
     [91010015, "the Undo of a Skip brought a clip back marked, its photo stayed", { hasClips: true, steps: 40 }],
     [6083, "a photo that stayed lost its last clip", { hasClips: true, hasTwins: true, steps: 40 }],
     [5228, "a mark on a copy took a clip that the user had kept", { hasClips: true, hasTwins: true, steps: 40 }],
+    [302312, "Keep on a photo that turned out to be skipped left its clip marked", { hasClips: true, hasTwins: true, isOnBadLine: true, steps: 40 }],
+    [400132, "the same with a clip that the window had not shown as marked", { hasClips: true, hasTwins: true, isOnBadLine: true, steps: 40 }],
+    [507710, "a group decision marked the clip of a skipped photo again", { hasClips: true, isOnBadLine: true, steps: 40 }],
+    [503060, "a group decision took a photo back and left its clip marked", { hasClips: true, isOnBadLine: true, steps: 40 }],
   ])("seed %i, which once went wrong unseen: %s", async (seed, _what, how) => {
     expect(await play(seed, how)).toEqual([]);
   });

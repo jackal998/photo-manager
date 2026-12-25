@@ -36,7 +36,7 @@ from core.app_service.lock_gate import (
 from core.app_service.path_safety import is_under_roots
 from infrastructure.delete_service import DeleteService
 from infrastructure.logging import write_delete_log
-from infrastructure.manifest_repository import DeleteSession, ManifestRepository
+from infrastructure.manifest_repository import DecisionWrite, DeleteSession, ManifestRepository
 
 # A9 (D6): reasons for a delete row left alone by the pre-call re-check. They
 # go in the existing ``failed`` list, which already carries per-row reasons for
@@ -174,15 +174,31 @@ def _transition_outcome(
     named: Collection[str] | None = None,
     relock: Collection[str] = (),
     unmark: Collection[str] = (),
+    unmark_staying: Collection[str] = (),
+    mark: Collection[str] = (),
 ) -> int:
     """Plan, refuse and write one outcome transition in one IMMEDIATE txn (A4).
 
     ``verb`` is the decision-log verb for the write (WP-D), required.
+
+    Two sets are clips of Live Photos (R-REVIEW-7). ``unmark_staying`` stay in the
+    review and lose their delete mark, because their photo stays on the disk. ``mark``
+    get it back with their photo; when they stayed in the review, they are written
+    here and counted, and else with the transition.
     """
-    if not paths:
+    if not paths and not mark:
         return 0
     with repo.write_txn(manifest_path, verb=verb) as tx:
-        return apply_gated_transition(
+        moved = set(paths)
+        freed = [p for p in tx.in_review(unmark_staying, "delete") if p not in moved]
+        marked = tx.in_review(mark, "")
+        # Together, so that one question names every locked file.
+        scope = [*freed, *marked, *(paths if from_outcome == "" else ())]
+        refuse_gated_outcome(tx, scope, verdict, outcome="", named=named)
+        writes = [DecisionWrite(p, "") for p in freed]
+        writes += [DecisionWrite(p, "delete", True if p in relock else None) for p in marked]
+        tx.write_decisions(writes, confirmed=named or ())
+        return len(marked) + apply_gated_transition(
             tx,
             paths,
             verdict,
@@ -191,6 +207,7 @@ def _transition_outcome(
             named=named,
             relock=relock,
             unmark=unmark,
+            mark=mark,
         )
 
 
@@ -439,6 +456,7 @@ def remove_from_review(
     file_paths: list[str],
     confirmed_locked: Collection[str] = (),
     allowed_roots: list[str] | None = None,
+    unmark: Collection[str] = (),
 ) -> dict[str, Any]:
     """Remove files from the review manifest (outcome='ignored', files untouched).
 
@@ -451,9 +469,12 @@ def remove_from_review(
             in-root row that is not named raises ValueError with the locked paths.
         allowed_roots: Trusted root directories.  Out-of-root rows in
             ``file_paths`` are silently skipped (not marked ignored).
+        unmark: Files that stay in the review and lose their delete mark in the
+            same write: the clips of the photos in ``file_paths``, which stay on
+            the disk now (R-REVIEW-7). A locked one is refused like the others.
 
     Returns:
-        Dict with keys: removed, groups.
+        Dict with keys: removed (without the files of ``unmark``), groups.
     """
     _require_manifest(manifest_path)
     repo = ManifestRepository()
@@ -461,10 +482,10 @@ def remove_from_review(
 
     # --- Path-safety filter (#985: BEFORE the lock gate) -----------------
     # An out-of-root locked row is not gated, not unlocked, and keeps its lock.
+    safe_paths, safe_unmark = file_paths, list(unmark)
     if allowed_roots:
         safe_paths, _ = _split_by_roots(file_paths, allowed_roots, "remove_from_review")
-    else:
-        safe_paths = file_paths
+        safe_unmark, _ = _split_by_roots(safe_unmark, allowed_roots, "remove_from_review")
 
     # A4: plan, refuse and write in one IMMEDIATE txn. The lock is re-read there,
     # so a row locked after any earlier read is refused (409). Only rows still in
@@ -473,7 +494,7 @@ def remove_from_review(
     written = _transition_outcome(
         repo, manifest_path, safe_paths, verdict,
         from_outcome="", to_outcome="ignored", named=named,
-        verb="skip_now",
+        verb="skip_now", unmark_staying=safe_unmark,
     )
 
     from core.app_service.review_service import load_review
@@ -494,6 +515,7 @@ def restore_to_review(
     confirmed_locked: Collection[str] = (),
     relock: Collection[str] = (),
     unmark: Collection[str] = (),
+    mark: Collection[str] = (),
 ) -> dict[str, Any]:
     """Undo an immediate Skip: put dismissed rows back in review (#909).
 
@@ -521,6 +543,9 @@ def restore_to_review(
             restored comes back locked.
         unmark: Rows that come back without their delete mark: the clip of a
             photo that stays by now (R-REVIEW-7). Any other mark is kept.
+        mark: Clips that the skip had freed (``remove_from_review``) and that get
+            their delete mark back. They need not be in ``file_paths``: such a
+            clip has stayed in the review, unless a prune took it out.
 
     Returns:
         Dict with keys: restored (rows changed), groups.
@@ -531,14 +556,8 @@ def restore_to_review(
     """
     _require_manifest(manifest_path)
     if allowed_roots:
-        safe_paths = [p for p in file_paths if is_under_roots(p, allowed_roots)]
-        for p in file_paths:
-            if not is_under_roots(p, allowed_roots):
-                logger.warning(
-                    "Refusing restore_to_review of out-of-root source_path: {}", p
-                )
-    else:
-        safe_paths = file_paths
+        file_paths, _ = _split_by_roots(file_paths, allowed_roots, "restore_to_review")
+        mark, _ = _split_by_roots(list(mark), allowed_roots, "restore_to_review")
 
     repo = ManifestRepository()
     repo.ensure_schema(manifest_path)
@@ -547,9 +566,9 @@ def restore_to_review(
     # earlier read is refused inside the transaction.
     verdict, named = _verdict(confirmed_locked)
     restored = _transition_outcome(
-        repo, manifest_path, safe_paths, verdict,
+        repo, manifest_path, file_paths, verdict,
         from_outcome="ignored", to_outcome="", named=named, verb="restore",
-        relock=relock, unmark=unmark,
+        relock=relock, unmark=unmark, mark=mark,
     )
 
     from core.app_service.review_service import load_review

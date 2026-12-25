@@ -200,7 +200,7 @@ def post_remove(body: RemoveRequest, request: Request) -> RemoveResult:
     roots = _allowed_roots(request)
     validate_manifest(body.manifest_path, roots, _opened_lists(request))
 
-    for fp in body.file_paths:
+    for fp in [*body.file_paths, *body.unmark]:
         validate_under_roots(fp, roots)
 
     if not Path(body.manifest_path).is_file():
@@ -212,6 +212,7 @@ def post_remove(body: RemoveRequest, request: Request) -> RemoveResult:
             body.file_paths,
             body.confirmed_locked,
             [str(r) for r in roots],
+            body.unmark,
         )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -234,6 +235,7 @@ def _run_remove(
     file_paths: list[str],
     confirmed_locked: list[str],
     allowed_roots: list[str],
+    unmark: list[str],
 ) -> dict:
     from core.app_service.execute_service import remove_from_review
     return remove_from_review(
@@ -241,6 +243,7 @@ def _run_remove(
         file_paths=file_paths,
         confirmed_locked=confirmed_locked,
         allowed_roots=allowed_roots,
+        unmark=unmark,
     )
 
 
@@ -262,7 +265,7 @@ def post_restore(body: RestoreRequest, request: Request) -> RestoreResult:
     roots = _allowed_roots(request)
     validate_manifest(body.manifest_path, roots, _opened_lists(request))
 
-    for fp in body.file_paths:
+    for fp in [*body.file_paths, *body.mark]:
         validate_under_roots(fp, roots)
 
     if not Path(body.manifest_path).is_file():
@@ -277,6 +280,7 @@ def post_restore(body: RestoreRequest, request: Request) -> RestoreResult:
             confirmed_locked=body.confirmed_locked,
             relock=body.relock,
             unmark=body.unmark,
+            mark=body.mark,
         )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

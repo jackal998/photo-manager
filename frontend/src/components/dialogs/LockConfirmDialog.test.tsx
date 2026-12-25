@@ -235,9 +235,11 @@ describe("LockConfirmDialog", () => {
     seedConflictExtras({ undoable: true });
     render(<LockConfirmDialog />);
     await user.click(screen.getByTestId(LOCK_CONFIRM_BTN_UNLOCKED_ONLY));
-    // Must pass only the non-locked paths so removeFromList removes them.
+    // Must pass only the non-locked paths so removeFromList removes them, and which files
+    // he left: one of them can be the clip of a photo that he skips.
     expect(removeFromListMock).toHaveBeenCalledWith(["/photos/ok.jpg"], [], {
       undoable: true,
+      leaveClips: ["/photos/locked.jpg"],
     });
     expect(executeDecisionsMock).not.toHaveBeenCalled();
   });
