@@ -21,12 +21,18 @@ import {
 } from "../lib/groupState";
 import { groupNeedsLook } from "../lib/needsLook";
 import { decideGroupOf, setRows } from "../lib/patchGroups";
-import { undoOf, undoOnItsWay, withoutUnseenDeletes, type FileChange } from "../lib/undoRows";
+import {
+  rowsOf,
+  undoOf,
+  undoOnItsWay,
+  withoutUnseenDeletes,
+  type FileChange,
+} from "../lib/undoRows";
 import type { ListOnScreen } from "./listOnScreen";
+import { lookAt } from "./pressInList";
 import {
   aboutFiles,
   isLockRefusal,
-  lookAt,
   stoppedByLock,
   type Outcome,
   type Presses,
@@ -106,8 +112,13 @@ export function createGroupDecisionActions(
   }
 
   /** "It still needs your look" is only true while no decision holds. */
-  function notSavedName(groupNumber: number, filePaths: readonly string[], wasLeft: boolean) {
-    const { groups, confirmBelow } = get().manifest;
+  function notSavedName(
+    groupNumber: number,
+    filePaths: readonly string[],
+    wasLeft: boolean,
+    groups: readonly Group[] = get().manifest.groups
+  ) {
+    const { confirmBelow } = get().manifest;
     const now = findGroup(groups, groupNumber, filePaths);
     const isLeft =
       now === undefined
@@ -191,12 +202,13 @@ export function createGroupDecisionActions(
     const shownAs = new Map(after.map((row) => [row.file_path, row.decision]));
     const sent: NonNullable<typeof lastSent> = { id, saved: null, lost: null };
     if (isReported) lastSent = sent;
+    let [had, hadHandled] = [before, wasHandled];
     const outcome = await presses.send<GroupDecision>({
       list: manifestPath,
       files: filePaths,
       undoId: id,
       isDecision: true,
-      name: () => notSavedName(groupNumber, filePaths, wasLeft),
+      name: (now) => notSavedName(groupNumber, filePaths, wasLeft, now),
       // With the answer: the files that are now as the window showed them. When its
       // Undo is on its way, only what that one will bring back as shown.
       sets: (saved = decision) => {
@@ -208,14 +220,21 @@ export function createGroupDecisionActions(
       },
       ask: (refusal) => askAboutLocks(refusal.lockedPaths ?? []),
       failed: (state) => {
+        sent.lost = null;
         if (state.groupDecision?.id !== id) return;
         state.groupDecision = null;
         if (isGroupToast(state.toast)) state.toast = null;
       },
-      // Its Undo stays offered, for what the window showed.
-      landed: () => {
-        sent.saved = decision;
+      // Its Undo stays offered, for what the list had when it was sent.
+      landed: (state) => {
+        sent.saved = {
+          ...decision,
+          before: withoutUnseenDeletes(had, before),
+          handledBefore: wasHandled && hadHandled,
+        };
         sent.lost = null;
+        if (state.groupDecision?.id !== id) return;
+        state.groupDecision = { ...sent.saved, undoing: state.groupDecision.undoing };
       },
       change: decideGroupOf(filePaths[0], wanted, confirmedLocked),
       pressed: (state) => {
@@ -224,7 +243,8 @@ export function createGroupDecisionActions(
         if (source !== "view") state.toast = decisionToast(decision, id);
         else if (isGroupToast(state.toast)) state.toast = null;
       },
-      send: async (): Promise<GroupDecision> => {
+      send: async (now, undoTo): Promise<GroupDecision> => {
+        [had, hadHandled] = [rowsOf(undoTo, filePaths), groupOf(now, filePaths)?.handled === true];
         const saved = await postDecideGroup({
           manifest_path: manifestPath,
           file_paths: filePaths,
@@ -256,7 +276,9 @@ export function createGroupDecisionActions(
       outcome.error.code === "group_changed" &&
       listOnScreen.isOpen(manifestPath)
     ) {
-      return listHadChanged(manifestPath);
+      // It is told as not saved. A load would take that away, and what else is told.
+      await listOnScreen.reread(manifestPath);
+      return { ok: false, reason: "group_changed" };
     }
     return resultOf(outcome);
   }
@@ -449,6 +471,9 @@ const pathOf = (row: RowState) => row.file_path;
 
 function resultOf(outcome: Outcome): GroupDecisionResult {
   if (outcome.is === "saved") return { ok: true };
+  if (outcome.is === "not known") {
+    return { ok: false, reason: "not_known", later: outcome.later?.then(resultOf) };
+  }
   if (outcome.is === "failed") {
     const { error, isLast } = outcome;
     return { ok: false, reason: "failed", isLast, isLocked: isLockRefusal(error) };

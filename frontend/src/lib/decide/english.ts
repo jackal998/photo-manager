@@ -95,6 +95,12 @@ export const ENGLISH = {
   "web.decide.list.collapse_tip": "Collapse (Space)",
   "web.decide.list.expand_tip": "Expand (Space)",
   "web.decide.message.undo_failed": "Group {g} could not be undone. Your decision still holds.",
+  "web.decide.message.save_not_known": "It is not known whether group {g} was saved.",
+  "web.decide.message.save_not_known_gone":
+    "It is not known whether a group was saved. It is no longer in the list.",
+  "web.decide.message.undo_not_known":
+    "It is not known whether the Undo of group {g} was saved.",
+  "web.decide.message.saved_after_all": "Group {g} was saved after all.",
   "web.decide.message.save_failed_locked":
     "Group {g} could not be saved: a file in it is locked. It still needs your look.",
   "web.decide.message.save_failed_handled_locked":

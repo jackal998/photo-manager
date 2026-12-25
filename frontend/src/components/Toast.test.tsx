@@ -280,6 +280,23 @@ describe("Toast", () => {
     expect(useAppStore.getState().toast).toBeNull();
   });
 
+  it("waits as long as nobody knows whether its action was saved, then starts again", () => {
+    seedToast({ id: 1, isUnsure: true });
+    render(<Toast />);
+    act(() => {
+      vi.advanceTimersByTime(TOAST_TIMEOUT_MS * 3);
+    });
+    seedToast({ id: 1, isUnsure: false });
+    act(() => {
+      vi.advanceTimersByTime(TOAST_TIMEOUT_MS - 1);
+    });
+    expect(useAppStore.getState().toast).not.toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(2);
+    });
+    expect(useAppStore.getState().toast).toBeNull();
+  });
+
   it("a NEW keep-best replaces the toast and restarts the clock", () => {
     seedToast({ id: 1, groupNumber: 12 });
     render(<Toast />);

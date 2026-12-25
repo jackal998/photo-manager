@@ -45,6 +45,22 @@ describe("describeApiError", () => {
     });
   });
 
+  it.each([
+    ["1 file", "the change to 1 file was saved", "The change to 1 file was saved after all."],
+    ["2 files", "the change to 2 files was saved", "The change to 2 files was saved after all."],
+    ["Group 3", "group 3 was saved", "Group 3 was saved after all."],
+    ["Undo", "the Undo was saved", "The Undo was saved after all."],
+  ])("never says 'not saved' of what nobody knows: %s", (what, notKnown, afterAll) => {
+    expect(describeApiError(`${what} not known: HTTP 500: Decide group failed: busy`, en)).toEqual({
+      message: `It is not known whether ${notKnown}.`,
+      detail: "busy",
+    });
+    expect(describeApiError(`${what} saved after all`, en)).toEqual({
+      message: afterAll,
+      detail: null,
+    });
+  });
+
   it("says each thing that was not saved, and each reason once", () => {
     const raw = [
       "2 files not saved: 409 Conflict: locked_paths",

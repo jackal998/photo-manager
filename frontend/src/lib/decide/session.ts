@@ -81,6 +81,23 @@ const FAILED = {
 export const failedText = (what: keyof typeof FAILED, g: number, isLocked = false): Text =>
   text(FAILED[what][isLocked ? 1 : 0], { g });
 
+const NOT_KNOWN = {
+  save: "message.save_not_known",
+  undo: "message.undo_not_known",
+} as const;
+
+/** The answer got lost, and the list could not be read either. */
+export const notKnownText = (what: keyof typeof NOT_KNOWN, g: number): Text =>
+  text(NOT_KNOWN[what], { g });
+
+/** Then it was found in the list. */
+export const afterAllText = (g: number): Text => text("message.saved_after_all", { g });
+
+type Unknown = readonly (keyof typeof NOT_KNOWN)[];
+
+export const isNotKnown = (value: Text, what: Unknown = ["save", "undo"]): boolean =>
+  what.some((one) => value.key === text(NOT_KNOWN[one]).key);
+
 /** What an Undo did. @param locked files that the user left out, for their lock */
 export function undoneText(g: number, does: GroupUndo, locked: number): Text {
   const n = does.left + locked;
@@ -92,6 +109,7 @@ export function undoneText(g: number, does: GroupUndo, locked: number): Text {
 
 /** The group has left the list. */
 export const GONE = text("message.save_failed_gone");
+export const NOT_KNOWN_GONE = text("message.save_not_known_gone");
 
 /** Several can fail before the user presses again: each one is told. */
 export function withFailure(session: Session, failed: Text): Session {
@@ -101,18 +119,34 @@ export function withFailure(session: Session, failed: Text): Session {
   return { ...session, note: null, message: messageOf("failed", texts) };
 }
 
+export const saysNotKnown = ({ message }: Session, g: number, what?: Unknown): boolean =>
+  message?.texts.some((value) => isNotKnown(value, what) && value.params.g === g) ?? false;
+
+/** Now it is known about this group. */
+export function withoutNotKnown(session: Session, g: number, what?: Unknown): Session {
+  const { message } = session;
+  if (message === null || !saysNotKnown(session, g, what)) return session;
+  const texts = message.texts.filter(
+    (value) => !isNotKnown(value, what) || value.params.g !== g
+  );
+  return { ...session, message: texts.length > 0 ? { ...message, texts } : null };
+}
+
 const isAbout = (value: Text, what: keyof typeof FAILED) =>
   FAILED[what].some((key) => value.key === text(key).key);
 
 /** Its group has gone: a choice that was not saved is not forgotten with it. */
-export const withoutGroup = (value: Text): Text | null =>
-  isAbout(value, "left") || isAbout(value, "handled") ? GONE : null;
+export function withoutGroup(value: Text): Text | null {
+  if (isNotKnown(value, ["save"])) return NOT_KNOWN_GONE;
+  return isAbout(value, "left") || isAbout(value, "handled") ? GONE : null;
+}
 
 /** What a failure says about its group ends when the group is decided or undone. */
 export function withoutOldFailure(session: Session, index: ListIndex): Session {
   const { message } = session;
   if (message?.kind !== "failed") return session;
   const texts = message.texts.filter((value) => {
+    if (isNotKnown(value)) return true;
     const { g } = value.params;
     const group = typeof g === "number" ? index.find(g) : undefined;
     return group === undefined || isAbout(value, "left") !== (group.handled ?? false);

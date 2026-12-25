@@ -8,6 +8,7 @@ import { useDecideView } from "@/store/decideView";
 import { useAppStore } from "@/store/useAppStore";
 import {
   DECIDE_MESSAGE,
+  DECIDE_MESSAGE_UNDO,
   LOCK_CONFIRM_BTN_CANCEL,
   LOCK_CONFIRM_BTN_UNLOCK_APPLY,
   LOCK_CONFIRM_DIALOG,
@@ -311,6 +312,69 @@ describe("an answer that comes when the user is in the list again", () => {
     await click(LOCK_CONFIRM_BTN_CANCEL);
     await wait(400);
     expect([question(), savedMarks(1), savedMarks(2)]).toEqual([null, "?", "?"]);
+  });
+});
+
+describe("an answer that got lost while the list cannot be read either", () => {
+  const NOT_KNOWN = "It is not known whether group 1 was saved.";
+  const canUndo = () => screen.queryByTestId(DECIDE_MESSAGE_UNDO) !== null;
+  /** Any press that is saved: the list is read again after it. */
+  const pressInList = async () => {
+    server.isUnreadable = false;
+    await act(async () => void useAppStore.getState().setLocks(["/p/2-1.jpg"], true));
+    await wait();
+  };
+  async function decideAndLose() {
+    await show([group(1), group(2)]);
+    server.isUnreadable = true;
+    server.loseNext = true;
+    press("Enter");
+    await look();
+  }
+
+  it("is told as not known, with its Undo, and as decided when the list has it", async () => {
+    await decideAndLose();
+    expect([message(), canUndo()]).toEqual([expect.stringContaining(NOT_KNOWN), true]);
+    await pressInList();
+    expect(message()).toContain("Group 1: 1 file kept, 1 marked for delete.");
+    expect([canUndo(), savedMarks(1)]).toEqual([true, "kd"]);
+  });
+
+  it("is told as not saved, and the choice comes back, when the list does not have it", async () => {
+    await show([group(1), group(2)]);
+    press("2");
+    server.isUnreadable = true;
+    server.refuseNext = broken();
+    press("Enter");
+    await look();
+    expect(message()).toContain(NOT_KNOWN);
+    await pressInList();
+    expect(message()).toContain("Group 1 could not be saved. It still needs your look.");
+    press("p");
+    await look();
+    expect([openGroup(), shownMarks(2)]).toEqual(["1", "kk"]);
+  });
+
+  it("Undo claims nothing before the list was read, and then it is done", async () => {
+    await decideAndLose();
+    press("u");
+    await look();
+    expect(message()).toContain("It is not known whether the Undo of group 1 was saved.");
+    expect([canUndo(), savedMarks(1)]).toEqual([true, "kd"]);
+    server.isUnreadable = false;
+    press("u");
+    await look();
+    expect(message()).toContain("Undone. Group 1 is open again, as it was.");
+    expect([savedMarks(1), openGroup()]).toEqual(["?", "1"]);
+  });
+
+  it("is told as saved after all when a newer decision has taken its Undo", async () => {
+    await decideAndLose();
+    server.isUnreadable = false;
+    press("Enter");
+    await wait(400);
+    expect([savedMarks(1), savedMarks(2)]).toEqual(["kd", "kd"]);
+    expect(message()).toContain("Group 1 was saved after all.");
   });
 });
 

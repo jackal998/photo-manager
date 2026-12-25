@@ -297,7 +297,7 @@ describe("saving", () => {
     expect(message()).toContain("Group 1 could not be saved.");
   });
 
-  it("a failed save is told when its group has left the list as well", async () => {
+  it("a save without an answer is told when its group has left the list as well", async () => {
     await show([group(1), group(2)]);
     server.gates = [];
     server.refuseNext = broken();
@@ -306,7 +306,9 @@ describe("saving", () => {
     await letThrough();
     await letThrough(); // The list is read again.
     expect(screen.getByTestId(DECIDE_MESSAGE)).toHaveAttribute("data-kind", "failed");
-    expect(message()).toContain("A group could not be saved. It is no longer in the list.");
+    expect(message()).toContain(
+      "It is not known whether a group was saved. It is no longer in the list."
+    );
   });
 });
 

@@ -302,6 +302,8 @@ export class FakeReviewServer {
   settings: Record<string, unknown> = { "ui.prune_singletons": "never" };
   /** Called as the window sends a request; `SavedList.answer` gets the same object. */
   onSent: (body: object) => void = () => undefined;
+  /** Called when a request has done its work and its answer gets lost. */
+  onLost: (list: string) => void = () => undefined;
 
   constructor(readonly lists: ReadonlyMap<string, SavedList>) {}
 
@@ -322,7 +324,10 @@ export class FakeReviewServer {
       if (!(err instanceof Refusal)) throw err;
       answer = json({ detail: err.detail }, 409);
     }
-    if (trouble === "answer-lost") throw new TypeError("Failed to fetch");
+    if (trouble === "answer-lost") {
+      this.onLost(name);
+      throw new TypeError("Failed to fetch");
+    }
     await this.stage(url.pathname, name, false);
     return answer;
   };

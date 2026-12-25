@@ -52,7 +52,9 @@ export function Toast() {
   const undoDialogOpen = useAppStore(
     (s) => s.execute.lockConflict?.op === "undo"
   );
-  const timerHeld = paused || undoDialogOpen;
+  // So does what nobody knows yet: a mark must not come up after its Undo has gone.
+  const isUnsure = toast?.isUnsure === true;
+  const timerHeld = paused || undoDialogOpen || isUnsure;
 
   // A new toast id resets the budget — that is what makes "newest replaces
   // previous" restart the clock instead of inheriting its predecessor's tail.
@@ -64,8 +66,8 @@ export function Toast() {
   // Declared before the timer effect so the reset lands first when the dialog
   // closes in the same commit that resumes the timer.
   useEffect(() => {
-    if (!undoDialogOpen) remainingRef.current = TOAST_TIMEOUT_MS;
-  }, [undoDialogOpen]);
+    if (!undoDialogOpen && !isUnsure) remainingRef.current = TOAST_TIMEOUT_MS;
+  }, [undoDialogOpen, isUnsure]);
 
   useEffect(() => {
     if (toastId === null || timerHeld) return;
