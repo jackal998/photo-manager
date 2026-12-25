@@ -202,7 +202,20 @@ export interface KeepBestSnapshotRow {
   file_path: string;
   decision: DecisionValue;
   locked: boolean;
+  /** A clip that went along with its photos: the mark it got. The others got the toast's. */
+  made?: DecisionValue;
 }
+
+/** The marks go out: the list that an Undo may go back to, and the clips. */
+export type MarksGoOut = (
+  groups: Group[],
+  along: {
+    /** They go along with their photos. */
+    clips: readonly string[];
+    /** They would, but `leaveLockedClips` keeps them as they are. */
+    lockedClips: readonly string[];
+  }
+) => void;
 
 /**
  * The single-slot undo toast.
@@ -261,6 +274,9 @@ export interface UndoToast {
   /** The number the toast reports: rows the write changed; for a group
    *  decision, the files of the group that are marked for delete after it. */
   affectedCount: number;
+  /** "skip-now" only: clips of the skipped photos that lost their delete mark. They are
+   *  still in the review, so they are not in `affectedCount`. */
+  freedCount?: number;
   /** "undone" only: files left alone because they were touched since. */
   leftCount?: number;
   /** Group decision only: files kept, and all files of the group. */
@@ -413,12 +429,18 @@ export interface LockConflict {
    */
   pendingDecision?: DecisionValue;
   /**
+   * ``op === "decision"``, ``"remove"`` or ``"restore"``: those of ``originalPaths`` that
+   * are clips and only go along with their photos. The answer does not name them as files
+   * the user has chosen.
+   */
+  clipPaths?: string[];
+  /**
    * Set only when ``op === "decide-group"``: the group, and the wanted state its
    * two answers are built from.
    */
   groupNumber?: number;
   decide?: { deletePaths: string[]; lockPaths: string[]; source: GroupDecisionSource };
-  /** `op === "undo"`: the toast or the group decision that is undone. */
+  /** `op === "undo"` or `"restore"`: the toast or the group decision that is undone. */
   undoId?: number;
   /** `op === "undo"`: it is the Undo of a group decision, not of a bulk verb. */
   undoesGroup?: boolean;
@@ -428,6 +450,9 @@ export interface LockConflict {
   undoable?: boolean;
   /** `op === "restore"`: the rows the re-send locks again (#1007). */
   relock?: string[];
+  /** `op === "restore"`: the clips among `originalPaths` that the Skip has freed, and
+   *  that get their delete mark back. */
+  freed?: string[];
 }
 
 /** Prune prompt state — the unlocked buckets shown in the confirmation dialog. */
@@ -629,6 +654,11 @@ export interface AppActions {
    * ``opts.sending`` gets the list that an Undo may go back to when the marks go out, and
    * ``opts.undoId`` is the message that will offer to take them back.
    *
+   * The clip of a Live Photo goes along with its photos, in the same request
+   * (lib/clipsInList.ts). A locked one is asked about like any locked file, except with
+   * ``opts.leaveLockedClips``. ``opts.leftForLock``: files that were chosen too and stay
+   * as they are for their lock. A delete mark leaves the clip of a photo among them too.
+   *
    * Resolves ``true`` when the marks are saved (or there was nothing to do).
    */
   setDecisions(
@@ -636,8 +666,10 @@ export interface AppActions {
     decision: DecisionValue,
     opts?: {
       confirmedLocked?: string[];
-      sending?: (groups: Group[]) => void;
+      sending?: MarksGoOut;
       undoId?: number;
+      leaveLockedClips?: boolean;
+      leftForLock?: string[];
     }
   ): Promise<boolean>;
 
@@ -814,11 +846,12 @@ export interface AppActions {
    * - `undoable` (#909): the immediate Skip entry points (context menu, List
    *   menu) pass it so a success raises the "skip-now" undo toast. The
    *   Execute dialog's Skip does not — it is already behind a confirm.
+   * - `leftForLock`: see `setDecisions`.
    */
   removeFromList(
     paths: string[],
     confirmedLocked?: string[],
-    opts?: { undoable?: boolean }
+    opts?: { undoable?: boolean; leftForLock?: string[] }
   ): Promise<void>;
 
   /**
@@ -1029,7 +1062,13 @@ export interface AppActions {
    */
   restoreToReview(
     paths: string[],
-    opts?: { confirmedLocked?: string[]; relock?: string[] }
+    opts?: {
+      confirmedLocked?: string[];
+      relock?: string[];
+      freed?: string[];
+      undoId?: number;
+      leftForLock?: string[];
+    }
   ): Promise<void>;
 
   /** Clear the toast (its timer expired, or Undo finished). */

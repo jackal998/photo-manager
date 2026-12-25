@@ -10,6 +10,7 @@ resolve symlinks identically.
 from __future__ import annotations
 
 import os
+from collections.abc import Iterable
 from pathlib import Path
 import stat
 
@@ -98,6 +99,29 @@ def place_by_name(path: str, allowed_roots: list[str]) -> tuple[str, str] | None
 
 def _plain(path: str) -> str:
     return os.path.normcase(os.path.abspath(path))
+
+
+def split_by_roots(paths: Iterable[str], allowed_roots: list[str]) -> tuple[list[str], list[str]]:
+    """Return (the ``paths`` below an allowed root, the others), each in order.
+
+    For taking many files out of the review, or back. ``is_under_roots`` is asked once
+    for each folder and not for each file, so a folder that is a link out of the roots is
+    refused, and so is all below it. Only a link that is a file itself is not looked at:
+    nothing here touches a file, and Execute checks every one.
+    """
+    folders: dict[str, bool] = {}
+    inside: list[str] = []
+    outside: list[str] = []
+    for path in paths:
+        folder, name = os.path.split(path or "")
+        if not folder or name.strip(". ") == "" or "\0" in name:
+            is_inside = is_under_roots(path, allowed_roots)
+        else:
+            if folder not in folders:
+                folders[folder] = is_under_roots(folder, allowed_roots)
+            is_inside = folders[folder]
+        (inside if is_inside else outside).append(path)
+    return inside, outside
 
 
 def files_under_roots(paths: list[str], allowed_roots: list[str]) -> list[str]:

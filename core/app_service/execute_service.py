@@ -27,16 +27,17 @@ from typing import Any
 
 from loguru import logger
 
+from core.app_service.live_clips import ClipsOfExecute
 from core.app_service.lock_gate import (
     LockVerdict,
     apply_gated_transition,
     refuse_gated_outcome,
     verdict_from_named,
 )
-from core.app_service.path_safety import is_under_roots
+from core.app_service.path_safety import is_under_roots, split_by_roots
 from infrastructure.delete_service import DeleteService
 from infrastructure.logging import write_delete_log
-from infrastructure.manifest_repository import DeleteSession, ManifestRepository
+from infrastructure.manifest_repository import DecisionWrite, DeleteSession, ManifestRepository
 
 # A9 (D6): reasons for a delete row left alone by the pre-call re-check. They
 # go in the existing ``failed`` list, which already carries per-row reasons for
@@ -55,16 +56,28 @@ def _require_manifest(manifest_path: str) -> None:
 def _split_by_roots(
     paths: list[str], allowed_roots: list[str], verb: str
 ) -> tuple[list[str], list[str]]:
-    """Split ``paths`` into (inside allowed_roots, outside). Logs each outside path."""
+    """Split ``paths`` into (inside allowed_roots, outside). Logs each outside path.
+
+    Execute asks about every file, as it deletes them.
+    """
     inside: list[str] = []
     outside: list[str] = []
     for path in paths:
-        if is_under_roots(path, allowed_roots):
-            inside.append(path)
-        else:
-            logger.warning("Refusing {} of out-of-root source_path: {}", verb, path)
-            outside.append(path)
+        (inside if is_under_roots(path, allowed_roots) else outside).append(path)
+    _log_refused(outside, verb)
     return inside, outside
+
+
+def _log_refused(paths: list[str], verb: str) -> None:
+    for path in paths:
+        logger.warning("Refusing {} of out-of-root source_path: {}", verb, path)
+
+
+def _under_roots(paths: Collection[str], allowed_roots: list[str], verb: str) -> list[str]:
+    """The ``paths`` inside allowed_roots, for a write that touches no file."""
+    inside, outside = split_by_roots(paths, allowed_roots)
+    _log_refused(outside, verb)
+    return inside
 
 
 def _load_decided_rows(
@@ -173,15 +186,32 @@ def _transition_outcome(
     verb: str,
     named: Collection[str] | None = None,
     relock: Collection[str] = (),
+    unmark: Collection[str] = (),
+    unmark_staying: Collection[str] = (),
+    mark: Collection[str] = (),
 ) -> int:
     """Plan, refuse and write one outcome transition in one IMMEDIATE txn (A4).
 
     ``verb`` is the decision-log verb for the write (WP-D), required.
+
+    Two sets are clips of Live Photos (R-REVIEW-7). Those of ``unmark_staying`` that are
+    in the review lose their delete mark, because their photo stays on the disk. ``mark``
+    get it back with their photo; when they stayed in the review, they are written
+    here and counted, and else with the transition.
     """
-    if not paths:
+    if not paths and not mark and not unmark_staying:
         return 0
     with repo.write_txn(manifest_path, verb=verb) as tx:
-        return apply_gated_transition(
+        moved = set(paths)
+        freed = [p for p in tx.in_review(unmark_staying, "delete") if p not in moved]
+        marked = tx.in_review(mark, "")
+        # Together, so that one question names every locked file.
+        scope = [*freed, *marked, *(paths if from_outcome == "" else ())]
+        refuse_gated_outcome(tx, scope, verdict, outcome="", named=named)
+        writes = [DecisionWrite(p, "") for p in freed]
+        writes += [DecisionWrite(p, "delete", True if p in relock else None) for p in marked]
+        tx.write_decisions(writes, confirmed=named or ())
+        return len(marked) + apply_gated_transition(
             tx,
             paths,
             verdict,
@@ -189,6 +219,8 @@ def _transition_outcome(
             to_outcome=to_outcome,
             named=named,
             relock=relock,
+            unmark=unmark,
+            mark=mark,
         )
 
 
@@ -330,14 +362,16 @@ def execute_decisions(
     # --- Per-file delete with D7 consistency ----------------------------
     svc = DeleteService()
     success_paths: list[str] = []
-    failed: list[tuple[str, str]] = list(refused)  # seed with refused rows
-    missing: list[str] = []
+    failed: dict[str, str] = dict(refused)  # path -> reason, seeded with refused rows
+    missing: dict[str, None] = {}
     db_write_failed: list[str] = []
+    # R-REVIEW-7: a clip goes after the photos of its Live Photo, and only with them.
+    clips = ClipsOfExecute(manifest_path, [*safe_delete_paths, *failed])
 
     with repo.delete_session(manifest_path, verb="execute_delete") as session:
-        for path in safe_delete_paths:
+        for path in clips.after_their_photos(safe_delete_paths):
             if not os.path.exists(path):
-                missing.append(path)
+                missing[path] = None
                 logger.warning("File not found, skipping delete: {}", path)
                 # Do NOT write outcome='deleted' for missing files — they
                 # never appeared in the manifest as deleted from disk.
@@ -345,9 +379,11 @@ def execute_decisions(
 
             # A9 (D6): re-check the row's lock, outcome and decision right before its
             # file call. A row changed after the gate is left alone and reported.
-            skip_reason = _recheck_reason(session, path, confirmed)
+            skip_reason = _recheck_reason(session, path, confirmed) or clips.reason_to_stay(
+                path, failed, missing, db_write_failed
+            )
             if skip_reason is not None:
-                failed.append((path, skip_reason))
+                failed[path] = skip_reason
                 logger.warning("Skipped delete of {}: {}", path, skip_reason)
                 continue
 
@@ -364,8 +400,7 @@ def execute_decisions(
                         logger.warning("Failed to write deleted outcome for {}: {}", path, exc)
                         db_write_failed.append(path)
                 else:
-                    reason = result.failed[0][1] if result.failed else "unknown"
-                    failed.append((path, reason))
+                    failed[path] = result.failed[0][1] if result.failed else "unknown"
             else:
                 # recycle=False: direct unlink (for tests / explicit user opt-out).
                 try:
@@ -379,7 +414,7 @@ def execute_decisions(
                         logger.warning("Failed to write deleted outcome for {}: {}", path, exc)
                         db_write_failed.append(path)
                 except OSError as exc:
-                    failed.append((path, str(exc)))
+                    failed[path] = str(exc)
 
     # --- Batch ignore ---------------------------------------------------
     ignored: list[str] = []
@@ -394,8 +429,8 @@ def execute_decisions(
             # #985: the rows keep their lock and stay in review; report them
             # as failed instead of returning them as ignored.
             logger.warning("Failed to write ignored outcomes: {}", exc)
-            failed.extend(
-                (p, f"outcome write failed: {exc}") for p in safe_ignore_paths
+            failed.update(
+                {p: f"outcome write failed: {exc}" for p in safe_ignore_paths}
             )
 
     # --- Audit CSV ------------------------------------------------------
@@ -403,7 +438,7 @@ def execute_decisions(
     # a Reason indicating the DB write failed, so the audit trail is accurate.
     audit_rows: list[tuple[int, str, bool, str]] = (
         [(0, p, True, "") for p in success_paths]
-        + [(0, p, False, r) for p, r in failed]
+        + [(0, p, False, r) for p, r in failed.items()]
         + [(0, p, True, "outcome write failed") for p in db_write_failed]
     )
     log_path: str | None = None
@@ -423,9 +458,9 @@ def execute_decisions(
 
     return {
         "success_paths": success_paths,
-        "failed": [[p, r] for p, r in failed],
+        "failed": [[p, r] for p, r in failed.items()],
         "ignored": ignored,
-        "missing": missing,
+        "missing": list(missing),
         "log_path": log_path,
         "groups": groups,
         "db_write_failed": db_write_failed,
@@ -437,6 +472,7 @@ def remove_from_review(
     file_paths: list[str],
     confirmed_locked: Collection[str] = (),
     allowed_roots: list[str] | None = None,
+    unmark: Collection[str] = (),
 ) -> dict[str, Any]:
     """Remove files from the review manifest (outcome='ignored', files untouched).
 
@@ -449,9 +485,12 @@ def remove_from_review(
             in-root row that is not named raises ValueError with the locked paths.
         allowed_roots: Trusted root directories.  Out-of-root rows in
             ``file_paths`` are silently skipped (not marked ignored).
+        unmark: Files that stay in the review and lose their delete mark in the
+            same write: the clips of the photos in ``file_paths``, which stay on
+            the disk now (R-REVIEW-7). A locked one is refused like the others.
 
     Returns:
-        Dict with keys: removed, groups.
+        Dict with keys: removed (without the files of ``unmark``), groups.
     """
     _require_manifest(manifest_path)
     repo = ManifestRepository()
@@ -459,10 +498,10 @@ def remove_from_review(
 
     # --- Path-safety filter (#985: BEFORE the lock gate) -----------------
     # An out-of-root locked row is not gated, not unlocked, and keeps its lock.
+    safe_paths, safe_unmark = file_paths, list(unmark)
     if allowed_roots:
-        safe_paths, _ = _split_by_roots(file_paths, allowed_roots, "remove_from_review")
-    else:
-        safe_paths = file_paths
+        safe_paths = _under_roots(file_paths, allowed_roots, "remove_from_review")
+        safe_unmark = _under_roots(unmark, allowed_roots, "remove_from_review")
 
     # A4: plan, refuse and write in one IMMEDIATE txn. The lock is re-read there,
     # so a row locked after any earlier read is refused (409). Only rows still in
@@ -471,7 +510,7 @@ def remove_from_review(
     written = _transition_outcome(
         repo, manifest_path, safe_paths, verdict,
         from_outcome="", to_outcome="ignored", named=named,
-        verb="skip_now",
+        verb="skip_now", unmark_staying=safe_unmark,
     )
 
     from core.app_service.review_service import load_review
@@ -491,6 +530,8 @@ def restore_to_review(
     allowed_roots: list[str] | None = None,
     confirmed_locked: Collection[str] = (),
     relock: Collection[str] = (),
+    unmark: Collection[str] = (),
+    mark: Collection[str] = (),
 ) -> dict[str, Any]:
     """Undo an immediate Skip: put dismissed rows back in review (#909).
 
@@ -516,6 +557,12 @@ def restore_to_review(
             A locked dismissed row that is not named raises ValueError.
         relock: Rows that were locked before the skip; each one that is
             restored comes back locked.
+        unmark: Clips that have no delete mark after this, for a photo of them
+            stays (R-REVIEW-7): some come back with it, and some are in the review.
+            Any other mark is kept. A locked one is refused like the others.
+        mark: Clips that the skip had freed (``remove_from_review``) and that get
+            their delete mark back. They need not be in ``file_paths``: such a
+            clip has stayed in the review, unless a prune took it out.
 
     Returns:
         Dict with keys: restored (rows changed), groups.
@@ -526,14 +573,9 @@ def restore_to_review(
     """
     _require_manifest(manifest_path)
     if allowed_roots:
-        safe_paths = [p for p in file_paths if is_under_roots(p, allowed_roots)]
-        for p in file_paths:
-            if not is_under_roots(p, allowed_roots):
-                logger.warning(
-                    "Refusing restore_to_review of out-of-root source_path: {}", p
-                )
-    else:
-        safe_paths = file_paths
+        file_paths = _under_roots(file_paths, allowed_roots, "restore_to_review")
+        mark = _under_roots(mark, allowed_roots, "restore_to_review")
+        unmark = _under_roots(unmark, allowed_roots, "restore_to_review")
 
     repo = ManifestRepository()
     repo.ensure_schema(manifest_path)
@@ -542,9 +584,9 @@ def restore_to_review(
     # earlier read is refused inside the transaction.
     verdict, named = _verdict(confirmed_locked)
     restored = _transition_outcome(
-        repo, manifest_path, safe_paths, verdict,
+        repo, manifest_path, file_paths, verdict,
         from_outcome="ignored", to_outcome="", named=named, verb="restore",
-        relock=relock,
+        relock=relock, unmark=unmark, unmark_staying=unmark, mark=mark,
     )
 
     from core.app_service.review_service import load_review

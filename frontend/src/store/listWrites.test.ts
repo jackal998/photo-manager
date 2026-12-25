@@ -12,7 +12,9 @@ import {
   type Trouble,
 } from "../test/fakeReviewServer";
 import { PressWitness } from "../test/pressWitness";
-import { stillStands } from "./presses";
+import { withLockedLeft } from "../lib/clipsInList";
+import { findGroup } from "../lib/groupState";
+import { answeredExecute, answeredMarks, stillStands } from "./presses";
 import { useAppStore } from "./useAppStore";
 
 const LIST = "/data/scan.db";
@@ -299,6 +301,76 @@ function randomFrom(seed: number): () => number {
   };
 }
 
+/**
+ * The duplicate of each group is a Live Photo with its clip. The best copy can be one
+ * too, and the third file can be another still of the duplicate, next to it or in
+ * another folder, there with a clip of its own or without.
+ * @param hasTwins the duplicate has a second still next to it, and a whole copy elsewhere
+ */
+function withLivePhotos(
+  lists: Record<string, SavedRow[]>,
+  random: () => number,
+  hasTwins: boolean
+): Record<string, SavedRow[]> {
+  const isSo = (p: number) => random() < p;
+  const clipOf = (still: SavedRow): SavedRow => ({
+    ...still,
+    path: still.path.replace("/", "/clip-"),
+    isVideo: true,
+    suggestion: null,
+    decision: isSo(0.15) ? "delete" : isSo(0.1) ? "ignore" : "",
+    locked: isSo(0.15),
+  });
+  const live = (row: SavedRow): SavedRow[] => {
+    const name = row.group;
+    if (row.path.startsWith("/dup")) {
+      const still = { ...row, capture: `dup${name}` };
+      const twin: SavedRow = { ...still, path: `/twin${name}`, decision: "", locked: false };
+      return [still, clipOf(still), ...(hasTwins ? [twin] : [])];
+    }
+    if (row.path.startsWith("/best")) {
+      const still = { ...row, capture: `best${name}` };
+      return isSo(0.5) ? [still, clipOf(still)] : [row];
+    }
+    if (hasTwins) {
+      const still = { ...row, capture: `dup${name}`, folder: "/copy" };
+      return [still, clipOf(still)];
+    }
+    if (isSo(0.4)) return [row];
+    const still = { ...row, capture: `dup${name}`, folder: isSo(0.5) ? "/copy" : undefined };
+    return still.folder === "/copy" && isSo(0.5) ? [still, clipOf(still)] : [still];
+  };
+  return Object.fromEntries(
+    Object.entries(lists).map(([name, rows]) => [name, rows.flatMap(live)])
+  );
+}
+
+/** Some of the copies have no clip of their own, are locked, or were skipped before. */
+function withLessOfCopies(
+  lists: Record<string, SavedRow[]>,
+  random: () => number
+): Record<string, SavedRow[]> {
+  const isSo = (p: number) => random() < p;
+  const isDropped = ({ path }: SavedRow) =>
+    (path.startsWith("/clip-other") || path.startsWith("/twin")) && isSo(0.4);
+  const changed = (row: SavedRow): SavedRow => {
+    if (row.isVideo || row.capture === undefined) return row;
+    const isSkipped = !row.path.startsWith("/dup") && isSo(0.15);
+    return {
+      ...row,
+      locked: !isSkipped && (row.locked || isSo(0.15)),
+      outcome: isSkipped ? "ignored" : "",
+      decision: isSkipped ? "" : row.decision,
+    };
+  };
+  return Object.fromEntries(
+    Object.entries(lists).map(([name, rows]) => [
+      name,
+      rows.filter((row) => !isDropped(row)).map(changed),
+    ])
+  );
+}
+
 type Press = [name: string, press: () => unknown];
 
 class RandomUser {
@@ -316,17 +388,40 @@ class RandomUser {
   private readonly random: () => number;
   /** Of its own, so the same seed makes the same user with and without it. */
   private readonly line: () => number;
+  private readonly disk: () => number;
   /** The connection is gone: so many reads of the list fail. */
   private outage = 0;
 
-  /** @param isOnBadLine an answer that gets lost takes the reads after it along */
-  constructor(seed: number, private readonly isOnBadLine: boolean) {
+  /**
+   * @param isOnBadLine an answer that gets lost takes the reads after it along
+   * @param hasClips his photos are Live Photos
+   * @param hasTwins and some have five files: see `withLivePhotos`
+   * @param hasFilesInUse Execute cannot delete some of the files
+   * @param isOnBadDisk files disappear and a folder is away now and then, copies are locked
+   *   or skipped or have no clip, and he often chooses a photo together with its clip
+   */
+  constructor(
+    seed: number,
+    private readonly isOnBadLine: boolean,
+    private readonly hasClips: boolean,
+    hasTwins: boolean,
+    hasFilesInUse: boolean,
+    private readonly isOnBadDisk: boolean
+  ) {
     this.random = randomFrom(seed);
     this.line = randomFrom(seed + 0x5bd1e995);
-    serve(this.lists());
+    this.disk = randomFrom(seed + 0x7f4a7c15);
+    const lists = this.lists();
+    const live = hasClips
+      ? withLivePhotos(lists, randomFrom(seed + 0x2545f491), hasTwins)
+      : lists;
+    serve(isOnBadDisk ? withLessOfCopies(live, this.disk) : live);
     server.settings["ui.prune_singletons"] = this.pick(["never", "always"]);
     this.witness = new PressWitness(server);
     server.lists.forEach((list) => this.watchDeletes(list));
+    if (!hasFilesInUse) return;
+    const chance = randomFrom(seed + 0x3c6ef372);
+    server.lists.forEach((list) => (list.isHeldOpen = () => chance() < 0.3));
   }
 
   /** Execute may only delete what the window showed as delete when it was pressed. */
@@ -367,20 +462,19 @@ class RandomUser {
     return store().setLocks(paths, locked);
   }
 
-  /** A press about these files that is no mark. */
-  private on<T>(paths: string[], run: () => T): T {
-    this.witness.touching(paths);
-    return run();
-  }
-
   private decide(files: readonly string[], run: () => unknown): unknown {
     this.witness.touching(files, { isDecision: true });
     return this.witness.press("group", run);
   }
 
-  private mark(paths: string[], value: DecisionValue, confirmedLocked: string[] = []): unknown {
-    const run = () => store().setDecisions(paths, value, { confirmedLocked });
-    return this.witness.press("mark", run, { paths, value });
+  private mark(
+    paths: string[],
+    value: DecisionValue,
+    opts: Parameters<typeof start.setDecisions>[2] = {}
+  ): unknown {
+    const run = () => store().setDecisions(paths, value, opts);
+    const left = opts.leftForLock ?? [];
+    return this.witness.press("mark", run, { paths, value, left });
   }
 
   private lockInAnotherWindow(): void {
@@ -426,7 +520,22 @@ class RandomUser {
 
   private somePaths(): string[] {
     const paths = store().manifest.groups.flatMap((g) => g.items.map((row) => row.file_path));
-    return [...new Set([this.pick(paths), this.pick(paths)])];
+    const some = [...new Set([this.pick(paths), this.pick(paths)])];
+    if (!this.isOnBadDisk || this.disk() < 0.6) return some;
+    const clip = some[0].replace("/", "/clip-");
+    return paths.includes(clip) ? [...new Set([...some, clip])] : some;
+  }
+
+  /** Before each Execute: a file can be gone by now, and a folder away or there again. */
+  private changeDisk(): void {
+    if (!this.isOnBadDisk) return;
+    server.lists.forEach((list) => {
+      const isAway = this.disk() < 0.3;
+      list.isAway = (folder) => isAway && folder === "/copy";
+      const { isGone } = list;
+      const gone = new Set(list.rows.filter(() => this.disk() < 0.03).map((row) => row.path));
+      list.isGone = (path) => gone.has(path) || isGone(path);
+    });
   }
 
   /** The three buttons of the lock dialog (LockConfirmDialog.tsx). */
@@ -434,7 +543,7 @@ class RandomUser {
     const question = store().execute.lockConflict!;
     const { paths, op, originalPaths, ...rest } = question;
     const all = originalPaths ?? [];
-    const unlocked = all.filter((path) => !paths.includes(path));
+
     const yes = this.chance(0.7);
     const close = () =>
       useAppStore.setState((s) => {
@@ -451,33 +560,40 @@ class RandomUser {
         return this.witness.press("undo", () => undo(answered), undefined, yes ? paths : []);
       }
       if (op === "decision") {
-        if (yes) return this.mark(all, rest.pendingDecision!, paths);
-        return unlocked.length > 0 && this.mark(unlocked, rest.pendingDecision!);
+        const marks = answeredMarks(question, yes);
+        return marks.paths.length > 0 && this.mark(marks.paths, marks.decision, marks.opts);
       }
       if (op === "remove") {
-        const names = yes ? all : unlocked;
-        this.witness.touching(names);
-        return store().removeFromList(names, yes ? paths : [], rest);
+        const names = answeredMarks(question, yes).paths;
+        const { undoable } = rest;
+        this.witness.skipping(names);
+        return yes
+          ? store().removeFromList(names, paths, { undoable })
+          : store().removeFromList(names, [], { undoable, leftForLock: paths });
       }
       if (op === "restore") {
-        return store().restoreToReview(yes ? all : unlocked, {
-          confirmedLocked: yes ? paths : [],
+        return store().restoreToReview(answeredMarks(question, yes).paths, {
+          ...(yes ? { confirmedLocked: paths } : { leftForLock: paths }),
           relock: rest.relock,
+          freed: rest.freed,
+          undoId: rest.undoId,
         });
       }
       if (op === "execute") {
-        const { agreed } = rest;
-        return this.execute(
-          yes ? { scopePaths: all, confirmedLocked: paths, agreed } : { scopePaths: unlocked, agreed }
-        );
+        return this.execute(answeredExecute(question, yes, store().manifest.groups));
       }
       const decide = {
         ...rest.decide!,
         groupNumber: rest.groupNumber!,
         pressed: { manifestPath: rest.manifestPath, filePaths: all },
-        confirmedLocked: paths,
       };
-      return yes && this.decide(all, () => store().decideGroup(decide));
+      if (yes) {
+        return this.decide(all, () => store().decideGroup({ ...decide, confirmedLocked: paths }));
+      }
+      if (!this.hasClips) return undefined;
+      const items = findGroup(store().manifest.groups, decide.groupNumber, all)?.items ?? [];
+      const left = withLockedLeft(items, decide, paths);
+      return this.decide(all, () => store().decideGroup({ ...decide, ...left }));
     };
     return [`lock dialog ${op} ${yes ? "yes" : "unlocked only"}`, act];
   }
@@ -495,6 +611,9 @@ class RandomUser {
     const files = items.map((row) => row.file_path);
     const mark = this.pick(["delete", "", "ignore"] as const);
     const verb = this.pick(["delete", "", "__ignore__", "__lock__", "__unlock__"]);
+    // "dup" and "other" find the clips as well.
+    const patterns = ["/dup", "dup", "other", "clip"];
+    const pattern = this.isOnBadDisk ? patterns[Math.floor(this.disk() * 4)] : "/dup";
     const presses: Press[] = [
       load,
       ["lock in another window", () => this.lockInAnotherWindow()],
@@ -504,7 +623,10 @@ class RandomUser {
       [`unlock ${paths[0]}`, () => this.lock([paths[0]], false)],
       [
         `skip ${paths}`,
-        () => this.on(paths, () => store().removeFromList(paths, [], { undoable: true })),
+        () => {
+          witness.skipping(paths);
+          return store().removeFromList(paths, [], { undoable: true });
+        },
       ],
       [
         `keep best ${n}`,
@@ -521,19 +643,20 @@ class RandomUser {
           const locked = manifest.groups.flatMap((g) => g.items.filter((row) => row.is_locked));
           const lockedPaths = locked.map((row) => row.file_path);
           const written = paths.filter((path) => !lockedPaths.includes(path));
+          const left = paths.filter((path) => lockedPaths.includes(path));
           const run = () => store().applyBulkDecision(mark);
-          this.witness.touching(paths);
+          this.witness.touching(left);
           return written.length === 0
             ? run()
-            : witness.press("mark", run, { paths: written, value: mark });
+            : witness.press("mark", run, { paths: written, value: mark, left });
         },
       ],
       [
-        `set action ${verb} /dup`,
+        `set action ${verb} ${pattern}`,
         () => {
           useAppStore.setState((s) => {
             s.action.field = "File Name";
-            s.action.pattern = "/dup";
+            s.action.pattern = pattern;
             s.action.action = verb;
           });
           const names = saved(manifest.path!)
@@ -542,7 +665,7 @@ class RandomUser {
           const how = this.pick([{}, { skipLocked: true }, { confirmedLocked: names }]);
           const dups = manifest.groups
             .flatMap((g) => g.items.map((row) => row.file_path))
-            .filter((path) => path.startsWith("/dup"));
+            .filter((path) => path.includes(pattern));
           // It says which files it found, but not which ones it left out for their lock.
           if (!("skipLocked" in how)) witness.touching(dups, { isMaybe: true });
           return witness
@@ -576,6 +699,7 @@ class RandomUser {
 
   /** @param answer to its question about locks: the user agrees to no more than before */
   private execute(answer?: Parameters<typeof start.executeDecisions>[0]): Promise<void> {
+    this.changeDisk();
     if (answer === undefined) {
       this.agreedDeletes = store()
         .manifest.groups.flatMap((g) => g.items)
@@ -626,16 +750,44 @@ class RandomUser {
     }
     this.readFailed = false;
   }
+
+  /** What he has marked goes at the end, and he answers yes to every question. */
+  async executeAtLast(): Promise<void> {
+    this.story.push("execute at last");
+    for (let answer: Parameters<typeof start.executeDecisions>[0]; ; ) {
+      this.witness.pressing();
+      void this.execute(answer);
+      await settle();
+      while (server.travelling.length > 0) {
+        this.move(server.travelling[0], null);
+        await settle();
+      }
+      const question = store().execute.lockConflict;
+      if (question?.op !== "execute") return;
+      answer = answeredExecute(question, true, store().manifest.groups);
+    }
+  }
 }
 
 async function play(
   seed: number,
-  { isOnBadLine = false, steps = 14 } = {}
+  {
+    isOnBadLine = false,
+    hasClips = false,
+    hasTwins = false,
+    hasFilesInUse = false,
+    isOnBadDisk = false,
+    steps = 14,
+  } = {}
 ): Promise<{ story: string; window: string; file: string }[]> {
-  const user = new RandomUser(seed, isOnBadLine);
+  const user = new RandomUser(seed, isOnBadLine, hasClips, hasTwins, hasFilesInUse, isOnBadDisk);
   useAppStore.setState(start, true);
   const wrong: { story: string; window: string; file: string }[] = [];
-  const story = () => `seed ${seed}${isOnBadLine ? ", bad line" : ""}\n${user.story.join("\n")}`;
+  const photos = hasTwins ? ", twins" : hasClips ? ", clips" : "";
+  const line = isOnBadLine ? ", bad line" : "";
+  const disk = isOnBadDisk ? ", bad disk" : "";
+  const how = `${line}${photos}${hasFilesInUse ? ", files in use" : ""}${disk}`;
+  const story = () => `seed ${seed}${how}\n${user.story.join("\n")}`;
   const compare = () => {
     const { path } = store().manifest;
     if (path === null || user.readFailed) return;
@@ -673,6 +825,14 @@ async function play(
   compare();
   user.witness.stop();
   user.witness.checkTold(server);
+  if (hasFilesInUse && store().manifest.path !== null) {
+    // Few of his own Executes meet a Live Photo with a file in use. What one Execute left,
+    // the next one finds.
+    for (let i = 0; i < (isOnBadDisk ? 3 : 1); i++) {
+      await user.executeAtLast();
+      compare();
+    }
+  }
   for (const what of user.witness.wrong) wrong.push({ story: story(), window: what, file: "" });
   for (const path of user.deletedUnseen) {
     wrong.push({ story: story(), window: `${path} was not marked for delete`, file: "deleted" });
@@ -681,12 +841,11 @@ async function play(
 }
 
 describe("any order of presses, answers and failures", () => {
-  it("ends with the window showing what the list file holds, and that is what the user wanted", async () => {
-    const SEQUENCES = 2500;
+  async function playMany(how: Parameters<typeof play>[1], SEQUENCES = 2500): Promise<void> {
     const wrong: Awaited<ReturnType<typeof play>> = [];
     let bad = 0;
     for (let seed = 1; seed <= SEQUENCES; seed++) {
-      const found = [...(await play(seed)), ...(await play(seed, { isOnBadLine: true }))];
+      const found = [...(await play(seed, how)), ...(await play(seed, { ...how, isOnBadLine: true }))];
       if (found.length > 0) bad += 1;
       wrong.push(...found.slice(0, 1));
     }
@@ -694,10 +853,31 @@ describe("any order of presses, answers and failures", () => {
     expect(`${bad} of ${SEQUENCES} sequences end wrong`, JSON.stringify(shortest, null, 1)).toBe(
       `0 of ${SEQUENCES} sequences end wrong`
     );
+  }
+
+  it("ends with the window showing what the list file holds, and that is what the user wanted", async () => {
+    await playMany({});
+  }, 120_000);
+
+  it("the same with Live Photos: a clip goes where its photo goes", async () => {
+    await playMany({ hasClips: true });
+  }, 120_000);
+
+  it("and with more steps and larger Live Photos, for what takes several presses", async () => {
+    await playMany({ hasClips: true, hasTwins: true, steps: 40 }, 600);
+  }, 120_000);
+
+  it("and with files that Execute cannot delete: their clips stay with them", async () => {
+    await playMany({ hasClips: true, hasTwins: true, hasFilesInUse: true, steps: 40 }, 600);
+  }, 120_000);
+
+  it("and when files are gone, a folder is away, and copies are locked or skipped", async () => {
+    const how = { hasClips: true, hasTwins: true, hasFilesInUse: true, isOnBadDisk: true };
+    await playMany({ ...how, steps: 40 }, 600);
   }, 120_000);
 
   it.each([
-    [902609, "a Set Action that was refused did not send what a later one saved"],
+    [902609,"a Set Action that was refused did not send what a later one saved"],
     [2033961, "an Undo that did nothing did not send what a later one saved"],
   ])("longer, seed %i: %s", async (seed) => {
     expect(await play(seed, { steps: 40 })).toEqual([]);
@@ -709,6 +889,13 @@ describe("any order of presses, answers and failures", () => {
     [9225, "an Undo after a read that failed", { isOnBadLine: true, steps: 40 }],
     [21021937, "the Undo of Set Action opened a lock of the user's own", { isOnBadLine: true, steps: 40 }],
     [22000817, "the Undo of a decision opened a lock that the decision had not set", { steps: 40 }],
+    [91010015, "the Undo of a Skip brought a clip back marked, its photo stayed", { hasClips: true, steps: 40 }],
+    [6083, "a photo that stayed lost its last clip", { hasClips: true, hasTwins: true, steps: 40 }],
+    [5228, "a mark on a copy took a clip that the user had kept", { hasClips: true, hasTwins: true, steps: 40 }],
+    [302312, "Keep on a photo that turned out to be skipped left its clip marked", { hasClips: true, hasTwins: true, isOnBadLine: true, steps: 40 }],
+    [400132, "the same with a clip that the window had not shown as marked", { hasClips: true, hasTwins: true, isOnBadLine: true, steps: 40 }],
+    [507710, "a group decision marked the clip of a skipped photo again", { hasClips: true, isOnBadLine: true, steps: 40 }],
+    [503060, "a group decision took a photo back and left its clip marked", { hasClips: true, isOnBadLine: true, steps: 40 }],
   ])("seed %i, which once went wrong unseen: %s", async (seed, _what, how) => {
     expect(await play(seed, how)).toEqual([]);
   });

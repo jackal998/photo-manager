@@ -450,6 +450,9 @@ web:
     file_plural: "檔案"
     locked_unchanged_singular: "{count} 個鎖定的檔案未變更"
     locked_unchanged_plural: "{count} 個鎖定的檔案未變更"
+    # 立即略過 Live Photo 的照片後，原本一起標記的短片。
+    clips_freed_singular: "1 個短片不再標記為刪除"
+    clips_freed_plural: "{count} 個短片不再標記為刪除"
     # 復原時略過之後又動過的檔案。
     undone: "已復原 {count} 個{fileWord}"
     undone_group: "已復原：群組 {g} 重新開啟"
@@ -764,6 +767,10 @@ web:
   execute_dialog:
     files_not_found_title: "找不到檔案"
     files_failed_title: "刪除失敗"
+    # 原況照片的影片為什麼列在這裡。
+    reason:
+      clip_photo_not_deleted: "這張原況照片還有照片留著，所以影片也一起保留。"
+      clip_photo_not_recorded: "這張原況照片的照片已刪除，但清單無法更新。下次執行時會刪除這段影片。"
     # 補回 Qt execute_dialog.title 的「— 檢閱」（E6）：這個對話框是破壞性
     # 動作前的檢閱關卡，只寫「執行動作」會讀成動作本身。
     title: "執行動作 — 檢閱"

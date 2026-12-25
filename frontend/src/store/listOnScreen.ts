@@ -16,6 +16,7 @@
 
 import { ApiConflictError, getManifest } from "../api/client";
 import type { Group, ManifestResponse } from "../api/types";
+import { frozenAsOne } from "../lib/frozenAsOne";
 import { keepSameGroups, lockFiles, withoutDeletes, type Change } from "../lib/patchGroups";
 import type { AppStore, ImmerSetFn } from "./types";
 import { inOrder, tasksStarted, writesOnTheirWay } from "./writeQueue";
@@ -61,6 +62,8 @@ type BesideWrites<T> = Omit<ListWrite<T>, "change" | "pressed" | "send"> & {
 
 export interface ListOnScreen {
   isOpen(list: string): boolean;
+  /** The open list as the user sees it. */
+  shown(): readonly Group[];
   /**
    * After a failure other than a refusal nobody knows whether the write landed: the
    * server may have saved it and then failed to answer. The caller reads again.
@@ -120,9 +123,7 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
   function show(groups: Group[], also?: StoreChange): void {
     const isNew = groups !== get().manifest.groups;
     if (!isNew && also === undefined) return;
-    // Immer freezes each row of a new list, unless the list is frozen itself: a tenth
-    // of the time to open 25,000 files. Tests and the dev server keep the frozen rows.
-    if (import.meta.env.PROD) Object.freeze(groups);
+    frozenAsOne(groups);
     set((state) => {
       if (isNew) state.manifest.groups = groups;
       also?.(state);
@@ -201,7 +202,8 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
     show(change(shown), args.pressed);
     return inOrder(list, async () => {
       try {
-        const isRead = mustKnow && inDoubt.has(list);
+        // Of a list that was closed meanwhile nobody has kept what the server said.
+        const isRead = mustKnow && (inDoubt.has(list) || !isOpen(list));
         const isKnown = isRead || (isOpen(list) && !inDoubt.has(list));
         const known = isRead ? await readAgain(list) : isOpen(list) ? serverHas(list) : shown;
         const answer = await send(known, isKnown ? known : withoutDeletes(known), isKnown);
@@ -305,7 +307,9 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
     });
   }
 
-  return { isOpen, write, load, reread, onceRead, besideWrites, report };
+  const shown = () => get().manifest.groups;
+
+  return { isOpen, shown, write, load, reread, onceRead, besideWrites, report };
 }
 
 /** Questions, messages and Undo are about the list that was open until now. */

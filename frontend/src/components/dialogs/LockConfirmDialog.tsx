@@ -50,11 +50,12 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import type { Group } from "@/api/types";
+import { withLockedLeft } from "@/lib/clipsInList";
 import { findGroup, withoutLocked } from "@/lib/groupState";
 import { useAppStore } from "@/store/useAppStore";
 import type { DecideGroupArgs, LockConflict, UndoOpts } from "@/store/types";
 import { useDecideView, type LockAnswer } from "@/store/decideView";
-import { stillStands } from "@/store/presses";
+import { answeredExecute, answeredMarks, stillStands } from "@/store/presses";
 import { useT } from "@/i18n/useT";
 import {
   LOCK_CONFIRM_BTN_CANCEL,
@@ -179,31 +180,30 @@ export function LockConfirmDialog() {
     //     the user asked to remove (silent under-action).
     //   - decision: re-running with only lockedPaths would leave the unlocked
     //     rows' decision unset (silent under-action), same reasoning as remove.
-    const original = lockConflict?.originalPaths ?? [];
-    const pendingDecision = lockConflict?.pendingDecision ?? "";
+    const marks = lockConflict && answeredMarks(lockConflict, true);
     const pressed = pressedGroup(lockConflict);
+    const execution = lockConflict && answeredExecute(lockConflict, true, groups);
     const undoable = lockConflict?.undoable;
-    const { relock, agreed } = lockConflict ?? {};
+    const { relock, freed, undoId } = lockConflict ?? {};
     clearConflict();
     if (op === "execute") {
       // A8: name the rows this dialog showed. A row locked after it opened is
       // not named, so the server answers a second 409 for it alone.
-      void executeDecisions({ scopePaths: original, confirmedLocked: lockedPaths, agreed });
+      if (execution !== null) void executeDecisions(execution);
     } else if (op === "decision") {
       // A6: name the rows this dialog showed. A row locked after it opened is
       // not in lockedPaths, so the server answers a second 409 for it alone.
-      void setDecisions(original, pendingDecision, {
-        confirmedLocked: lockedPaths,
-      });
+      if (marks !== null) void setDecisions(marks.paths, marks.decision, marks.opts);
     } else if (op === "decide-group") {
       if (pressed !== null) {
         void decideGroup({ ...pressed, confirmedLocked: lockedPaths });
       }
     } else if (op === "restore") {
-      void restoreToReview(original, { confirmedLocked: lockedPaths, relock });
+      const opts = { confirmedLocked: lockedPaths, relock, freed, undoId };
+      void restoreToReview(marks?.paths ?? [], opts);
     } else {
       // #1007 — a forced Skip offers Undo like any other Skip.
-      void removeFromList(original, lockedPaths, { undoable });
+      void removeFromList(marks?.paths ?? [], lockedPaths, { undoable });
     }
   }
 
@@ -223,41 +223,42 @@ export function LockConfirmDialog() {
       return;
     }
     // Capture before clearConflict() nulls the store field.
-    const lockedSet = new Set(lockedPaths);
     const original = lockConflict?.originalPaths ?? [];
-    const pendingDecision = lockConflict?.pendingDecision ?? "";
+    const marks = lockConflict && answeredMarks(lockConflict, false);
     const pressed = pressedGroup(lockConflict);
+    const execution = lockConflict && answeredExecute(lockConflict, false, groups);
     const undoable = lockConflict?.undoable;
-    const { relock, agreed } = lockConflict ?? {};
-    // Filter the original scope to exclude locked paths, then re-run.
-    const unlockedPaths = original.filter((p) => !lockedSet.has(p));
+    const { relock, freed, undoId } = lockConflict ?? {};
     clearConflict();
     if (op === "execute") {
       // Re-run execute with only the unlocked subset in scope.
-      void executeDecisions({ scopePaths: unlockedPaths, agreed });
+      if (execution !== null) void executeDecisions(execution);
     } else if (op === "decision") {
       // Re-run setDecisions with only the unlocked subset; nothing to do if
       // every original path was locked.
-      if (unlockedPaths.length > 0) {
-        void setDecisions(unlockedPaths, pendingDecision);
+      if (marks !== null && marks.paths.length > 0) {
+        void setDecisions(marks.paths, marks.decision, marks.opts);
       }
     } else if (op === "decide-group") {
-      // The same decision with the locked rows left as they are now.
+      // The same decision with the locked rows left as they are now. Of Keep best, the
+      // clip of a photo that stays for its lock stays too.
       if (pressed !== null) {
         const items =
           findGroup(groups, pressed.groupNumber, original)?.items ?? [];
+        const withoutThem = pressed.source === "keep-best" ? withLockedLeft : withoutLocked;
         void decideGroup({
           ...pressed,
-          ...withoutLocked(items, pressed, lockedPaths),
+          ...withoutThem(items, pressed, lockedPaths),
           lockedLeft: lockedPaths.length,
         });
       }
     } else if (op === "restore") {
       // Restore only the unlocked subset; the locked rows stay dismissed.
-      void restoreToReview(unlockedPaths, { relock });
+      const opts = { relock, freed, undoId, leftForLock: lockedPaths };
+      void restoreToReview(marks?.paths ?? [], opts);
     } else {
       // Re-run remove with only the unlocked subset.
-      void removeFromList(unlockedPaths, [], { undoable });
+      void removeFromList(marks?.paths ?? [], [], { undoable, leftForLock: lockedPaths });
     }
   }
 

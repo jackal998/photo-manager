@@ -71,6 +71,7 @@ Each entry lives in its Area file under [`features/`](features/). The table belo
 | [Preview pane — per-device request coordinator + 1-ahead prefetch](features/preview-pane.md#preview-pane--per-device-request-coordinator--1-ahead-prefetch) | Preview pane |
 | [Review tree — why and how sure](features/review.md#review-tree--why-and-how-sure) | Review |
 | [Review — Decide one by one](features/review.md#review--decide-one-by-one) | Review |
+| [Review — The clip of a Live Photo goes with its photo](features/review.md#review--the-clip-of-a-live-photo-goes-with-its-photo) | Review |
 | [Review — Undo of Keep best under named confirmation](features/review.md#review--undo-of-keep-best-under-named-confirmation) | Review |
 | [Save Manifest Decisions — base flow](features/file-operations.md#save-manifest-decisions--base-flow) | File operations |
 | [Scan dialog — auto-select after scan](features/scan.md#scan-dialog--auto-select-after-scan) | Scan |

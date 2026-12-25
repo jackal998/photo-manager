@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from core.app_service import path_safety
-from core.app_service.path_safety import files_under_roots
+from core.app_service.path_safety import files_under_roots, split_by_roots
 
 
 def test_only_files_below_a_root_are_kept(tmp_path):
@@ -44,6 +44,42 @@ def test_a_root_with_another_name_is_resolved_once_per_folder(tmp_path, monkeypa
 def test_a_whole_drive_as_root(tmp_path):
     drive = Path(tmp_path).anchor or os.sep
     assert files_under_roots([str(tmp_path / "a.jpg")], [drive]) == [str(tmp_path / "a.jpg")]
+
+
+def _link(place: Path, target: Path) -> None:
+    if os.name == "nt":  # a junction needs no special right, a symlink does
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(place))
+    else:
+        place.symlink_to(target, target_is_directory=True)
+
+
+def test_many_files_are_split_as_one_by_one(tmp_path):
+    root, other, mapped = tmp_path / "photos", tmp_path / "photos2", tmp_path / "mapped"
+    for folder in (root / "2020" / "deep", other):
+        folder.mkdir(parents=True)
+    _link(root / "link", other)  # leads out
+    _link(mapped, root)  # leads in
+    names = ("a.jpg", "..", ".", "", " ", "x\0.jpg", "no/such/folder/a.jpg")
+    folders = (root, root / "2020" / "deep", root / "link", root / "link" / "below", other, mapped, root / ".." / "photos2")
+    paths = ["", "  ", "a.jpg", *(f"{folder}{os.sep}{name}" for folder in folders for name in names)]
+    inside, outside = split_by_roots(paths, [str(root)])
+    assert inside == [path for path in paths if path_safety.is_under_roots(path, [str(root)])]
+    assert outside == [path for path in paths if not path_safety.is_under_roots(path, [str(root)])]
+    assert {str(root / "a.jpg"), str(mapped / "a.jpg")} <= set(inside)
+    assert {str(root / "link" / "a.jpg"), str(other / "a.jpg")} <= set(outside)
+    assert split_by_roots(paths, []) == ([], paths)
+
+
+def test_splitting_asks_the_disk_once_for_each_folder(tmp_path, monkeypatch):
+    """Catches: Skip and its Undo look up every file. That took a third of their time here,
+    and far more over a network."""
+    asked = []
+    monkeypatch.setattr(path_safety, "is_under_roots", lambda folder, roots: asked.append(folder) or True)
+    paths = [str(tmp_path / f"f{n % 2}" / f"{n}.jpg") for n in range(6)]
+    assert split_by_roots(paths, [str(tmp_path)]) == (paths, [])
+    assert asked == [str(tmp_path / "f0"), str(tmp_path / "f1")]
 
 
 def _count_resolves(monkeypatch):

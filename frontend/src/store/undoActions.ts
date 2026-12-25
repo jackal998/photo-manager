@@ -7,6 +7,7 @@ import type { Group, RowState } from "../api/types";
 import { undoneToast } from "../lib/bulkApplyToast";
 import { lockFiles, setRows } from "../lib/patchGroups";
 import {
+  restoredBy,
   undoOnItsWay,
   UNTOUCHED,
   type FileChange,
@@ -19,6 +20,12 @@ import type { AppActions, AppStore, UndoToast } from "./types";
 
 type UndoActions = Pick<AppActions, "undoBulk" | "undoSkipNow" | "restoreToReview">;
 
+interface RestoreOpts {
+  confirmedLocked?: readonly string[];
+  /** Files that he has left out, by his answer to the question about locks. */
+  leftForLock?: readonly string[];
+}
+
 const UNDO = "Undo not saved";
 const pathOf = (row: RowState) => row.file_path;
 
@@ -29,10 +36,20 @@ function madeOf({ kind, decision }: UndoToast): MadeOf {
 }
 
 const changesOf = (toast: UndoToast): FileChange[] =>
-  toast.snapshot.map((before) => ({ before, after: madeOf(toast) }));
+  toast.snapshot.map(({ made, ...before }) => ({
+    before,
+    after: made === undefined ? madeOf(toast) : { decision: made, locked: false },
+  }));
 
-const touchedAfter = (list: string, toast: UndoToast | null): Touched =>
-  toast === null ? UNTOUCHED : touchedSince(list, toast.id);
+/** A clip that a Skip has freed: it stayed in the review, unless the prune took it out. */
+const freedClip = (before: RowState, isPruned: boolean): FileChange => ({
+  before,
+  after: isPruned ? "gone" : { decision: "", locked: false },
+  mayBeHidden: true,
+});
+
+const touchedAfter = (list: string, undoId: number | undefined): Touched =>
+  undoId === undefined ? UNTOUCHED : touchedSince(list, undoId);
 
 const isUndoneBulk = ({ kind }: UndoToast) => kind.startsWith("bulk-");
 
@@ -41,16 +58,33 @@ export function createUndoActions(
   presses: Presses,
   nextToastId: () => number
 ): UndoActions {
-  /** Skipped files come back, and those that the prune after the Skip took along. */
+  /** What the prune after this Skip took along so far: it can still be on its way. */
+  const prunedAfter = (undoId: number | undefined): RowState[] => {
+    const last = get().execute.prunedAfterSkip;
+    return last !== null && last.toastId === undoId ? last.rows : [];
+  };
+
+  /**
+   * Skipped files come back, and those that the prune after the Skip took along. The
+   * clips that the Skip had freed get their delete mark back.
+   * @param undoId the message of the Skip
+   * @param freed the clips among `changes` that the Skip had freed
+   */
   async function bringBack(
+    undoId: number | undefined,
     changes: () => FileChange[],
+    freed: ReadonlySet<string>,
     isMine: (toast: UndoToast) => boolean,
-    confirmedLocked: readonly string[] = []
+    { confirmedLocked = [], leftForLock = [] }: RestoreOpts = {}
   ): Promise<void> {
-    const { manifest, toast } = get();
-    const { path: list, groups } = manifest;
+    const list = get().manifest.path;
     if (list === null) return;
-    const undo = undoOnItsWay(groups, changes, () => touchedAfter(list, toast));
+    const undo = undoOnItsWay(
+      changes,
+      () => touchedAfter(list, undoId),
+      () => get().manifest.groups,
+      new Set(leftForLock)
+    );
     const setUndoing = (undoing: boolean) => (state: AppStore) => {
       if (state.toast !== null && isMine(state.toast)) state.toast.undoing = undoing;
     };
@@ -75,26 +109,39 @@ export function createUndoActions(
           op: "restore",
           notSaved: stoppedByLock(UNDO),
           relock: relock(),
+          ...(freed.size > 0 ? { freed: [...freed] } : {}),
+          ...(undo.sent().freed ? { clipPaths: undo.sent().freed } : {}),
+          undoId,
         }),
       // The message stays up: it is the only way back.
       failed: setUndoing(false),
       pressed: setUndoing(true),
       send: async (now) => {
-        const { rows } = undo.send(now);
+        const { rows, unmark, freed: also } = undo.send(now);
         if (rows.length === 0) return null;
+        const pruned = new Set(prunedAfter(undoId).map(pathOf));
+        const isInReview = (path: string) =>
+          also?.includes(path) === true || (freed.has(path) && !pruned.has(path));
+        const unmarked = [...(unmark ?? []), ...(also ?? [])];
+        const mark = rows
+          .map(pathOf)
+          .filter((path) => freed.has(path) && !unmarked.includes(path));
         return postRestore({
           manifest_path: list,
-          file_paths: rows.map(pathOf),
+          file_paths: rows.map(pathOf).filter((path) => !isInReview(path)),
           ...(confirmedLocked.length > 0 ? { confirmed_locked: [...confirmedLocked] } : {}),
           relock: relock(),
+          ...(unmarked.length > 0 ? { unmark: unmarked } : {}),
+          ...(mark.length > 0 ? { mark } : {}),
         });
       },
       saved: (answer, now) => (answer === null ? now : answer.groups),
       done: (state, answer) => {
         if (state.toast === null || !isMine(state.toast)) return;
-        const { rows, left } = undo.sent();
-        const restored = Math.min(answer?.restored ?? 0, rows.length);
-        const others = rows.length + left.length - restored;
+        const { left } = undo.sent();
+        const wanted = restoredBy(undo.sent());
+        const restored = Math.min(answer?.restored ?? 0, wanted);
+        const others = wanted + left.length - restored;
         state.toast = undoneToast(nextToastId, { restored, left: others });
       },
     });
@@ -112,9 +159,10 @@ export function createUndoActions(
 
       const isLockOnly = toast.kind !== "bulk-decision";
       const undo = undoOnItsWay(
-        manifest.groups,
         () => changes,
-        () => touchedAfter(list, toast)
+        () => touchedAfter(list, toast.id),
+        () => get().manifest.groups,
+        excluded
       );
       // The Undo of a lock has no opinion on the marks, and sends none.
       const wasLocked = toast.kind === "bulk-unlock";
@@ -124,8 +172,9 @@ export function createUndoActions(
       };
       const finish = (state: AppStore) => {
         if (state.toast?.id !== toast.id) return;
-        const { rows, left } = undo.sent();
-        const counts = { restored: rows.length, left: left.length, named: toast.affectedCount };
+        const { left } = undo.sent();
+        const restored = restoredBy(undo.sent());
+        const counts = { restored, left: left.length, named: toast.affectedCount };
         state.toast = undoneToast(nextToastId, counts);
       };
       // A7 (#999): ONE PATCH. Each row carries its prior decision and prior lock.
@@ -176,31 +225,42 @@ export function createUndoActions(
     async undoSkipNow() {
       const toast = get().toast;
       if (toast === null || toast.kind !== "skip-now" || toast.undoing) return;
+      const clips = toast.snapshot.filter((row) => row.made !== undefined);
+      const freed = new Set(clips.map(pathOf));
+      const skipped = changesOf({ ...toast, snapshot: toast.snapshot.filter((row) => !freed.has(row.file_path)) });
       // Read when it is sent: the prune can still be on its way at the press.
-      const pruned = (): FileChange[] => {
-        const last = get().execute.prunedAfterSkip;
-        const rows = last?.toastId === toast.id ? last.rows : [];
-        return rows.map((before) => ({ before, after: "gone" }));
+      const changes = (): FileChange[] => {
+        const pruned = prunedAfter(toast.id);
+        const isPruned = (path: string) => pruned.some((row) => row.file_path === path);
+        const others = pruned.filter((row) => !freed.has(row.file_path));
+        return [
+          ...skipped,
+          ...others.map((before): FileChange => ({ before, after: "gone" })),
+          ...clips.map(({ file_path, decision, locked }) =>
+            freedClip({ file_path, decision, locked }, isPruned(file_path))
+          ),
+        ];
       };
-      await bringBack(
-        () => [...changesOf(toast), ...pruned()],
-        ({ id }) => id === toast.id
-      );
+      await bringBack(toast.id, changes, freed, ({ id }) => id === toast.id);
     },
 
     async restoreToReview(paths, opts = {}) {
-      const { confirmedLocked = [], relock = [] } = opts;
+      const { confirmedLocked = [], relock = [], freed = [], undoId, leftForLock } = opts;
       // The dialog said a row it named comes back unlocked.
       const isRelocked = (path: string) =>
         relock.includes(path) && !confirmedLocked.includes(path);
+      const change = (path: string): FileChange => {
+        const row = { file_path: path, locked: isRelocked(path) };
+        if (!freed.includes(path)) return { before: { ...row, decision: "" }, after: "gone" };
+        const isPruned = prunedAfter(undoId).some((one) => one.file_path === path);
+        return freedClip({ ...row, decision: "delete" }, isPruned);
+      };
       await bringBack(
-        () =>
-          paths.map((path) => ({
-            before: { file_path: path, decision: "", locked: isRelocked(path) },
-            after: "gone",
-          })),
+        undoId,
+        () => paths.map(change),
+        new Set(freed),
         ({ kind }) => kind === "skip-now",
-        confirmedLocked
+        { confirmedLocked, leftForLock }
       );
     },
   };

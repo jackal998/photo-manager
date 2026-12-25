@@ -365,6 +365,9 @@ ALL_SCENARIOS = [
     # WEB-ONLY — "Decide one by one": six groups decided by keys, with a held Enter,
     # Undo, Live Photo clips, a locked file and "keep none".
     "s84_decide_one_by_one",
+    # WEB-ONLY — in the list, the clip of a Live Photo is marked, freed and undone with
+    # its photo, a locked clip is asked about, and Execute leaves no clip behind.
+    "s85_clip_follows_photo",
 ]
 
 # Scenario ids that exist ONLY as qa/web/ Playwright drivers — the removed
@@ -390,4 +393,5 @@ WEB_ONLY_SCENARIOS: frozenset[str] = frozenset({
     "s82_burst_grouping",
     "s83_decide_groups",
     "s84_decide_one_by_one",
+    "s85_clip_follows_photo",
 })

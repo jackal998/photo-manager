@@ -25,7 +25,7 @@ export type Mark = "keep" | "delete";
 export type Choice = ReadonlyMap<string, Mark>;
 
 /** The mark a file has in the manifest. Skip counts as kept. */
-export function savedMark(row: DecideRow): Mark {
+export function savedMark(row: Pick<FileRow, "user_decision">): Mark {
   return row.user_decision === "delete" ? "delete" : "keep";
 }
 
