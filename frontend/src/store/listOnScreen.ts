@@ -17,7 +17,13 @@
 import { ApiConflictError, getManifest } from "../api/client";
 import type { Group, ManifestResponse } from "../api/types";
 import { frozenAsOne } from "../lib/frozenAsOne";
-import { keepSameGroups, lockFiles, withoutDeletes, type Change } from "../lib/patchGroups";
+import {
+  changedHere,
+  keepSameGroups,
+  lockFiles,
+  withoutDeletes,
+  type Change,
+} from "../lib/patchGroups";
 import type { AppStore, ImmerSetFn } from "./types";
 import { inOrder, tasksStarted, writesOnTheirWay } from "./writeQueue";
 
@@ -40,8 +46,11 @@ export interface ListWrite<T> {
    *   user can have set it himself
    */
   send: (groups: Group[], undoTo: Group[], isKnown: boolean) => Promise<T>;
-  /** The list after the write; null when the answer does not fit the list shown. */
-  saved: (answer: T, groups: Group[]) => Group[] | null;
+  /**
+   * The list after the write: the whole list in the answer, or else what the write did to
+   * the list before it. Null when the answer does not fit the list shown.
+   */
+  saved: (answer: T) => Group[] | Change | null;
   /** Store changes that belong to the answer; not called when another list is open. */
   done?: (state: AppStore, answer: T) => void;
 }
@@ -56,8 +65,12 @@ export interface Look {
 }
 
 /** `besideWrites`: nothing to go back to. */
-type BesideWrites<T> = Omit<ListWrite<T>, "change" | "pressed" | "send"> & {
+type BesideWrites<T> = Omit<ListWrite<T>, "change" | "pressed" | "send" | "saved"> & {
   send: (groups: Group[]) => Promise<T>;
+  /** The whole list in the answer. */
+  saved: (answer: T) => Group[];
+  /** What this request alone did to the list. */
+  own: (answer: T) => Change;
 };
 
 export interface ListOnScreen {
@@ -114,7 +127,7 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
   const isOpen = (list: string) => get().manifest.path === list;
   const waitingFor = (list: string) => waiting.filter((write) => write.list === list);
   const withWaiting = (list: string, groups: Group[]) =>
-    waitingFor(list).reduce((shown, write) => write.change(shown), groups);
+    waitingFor(list).reduce((shown, write) => changedHere(shown, write.change), groups);
 
   function serverHas(list: string): Group[] {
     return waitingFor(list).length > 0 ? confirmed : get().manifest.groups;
@@ -193,13 +206,16 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
     return groups;
   }
 
+  const listAfter = (list: string, saved: Group[] | Change | null) =>
+    typeof saved === "function" ? changedHere(serverHas(list), saved) : saved;
+
   async function write<T>(args: ListWrite<T>): Promise<T> {
     const { list, change = (groups) => groups, mustKnow = false, send, saved, done } = args;
     const shown = get().manifest.groups;
     const entry: Waiting = { list, change };
     confirmed = serverHas(list);
     waiting = [...waiting, entry];
-    show(change(shown), args.pressed);
+    show(changedHere(shown, change), args.pressed);
     return inOrder(list, async () => {
       try {
         // Of a list that was closed meanwhile nobody has kept what the server said.
@@ -208,7 +224,7 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
         const known = isRead ? await readAgain(list) : isOpen(list) ? serverHas(list) : shown;
         const answer = await send(known, isKnown ? known : withoutDeletes(known), isKnown);
         const groups = isOpen(list)
-          ? (saved(answer, serverHas(list)) ?? (await groupsAgain(list)))
+          ? (listAfter(list, saved(answer)) ?? (await groupsAgain(list)))
           : undefined;
         settle(entry, groups, (state) => done?.(state, answer));
         if (inDoubt.has(list)) void reread(list);
@@ -279,17 +295,21 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
   }
 
   async function besideWrites<T>(args: BesideWrites<T>): Promise<T> {
-    const { list, send, saved, done } = args;
+    const { list, send, saved, own, done } = args;
     const isBusy = () => writesOnTheirWay(list) !== null;
     const [wasBusy, started] = [isBusy(), tasksStarted()];
     try {
       const answer = await send(serverHas(list));
+      // This answer and the one of a write next to it can each miss the other. So only
+      // what it did itself goes to the screen: the list in it can be older than a mark
+      // that was saved meanwhile, and would hide that until the next read.
+      const isCrossed = wasBusy || isBusy() || tasksStarted() !== started;
       if (isOpen(list)) {
-        const groups = saved(answer, serverHas(list)) ?? serverHas(list);
+        const said = saved(answer);
+        const groups = isCrossed ? changedHere(serverHas(list), own(answer), said) : said;
         learn(list, groups, (state) => done?.(state, answer));
       }
-      // This answer and the one of a write next to it can each miss the other.
-      if (wasBusy || isBusy() || tasksStarted() !== started) {
+      if (isCrossed) {
         inDoubt.add(list);
         void reread(list);
       }

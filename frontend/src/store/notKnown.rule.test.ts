@@ -256,6 +256,39 @@ describe("what was not known is told once, and stays until the user presses agai
     expect(error()).toBe("2 files not known: Failed to fetch");
   });
 
+  it("when only a part of a decision is in the list, and a later press on that part was not saved", async () => {
+    list().handled.add("1"); // Or that would tell that it was saved.
+    void store().loadManifest(LIST);
+    await answerAll();
+    keepBest(1);
+    void store().setDecisions(["/dup1"], "ignore");
+    await step("answer-lost");
+    Object.assign(inFile("/best1"), { decision: "delete", locked: false }); // In another window.
+    while (server.travelling[0].route === "/api/manifest") await step("answer-lost");
+    await step("refused");
+    await answerAll();
+    expect(shown("/dup1")).toBe("delete");
+    expect(error()).toContain("Group 1 not known");
+    expect(error()).not.toContain("Group 1 not saved");
+  });
+
+  it("when an older mark is back, because the list could not be read before the press after it", async () => {
+    // Of a Live Photo, so the list has to be known before the next press goes out.
+    Object.assign(inFile("/dup1"), { decision: "delete", capture: "one" });
+    const clip = { path: "/clip1", capture: "one", isVideo: true, suggestion: null };
+    list().rows.push({ ...rows("1")[1], ...clip });
+    void store().loadManifest(LIST);
+    await answerAll();
+    void store().setDecisions(["/dup1", "/dup2"], "delete");
+    void store().setDecisions(["/dup1"], "");
+    await step("answer-lost");
+    expect(shown("/dup1")).toBe("");
+    expect(server.travelling[0].route).toBe("/api/manifest");
+    await step("answer-lost");
+    expect(shown("/dup1")).toBe("delete");
+    expect(error()).toBe("1 file not known: Failed to fetch");
+  });
+
   it("when the list is opened again at the same time, and that fails", async () => {
     inFile("/dup3").locked = true; // In another window.
     void store().setDecisions(["/dup3"], "delete");

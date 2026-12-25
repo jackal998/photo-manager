@@ -4,7 +4,7 @@
 
 import type { GroupUndo } from "@/store/types";
 import type { Point } from "./closeUp";
-import { initialChoice, orderFiles } from "./choice";
+import { initialChoice, opensAsSaved, orderFiles } from "./choice";
 import type { ListIndex } from "./listIndex";
 import { toDecideGroup } from "./listIndex";
 import type { SeenHistory } from "./navigation";
@@ -164,13 +164,27 @@ export const basisOf = (group: DecideGroup) =>
 
 /** What the pictures of the group show: a choice from before, or how it opens. */
 export function choiceIn(session: Pick<Session, "remembered">, group: DecideGroup): Choice {
-  const known = session.remembered.get(group.group_number);
-  return known !== undefined && known.basis === basisOf(group)
-    ? known.choice
-    : initialChoice(group);
+  return choiceBefore(session, group) ?? initialChoice(group);
 }
 
+function choiceBefore(
+  { remembered }: Pick<Session, "remembered">,
+  group: DecideGroup
+): Choice | null {
+  const known = remembered.get(group.group_number);
+  return known !== undefined && known.basis === basisOf(group) ? known.choice : null;
+}
+
+/** The pictures should show a suggestion, and there is none for the files it has now. */
+export const lacksSuggestion = (session: Session, group: DecideGroup): boolean =>
+  group.isSuggestionOld === true && !opensAsSaved(group) && choiceBefore(session, group) === null;
+
+/** A choice made for other files than the group has now is no choice for it. */
 export function remember(session: Session, group: DecideGroup, choice: Choice): Session {
+  const files = orderFiles(group.items);
+  if (choice.size !== files.length || !files.every((row) => choice.has(row.file_path))) {
+    return forget(session, group.group_number);
+  }
   const remembered = new Map(session.remembered);
   remembered.set(group.group_number, { choice, basis: basisOf(group) });
   return { ...session, remembered };

@@ -61,7 +61,7 @@ import { normalizePrunePref } from "../lib/prune";
 import type { PrunePref } from "../lib/prune";
 import { chosenFiles, clipMarkOf, clipsOnSkip } from "../lib/clipsInList";
 import { rowState } from "../lib/groupState";
-import { lockFiles, markWithClips, setRows } from "../lib/patchGroups";
+import { lockFiles, markWithClips, setRows, withoutFiles } from "../lib/patchGroups";
 import { createGroupDecisionActions } from "./groupDecision";
 import { createListOnScreen, textOf } from "./listOnScreen";
 import { aboutFiles, createPresses, isLockRefusal, stoppedByLock } from "./presses";
@@ -456,7 +456,7 @@ export const useAppStore = create<AppStore>()(
           await patchDecisions(manifestPath, [...decisions, ...ofClips], { confirmedLocked });
           return along;
         },
-        saved: (along, groups) => mark.savedAs(along)(groups),
+        saved: (along) => mark.savedAs(along),
       });
       return is === "saved";
     },
@@ -476,7 +476,7 @@ export const useAppStore = create<AppStore>()(
             manifestPath,
             paths.map((p) => ({ file_path: p, locked }))
           ),
-        saved: (_answer, groups) => change(groups),
+        saved: () => change,
       });
       return is === "saved";
     },
@@ -849,6 +849,9 @@ export const useAppStore = create<AppStore>()(
               shown_state: agreed,
             }),
           saved: (answer) => answer.groups,
+          // A file whose outcome could not be written is still in the list file.
+          own: ({ success_paths: deleted, ignored, db_write_failed: stay }) =>
+            withoutFiles([...deleted, ...ignored].filter((path) => !stay.includes(path))),
           done: (state) => {
             // Executed/removed rows leave the manifest — drop the stale selection.
             state.selection.selectedPaths = [];
@@ -1476,7 +1479,7 @@ export const useAppStore = create<AppStore>()(
           nameFiles([...answer.affected_paths, ...(answer.freed_clips ?? [])]);
           return answer;
         },
-        saved: ({ changed, groups }, shown) => (changed ? setRows(changed)(shown) : groups),
+        saved: ({ changed, groups }) => (changed ? setRows(changed) : groups),
         done: (state, answer) => {
           state.action.previewMatched = answer.matched;
           state.action.previewSample = answer.affected_paths;

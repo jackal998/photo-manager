@@ -3,6 +3,7 @@
 // its photo.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describeApiError } from "../lib/apiErrorText";
 import { clipMarks, splitClips } from "../lib/decide/clips";
 import { savedMark } from "../lib/decide/types";
 import { FakeReviewServer, SavedList, type SavedRow } from "../test/fakeReviewServer";
@@ -270,6 +271,23 @@ describe("a photo that is not to be deleted any more frees its clip", () => {
   });
 });
 
+describe("Keep best, when only a clip was kept and nothing is locked", () => {
+  it("marks nothing, for no file would stay, and tells of no lock", async () => {
+    await open([
+      file("/one.heic", { decision: "delete" }),
+      file("/one.mov"),
+      file("/two.heic", { decision: "delete" }),
+    ]);
+    await keepBest();
+    expect(writes).toEqual([]);
+    expect(marked()).toEqual(["/one.heic", "/two.heic"]);
+    const said = describeApiError(store().manifest.error!, (_key, english) => english);
+    expect(said.detail).toBe(
+      "No file of this group would be kept, so nothing was marked. Choose the file to keep yourself."
+    );
+  });
+});
+
 describe("a locked clip", () => {
   const isLocked = () => list().rows.find((row) => row.path === "/dup.mov")!.locked;
   beforeEach(() => open(edited(pair(), "/dup.mov", { locked: true })));
@@ -430,7 +448,9 @@ describe("Undo", () => {
     await press(() => store().undoBulk());
     expect(marked()).toEqual(["/dup.heic"]);
 
-    await open([file("/dup.heic"), file("/dup.mov"), file(copy, { suggestion: "delete" })]);
+    const best = file("/best.jpg", { suggestion: "keep" });
+    const other = file(copy, { suggestion: "delete" });
+    await open([best, file("/dup.heic"), file("/dup.mov"), other]);
     await keepBest();
     expect(marked()).toEqual([copy]);
     await mark("delete", "/dup.heic");

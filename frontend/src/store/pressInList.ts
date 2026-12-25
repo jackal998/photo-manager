@@ -43,12 +43,17 @@ function changedIn(groups: Group[], change: Change, only: readonly string[]) {
     .map((one) => [one, after.get(one)] as const);
 }
 
-/** Is it in the list? Only what no later press has set (`left`) can tell. */
+/**
+ * Is it in the list? Only what no later press has set (`left`) can tell.
+ * @param unsure also what a later one has set that nobody knows about either: when that is
+ *   as this press would have made it, it can be from here
+ */
 export function foundIn(
   groups: Group[],
   { change, files, sets }: WhatItDoes,
   left: readonly string[],
-  sentTo: Group[] = groups
+  sentTo: Group[] = groups,
+  unsure: readonly string[] = left
 ): Found {
   if (change === undefined || !areIn(groups, files)) return "cannot tell";
   if (change(groups) === groups) return "here";
@@ -57,6 +62,6 @@ export function foundIn(
   // A press is saved as a whole. When a part of it has come, it was saved and something
   // else has changed the rest, or something else has made that part.
   const now = stateOf(groups);
-  const hasCome = changedIn(sentTo, change, left).some(([one, value]) => now.get(one) === value);
+  const hasCome = changedIn(sentTo, change, unsure).some(([one, value]) => now.get(one) === value);
   return hasCome ? "cannot tell" : "not here";
 }

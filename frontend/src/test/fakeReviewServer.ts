@@ -44,6 +44,16 @@ const liveCapture = ({ capture }: SavedRow, shown: readonly SavedRow[]): string 
   return isLive ? capture! : null;
 };
 
+/**
+ * Worked out again for the files that are shown (best_copy_plan in auto_select.py). When
+ * the best copy has gone, the next one is kept: the first that "Keep best" would delete.
+ */
+const suggestionOf = (row: SavedRow, shown: readonly SavedRow[]): SavedRow["suggestion"] => {
+  const hasBest = shown.some((one) => one.suggestion === "keep");
+  const next = hasBest ? undefined : shown.find((one) => one.suggestion === "delete");
+  return row === next ? "keep" : row.suggestion;
+};
+
 /** What goes wrong with a request, if anything. */
 export type Trouble = "refused" | "answer-lost" | null;
 
@@ -65,6 +75,8 @@ class Refusal extends Error {
 export class SavedList {
   handled = new Set<string>();
   deleted: string[] = [];
+  /** Execute deletes them from the disk, but cannot write it down: they stay in the list. */
+  cannotWrite: readonly string[] = [];
   /** A file that cannot be deleted now: another program holds it open, say. */
   isHeldOpen: (path: string) => boolean = () => false;
   /** Not on the disk now: the file was deleted elsewhere, or its whole folder is away. */
@@ -114,7 +126,9 @@ export class SavedList {
               user_decision: row.decision,
               is_locked: row.locked,
               suggestion:
-                row.suggestion === "delete" && this.isPhotoSkipped(row) ? null : row.suggestion,
+                suggestionOf(row, rows) === "delete" && this.isPhotoSkipped(row)
+                  ? null
+                  : suggestionOf(row, rows),
               confidence_level: "medium",
               file_size_bytes: 1,
               action: "",
@@ -430,18 +444,25 @@ export class SavedList {
     const failed = this.leftByDelete(rows.filter((row) => row.decision === "delete"));
     const missing = rows.filter((row) => row.decision === "delete" && !this.isThere(row));
     for (const row of missing) failed.delete(row);
+    const unwritten: string[] = [];
     for (const row of rows) {
       if (failed.has(row) || missing.includes(row)) continue;
+      if (row.decision === "delete") this.deleted.push(row.path);
+      if (row.decision === "delete" && this.cannotWrite.includes(row.path)) {
+        unwritten.push(row.path);
+        continue;
+      }
       row.outcome = row.decision === "delete" ? "deleted" : "ignored";
       row.locked = false;
-      if (row.decision === "delete") this.deleted.push(row.path);
     }
+    const pathsOf = (outcome: SavedRow["outcome"]) =>
+      rows.filter((row) => row.outcome === outcome).map((row) => row.path);
     return {
-      success_paths: rows.filter((row) => row.outcome === "deleted").map((row) => row.path),
+      success_paths: [...pathsOf("deleted"), ...unwritten],
       failed: [...failed].map(([row, reason]) => [row.path, reason]),
-      ignored: rows.filter((row) => row.outcome === "ignored").map((row) => row.path),
+      ignored: pathsOf("ignored"),
       missing: missing.map((row) => row.path),
-      db_write_failed: [],
+      db_write_failed: unwritten,
       log_path: null,
       groups: this.view(),
     };

@@ -119,11 +119,13 @@ function withNewNumbers(session: Session, moves: Moves): Session {
   };
 }
 
+// The suggestion too: it changes what the pictures show, and Enter saves that.
 const looksSame = (a: Group | undefined, b: Group | undefined) =>
   a === b ||
   (a !== undefined &&
     b !== undefined &&
-    basisOf(toDecideGroup(a)) === basisOf(toDecideGroup(b)));
+    basisOf(toDecideGroup(a)) === basisOf(toDecideGroup(b)) &&
+    a.items.every((row, i) => (row.suggestion ?? null) === (b.items[i]?.suggestion ?? null)));
 
 /**
  * The session after the list has changed. The open group stays on the screen as it

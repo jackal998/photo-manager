@@ -284,6 +284,191 @@ describe("Execute", () => {
     expect(store().execute.executeError).toBe("409 Conflict: list_changed");
     expect(shown()).toBe(read(saved().view()));
   });
+
+  describe("whose answer is older than a mark that was pressed meanwhile", () => {
+    const marksShown = () => shownRow("/dup1").user_decision;
+
+    /** Execute is done and its answer is on the way: the list in it is from now. */
+    async function executeGroup2(alsoMarked: string[] = []): Promise<void> {
+      const paths = ["/dup2", "/other2"];
+      await open();
+      void store().setDecisions([...paths, ...alsoMarked], "delete");
+      await answerAll();
+      void store().executeDecisions({ scopePaths: paths });
+      await settle();
+      await step();
+      expect(saved().deleted).toEqual(paths);
+    }
+    /** One request after the other, but not that of Execute. */
+    async function answerOthers(trouble: Trouble = null): Promise<void> {
+      const other = () => server.travelling.find((one) => one.route !== "/api/execute");
+      other()!.step(trouble);
+      await settle();
+      while (other() !== undefined) {
+        other()!.step();
+        await settle();
+      }
+    }
+    /** The answer of Execute arrives, and the list cannot be read after it. */
+    async function answerExecute(): Promise<void> {
+      await step();
+      expect(server.travelling.map((one) => one.route)).toContain("/api/manifest");
+      while (server.travelling.length > 0) {
+        await step(server.travelling[0].route === "/api/manifest" ? "refused" : null);
+      }
+    }
+
+    it.each([
+      ["was saved", null],
+      ["was saved, and only its answer got lost", "answer-lost"],
+    ] as const)("does not hide a delete mark that %s, to come up later without a word", async (_how, trouble) => {
+      await executeGroup2();
+      void store().setDecisions(["/dup1"], "delete");
+      await answerOthers(trouble);
+      expect(marksShown()).toBe("delete");
+      await answerExecute();
+      expect([marksShown(), saved().rows[1].decision]).toEqual(["delete", "delete"]);
+    });
+
+    it("does not show a delete mark again that the user has taken off", async () => {
+      await executeGroup2(["/dup1"]);
+      void store().setDecisions(["/dup1"], "");
+      await answerOthers();
+      await answerExecute();
+      expect([marksShown(), saved().rows[1].decision]).toEqual(["", ""]);
+    });
+
+    it("still takes the files off the screen that are gone, and a group with one file left", async () => {
+      await executeGroup2();
+      void store().setDecisions(["/dup1"], "delete");
+      await answerOthers();
+      await answerExecute();
+      expect(shown()).toBe(read(saved().view()));
+      expect(shown()).toBe("1: best1 dup1:delete other1");
+    });
+
+    it("leaves a deleted file in the list when that could not be written down", async () => {
+      await open();
+      saved().cannotWrite = ["/other2"];
+      void store().setDecisions(["/dup2", "/other2"], "delete");
+      await answerAll();
+      void store().executeDecisions();
+      await settle();
+      await step();
+      void store().setDecisions(["/dup1"], "delete");
+      await answerOthers();
+      await answerExecute();
+      expect(shown()).toBe(read(saved().view()));
+      expect(shown()).toBe("1: best1 dup1:delete other1\n2: best2 other2:delete");
+    });
+
+    describe("and Keep best is pressed before the list could be read", () => {
+      /** The best copy is deleted; both files left were to go because of it. */
+      async function executeBest(): Promise<void> {
+        serve({ [LIST]: [...group("1", { other: { suggestion: "delete" } }), ...group("2")] });
+        await open();
+        void store().setDecisions(["/best1"], "delete");
+        await answerAll();
+        void store().executeDecisions();
+        await settle();
+        await step();
+        void store().setDecisions(["/best2"], ""); // in the dialog, while Execute runs
+        await answerOthers();
+        await answerExecute();
+        expect(shown().split("\n")[0]).toBe("1: dup1 other1");
+      }
+      const pressKeepBest = async () => {
+        void store().keepBest(1, { askAboutLocks: false });
+        await answerAll();
+      };
+
+      it("it goes by the files that are left, as the answer of Execute has them", async () => {
+        await executeBest();
+        await pressKeepBest();
+        expect(shown().split("\n")[0]).toBe("1 handled: dup1:locked other1:delete");
+        expect(shown()).toBe(read(saved().view()));
+      });
+
+      /** The server could not read the list after Execute (execute_service.py). */
+      function answerWithoutList(): void {
+        const { answer: usual } = SavedList.prototype;
+        vi.spyOn(SavedList.prototype, "answer").mockImplementation(function (
+          this: SavedList,
+          route,
+          body
+        ) {
+          const said = usual.call(this, route, body) as object;
+          return route === "/api/execute" ? { ...said, groups: [] } : said;
+        });
+      }
+
+      it("its message goes when the next press finds all as wanted", async () => {
+        serve({ [LIST]: [...group("1", { other: { suggestion: "delete" } }), ...group("2")] });
+        await open();
+        await pressKeepBest();
+        answerWithoutList();
+        void store().executeDecisions({ scopePaths: ["/dup1"] });
+        await settle();
+        await step();
+        void store().setDecisions(["/best2"], ""); // in the dialog, while Execute runs
+        await answerOthers();
+        await answerExecute();
+        await pressKeepBest();
+        expect(store().manifest.error).toBe("Group 1 not saved: 409 Conflict: suggestion_not_known");
+        await pressKeepBest();
+        expect(shown().split("\n")[0]).toBe("1 handled: best1:locked other1:delete");
+        expect(store().manifest.error).toBeNull();
+      });
+
+      it("it marks nothing and says so while nobody knows which one is the best", async () => {
+        answerWithoutList();
+        await executeBest();
+        await pressKeepBest();
+        expect(shown().split("\n")[0]).toBe("1: dup1 other1");
+        expect(store().manifest.error).toBe(
+          "Group 1 not saved, still left: 409 Conflict: suggestion_not_known"
+        );
+        // The press has the list read, so the next one works.
+        await pressKeepBest();
+        expect(shown().split("\n")[0]).toBe("1 handled: dup1:locked other1:delete");
+        expect(store().manifest.error).toBeNull();
+      });
+    });
+  });
+});
+
+describe("Keep best on a group whose best copy is locked and marked for delete", () => {
+  const openIt = async () => {
+    const marked = { decision: "delete", locked: true } as const;
+    serve({ [LIST]: group("1", { best: marked, other: { suggestion: "delete" } }) });
+    await open();
+  };
+  const nothingIsMarked = () => {
+    expect(shown()).toBe("1: best1:delete:locked dup1 other1");
+    expect(read(saved().view())).toBe(shown());
+    expect(store().manifest.error).toBe(
+      "Group 1 not saved, still left: 409 Conflict: none_kept_for_lock"
+    );
+  };
+
+  it("the button marks nothing, for no file would stay", async () => {
+    await openIt();
+    void store().keepBest(1, { askAboutLocks: false });
+    await answerAll();
+    nothingIsMarked();
+  });
+
+  it("the menu, and then only the unlocked files, marks nothing either", async () => {
+    await openIt();
+    void store().keepBest(1, { askAboutLocks: true });
+    await answerAll();
+    const { decide, paths } = store().execute.lockConflict!;
+    const left = withLockedLeft(store().manifest.groups[0].items, decide!, paths);
+    useAppStore.setState((s) => void (s.execute.lockConflict = null)); // the dialog closes
+    void store().decideGroup({ ...decide!, ...left, groupNumber: 1, lockedLeft: 1 });
+    await answerAll();
+    nothingIsMarked();
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -889,6 +1074,11 @@ describe("any order of presses, answers and failures", () => {
     [9225, "an Undo after a read that failed", { isOnBadLine: true, steps: 40 }],
     [21021937, "the Undo of Set Action opened a lock of the user's own", { isOnBadLine: true, steps: 40 }],
     [22000817, "the Undo of a decision opened a lock that the decision had not set", { steps: 40 }],
+    [5010441, "the answer of Execute hid a delete mark, which came up later", {}],
+    [2001456, "Keep best after Execute marked the best of the files left", {}],
+    [300012364, "Keep best marked every file: the best one was locked and marked", {}],
+    [61001991, "a group was called not saved, and one of its delete marks was", { isOnBadLine: true, steps: 40 }],
+    [8302204, "an older delete mark was back before anything was said", { hasClips: true, hasTwins: true, hasFilesInUse: true, isOnBadLine: true, steps: 40 }],
     [91010015, "the Undo of a Skip brought a clip back marked, its photo stayed", { hasClips: true, steps: 40 }],
     [6083, "a photo that stayed lost its last clip", { hasClips: true, hasTwins: true, steps: 40 }],
     [5228, "a mark on a copy took a clip that the user had kept", { hasClips: true, hasTwins: true, steps: 40 }],

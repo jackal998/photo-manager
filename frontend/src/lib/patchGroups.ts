@@ -7,6 +7,77 @@ import { onePerFile, rowsAfter, type GroupState } from "./groupState";
 /** Gives the list with one change in it. */
 export type Change = (groups: Group[]) => Group[];
 
+/**
+ * The list after a change that the window makes by itself. Every such change goes through
+ * here, so no kind of change has to think of this:
+ *
+ * What "Keep best" would do (`suggestion`) is about the files that the server saw together
+ * in a group. For other files it is wrong: when the best copy has gone, every file left
+ * can still say "delete". So a group that the change leaves with other files has no
+ * suggestion until the list is read.
+ *
+ * @param answer a list the server has just sent. When it has a group of exactly these
+ *   files, what it says about them is known.
+ */
+export function changedHere(groups: Group[], change: Change, answer: Group[] = []): Group[] {
+  const next = change(groups);
+  if (next === groups) return groups;
+  const [had, answered] = [findSameFiles(groups), findSameFiles(answer)];
+  let isOther = false;
+  const known = next.map((group, i) => {
+    // A mark leaves all where it is, so most lists need no search.
+    const old = groups[i];
+    if (group === old || (old !== undefined && hasSameFiles(old, group))) return group;
+    if (had(group) !== undefined) return group;
+    isOther = true;
+    const said = answered(group);
+    return said === undefined ? withoutSuggestion(group) : withMarksOf(group, said);
+  });
+  return isOther ? known : next;
+}
+
+function findSameFiles(groups: readonly Group[]): (group: Group) => Group | undefined {
+  // In some lists a file is in two groups, and can be the first one in both.
+  let byFirstFile: Map<string, Group[]> | null = null;
+  return (group) => {
+    if (group.items.length === 0) return undefined;
+    byFirstFile ??= groupedByFirstFile(groups);
+    return byFirstFile.get(group.items[0].file_path)?.find((one) => hasSameFiles(one, group));
+  };
+}
+
+const hasSameFiles = (a: Group, b: Group) =>
+  a.items.length === b.items.length &&
+  a.items.every((row, i) => row.file_path === b.items[i].file_path);
+
+function groupedByFirstFile(groups: readonly Group[]): Map<string, Group[]> {
+  const byFirstFile = new Map<string, Group[]>();
+  for (const group of groups) {
+    const first = group.items[0]?.file_path;
+    const others = byFirstFile.get(first);
+    if (others === undefined) byFirstFile.set(first, [group]);
+    else others.push(group);
+  }
+  return byFirstFile;
+}
+
+const withoutSuggestion = (group: Group): Group => ({
+  ...group,
+  isSuggestionOld: true,
+  items: group.items.map((row) => ({ ...row, suggestion: null })),
+});
+
+/** The marks and locks of `group`, and all else as the server says it. */
+const withMarksOf = (group: Group, said: Group): Group => ({
+  ...said,
+  group_number: group.group_number,
+  handled: group.handled,
+  items: said.items.map((row, i) => {
+    const { user_decision, is_locked } = group.items[i];
+    return { ...row, user_decision, is_locked };
+  }),
+});
+
 type RowPatch = Partial<Pick<FileRow, "user_decision" | "is_locked">>;
 
 /**
@@ -229,6 +300,18 @@ export function withoutDeletes(groups: Group[]): Group[] {
     .filter((row) => row.user_decision === "delete")
     .map((row) => row.file_path);
   return markFiles(marked, "")(groups);
+}
+
+/** These files have left the review, and with them a group that has one file left. */
+export function withoutFiles(paths: readonly string[]): Change {
+  const gone = new Set(paths);
+  return (groups) => {
+    const next = patchGroups(groups, gone, (group) => {
+      const items = group.items.filter((row) => !gone.has(row.file_path));
+      return { ...group, items, member_count: items.length };
+    });
+    return next === groups ? groups : next.filter((group) => group.items.length > 1);
+  };
 }
 
 /** What POST /api/action/decide-group does to the group of `filePath`. */

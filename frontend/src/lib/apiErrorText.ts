@@ -62,6 +62,18 @@ const ERROR_CODES: Record<string, [string, string]> = {
     "web.error.list_changed",
     "The list had changed since this window read it, so nothing was deleted. It is up to date now: look at it and try again.",
   ],
+  suggestion_not_known: [
+    "web.error.suggestion_not_known",
+    "Files have left this group, so its best copy is being worked out again. Nothing was marked. Try again in a moment.",
+  ],
+  none_kept: [
+    "web.error.none_kept",
+    "No file of this group would be kept, so nothing was marked. Choose the file to keep yourself.",
+  ],
+  none_kept_for_lock: [
+    "web.error.none_kept_for_lock",
+    "No file of this group would be kept, so nothing was marked. A locked file in it is marked for delete and stays so: unlock it to keep it.",
+  ],
   list_not_loaded: [
     "web.error.list_not_loaded",
     "Your choice is saved, but the list could not be loaded again. Open it again to see it.",

@@ -155,12 +155,15 @@ function decide(body: DecideGroupRequest): Response {
 
 function patch(body: Patch): Response {
   for (const { file_path, decision, locked } of body.decisions) {
-    const item = saved.flatMap((g) => g.items).find((r) => r.file_path === file_path)!;
+    const item = saved.flatMap((g) => g.items).find((r) => r.file_path === file_path);
+    // One that has left the review is only in the file.
+    if (item === undefined) continue;
     Object.assign(item, { user_decision: decision, is_locked: locked ?? item.is_locked });
   }
   const { handled } = body;
   if (handled) {
-    saved.find((g) => g.items[0].file_path === handled.file_paths[0])!.handled = handled.value;
+    const isNamed = (item: FileRow) => handled.file_paths.includes(item.file_path);
+    saved.find((g) => g.items.some(isNamed))!.handled = handled.value;
   }
   return json({ updated: body.decisions.length });
 }

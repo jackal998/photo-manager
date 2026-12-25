@@ -23,6 +23,7 @@ import {
   failedText,
   forget,
   GONE,
+  lacksSuggestion,
   lastShown,
   messageOf,
   noteOf,
@@ -345,6 +346,11 @@ export const useDecideView = create<DecideView>()((set, get) => {
     decide(key) {
       const group = groupOf(session().group);
       if (group === null || !mayDecide(group)) return;
+      if (key === "enter" && lacksSuggestion(session(), group)) {
+        step((now) => ({ ...now, note: noteOf("message.no_suggestion") }));
+        void useAppStore.getState().readSuggestions();
+        return;
+      }
       const shown = choiceIn(session(), group);
       const wanted = key === "enter" ? shown : keepAll(group.items);
       if (isUnchanged(group, wanted)) {

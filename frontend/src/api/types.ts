@@ -95,6 +95,9 @@ export interface Group {
   items: FileRow[];
   /** The user has decided this group (Keep best, Keep all, Done as marked). */
   handled?: boolean;
+  /** Not from the server: the window has changed which files are in the group, so what
+   *  "Keep best" would do is not known until the list is read (lib/patchGroups.ts). */
+  isSuggestionOld?: boolean;
 }
 
 export interface ManifestResponse {

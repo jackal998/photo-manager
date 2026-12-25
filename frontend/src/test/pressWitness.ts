@@ -16,6 +16,10 @@
 //   - A delete mark that a read of the list brings to the screen, after a read that
 //     failed or after its own answer got lost and another list was opened, has a message
 //     about it next to it, or the Undo of what made it, until the user presses again.
+//   - A decision for a group never leaves every file of it marked for delete, on the
+//     screen or in the file, unless all of them were shown so before: only marks on
+//     chosen files, or by a pattern, can do that. And Keep best never marks the file that
+//     is the best one of those the group has then.
 //   - The clips of Live Photos go where their photos go: see clipWitness.ts, and for the
 //     moment of Execute executeWitness.ts.
 
@@ -45,6 +49,11 @@ interface Seen {
   takesBack?: readonly number[];
   /** Locks that the user agreed to open. */
   agreed: readonly string[];
+  /** "Done as marked", or the answer to its question about locks: it takes no suggestion. */
+  isAsMarked?: boolean;
+  /** Of a decision for a group: `named`, and what the window showed as marked when "Done as
+   *  marked" was pressed that this is the answer for. */
+  shownThen?: readonly string[];
   /** Its promise is done: whatever it had to send has been sent. */
   isOver?: boolean;
 }
@@ -324,6 +333,10 @@ export class PressWitness {
     const now = useAppStore.getState();
     // "Done as marked" saves the marks that it was pressed on, and moves no clip.
     const isAsMarked = kind === "group" && now.groupDecision?.source === "as-marked";
+    const shownThen = [...named, ...(isAsMarked ? this.markedAtTheQuestion(list, at) : [])];
+    if (kind === "group" && !hasAsked) {
+      groupsShown().forEach((g) => this.checkOneIsKept(g.marks, shownThen, "on the screen"));
+    }
     if (!hasAsked && !isAsMarked && (kind === "mark" || kind === "group")) {
       const { groups } = now.manifest;
       const about = chosen === undefined ? null : { named: chosen, left };
@@ -350,6 +363,8 @@ export class PressWitness {
       offer,
       takesBack,
       agreed,
+      isAsMarked,
+      shownThen,
     };
     const isOver = () => void (this.presses[at] = { ...this.presses[at], isOver: true });
     if (result instanceof Promise) result.then(isOver, isOver);
@@ -398,6 +413,39 @@ export class PressWitness {
       ...byThemselves.map((path) => ({ list, path, value: marks.value, at })),
     ];
     return result;
+  }
+
+  /**
+   * "Done as marked" can ask about a lock when its answer comes, and a mark that was not
+   * saved is off the screen by then. The yes is for the marks that it was pressed on: these,
+   * without the files that he has pressed something on in between.
+   */
+  private markedAtTheQuestion(list: string, at: number): string[] {
+    const asked = this.presses
+      .slice(0, at)
+      .map((press) => press.list === list && press.isAsMarked === true)
+      .lastIndexOf(true);
+    if (asked < 0) return [];
+    // The last touch is the one of this press.
+    const since = this.touches.slice(0, -1).filter((one) => one.list === list && one.at > asked);
+    const isPressed = (path: string) => since.some((one) => one.paths.has(path));
+    return [...this.presses[asked].deletes].filter((path) => !isPressed(path));
+  }
+
+  /** @param before what the window showed as marked for delete before the press */
+  private checkOneIsKept(
+    marks: readonly [path: string, value: DecisionValue][],
+    before: readonly string[],
+    where: string
+  ): void {
+    if (marks.some(([path, value]) => value !== "delete" || this.isElsewhere(path))) return;
+    if (marks.every(([path]) => before.includes(path))) return;
+    const files = marks.map(([path]) => path).join(" ");
+    this.wrong.push(`one press on a group left every file marked for delete, ${where}: ${files}`);
+  }
+
+  private isElsewhere(path: string): boolean {
+    return [...this.elsewhere].some((one) => one.endsWith(` ${path}`));
   }
 
   /** All answers are here: is every mark in its file, or told as not saved? */
@@ -502,6 +550,21 @@ export class PressWitness {
         this.saved(name, kind, what, changes);
         if (kind === "mark" || kind === "group") {
           const by = this.lastSavedBy.map((i) => this.presses[i]);
+          if (kind === "group" && by.length > 0) {
+            const marks = list.rows
+              .filter((r) => file_paths.includes(r.path))
+              .map((r) => [r.path, r.decision] as [string, DecisionValue]);
+            const named = by.flatMap((one) => one.named);
+            const shownThen = by.flatMap((one) => one.shownThen ?? one.named);
+            this.checkOneIsKept(marks, shownThen, "in the file");
+            list.view().flatMap((g) => g.items)
+              .filter((row) => file_paths.includes(row.file_path) && !named.includes(row.file_path))
+              .filter((row) => row.suggestion === "keep" && row.user_decision === "delete")
+              .filter(() => !by.some((one) => one.isAsMarked))
+              .forEach(({ file_path: path }) =>
+                this.wrong.push(`Keep best marked ${path}, the best of the files in its group`)
+              );
+          }
           this.clips.saved(
             name,
             before,
