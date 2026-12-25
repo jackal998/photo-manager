@@ -135,9 +135,10 @@ export function answeredExecute(
 }
 
 /**
- * What an answer to the question about marks, or about a Skip, sends (`setDecisions`,
- * `removeFromList`): the files that the user has chosen. Their clips go along again by
- * themselves, except the locked ones when only the unlocked files are to change.
+ * What an answer to the question about marks, about a Skip or about its Undo sends
+ * (`setDecisions`, `removeFromList`, `restoreToReview`): the files that the user has
+ * chosen. Their clips go along again by themselves, except the locked ones when only the
+ * unlocked files are to change.
  */
 export function answeredMarks(question: LockConflict, isUnlocking: boolean) {
   const { paths: locked, originalPaths, clipPaths = [], pendingDecision = "" } = question;
@@ -145,7 +146,7 @@ export function answeredMarks(question: LockConflict, isUnlocking: boolean) {
   return {
     paths: (originalPaths ?? []).filter((path) => !left.has(path)),
     decision: pendingDecision,
-    opts: isUnlocking ? { confirmedLocked: [...locked] } : { leaveClips: [...locked] },
+    opts: isUnlocking ? { confirmedLocked: [...locked] } : { leftForLock: [...locked] },
   };
 }
 

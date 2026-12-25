@@ -228,7 +228,7 @@ def _execute_with_a_photo_in_use(page, folder: Path, db_path: str) -> None:
     ], left
     assert _marked(db_path) == ["b1.jpg", "b1.mov"], "both stay in the list with their marks"
     clip = page.get_by_test_id(EXECUTE_RESULT_FAILED).get_by_role("listitem").filter(has_text="b1.mov")
-    expect(clip).to_contain_text("The photo of this Live Photo was not deleted")
+    expect(clip).to_contain_text("A photo of this Live Photo stays")
 
 
 def run(*, base_url: str) -> None:

@@ -84,11 +84,14 @@ function since(list: string, undoId: number): Touched {
   const filesOf = (some: readonly Touch[]) => new Set(some.flatMap((one) => one.files ?? []));
   const byName = filesOf(later.filter((one) => one.isDecision !== true));
   const files = filesOf(later);
+  // Few Undos ask for them, and there can be 100,000.
+  let own: Set<string> | undefined;
+  const ownFiles = () => (own ??= filesOf(here.filter((one) => one.undoId === undoId)));
   return {
     files,
     decided: new Set([...files].filter((path) => !byName.has(path))),
     hasUnknown: later.some((one) => one.files === null),
-    own: filesOf(here.filter((one) => one.undoId === undoId)),
+    own: { has: (path) => ownFiles().has(path) },
     clips: (action.clips ??= clipsThen(action.live)),
   };
 }

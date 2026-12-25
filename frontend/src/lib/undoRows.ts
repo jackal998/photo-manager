@@ -7,22 +7,30 @@
 // So a file the user has marked again since keeps that mark, and an Undo cannot
 // bring back a delete mark on a file that he has chosen to keep himself.
 //
-// Nor on the clip of a Live Photo whose photo stays by now (`clipsThen.ts`). `Touched`
+// The clips of Live Photos go by the rule of Keep instead (`clipsThen.ts`): a photo that
+// the Undo lets stay frees its clip, also one that the action had not marked. `Touched`
 // says which files are clips, for every press that has an Undo (store/touches.ts).
 
 import type { DecisionValue, FileRow, Group, RowState } from "../api/types";
-import { mayBeMarkedAgain, type ClipsThen, type ClipThen } from "./clipsThen";
+import { clipsFreedByUndo, type ClipsThen } from "./clipsThen";
+import { isVideo } from "./decide/clips";
 
 /** These files as they are in the list. */
 export function rowsOf(groups: readonly Group[], paths: readonly string[]): RowState[] {
   const wanted = new Set(paths);
   const rows = new Map<string, RowState>();
-  for (const { file_path, user_decision, is_locked } of groups.flatMap((g) => g.items)) {
-    if (wanted.has(file_path)) {
-      rows.set(file_path, { file_path, decision: user_decision, locked: is_locked });
+  for (const { items } of groups) {
+    for (const { file_path, user_decision, is_locked } of items) {
+      if (wanted.has(file_path)) {
+        rows.set(file_path, { file_path, decision: user_decision, locked: is_locked });
+      }
     }
   }
   return [...rows.values()];
+}
+
+interface Paths {
+  has(path: string): boolean;
 }
 
 /** What the action made of a file. "gone": it left the review. No decision: only the lock. */
@@ -37,13 +45,17 @@ export interface FileChange {
 }
 
 export interface Undo {
-  /** The files as they go back. */
+  /** The files as they go back, and the clips of `freed`. */
   rows: RowState[];
   /** The files that stay as they are, because they were touched since. */
   left: string[];
   /** Those of `rows` that come back to the review without a delete mark, if there are
-   *  any. Nobody else takes it off: a file that left the review has kept its mark. */
+   *  any. Nobody else takes it off: a file that left the review has kept its mark. And
+   *  clips that are alone in their group, so that no list shows their mark. */
   unmark?: string[];
+  /** Clips in the review that the action had not changed, if there are any: they lose
+   *  their delete mark, for the photo of them stays. */
+  freed?: string[];
 }
 
 /** What the user has pressed since the action; see store/touches.ts. */
@@ -54,7 +66,7 @@ export interface Touched {
   /** Some press was about files that nobody knows, so no delete mark comes back. */
   hasUnknown: boolean;
   /** The files of the action itself, and its clips as they were before it. */
-  own: ReadonlySet<string>;
+  own: Paths;
   clips: ClipsThen;
 }
 
@@ -97,18 +109,32 @@ function stillHolds(row: FileRow, after: Exclude<MadeOf, "gone">): boolean {
   return row.user_decision === after.decision && (row.is_locked || !after.locked);
 }
 
-/**
- * @param leftThen looking again after the press: the files that were left alone
- *   then. One that has left the list since cannot be compared any more: it goes back,
- *   but never to a delete mark.
- * @param screen the list with all the presses that are not saved yet
- */
+const isSameFile =
+  ({ file_path }: RowState) =>
+  (row: { file_path: string }) =>
+    row.file_path === file_path;
+
+/** So many files it brings back, for its message. */
+export const restoredBy = ({ rows, freed = [] }: Undo): number => rows.length - freed.length;
+
+interface UndoOpts {
+  /** Looking again after the press: the files that were left alone then. One that has
+   *  left the list since cannot be compared any more: it goes back, but never to a
+   *  delete mark. */
+  leftThen?: ReadonlySet<string>;
+  /** The list with all the presses that are not saved yet. */
+  screen?: readonly Group[];
+  /** Files that the user has left out, by his answer to a question about locks. */
+  excluded?: ReadonlySet<string>;
+}
+
+const NONE: ReadonlySet<string> = new Set();
+
 export function undoOf(
   groups: readonly Group[],
   changes: readonly FileChange[],
   touched: Touched,
-  leftThen?: ReadonlySet<string>,
-  screen: readonly Group[] = groups
+  { leftThen, screen = groups, excluded = NONE }: UndoOpts = {}
 ): Undo {
   // Some lists have a file in two rows, and so has what was kept of them.
   const places = new Map<string, number>();
@@ -130,8 +156,9 @@ export function undoOf(
     }
   }
   const undo: Undo = { rows: [], left: [] };
-  /** The clips that would get their delete mark back. */
-  const markedClips: { change: FileChange; then: ClipThen }[] = [];
+  /** What goes back to another mark, or to the review, with that mark. */
+  const back = new Map<string, DecisionValue>();
+  const isGone = new Set<string>();
   changes.forEach((change, i) => {
     if (!isChange(change)) return;
     const { before, after } = change;
@@ -148,60 +175,58 @@ export function undoOf(
     const isTouched =
       touched.files.has(before.file_path) &&
       (!isBuiltOn || leftThen.has(before.file_path));
-    const then = touched.clips.get(before.file_path);
-    // Of a file that left the review only the list file knows whether it is marked.
-    const isMarking = after === "gone" || (isDelete && isMarkChanged(change));
-    if (!isHeld || isUnseen || isTouched) undo.left.push(before.file_path);
-    else if (then !== undefined && isMarking) markedClips.push({ change, then });
-    else undo.rows.push(before);
+    if (!isHeld || isUnseen || isTouched) {
+      undo.left.push(before.file_path);
+      return;
+    }
+    undo.rows.push(before);
+    if (after === "gone") {
+      isGone.add(before.file_path);
+      // The list file has kept its mark. After a question about locks `before` has none.
+      const known = touched.clips.get(before.file_path)?.find(isSameFile(before));
+      // Whether a clip is marked there, only the list file knows for sure.
+      const isClip = known !== undefined && isVideo(known);
+      back.set(before.file_path, isClip ? "delete" : (known?.user_decision ?? before.decision));
+    } else if (isMarkChanged(change)) {
+      back.set(before.file_path, before.decision);
+    }
   });
-  if (markedClips.length === 0) return undo;
-  return withClips(undo, markedClips, { groups, screen, touched });
+  if (touched.clips.size === 0) return undo;
+  const { clips: then, files: pressed, own } = touched;
+  const freed = clipsFreedByUndo(back, { groups, screen, then, pressed, own, left: excluded });
+  return freed.size === 0 ? undo : withFreed(undo, freed, { groups, back, isGone });
 }
 
-const marksIn = (groups: readonly Group[]) =>
-  new Map(groups.flatMap(({ items }) => items.map((row) => [row.file_path, row.user_decision])));
-
-/** Decides about the clips when it is known what becomes of all the other files. */
-function withClips(
+/** The same without a delete mark on these clips, whose photo stays. */
+function withFreed(
   { rows, left }: Undo,
-  clips: readonly { change: FileChange; then: ClipThen }[],
-  now: { groups: readonly Group[]; screen: readonly Group[]; touched: Touched }
+  freed: ReadonlySet<string>,
+  { groups, back, isGone }: { groups: readonly Group[]; back: Paths; isGone: Paths }
 ): Undo {
-  const { groups, screen, touched } = now;
-  const undo = { rows: [...rows], left: [...left], unmark: [] as string[] };
-  const listed = marksIn(groups);
-  const shown = screen === groups ? listed : marksIn(screen);
-  /** The marks as the Undo leaves them. */
-  const goesTo = new Map(rows.map((row) => [row.file_path, row.decision]));
-  const isBack = new Set<string>();
-  for (const { file_path } of rows) if (!listed.has(file_path)) isBack.add(file_path);
-  const stays = (file: { path: string; wasMarked: boolean }) => {
-    // The user has kept it by a press that is still on its way.
-    const mark = touched.files.has(file.path) ? shown.get(file.path) : undefined;
-    if (mark !== undefined && mark !== "delete") return true;
-    const then = isBack.has(file.path) ? undefined : (goesTo.get(file.path) ?? listed.get(file.path));
-    if (then !== undefined) return then !== "delete";
-    // A file that is in no list stays when a press took it out. It has its mark of then
-    // when it comes back now, and when it is only the last one of its group.
-    const wasTaken = touched.files.has(file.path) || touched.own.has(file.path);
-    return !file.wasMarked || (wasTaken && !isBack.has(file.path));
+  const isMarked = new Set(
+    rowsOf(groups, [...freed])
+      .filter((row) => row.decision === "delete")
+      .map((row) => row.file_path)
+  );
+  const paths = [...freed];
+  // It comes back with this Undo, or it is alone in its group and so in no list.
+  const unmark = paths.filter(
+    (path) => isGone.has(path) || (!back.has(path) && !isMarked.has(path))
+  );
+  // It would have got its mark back.
+  const spared = paths.filter((path) => back.has(path) && !isGone.has(path) && !isMarked.has(path));
+  const also = paths.filter((path) => isMarked.has(path) && !isGone.has(path));
+  const isSettled = new Set([...spared, ...also]);
+  return {
+    rows: [
+      ...rows.filter((row) => !isSettled.has(row.file_path)),
+      // Unlocked, as after Keep: the server refuses while the user has not agreed.
+      ...also.map((path): RowState => ({ file_path: path, decision: "", locked: false })),
+    ],
+    left: [...left.filter((path) => !isSettled.has(path)), ...spared],
+    ...(unmark.length > 0 ? { unmark } : {}),
+    ...(also.length > 0 ? { freed: also } : {}),
   };
-  // One after the other: of two clips the last one is spared for a photo that stays.
-  for (const { change, then } of clips) {
-    const { before, after } = change;
-    if (mayBeMarkedAgain(then, stays, touched.files)) {
-      undo.rows.push(before);
-      goesTo.set(before.file_path, "delete");
-    } else if (after === "gone") {
-      undo.rows.push(before);
-      undo.unmark.push(before.file_path);
-      goesTo.set(before.file_path, "");
-    } else {
-      undo.left.push(before.file_path);
-    }
-  }
-  return undo.unmark.length > 0 ? undo : { rows: undo.rows, left: undo.left };
 }
 
 /**
@@ -211,11 +236,13 @@ function withClips(
  * @param changes read again each time: the server's answer can say more
  * @param touched read again each time: the user can press on until it is sent
  * @param screen the list on the screen, with all that is not saved yet
+ * @param excluded files that the user has left out, for their lock
  */
 export function undoOnItsWay(
   changes: () => readonly FileChange[],
   touched: () => Touched,
-  screen: () => readonly Group[]
+  screen: () => readonly Group[],
+  excluded: ReadonlySet<string> = NONE
 ) {
   const [shown, atPress, before] = [screen(), changes(), touched()];
   // The last answer is kept: the same list is asked about several times.
@@ -224,18 +251,18 @@ export function undoOnItsWay(
     made: atPress,
     since: before,
     seen: shown,
-    undo: undoOf(shown, atPress, before),
+    undo: undoOf(shown, atPress, before, { excluded }),
   };
   const first = last.undo;
   const leftThen = new Set(first.left);
   let sent: Undo | null = null;
   const undoFor = (groups: readonly Group[]): Undo => {
     const [made, since] = [changes(), touched()];
-    // Only the clips depend on what else is on the screen.
-    const seen = since.clips.size === 0 ? shown : screen();
+    // Only the clips depend on what else is on the screen, and only when he has pressed on.
+    const seen = since.clips.size === 0 || since.files.size === 0 ? shown : screen();
     const isSame = groups === last.groups && made === last.made && since === last.since;
     if (!isSame || seen !== last.seen) {
-      last = { groups, made, since, seen, undo: undoOf(groups, made, since, leftThen, seen) };
+      last = { groups, made, since, seen, undo: undoOf(groups, made, since, { leftThen, screen: seen, excluded }) };
     }
     return last.undo;
   };

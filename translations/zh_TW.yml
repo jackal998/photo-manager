@@ -769,7 +769,7 @@ web:
     files_failed_title: "刪除失敗"
     # 原況照片的影片為什麼列在這裡。
     reason:
-      clip_photo_not_deleted: "這張原況照片的照片沒有刪除，所以影片也一起保留。"
+      clip_photo_not_deleted: "這張原況照片還有照片留著，所以影片也一起保留。"
       clip_photo_not_recorded: "這張原況照片的照片已刪除，但清單無法更新。下次執行時會刪除這段影片。"
     # 補回 Qt execute_dialog.title 的「— 檢閱」（E6）：這個對話框是破壞性
     # 動作前的檢閱關卡，只寫「執行動作」會讀成動作本身。

@@ -66,7 +66,8 @@ class RestoreRequest(BaseModel):
 
     ``relock`` names the restored rows that come back locked, because the skip
     cleared a lock they had (#1007). ``unmark`` names those that come back without
-    their delete mark: a clip whose photo stays by now (R-REVIEW-7). ``mark`` names the
+    their delete mark: a clip whose photo stays by now (R-REVIEW-7). A clip that is still
+    in the review can be named too, and loses its mark. ``mark`` names the
     clips that the skip had freed and that get their delete mark back; one that is
     still in the review need not be in ``file_paths``.
     """

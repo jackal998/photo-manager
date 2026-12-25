@@ -212,7 +212,7 @@ export type MarksGoOut = (
   along: {
     /** They go along with their photos. */
     clips: readonly string[];
-    /** They would, but `leaveClips` keeps them as they are. */
+    /** They would, but `leaveLockedClips` keeps them as they are. */
     lockedClips: readonly string[];
   }
 ) => void;
@@ -429,8 +429,9 @@ export interface LockConflict {
    */
   pendingDecision?: DecisionValue;
   /**
-   * ``op === "decision"`` or ``"remove"``: those of ``originalPaths`` that are clips and
-   * only go along with their photos. The answer does not name them as files the user has chosen.
+   * ``op === "decision"``, ``"remove"`` or ``"restore"``: those of ``originalPaths`` that
+   * are clips and only go along with their photos. The answer does not name them as files
+   * the user has chosen.
    */
   clipPaths?: string[];
   /**
@@ -655,7 +656,8 @@ export interface AppActions {
    *
    * The clip of a Live Photo goes along with its photos, in the same request
    * (lib/clipsInList.ts). A locked one is asked about like any locked file, except with
-   * ``opts.leaveClips``: "locked" leaves every locked clip as it is, a list these ones.
+   * ``opts.leaveLockedClips``. ``opts.leftForLock``: files that were chosen too and stay
+   * as they are for their lock, and with a photo among them the clip beside it.
    *
    * Resolves ``true`` when the marks are saved (or there was nothing to do).
    */
@@ -666,7 +668,8 @@ export interface AppActions {
       confirmedLocked?: string[];
       sending?: MarksGoOut;
       undoId?: number;
-      leaveClips?: "locked" | string[];
+      leaveLockedClips?: boolean;
+      leftForLock?: string[];
     }
   ): Promise<boolean>;
 
@@ -843,11 +846,12 @@ export interface AppActions {
    * - `undoable` (#909): the immediate Skip entry points (context menu, List
    *   menu) pass it so a success raises the "skip-now" undo toast. The
    *   Execute dialog's Skip does not — it is already behind a confirm.
+   * - `leftForLock`: see `setDecisions`.
    */
   removeFromList(
     paths: string[],
     confirmedLocked?: string[],
-    opts?: { undoable?: boolean; leaveClips?: string[] }
+    opts?: { undoable?: boolean; leftForLock?: string[] }
   ): Promise<void>;
 
   /**
@@ -1058,7 +1062,13 @@ export interface AppActions {
    */
   restoreToReview(
     paths: string[],
-    opts?: { confirmedLocked?: string[]; relock?: string[]; freed?: string[]; undoId?: number }
+    opts?: {
+      confirmedLocked?: string[];
+      relock?: string[];
+      freed?: string[];
+      undoId?: number;
+      leftForLock?: string[];
+    }
   ): Promise<void>;
 
   /** Clear the toast (its timer expired, or Undo finished). */

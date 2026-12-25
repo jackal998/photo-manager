@@ -6,7 +6,8 @@ Two parts of the rule can only be decided here:
 - Set Action: only the server knows which files a pattern finds. A photo that is kept or
   skipped stays on the disk, so its clip must not stay marked for delete. Set Action
   never marks a clip that its pattern did not find.
-- Execute: only the server sees that a photo could not be deleted. Its clip stays then.
+- Execute: only the server sees which photos stay in the end. ``ClipsOfExecute`` has the
+  whole rule for that moment.
 """
 
 from __future__ import annotations
@@ -17,7 +18,6 @@ from collections import defaultdict
 from collections.abc import Collection, Iterable
 from contextlib import closing
 from dataclasses import dataclass, field
-from pathlib import Path
 
 from core.models import PhotoGroup, PhotoRecord
 from scanner.media import is_video
@@ -28,9 +28,8 @@ CLIP_PHOTO_NOT_DELETED = "clip_photo_not_deleted"
 CLIP_PHOTO_NOT_RECORDED = "clip_photo_not_recorded"
 
 _CAPTURES_SQL = """
-SELECT source_path, group_id, content_identifier FROM migration_manifest
- WHERE content_identifier IS NOT NULL AND content_identifier != ''
-   AND outcome IN ('', 'ignored')
+SELECT source_path, group_id, content_identifier, outcome FROM migration_manifest
+ WHERE content_identifier != '' AND group_id != ''
 """
 
 
@@ -40,15 +39,63 @@ def clips_to_free(groups: Iterable[PhotoGroup], kept: Collection[str]) -> list[s
     A clip belongs to the photos with its ContentIdentifier in its group and folder. A
     clip that is in ``kept`` itself is not named again.
     """
-    found: dict[str, None] = {}
+    return list(dict.fromkeys(p for capture in _captures_in(groups) for p in _freed(capture, kept)))
+
+
+def clips_left_with_photos(
+    groups: Iterable[PhotoGroup], chosen: Collection[str], locked: Collection[str], decision: str
+) -> set[str]:
+    """The clips among ``chosen`` that stay as they are although the pattern found them.
+
+    Only a clip that is chosen without its photo is chosen by itself. One that is chosen
+    together with a photo beside it is left when that photo is left for its lock
+    (``locked``), and gets no delete mark that its photos would not give it: while one
+    beside it stays, or when it is the last clip and a copy of the photo stays.
+    """
+    if not any(map(is_video, chosen)):
+        return set()
+    return {
+        path for capture in _captures_in(groups) for path in _left_with(capture, chosen, locked, decision)
+    }
+
+
+def _captures_in(groups: Iterable[PhotoGroup]) -> Iterable[list[PhotoRecord]]:
+    """The files of each Live Photo in each group."""
     for group in groups:
         captures: dict[str, list[PhotoRecord]] = defaultdict(list)
         for record in group.items:
             if record.content_identifier:
                 captures[record.content_identifier].append(record)
-        for capture in captures.values():
-            found.update(dict.fromkeys(_freed(capture, kept)))
-    return list(found)
+        yield from captures.values()
+
+
+def _left_with(
+    capture: list[PhotoRecord], chosen: Collection[str], locked: Collection[str], decision: str
+) -> list[str]:
+    photos = [record for record in capture if not is_video(record.file_path)]
+    videos = [record for record in capture if is_video(record.file_path)]
+
+    def is_left(record: PhotoRecord) -> bool:
+        return record.file_path in locked
+
+    def goes(record: PhotoRecord) -> bool:
+        is_chosen = record.file_path in chosen and not is_left(record)
+        return is_chosen or record.user_decision == "delete"
+
+    left, followers = [], []
+    for video in videos:
+        beside = [photo for photo in photos if photo.folder_path == video.folder_path]
+        chosen_beside = [photo for photo in beside if photo.file_path in chosen]
+        if video.file_path not in chosen or not chosen_beside:
+            continue
+        has_one_staying = video.photo_skipped or not all(map(goes, beside))
+        stays = decision == "delete" and has_one_staying
+        (left if stays or any(map(is_left, chosen_beside)) else followers).append(video)
+    if decision == "delete" and followers and not all(map(goes, photos)):
+        others = [video for video in videos if video not in followers]
+        if all(goes(video) and video not in left for video in others):
+            left.append(min(followers, key=lambda v: (v.user_decision == "delete", v.file_path)))
+    return [video.file_path for video in left]
 
 
 def _freed(capture: list[PhotoRecord], kept: Collection[str]) -> list[str]:
@@ -64,14 +111,14 @@ def _freed(capture: list[PhotoRecord], kept: Collection[str]) -> list[str]:
     if own or not all(is_marked(video) for video in videos):
         return own
     # A copy in another folder is kept, and every clip would go: one of those that went
-    # with their own photos stays for it.
+    # with their own photos stays for it, or whose photos were deleted before.
     photos_of = defaultdict(list)
     for photo in photos:
         photos_of[photo.folder_path].append(photo)
     left_over = [
         video
         for video in videos
-        if photos_of[video.folder_path] and all(map(is_marked, photos_of[video.folder_path]))
+        if all(map(is_marked, photos_of[video.folder_path]))
     ]
     return [
         video.file_path
@@ -81,50 +128,107 @@ def _freed(capture: list[PhotoRecord], kept: Collection[str]) -> list[str]:
 
 @dataclass
 class _Capture:
-    """The files of one Live Photo in one group, as far as this Execute deletes them."""
+    """The files of one Live Photo in one group, as the saved list has them."""
 
-    # By folder: a clip belongs to the photos beside it.
-    photos: dict[Path, set[str]] = field(default_factory=lambda: defaultdict(set))
-    clips: set[str] = field(default_factory=set)
-    # Another clip of it is not to be deleted.
-    has_clip_that_stays: bool = False
+    # The photos that this Execute is to delete, by folder: a clip belongs to those beside it.
+    photos: dict[str, list[str]] = field(default_factory=lambda: defaultdict(list))
+    # Where an Execute before this one has deleted a photo.
+    deleted_in: set[str] = field(default_factory=set)
+    # The photos that this Execute does not touch: kept, skipped, or not chosen for it.
+    kept: list[str] = field(default_factory=list)
+    # The clips that this Execute is to delete, and all others that were not deleted.
+    clips: list[str] = field(default_factory=list)
+    other_clips: list[str] = field(default_factory=list)
 
-    def photos_beside(self, clip: str) -> set[str]:
-        return self.photos.get(Path(clip).parent, set())
+    def add(self, path: str, outcome: str, is_planned: bool) -> None:
+        if is_video(path):
+            if is_planned:
+                self.clips.append(path)
+            elif outcome != "deleted":
+                self.other_clips.append(path)
+        elif is_planned:
+            self.photos[_folder_of(path)].append(path)
+        elif outcome == "deleted":
+            self.deleted_in.add(_folder_of(path))
+        else:
+            self.kept.append(path)
+
+    def is_photo_left_beside(self, clip: str, left: Collection[str], missing: Collection[str]) -> bool:
+        """A photo beside ``clip`` was to go and stays. A missing one is looked up once
+        more: a network drive that was away for a moment has it all."""
+        beside = self.photos.get(_folder_of(clip), ())
+        return any(photo in left or (photo in missing and os.path.exists(photo)) for photo in beside)
+
+    def reason_to_stay(
+        self,
+        clip: str,
+        left: Collection[str],
+        missing: Collection[str],
+        unrecorded: Collection[str],
+    ) -> str | None:
+        if self.is_photo_left_beside(clip, left, missing):
+            return CLIP_PHOTO_NOT_DELETED
+        folder = _folder_of(clip)
+        beside = self.photos.get(folder, ())
+        if any(photo in unrecorded for photo in beside):
+            return CLIP_PHOTO_NOT_RECORDED
+        goes_with_a_photo = bool(beside) or folder in self.deleted_in
+        if not goes_with_a_photo or any(_folder_of(photo) == folder for photo in self.kept):
+            return None
+        staying = [p for photos in self.photos.values() for p in photos if p in left or p in missing]
+        staying += self.kept
+        # In this order: next to a kept copy lies its own clip as a rule, and that is all
+        # that has to be looked up then.
+        if not staying or self._stays_another(clip, left, missing) or all(map(_is_gone, staying)):
+            return None
+        return CLIP_PHOTO_NOT_DELETED
+
+    def _stays_another(self, clip: str, left: Collection[str], missing: Collection[str]) -> bool:
+        others = [
+            other for other in self.clips
+            if other != clip
+            and (other in left or self.is_photo_left_beside(other, left, missing))
+        ]
+        return any(map(os.path.exists, [*self.other_clips, *others]))
 
 
 class ClipsOfExecute:
     """Which clips of one Execute wait for their photos, and which stay with them.
 
-    Only a clip that goes together with a photo beside it is in here. One that the user
-    has chosen without its photo is deleted like any other file.
+    One rule, from the saved list alone. A clip goes with a photo when a photo beside it,
+    in its folder, is deleted by this Execute or was deleted by an earlier one. It stays
+
+    - while a photo beside it that was to go could not be deleted, and
+    - when it is the last clip of the Live Photo and any photo of it in the group stays,
+      in whatever folder and for whatever reason: not deleted, away with its folder,
+      skipped before, or kept.
+
+    A clip without such a photo, or next to one that stays by the user's choice, was
+    chosen by itself. It is deleted like any other file.
     """
 
     def __init__(self, manifest_path: str, planned: Collection[str]) -> None:
         """``planned``: all files this Execute is to delete, with those it refuses."""
-        self._capture_of: dict[str, _Capture] = {}
+        # One file can be in two groups. Then it is a clip in each of them.
+        self._captures_of: dict[str, list[_Capture]] = defaultdict(list)
         # A list without clips is not read once more.
         if not any(map(is_video, planned)):
             return
         with closing(sqlite3.connect(manifest_path)) as conn:
             rows = conn.execute(_CAPTURES_SQL).fetchall()
         planned = set(planned)
-        captures: dict[tuple[str, str], _Capture] = defaultdict(_Capture)
-        for path, group_id, content_identifier in rows:
-            capture = captures[group_id, content_identifier]
-            if not is_video(path):
-                if path in planned:
-                    capture.photos[Path(path).parent].add(path)
-            elif path in planned:
-                capture.clips.add(path)
-            else:
-                capture.has_clip_that_stays = True
-        self._capture_of = {
-            clip: capture
-            for capture in captures.values()
-            for clip in capture.clips
-            if capture.photos_beside(clip)
+        captures = {
+            (group_id, capture_id): _Capture()
+            for path, group_id, capture_id, _ in rows
+            if path in planned and is_video(path)
         }
+        for path, group_id, capture_id, outcome in rows:
+            capture = captures.get((group_id, capture_id))
+            if capture is not None:
+                capture.add(path, outcome, path in planned)
+        for capture in captures.values():
+            for clip in capture.clips:
+                self._captures_of[clip].append(capture)
 
     def after_their_photos(self, paths: list[str]) -> list[str]:
         """``paths`` with each clip straight after the last photo of its Live Photo.
@@ -132,16 +236,14 @@ class ClipsOfExecute:
         Not at the end of all: when the app stops between the two, one clip is left
         without its photo, and not every one.
         """
-        if not self._capture_of:
+        if not self._captures_of:
             return paths
         rank = {path: i for i, path in enumerate(paths)}
 
         def turn(path: str) -> tuple[int, bool]:
-            capture = self._capture_of.get(path)
-            if capture is None:
-                return rank[path], False
-            photos = (rank.get(photo, 0) for beside in capture.photos.values() for photo in beside)
-            return max(rank[path], *photos), True
+            captures = self._captures_of.get(path, ())
+            photos = (p for capture in captures for beside in capture.photos.values() for p in beside)
+            return max(rank[path], *(rank.get(photo, 0) for photo in photos), 0), bool(captures)
 
         return sorted(paths, key=turn)
 
@@ -152,38 +254,26 @@ class ClipsOfExecute:
         missing: Collection[str],
         unrecorded: Collection[str],
     ) -> str | None:
-        """Why ``clip`` is not deleted now, or None when it may go with its photo.
+        """Why ``clip`` is not deleted now, or None when it may go.
 
         Args:
             clip: The file whose turn it is.
             left: The files of this Execute that were not deleted.
-            missing: Those that were not on the disk. The clip of such a photo goes, or
-                no Execute would ever take it. Only these are looked up once more: a
-                network drive that was away for a moment has them all.
+            missing: Those that were not on the disk.
             unrecorded: The files that are deleted, but not in the list file.
         """
-        capture = self._capture_of.get(clip)
-        if capture is None:
-            return None
-        beside = capture.photos_beside(clip)
-        if _any_in(beside, left) or any(p in missing and os.path.exists(p) for p in beside):
-            return CLIP_PHOTO_NOT_DELETED
-        if _any_in(beside, unrecorded):
-            return CLIP_PHOTO_NOT_RECORDED
-        # A copy of the photo in another folder stays: the last clip stays for it.
-        is_copy_left = any(_any_in(photos, left) for photos in capture.photos.values())
-        if is_copy_left and not self._stays_another(capture, clip, left):
-            return CLIP_PHOTO_NOT_DELETED
-        return None
-
-    @staticmethod
-    def _stays_another(capture: _Capture, clip: str, left: Collection[str]) -> bool:
-        return capture.has_clip_that_stays or any(
-            other in left or _any_in(capture.photos_beside(other), left)
-            for other in capture.clips
-            if other != clip
+        reasons = (
+            capture.reason_to_stay(clip, left, missing, unrecorded)
+            for capture in self._captures_of.get(clip, ())
         )
+        return next(filter(None, reasons), None)
 
 
-def _any_in(paths: Iterable[str], where: Collection[str]) -> bool:
-    return any(path in where for path in paths)
+def _folder_of(path: str) -> str:
+    return os.path.normcase(os.path.dirname(path))
+
+
+def _is_gone(path: str) -> bool:
+    """It is not there, and that is sure: when its folder is not there either, a drive or
+    a network folder can be away."""
+    return not os.path.exists(path) and os.path.isdir(os.path.dirname(path))

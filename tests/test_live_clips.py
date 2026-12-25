@@ -17,6 +17,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from core.app_service import action_service
 from core.app_service.action_service import bulk_decide
 from core.app_service.execute_service import (
     execute_decisions,
@@ -308,34 +309,124 @@ class TestExecute:
         execute_decisions(live.path)
         assert live.on_disk() == ["best.jpg", "best.mov"]
 
-    @pytest.mark.parametrize("seed", range(60))
+    def test_a_clip_that_was_left_once_is_not_taken_by_the_next_execute(self, make):
+        """Its own photo is deleted by now, and the copy is in use once more."""
+        live, trash = make("best.jpg", "a/dup.jpg", "a/dup.mov", "b/dup.jpg")
+        trash.on["b/dup.jpg"] = lambda: "in use"
+        for _ in range(2):
+            answer = execute_decisions(live.path)
+            assert answer["failed"][-1] == [live.full("a/dup.mov"), CLIP_PHOTO_NOT_DELETED]
+        assert live.on_disk() == ["a/dup.mov", "b/dup.jpg", "best.jpg"]
+        trash.on.clear()
+        execute_decisions(live.path)
+        assert live.on_disk() == ["best.jpg"]
+
+    def test_the_last_clip_stays_for_a_copy_whose_folder_is_away(self, make):
+        live, trash = make("best.jpg", "a/dup.jpg", "a/dup.mov", "b/dup.jpg")
+        os.rename(live.full("b"), live.full("away"))
+        answer = execute_decisions(live.path)
+        assert answer["missing"] == [live.full("b/dup.jpg")]
+        assert live.to_delete() == ["a/dup.mov", "b/dup.jpg"]
+        os.rename(live.full("away"), live.full("b"))
+        execute_decisions(live.path)
+        assert live.on_disk() == ["best.jpg"]
+
+    def test_but_not_for_a_copy_that_is_gone_from_its_folder(self, make):
+        """Else no Execute would ever take the clip."""
+        live, _ = make("best.jpg", "a/dup.jpg", "a/dup.mov", "b/dup.jpg", "b/other.jpg")
+        os.remove(live.full("b/dup.jpg"))
+        execute_decisions(live.path)
+        assert live.on_disk() == ["best.jpg"]
+
+    @pytest.mark.parametrize("stay", [lambda live: live.skip("b/dup.jpg"), lambda live: live.write("", "b/dup.jpg")])
+    def test_the_last_clip_stays_for_a_copy_that_was_skipped_or_kept(self, make, stay):
+        live, _ = make("best.jpg", "a/dup.jpg", "a/dup.mov", "b/dup.jpg")
+        stay(live)
+        for _ in range(2):
+            assert execute_decisions(live.path)["failed"] == [[live.full("a/dup.mov"), CLIP_PHOTO_NOT_DELETED]]
+        assert live.on_disk() == ["a/dup.mov", "b/dup.jpg", "best.jpg"]
+        # The way out: Keep on the clip itself.
+        live.write("", "a/dup.mov")
+        assert execute_decisions(live.path)["failed"] == []
+
+    def test_a_clip_that_is_in_the_list_only_does_not_count_as_one_that_stays(self, make):
+        live, _ = make("best.jpg", "a/dup.jpg", "a/dup.mov", "best/dup.jpg", "best/dup.mov")
+        os.remove(live.full("best/dup.mov"))
+        execute_decisions(live.path)
+        assert live.on_disk() == ["a/dup.mov", "best.jpg", "best/dup.jpg"]
+
+    def test_a_clip_next_to_a_photo_that_is_kept_was_chosen_by_itself(self, make):
+        live, trash = make("best.jpg", "dup.jpg", "dup.mov", "dup.heic", "copy/dup.jpg")
+        live.write("", "dup.jpg", "copy/dup.jpg")
+        execute_decisions(live.path)
+        assert trash.taken == ["dup.heic", "dup.mov"]
+
+    @pytest.mark.parametrize("in_use", ["dup.jpg", "dup.heic"])
+    def test_a_clip_in_two_groups_waits_for_its_photos_in_both(self, make, in_use):
+        live, trash = make("best.jpg", "dup.jpg", "dup.mov", "dup.heic")
+        with closing(sqlite3.connect(live.path)) as conn, conn:
+            conn.execute("UPDATE migration_manifest SET group_id = 'g2' WHERE source_path = ?", (live.full("dup.heic"),))
+            columns = [row[1] for row in conn.execute("PRAGMA table_info(migration_manifest)") if row[1] != "id"]
+            names = ", ".join(columns)
+            values = ", ".join("'g2'" if name == "group_id" else name for name in columns)
+            conn.execute(
+                f"INSERT INTO migration_manifest ({names}) SELECT {values} FROM migration_manifest"
+                " WHERE source_path = ?", (live.full("dup.mov"),),
+            )
+        trash.on[in_use] = lambda: "in use"
+        execute_decisions(live.path)
+        assert live.on_disk() == sorted(["best.jpg", in_use, "dup.mov"])
+
+    @pytest.mark.parametrize("seed", range(120))
     def test_any_failures_leave_no_photo_without_its_clip(self, make, seed):
+        """Several Executes in a row. Each time some files are in use, and some folders away."""
         chance = random.Random(seed)
         folders = ["", "a/", "b/"][: chance.randint(1, 3)]
         names = [f"{folder}dup{kind}" for folder in folders for kind in (".jpg", ".heic", ".mov")]
         names = [name for name in names if chance.random() < 0.8]
-        live, trash = make("best.jpg", *chance.sample(names, len(names)))
-        live.write("", *(name for name in names if chance.random() < 0.2))
-        planned = live.to_delete()
-        trash.on = {name: lambda: "in use" for name in planned if chance.random() < 0.35}
-        answer = execute_decisions(live.path)
+        live, trash = make("best.jpg", "best2.jpg", *chance.sample(names, len(names)))
+        some = lambda p: [name for name in names if chance.random() < p]  # noqa: E731
+        live.write("", *some(0.2))
+        if skipped := some(0.1):
+            live.skip(*skipped)
+        for name in some(0.05):
+            os.remove(live.full(name))
+        deleted: set[str] = set()
+        for _ in range(3):
+            planned = live.to_delete()
+            trash.on = {name: lambda: "in use" for name in planned if chance.random() < 0.35}
+            away = [folder for folder in folders if folder and chance.random() < 0.15]
+            for folder in away:
+                if Path(live.full(folder)).is_dir():
+                    os.rename(live.full(folder), live.full("away-" + folder))
+            answer = execute_decisions(live.path)
+            self._check(live, names, planned, deleted, answer)
+            deleted |= {name for name in planned if name in trash.taken}
+            for folder in away:
+                if Path(live.full("away-" + folder)).is_dir():
+                    os.rename(live.full("away-" + folder), live.full(folder))
 
-        def is_clip(name: str) -> bool:
-            return name.endswith(".mov")
-
-        left = [name for name in planned if name not in trash.taken]
-        with_photo = [
-            clip for clip in filter(is_clip, planned)
-            if any(not is_clip(name) and Path(name).parent == Path(clip).parent for name in planned)
-        ]
-        for clip in with_photo:
-            beside = {clip.replace(".mov", kind) for kind in (".jpg", ".heic")}
-            assert clip in left or beside.isdisjoint(left)
-        if with_photo and any(not is_clip(name) for name in left):
-            assert any(map(is_clip, live.on_disk())), "the last clip went, and a photo stays"
-        if not trash.on:
-            assert left == []
-        assert sorted(live.full(name) for name in left) == sorted(path for path, _ in answer["failed"])
+    @staticmethod
+    def _check(live: List, names: list[str], planned: list[str], deleted: set[str], answer: dict) -> None:
+        """The rule once more, from what is on the disk after an Execute."""
+        disk = [name for name in names if Path(live.full(name)).exists()]
+        taken = [name for name in planned if live.full(name) in answer["success_paths"]]
+        clips = {name for name in names if name.endswith(".mov")}
+        photos = [name for name in names if name not in clips and name not in deleted and name not in taken]
+        staying = [name for name in photos if name in disk or not Path(live.full(name)).parent.is_dir()]
+        reasons = {Path(path).relative_to(live.folder).as_posix(): reason for path, reason in answer["failed"]}
+        for clip in clips.intersection(planned):
+            beside = [clip.replace(".mov", kind) for kind in (".jpg", ".heic")]
+            beside = [name for name in beside if name in names]
+            is_alone = not any(name in planned or name in deleted for name in beside) or any(
+                name not in planned and name not in deleted for name in beside
+            )
+            failed_beside = [name for name in beside if name in planned and name in disk]
+            if clip in taken:
+                assert failed_beside == [], f"{clip} went without its photo"
+                assert is_alone or not staying or clips.intersection(disk), "the last clip went"
+            elif reasons.get(clip) == CLIP_PHOTO_NOT_DELETED:
+                assert failed_beside or (staying and not is_alone), f"{clip} stays for nothing"
 
 
 class TestThePhotoWasSkippedBefore:
@@ -381,6 +472,68 @@ class TestSetAction:
         live.lock("dup.jpg")
         assert live.set_action(r"^dup\.jpg$", "", skip_locked=True) == []
         assert live.to_delete() == ["dup.jpg", "dup.mov"]
+
+    @pytest.mark.parametrize(("action", "mark"), [("delete", ""), ("", "delete"), ("__ignore__", "delete")])
+    def test_a_clip_that_it_finds_with_its_photo_is_left_with_it_for_its_lock(self, tmp_path, action, mark):
+        live = List(tmp_path, ("best.jpg", "dup.jpg", "dup.mov"))
+        live.write(mark, "dup.jpg", "dup.mov")
+        live.lock("dup.jpg")
+        answer = bulk_decide(live.path, "File Name", "^dup", action, skip_locked=True)
+        assert (answer["affected_paths"], answer["matched"]) == ([], 0)
+        assert live.to_delete() == (["dup.jpg", "dup.mov"] if mark else [])
+
+    def test_a_clip_that_it_finds_without_its_photo_was_chosen_by_itself(self, tmp_path):
+        live = List(tmp_path, ("best.jpg", "dup.jpg", "dup.mov"))
+        live.lock("dup.jpg")
+        live.set_action(r"^dup\.mov$", "delete", skip_locked=True)
+        assert live.to_delete() == ["dup.mov"]
+
+    @pytest.mark.parametrize("staying", ["dup.heic", "copy/dup.jpg"])
+    def test_a_clip_that_it_finds_with_its_photo_is_not_marked_while_another_one_needs_it(
+        self, tmp_path, staying
+    ):
+        """An edited picture beside it, or a copy without a clip."""
+        live = List(tmp_path, ("best.jpg", "dup.jpg", "dup.mov", staying))
+        live.lock(staying)
+        live.set_action(r"^dup\.(jpg|mov)$", "delete", skip_locked=True)
+        assert live.to_delete() == ["dup.jpg"]
+
+    def test_nor_while_another_one_beside_it_was_skipped(self, tmp_path):
+        live = List(tmp_path, ("best.jpg", "dup.jpg", "dup.mov", "dup.heic"))
+        live.skip("dup.heic")
+        live.set_action(r"^dup\.(jpg|mov)$", "delete")
+        assert live.to_delete() == ["dup.jpg"]
+
+    def test_and_goes_when_the_copy_has_a_clip_of_its_own(self, tmp_path):
+        live = List(tmp_path, ("best.jpg", "dup.jpg", "dup.mov", "copy/dup.jpg", "copy/dup.mov"))
+        live.lock("copy/dup.jpg", "copy/dup.mov")
+        live.set_action("^dup", "delete", skip_locked=True)
+        assert live.to_delete() == ["dup.jpg", "dup.mov"]
+
+    def test_a_clip_outside_the_folders_of_the_list_is_not_freed(self, live, monkeypatch):
+        """The write may touch the photo, but not its clip: a link leads out of the roots."""
+        asked = []
+
+        def under(paths: list[str], roots: list[str]) -> list[str]:
+            asked.append(roots)
+            return [path for path in paths if not path.endswith(".mov")]
+
+        monkeypatch.setattr(action_service, "files_under_roots", under)
+        assert live.set_action(r"^dup\.jpg$", "", allowed_roots=[str(live.folder)]) == []
+        assert live.to_delete() == ["dup.mov"]
+        assert asked == [[str(live.folder)]] * 2
+
+    def test_keep_on_the_copy_frees_a_clip_that_was_left_for_it(self, make_left):
+        """Execute has deleted its photo. Without this it would try the clip each time."""
+        answer = bulk_decide(make_left.path, "Folder", r"[\\/]copy[\\/]?$", "")
+        assert answer["freed_clips"] == [make_left.full("dup.mov")]
+
+    @pytest.fixture()
+    def make_left(self, live) -> List:
+        with ManifestRepository().delete_session(live.path, verb="execute_delete") as session:
+            session.record_deleted(live.full("dup.jpg"))
+        live.write("delete", "copy/dup.jpg")
+        return live
 
     def test_the_copy_in_another_folder_gets_the_last_clip(self, live):
         """The copy has no clip of its own: the only one is spared when the copy stays."""

@@ -55,10 +55,12 @@ import { visibleSelection } from "../lib/rowFilter";
 import { ALSO, saidOf } from "../lib/apiErrorText";
 import { bulkApplyToast } from "../lib/bulkApplyToast";
 import { unconfirmedLocks } from "../lib/confirmedLocks";
+import { frozenAsOne } from "../lib/frozenAsOne";
 import { listState } from "../lib/listState";
 import { normalizePrunePref } from "../lib/prune";
 import type { PrunePref } from "../lib/prune";
-import { clipMarkOf, clipsOnSkip } from "../lib/clipsInList";
+import { chosenFiles, clipMarkOf, clipsOnSkip } from "../lib/clipsInList";
+import { rowState } from "../lib/groupState";
 import { lockFiles, markWithClips, setRows } from "../lib/patchGroups";
 import { createGroupDecisionActions } from "./groupDecision";
 import { createListOnScreen, textOf } from "./listOnScreen";
@@ -398,33 +400,37 @@ export const useAppStore = create<AppStore>()(
     async setDecisions(paths, decision, opts = {}) {
       const manifestPath = get().manifest.path;
       if (manifestPath === null || paths.length === 0) return true;
-      const { confirmedLocked = [], leaveClips } = opts;
+      const { confirmedLocked = [], leaveLockedClips = false } = opts;
       const { groups: shown } = get().manifest;
+      const leftForLock = new Set(opts.leftForLock);
       // Every mark on chosen files comes through here, and so do the clips of the Live
       // Photos among them: in the same request, or a photo could go without its clip.
       const isTooLate = decision === "delete" && get().execute.executeRunning;
       const left = new Set([
-        ...(Array.isArray(leaveClips) ? leaveClips : []),
+        // The toolbar leaves the clips that are locked when the mark goes out.
+        ...(leaveLockedClips ? [] : leftForLock),
         ...(isTooLate ? clipsOnSkip(shown, new Set(paths)) : []),
       ]);
       const markOn = (stays: (row: FileRow) => boolean) =>
-        markWithClips(shown, paths, decision, confirmedLocked, stays);
+        markWithClips(shown, paths, leftForLock, decision, confirmedLocked, stays);
       const isLeft = (row: FileRow) => left.has(row.file_path);
       let mark = markOn(isLeft);
       let lockedClips: string[] = [];
-      if (leaveClips === "locked") {
+      if (leaveLockedClips) {
         const isLocked = (row: FileRow) => row.is_locked;
         lockedClips = mark.clipsIn(shown).filter(isLocked).map((row) => row.file_path);
         if (lockedClips.length > 0) mark = markOn((row) => isLocked(row) || isLeft(row));
       }
+      const { own } = mark;
       const clips = mark.clipsIn(shown).map((row) => row.file_path);
-      const files = clips.length > 0 ? [...paths, ...clips] : paths;
+      if (own.length === 0 && clips.length === 0) return true;
+      const files = clips.length > 0 ? [...own, ...clips] : own;
       const ask = (lockedPaths: readonly string[]) =>
         presses.ask({
           ...aboutFiles(manifestPath, files, lockedPaths, confirmedLocked),
           op: "decision",
           pendingDecision: decision,
-          ...(clips.length > 0 ? { clipPaths: clips } : {}),
+          ...(clips.length > 0 ? { clipPaths: clips.filter((path) => !paths.includes(path)) } : {}),
         });
       const locked = unconfirmedLocks(shown, files, confirmedLocked);
       if (locked.length > 0) {
@@ -438,13 +444,13 @@ export const useAppStore = create<AppStore>()(
         undoId: opts.undoId,
         // A clip depends on the marks of its photos, so those have to be known.
         mustKnow: mark.isAboutClips,
-        sets: (along) => (along === undefined ? files : [...paths, ...along]),
+        sets: (along) => (along === undefined ? files : [...own, ...along]),
         ask: (refusal) => ask(refusal.lockedPaths ?? []),
         change: mark.change,
         send: async (groups, undoTo) => {
           const along = mark.clipsIn(groups).map((row) => row.file_path);
           opts.sending?.(undoTo, { clips: along, lockedClips });
-          const decisions = paths.map((p) => ({ file_path: p, decision }));
+          const decisions = own.map((p) => ({ file_path: p, decision }));
           const clipDecision = clipMarkOf(decision);
           const ofClips = along.map((p) => ({ file_path: p, decision: clipDecision }));
           await patchDecisions(manifestPath, [...decisions, ...ofClips], { confirmedLocked });
@@ -895,7 +901,7 @@ export const useAppStore = create<AppStore>()(
       }
     },
 
-    async removeFromList(paths, confirmedLocked = [], opts = {}) {
+    async removeFromList(chosen, confirmedLocked = [], opts = {}) {
       const manifestPath = get().manifest.path;
       if (manifestPath === null) return;
 
@@ -907,8 +913,11 @@ export const useAppStore = create<AppStore>()(
       // A skipped photo stays on the disk, so its clip loses its delete mark as when the
       // photo is kept: by the same rule, in the same request, and with the same Undo.
       const { groups: shown } = get().manifest;
-      const left = new Set(opts.leaveClips ?? []);
-      const mark = markWithClips(shown, paths, "", confirmedLocked, (row) => left.has(row.file_path));
+      const left = new Set(opts.leftForLock);
+      const isLeft = (row: FileRow) => left.has(row.file_path);
+      const mark = markWithClips(shown, chosen, left, "", confirmedLocked, isLeft);
+      const paths = [...mark.own];
+      if (paths.length === 0) return;
       const clipsIn = (groups: Group[]) => mark.clipsIn(groups).map((row) => row.file_path);
       const files = [...paths, ...clipsIn(shown)];
       let freed: KeepBestSnapshotRow[] = [];
@@ -944,9 +953,13 @@ export const useAppStore = create<AppStore>()(
             ...(files.length > paths.length ? { clipPaths: clipsIn(shown) } : {}),
           }),
         send: (groups, undoTo) => {
-          const clips = clipsIn(groups);
-          const seen = rowsOf(shown, clips);
-          freed = withoutUnseenDeletes(rowsOf(undoTo, clips), seen)
+          const along = mark.clipsIn(groups);
+          const clips = along.map((row) => row.file_path);
+          // Mostly it is one and the same list, and these are its rows.
+          const rowsIn = (list: Group[]) => (list === groups ? along.map(rowState) : rowsOf(list, clips));
+          const seen = rowsIn(shown);
+          const saved = undoTo === shown ? seen : rowsIn(undoTo);
+          freed = withoutUnseenDeletes(saved, seen)
             .filter((row) => row.decision === "delete")
             .map((row) => ({ ...row, made: "" }));
           return postRemove({
@@ -974,7 +987,7 @@ export const useAppStore = create<AppStore>()(
             affectedCount: snapshot.length,
             freedCount: freed.length,
             lockedCount: 0,
-            snapshot: [...snapshot, ...freed],
+            snapshot: frozenAsOne([...snapshot, ...freed]),
             undoing: false,
           };
           state.execute.prunedAfterSkip = { toastId: undoToastId, rows: [] };
@@ -1482,7 +1495,7 @@ export const useAppStore = create<AppStore>()(
           );
           if (toast !== null) {
             const seen = rowsOf(groupsSeen, toast.snapshot.map((row) => row.file_path));
-            const snapshot = withoutUnseenDeletes(toast.snapshot, seen);
+            const snapshot = frozenAsOne(withoutUnseenDeletes(toast.snapshot, seen));
             state.toast = { ...toast, snapshot, id: undoId };
           }
         },
@@ -1538,9 +1551,10 @@ export const useAppStore = create<AppStore>()(
       // letting the route answer 409 would raise the LockConfirmDialog, and Q5
       // ruled a modal out in front of a reversible bulk decision; the toast's
       // "N locked file(s) unchanged" line is the "visibly" half instead.
-      const writable: string[] = [];
+      let writable: readonly string[] = [];
       let snapshot: KeepBestSnapshotRow[] = [];
       const locked: string[] = [];
+      const unlocked: string[] = [];
       /** The clips that go along with their photos; see setDecisions. */
       let clips: readonly string[] = [];
       for (const path of selected) {
@@ -1548,17 +1562,21 @@ export const useAppStore = create<AppStore>()(
         // Not in the manifest any more (a reload landed between the click and
         // here): not ours to write, and not a lock we skipped either.
         if (row === undefined) continue;
-        if (row.locked) {
-          locked.push(path);
-          continue;
-        }
-        writable.push(path);
-        snapshot.push({ file_path: path, decision: row.decision, locked: false });
+        if (row.locked) locked.push(path);
+        else unlocked.push(path);
       }
 
       const id = (_toastSeq += 1);
       if (locked.length > 0) touch(manifestPath, locked);
-      if (writable.length > 0) {
+      if (unlocked.length > 0) {
+        // The clip of a photo that is left for its lock is left too.
+        const { groups } = get().manifest;
+        writable = chosenFiles(groups, unlocked, new Set(locked), decision).own;
+        snapshot = writable.map((path) => ({
+          file_path: path,
+          decision: rowByPath.get(path)!.decision,
+          locked: false,
+        }));
         // Through setDecisions, not a raw PATCH: it already owns the optimistic
         // apply and the revert-everything-on-failure path. Locked rows are gone
         // by now, so its 409 branch is unreachable from here.
@@ -1574,10 +1592,11 @@ export const useAppStore = create<AppStore>()(
           if (groups === seen) return;
           snapshot = withoutUnseenDeletes(rowsOf(groups, [...writable, ...clips]), snapshot);
         };
-        const isSaved = await get().setDecisions(writable, decision, {
+        const isSaved = await get().setDecisions(unlocked, decision, {
           sending,
           undoId: id,
-          leaveClips: "locked",
+          leaveLockedClips: true,
+          leftForLock: [...locked],
         });
         if (!isSaved || !listOnScreen.isOpen(manifestPath)) return;
         const wentAlong = new Set(clips);
@@ -1595,7 +1614,7 @@ export const useAppStore = create<AppStore>()(
           decision,
           affectedCount: writable.length + clips.length,
           lockedCount: locked.length,
-          snapshot,
+          snapshot: frozenAsOne(snapshot),
           undoing: false,
         };
       });

@@ -29,6 +29,7 @@ import { groupNeedsLook } from "../lib/needsLook";
 import { decideGroupOf, setRows } from "../lib/patchGroups";
 import {
   rowsOf,
+  restoredBy,
   undoOf,
   undoOnItsWay,
   withoutUnseenDeletes,
@@ -337,7 +338,8 @@ export function createGroupDecisionActions(
       const undo = undoOnItsWay(
         () => changesOf(now(), opts.excludePaths),
         () => touchedSince(manifestPath, id),
-        () => get().manifest.groups
+        () => get().manifest.groups,
+        new Set(opts.excludePaths)
       );
       const filePaths = decision.after.map(pathOf);
       const change = (groups: Group[]) =>
@@ -348,9 +350,9 @@ export function createGroupDecisionActions(
         if (state.groupDecision?.id !== id) return;
         state.groupDecision = isDone ? null : { ...state.groupDecision, undoing: false };
         if (!isGroupToast(state.toast) || state.toast === null) return;
-        const { rows, left } = undo.sent();
+        const { left } = undo.sent();
         const reopened = isReopened ? decision.groupNumber : null;
-        const counts = { restored: rows.length, left: left.length };
+        const counts = { restored: restoredBy(undo.sent()), left: left.length };
         if (isDone) state.toast = undoneToast(nextToastId, counts, reopened);
         else state.toast.undoing = false;
       };
@@ -409,9 +411,9 @@ export function createGroupDecisionActions(
         landed: (state) => finish(state, true),
       });
       if (outcome.is === "saved" && sent.saved === null) return { ok: false, reason: "nothing" };
-      const { rows, left } = undo.sent();
+      const { left } = undo.sent();
       return outcome.is === "saved"
-        ? { ok: true, undo: { restored: rows.length, left: left.length, isReopened } }
+        ? { ok: true, undo: { restored: restoredBy(undo.sent()), left: left.length, isReopened } }
         : resultOf(outcome);
     },
   };
@@ -455,8 +457,10 @@ export function undoNow(
   excludePaths?: readonly string[]
 ): GroupUndo {
   const touched = touchedSince(decision.manifestPath, decision.id);
-  const { rows, left } = undoOf(groups, changesOf(decision, excludePaths), touched);
-  return { restored: rows.length, left: left.length, isReopened: isOpenedBy(decision, groups) };
+  const excluded = new Set(excludePaths);
+  const undo = undoOf(groups, changesOf(decision, excludePaths), touched, { excluded });
+  const isReopened = isOpenedBy(decision, groups);
+  return { restored: restoredBy(undo), left: undo.left.length, isReopened };
 }
 
 /** The group of these files. Some of them can have been skipped since. */
@@ -502,12 +506,12 @@ function resultOf(outcome: Outcome): GroupDecisionResult {
  * other lock in the way is the user's own, so the server refuses and we ask.
  */
 function locksMadeBy(saved: GroupDecision, rows: readonly RowState[]): string[] {
-  const lockedAfter = new Set(
-    saved.after.filter((row) => row.locked).map((row) => row.file_path)
-  );
+  const lockedIn = (all: readonly RowState[]) =>
+    new Set(all.filter((row) => row.locked).map((row) => row.file_path));
+  const [before, after] = [lockedIn(saved.before), lockedIn(saved.after)];
   return rows
-    .filter((row) => !row.locked && lockedAfter.has(row.file_path))
-    .map((row) => row.file_path);
+    .map((row) => row.file_path)
+    .filter((path) => after.has(path) && !before.has(path));
 }
 
 function sameFiles(a: readonly string[], b: readonly string[]): boolean {

@@ -34,7 +34,7 @@ from core.app_service.lock_gate import (
     refuse_gated_outcome,
     verdict_from_named,
 )
-from core.app_service.path_safety import is_under_roots
+from core.app_service.path_safety import is_under_roots, split_by_roots
 from infrastructure.delete_service import DeleteService
 from infrastructure.logging import write_delete_log
 from infrastructure.manifest_repository import DecisionWrite, DeleteSession, ManifestRepository
@@ -56,16 +56,28 @@ def _require_manifest(manifest_path: str) -> None:
 def _split_by_roots(
     paths: list[str], allowed_roots: list[str], verb: str
 ) -> tuple[list[str], list[str]]:
-    """Split ``paths`` into (inside allowed_roots, outside). Logs each outside path."""
+    """Split ``paths`` into (inside allowed_roots, outside). Logs each outside path.
+
+    Execute asks about every file, as it deletes them.
+    """
     inside: list[str] = []
     outside: list[str] = []
     for path in paths:
-        if is_under_roots(path, allowed_roots):
-            inside.append(path)
-        else:
-            logger.warning("Refusing {} of out-of-root source_path: {}", verb, path)
-            outside.append(path)
+        (inside if is_under_roots(path, allowed_roots) else outside).append(path)
+    _log_refused(outside, verb)
     return inside, outside
+
+
+def _log_refused(paths: list[str], verb: str) -> None:
+    for path in paths:
+        logger.warning("Refusing {} of out-of-root source_path: {}", verb, path)
+
+
+def _under_roots(paths: Collection[str], allowed_roots: list[str], verb: str) -> list[str]:
+    """The ``paths`` inside allowed_roots, for a write that touches no file."""
+    inside, outside = split_by_roots(paths, allowed_roots)
+    _log_refused(outside, verb)
+    return inside
 
 
 def _load_decided_rows(
@@ -182,12 +194,12 @@ def _transition_outcome(
 
     ``verb`` is the decision-log verb for the write (WP-D), required.
 
-    Two sets are clips of Live Photos (R-REVIEW-7). ``unmark_staying`` stay in the
-    review and lose their delete mark, because their photo stays on the disk. ``mark``
+    Two sets are clips of Live Photos (R-REVIEW-7). Those of ``unmark_staying`` that are
+    in the review lose their delete mark, because their photo stays on the disk. ``mark``
     get it back with their photo; when they stayed in the review, they are written
     here and counted, and else with the transition.
     """
-    if not paths and not mark:
+    if not paths and not mark and not unmark_staying:
         return 0
     with repo.write_txn(manifest_path, verb=verb) as tx:
         moved = set(paths)
@@ -488,8 +500,8 @@ def remove_from_review(
     # An out-of-root locked row is not gated, not unlocked, and keeps its lock.
     safe_paths, safe_unmark = file_paths, list(unmark)
     if allowed_roots:
-        safe_paths, _ = _split_by_roots(file_paths, allowed_roots, "remove_from_review")
-        safe_unmark, _ = _split_by_roots(safe_unmark, allowed_roots, "remove_from_review")
+        safe_paths = _under_roots(file_paths, allowed_roots, "remove_from_review")
+        safe_unmark = _under_roots(unmark, allowed_roots, "remove_from_review")
 
     # A4: plan, refuse and write in one IMMEDIATE txn. The lock is re-read there,
     # so a row locked after any earlier read is refused (409). Only rows still in
@@ -545,8 +557,9 @@ def restore_to_review(
             A locked dismissed row that is not named raises ValueError.
         relock: Rows that were locked before the skip; each one that is
             restored comes back locked.
-        unmark: Rows that come back without their delete mark: the clip of a
-            photo that stays by now (R-REVIEW-7). Any other mark is kept.
+        unmark: Clips that have no delete mark after this, for a photo of them
+            stays (R-REVIEW-7): some come back with it, and some are in the review.
+            Any other mark is kept. A locked one is refused like the others.
         mark: Clips that the skip had freed (``remove_from_review``) and that get
             their delete mark back. They need not be in ``file_paths``: such a
             clip has stayed in the review, unless a prune took it out.
@@ -560,8 +573,9 @@ def restore_to_review(
     """
     _require_manifest(manifest_path)
     if allowed_roots:
-        file_paths, _ = _split_by_roots(file_paths, allowed_roots, "restore_to_review")
-        mark, _ = _split_by_roots(list(mark), allowed_roots, "restore_to_review")
+        file_paths = _under_roots(file_paths, allowed_roots, "restore_to_review")
+        mark = _under_roots(mark, allowed_roots, "restore_to_review")
+        unmark = _under_roots(unmark, allowed_roots, "restore_to_review")
 
     repo = ManifestRepository()
     repo.ensure_schema(manifest_path)
@@ -572,7 +586,7 @@ def restore_to_review(
     restored = _transition_outcome(
         repo, manifest_path, file_paths, verdict,
         from_outcome="ignored", to_outcome="", named=named, verb="restore",
-        relock=relock, unmark=unmark, mark=mark,
+        relock=relock, unmark=unmark, unmark_staying=unmark, mark=mark,
     )
 
     from core.app_service.review_service import load_review

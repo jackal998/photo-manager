@@ -1,16 +1,26 @@
 // Watches what Execute would delete at any moment (R-REVIEW-7), for pressWitness.ts:
 //
 //   No clip of a Live Photo is marked for delete while a photo of it in its folder stays
-//   on the disk. A photo stays when it is not marked, when it was skipped, and when
-//   Execute leaves it out. Only a reason of the user's own excuses such a clip:
-//     - he has marked the clip itself, and has not kept or skipped that photo since,
+//   on the disk, nor the last clip, whose own photos are all marked, while a copy in the
+//   review stays in another folder. A photo stays when it is not marked, when it was
+//   skipped, and when Execute leaves it out. Only a reason of the user's own excuses such
+//   a clip:
+//     - he has marked the clip itself, without its photo, and has not kept or skipped
+//       that photo since,
 //     - it was locked, and he has left it as it was,
-//     - another window has marked it,
-//     - an Undo has brought back what was there before: clipWitness.ts looks at those.
+//     - another window has marked it.
 //
-//   And after an Execute: a photo that it was to delete and could not has kept its clip,
-//   and one clip at least when it lies in another folder. Nothing excuses this one.
+//   An Undo that lets a photo stay is like Keep on that photo. Only a clip that was marked
+//   although that photo stayed, just before the press that is taken back, can stay as it
+//   was then, while he has pressed nothing on the photo since.
+//
+//   And after an Execute, whatever the user has done before:
+//     - a photo that it was to delete, and that is still there, has kept the clip next to it,
+//     - of a clip that went along with its photo, now or by an Execute before, one clip is
+//       left as long as any photo is: one that failed, was skipped or kept, or is away
+//       with its folder. A clip that he has marked by itself is his own choice.
 
+import type { TakenBack } from "./clipWitness";
 import type { SavedList, SavedRow } from "./fakeReviewServer";
 
 /** A clip that Execute would delete, and a photo of it that it would leave. */
@@ -20,35 +30,60 @@ interface Left {
 }
 
 const keyOf = ({ clip, still }: Left) => `${clip.path} ${still.path}`;
+const isBeside = ({ clip, still }: Left) => clip.folder === still.folder;
+
+const captureOf = (rows: readonly SavedRow[], clip: SavedRow) =>
+  rows.filter((row) => row.capture === clip.capture && row.group === clip.group);
 
 function photosLeft({ rows }: SavedList, isDeleted: (row: SavedRow) => boolean): Left[] {
   return rows
     .filter((clip) => clip.isVideo && clip.capture !== undefined && isDeleted(clip))
-    .flatMap((clip) =>
-      rows
-        .filter(
-          (row) =>
-            !row.isVideo &&
-            row.capture === clip.capture &&
-            row.group === clip.group &&
-            row.folder === clip.folder &&
-            row.outcome !== "deleted" &&
-            !isDeleted(row)
-        )
-        .map((still) => ({ clip, still }))
-    );
+    .flatMap((clip) => {
+      const files = captureOf(rows, clip);
+      const staying = files
+        .filter((row) => !row.isVideo && row.outcome !== "deleted" && !isDeleted(row))
+        .map((still) => ({ clip, still }));
+      const beside = staying.filter(isBeside);
+      const isLast = files.every((row) => !row.isVideo || row.outcome !== "" || isDeleted(row));
+      if (beside.length > 0 || !isLast) return beside;
+      // A copy whose own clip is marked too, for whatever reason, is a pair of its own.
+      const hasOwn = (still: SavedRow) =>
+        files.some((row) => row.isVideo && row.outcome === "" && row.folder === still.folder);
+      return staying.filter(({ still }) => still.outcome === "" && !hasOwn(still));
+    });
 }
 
 const isInFile = (row: SavedRow) => row.outcome === "" && row.decision === "delete";
 
 /** What a saved request was about. */
 export interface SavedPress {
-  isUndo: boolean;
+  /** Of an Undo: the presses that it may have taken back. */
+  takesBack?: readonly TakenBack[];
   isGroup: boolean;
-  /** The files that the user chose; without the clips that go along. */
+  /** The files that the user chose by themselves; without the clips that go along. */
   chosen: readonly string[];
   /** The photos it keeps or skips. */
   kept: readonly string[];
+  /** Of a decision for a group: the window showed this file as marked when it was pressed. */
+  wasShownMarked?: (path: string) => boolean;
+}
+
+/** The list just before the request. */
+export interface ListBefore {
+  locked: ReadonlySet<string>;
+  /** In the review, and marked for delete. */
+  marked: ReadonlySet<string>;
+}
+
+/** Any of these presses may be the one, so any of them excuses the clip. */
+function wasLikeThat({ clip, still }: Left, presses: readonly TakenBack[]): boolean {
+  if (presses.length === 0) return true;
+  return presses.some(({ shownBefore, isSurelyPressed }) => {
+    // What the window did not show it cannot know.
+    if (!shownBefore.has(clip.path)) return true;
+    const isAlone = shownBefore.get(clip.path) === "delete" && shownBefore.get(still.path) !== "delete";
+    return isAlone && !isSurelyPressed(still.path);
+  });
 }
 
 export class ExecuteWitness {
@@ -67,14 +102,24 @@ export class ExecuteWitness {
     });
   }
 
-  saved(name: string, list: SavedList, wasLocked: ReadonlySet<string>, press: SavedPress): void {
+  saved(name: string, list: SavedList, was: ListBefore, press: SavedPress): void {
     const before = this.excused.get(name)!;
-    const isExcused = (left: Left) =>
-      press.isUndo ||
-      press.chosen.includes(left.clip.path) ||
-      wasLocked.has(left.clip.path) ||
-      (press.isGroup && this.isMarkedAlone(name, left.clip.path, left.still.path)) ||
-      (before.has(keyOf(left)) && !press.kept.includes(left.still.path));
+    const isExcused = (left: Left) => {
+      const { clip, still } = left;
+      const isKept = press.kept.includes(still.path);
+      const wasMarked = was.marked.has(clip.path) || press.wasShownMarked?.(clip.path) === true;
+      if (press.takesBack !== undefined && (isKept || !was.marked.has(clip.path))) {
+        return clip.locked || wasLikeThat(left, press.takesBack);
+      }
+      return (
+        press.chosen.includes(clip.path) ||
+        was.locked.has(clip.path) ||
+        (press.isGroup && this.isMarkedAlone(name, clip.path, still.path)) ||
+        (before.has(keyOf(left)) && !isKept) ||
+        // Another clip went, or its own photo: Execute leaves this one for the copy.
+        (!isBeside(left) && wasMarked && !isKept)
+      );
+    };
     const now = photosLeft(list, isInFile).filter(isExcused);
     this.excused.set(name, new Set(now.map(keyOf)));
   }
@@ -85,30 +130,49 @@ export class ExecuteWitness {
    */
   executing(name: string, list: SavedList, scope: readonly string[] | null): string[] {
     const isDeleted = (row: SavedRow) => isInFile(row) && (scope?.includes(row.path) ?? true);
-    return photosLeft(list, isDeleted)
-      .filter((left) => !this.excused.get(name)!.has(keyOf(left)))
-      .filter(({ clip, still }) => ![clip, still].some((row) => this.isElsewhere(name, row.path)))
-      .map(({ clip, still }) => `Execute would delete ${clip.path}, but its photo ${still.path} stays`);
+    const isOthers = ({ clip, still }: Left) => {
+      const files = clip.folder === still.folder ? [clip, still] : captureOf(list.rows, clip);
+      return files.some((row) => this.isElsewhere(name, row.path));
+    };
+    const isExcused = (left: Left) => this.excused.get(name)!.has(keyOf(left));
+    const wouldLeave = photosLeft(list, isDeleted);
+    const isAlone = new Set(
+      wouldLeave.filter((left) => isBeside(left) && isExcused(left)).map(({ clip }) => clip.path)
+    );
+    // A photo that is marked too, and left for its lock, keeps no clip that he had marked
+    // by itself, next to another photo that stays.
+    const isLeftForLock = ({ clip, still }: Left) => isInFile(still) && isAlone.has(clip.path);
+    return wouldLeave
+      .filter((left) => scope === null || isBeside(left))
+      .filter((left) => !isExcused(left) && !isLeftForLock(left) && !isOthers(left))
+      .map(({ clip, still }) => `Execute is to delete ${clip.path}, but its photo ${still.path} stays`);
   }
 
   /**
    * What an Execute has done wrong.
    * @param planned the files that it was to delete
+   * @param deletedBefore the files that an Execute before has deleted
    */
-  executed({ rows }: SavedList, planned: ReadonlySet<string>): string[] {
-    const isGone = (row: SavedRow) => row.outcome === "deleted";
-    const isLeft = (row: SavedRow) => planned.has(row.path) && !isGone(row);
-    return rows
-      .filter((clip) => clip.isVideo && planned.has(clip.path) && isGone(clip))
+  executed(
+    list: SavedList,
+    planned: ReadonlySet<string>,
+    deletedBefore: ReadonlySet<string>
+  ): string[] {
+    const isDeleted = (row: SavedRow) => row.outcome === "deleted";
+    const wasToGo = (row: SavedRow) => planned.has(row.path) || deletedBefore.has(row.path);
+    // Of a file whose folder is away nobody knows.
+    const isLeft = (row: SavedRow) =>
+      !isDeleted(row) && (list.isThere(row) || list.isAway(row.folder ?? "/"));
+    return list.rows
+      .filter((clip) => clip.isVideo && planned.has(clip.path) && isDeleted(clip))
       .flatMap((clip) => {
-        const files = rows.filter(
-          (row) => row.capture === clip.capture && row.group === clip.group
-        );
+        const files = captureOf(list.rows, clip);
         const photos = files.filter((row) => !row.isVideo);
         const beside = photos.filter((row) => row.folder === clip.folder);
-        const isLast = files.every((row) => !row.isVideo || isGone(row));
-        const isAlone = !beside.some((row) => planned.has(row.path));
-        return (isLast && !isAlone ? photos : beside)
+        const isAlong = beside.length > 0 && beside.every(wasToGo);
+        const isLast = !files.some((row) => row.isVideo && list.isThere(row));
+        const mayNotStay = isAlong && isLast ? photos : beside.filter((row) => planned.has(row.path));
+        return mayNotStay
           .filter(isLeft)
           .map((still) => `${clip.path} was deleted, but its photo ${still.path} was not`);
       });

@@ -6,7 +6,7 @@
 // A clip on Skip stays on Skip.
 
 import type { DecisionValue, FileRow, Group } from "../api/types";
-import { clipMarks, isVideo, splitClips } from "./decide/clips";
+import { clipMarks, isVideo, splitClips, type ClipRow } from "./decide/clips";
 import { savedMark } from "./decide/types";
 import { onePerFile, rowsAfter, withoutLocked, type GroupState } from "./groupState";
 
@@ -14,8 +14,9 @@ interface Paths {
   has(path: string): boolean;
 }
 
-const isMarked = (row: FileRow) => row.user_decision === "delete";
-const isLivePhoto = (row: FileRow) => Boolean(row.live_capture) && !isVideo(row);
+const isMarked = (row: ClipRow) => row.user_decision === "delete";
+const isLivePhoto = (row: ClipRow) => Boolean(row.live_capture) && !isVideo(row);
+const NONE: ReadonlySet<string> = new Set();
 
 /** The groups where one of `named` has a clip. Plain loops: each mark looks at every file. */
 export function groupsWithLive(groups: readonly Group[], named: Paths): Group[] {
@@ -30,25 +31,64 @@ export function groupsWithLive(groups: readonly Group[], named: Paths): Group[] 
   return found;
 }
 
-const marksOf = (rows: readonly FileRow[]) =>
+const marksOf = (rows: readonly ClipRow[]) =>
   new Map(rows.map((row) => [row.file_path, savedMark(row)]));
+
+/**
+ * What the user has chosen, for a mark or a Skip. Only a clip that is chosen without its
+ * photo is chosen by itself. One that is chosen together with a photo beside it goes where
+ * the photo goes: it is left when that photo is left for its lock, and a delete mark
+ * reaches it only as a follower (`clipsAlong`).
+ * @param left files that he has chosen too, and that are left for their lock
+ * @returns `live`: the groups with a Live Photo among the chosen files
+ */
+export function chosenFiles(
+  groups: readonly Group[],
+  chosen: readonly string[],
+  left: ReadonlySet<string>,
+  decision: DecisionValue
+): { own: readonly string[]; followers: ReadonlySet<string>; live: Group[] } {
+  const all = new Set(chosen);
+  const followers = new Set<string>();
+  const leftToo = new Set<string>();
+  const live = groupsWithLive(groups, left.size === 0 ? all : new Set([...chosen, ...left]));
+  for (const { items } of live) {
+    if (!items.some((row) => row.live_capture && isVideo(row) && all.has(row.file_path))) continue;
+    for (const { row, photoPaths } of splitClips(items).clips) {
+      if (!all.has(row.file_path)) continue;
+      if (photoPaths.some((path) => left.has(path))) leftToo.add(row.file_path);
+      else if (photoPaths.some((path) => all.has(path))) followers.add(row.file_path);
+    }
+  }
+  if (decision !== "delete") followers.clear();
+  if (leftToo.size === 0 && followers.size === 0) return { own: chosen, followers, live };
+  return {
+    own: chosen.filter((path) => !leftToo.has(path) && !followers.has(path)),
+    followers,
+    live,
+  };
+}
 
 /**
  * The clips that go along when `named` files of a group get this mark. A clip that is
  * named itself gets the mark anyway.
  * @param stays clips that must not move
+ * @param followers clips that were chosen together with a photo, see `chosenFiles`
  */
-export function clipsAlong(
-  items: readonly FileRow[],
+export function clipsAlong<Row extends ClipRow>(
+  items: readonly Row[],
   named: Paths,
   decision: DecisionValue,
-  stays: (row: FileRow) => boolean
-): FileRow[] {
+  stays: (row: Row) => boolean,
+  followers: Paths = NONE
+): Row[] {
   const toDelete = decision === "delete";
   // A photo that is kept or skipped once more stays: that is the last word, also about a
   // clip that the user had marked by itself before.
-  const changed = items.filter(
-    (row) => isLivePhoto(row) && named.has(row.file_path) && !(toDelete && isMarked(row))
+  const changed = items.filter((row) =>
+    isLivePhoto(row)
+      ? named.has(row.file_path) && !(toDelete && isMarked(row))
+      : followers.has(row.file_path)
   );
   if (changed.length === 0) return [];
   const captures = new Set(changed.map((row) => row.live_capture));
@@ -57,10 +97,22 @@ export function clipsAlong(
   const before = onePerFile(
     items.filter((row) => row.live_capture && captures.has(row.live_capture))
   );
+  if (!before.some((row) => isVideo(row) && isMarked(row) !== toDelete)) return [];
   const stayedBefore = before.filter((row) => isVideo(row) && !isMarked(row));
-  const split = splitClips(
+  const listed = splitClips(
     before.map((row) => (named.has(row.file_path) ? { ...row, user_decision: decision } : row))
   );
+  // The photo of a marked clip can be deleted already, and only the clip was left, for a
+  // copy in another folder. Keep on that copy is the last word about it too.
+  const isLeftOver = (row: Row) =>
+    !toDelete && isVideo(row) && isMarked(row) && !named.has(row.file_path);
+  const split = {
+    pictures: listed.pictures.filter((row) => !isLeftOver(row)),
+    clips: [
+      ...listed.clips,
+      ...listed.pictures.filter(isLeftOver).map((row) => ({ row, photoPaths: [] as string[] })),
+    ],
+  };
   const choice = marksOf(split.pictures);
   const capturesLeft = new Set(
     split.pictures
@@ -70,10 +122,11 @@ export function clipsAlong(
   const movable = new Set(
     split.clips
       .filter(({ row, photoPaths }) => {
-        if (named.has(row.file_path) || stays(row) || row.user_decision === "ignore") return false;
         // Where it is already it stays: a clip that is marked does not count as one that
         // another photo keeps, for a delete mark frees none.
-        if (isMarked(row) === toDelete) return false;
+        if (named.has(row.file_path) || stays(row) || isMarked(row) === toDelete) return false;
+        if (followers.has(row.file_path)) return true;
+        if (row.user_decision === "ignore") return false;
         if (photoPaths.some((path) => changedPaths.has(path))) return true;
         // Its own photos went before. It is the clip that a copy which comes back needs,
         // or it was left as the last one of copies that are all gone now. When another

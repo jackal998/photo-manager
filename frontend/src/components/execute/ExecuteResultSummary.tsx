@@ -30,7 +30,7 @@ function reasonText(reason: string, t: ReturnType<typeof useT>): string {
     case "clip_photo_not_deleted":
       return t(
         "web.execute_dialog.reason.clip_photo_not_deleted",
-        "The photo of this Live Photo was not deleted, so its clip was kept too."
+        "A photo of this Live Photo stays, so its clip was kept too."
       );
     case "clip_photo_not_recorded":
       return t(

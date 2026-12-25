@@ -337,11 +337,37 @@ function withLivePhotos(
       return [still, clipOf(still)];
     }
     if (isSo(0.4)) return [row];
-    const still = { ...row, capture: `dup${name}`, folder: isSo(0.5) ? "/copy" : "/" };
+    const still = { ...row, capture: `dup${name}`, folder: isSo(0.5) ? "/copy" : undefined };
     return still.folder === "/copy" && isSo(0.5) ? [still, clipOf(still)] : [still];
   };
   return Object.fromEntries(
     Object.entries(lists).map(([name, rows]) => [name, rows.flatMap(live)])
+  );
+}
+
+/** Some of the copies have no clip of their own, are locked, or were skipped before. */
+function withLessOfCopies(
+  lists: Record<string, SavedRow[]>,
+  random: () => number
+): Record<string, SavedRow[]> {
+  const isSo = (p: number) => random() < p;
+  const isDropped = ({ path }: SavedRow) =>
+    (path.startsWith("/clip-other") || path.startsWith("/twin")) && isSo(0.4);
+  const changed = (row: SavedRow): SavedRow => {
+    if (row.isVideo || row.capture === undefined) return row;
+    const isSkipped = !row.path.startsWith("/dup") && isSo(0.15);
+    return {
+      ...row,
+      locked: !isSkipped && (row.locked || isSo(0.15)),
+      outcome: isSkipped ? "ignored" : "",
+      decision: isSkipped ? "" : row.decision,
+    };
+  };
+  return Object.fromEntries(
+    Object.entries(lists).map(([name, rows]) => [
+      name,
+      rows.filter((row) => !isDropped(row)).map(changed),
+    ])
   );
 }
 
@@ -362,6 +388,7 @@ class RandomUser {
   private readonly random: () => number;
   /** Of its own, so the same seed makes the same user with and without it. */
   private readonly line: () => number;
+  private readonly disk: () => number;
   /** The connection is gone: so many reads of the list fail. */
   private outage = 0;
 
@@ -370,18 +397,25 @@ class RandomUser {
    * @param hasClips his photos are Live Photos
    * @param hasTwins and some have five files: see `withLivePhotos`
    * @param hasFilesInUse Execute cannot delete some of the files
+   * @param isOnBadDisk files disappear and a folder is away now and then, copies are locked
+   *   or skipped or have no clip, and he often chooses a photo together with its clip
    */
   constructor(
     seed: number,
     private readonly isOnBadLine: boolean,
     private readonly hasClips: boolean,
     hasTwins: boolean,
-    hasFilesInUse: boolean
+    hasFilesInUse: boolean,
+    private readonly isOnBadDisk: boolean
   ) {
     this.random = randomFrom(seed);
     this.line = randomFrom(seed + 0x5bd1e995);
+    this.disk = randomFrom(seed + 0x7f4a7c15);
     const lists = this.lists();
-    serve(hasClips ? withLivePhotos(lists, randomFrom(seed + 0x2545f491), hasTwins) : lists);
+    const live = hasClips
+      ? withLivePhotos(lists, randomFrom(seed + 0x2545f491), hasTwins)
+      : lists;
+    serve(isOnBadDisk ? withLessOfCopies(live, this.disk) : live);
     server.settings["ui.prune_singletons"] = this.pick(["never", "always"]);
     this.witness = new PressWitness(server);
     server.lists.forEach((list) => this.watchDeletes(list));
@@ -439,7 +473,7 @@ class RandomUser {
     opts: Parameters<typeof start.setDecisions>[2] = {}
   ): unknown {
     const run = () => store().setDecisions(paths, value, opts);
-    const left = Array.isArray(opts.leaveClips) ? opts.leaveClips : [];
+    const left = opts.leftForLock ?? [];
     return this.witness.press("mark", run, { paths, value, left });
   }
 
@@ -486,7 +520,22 @@ class RandomUser {
 
   private somePaths(): string[] {
     const paths = store().manifest.groups.flatMap((g) => g.items.map((row) => row.file_path));
-    return [...new Set([this.pick(paths), this.pick(paths)])];
+    const some = [...new Set([this.pick(paths), this.pick(paths)])];
+    if (!this.isOnBadDisk || this.disk() < 0.6) return some;
+    const clip = some[0].replace("/", "/clip-");
+    return paths.includes(clip) ? [...new Set([...some, clip])] : some;
+  }
+
+  /** Before each Execute: a file can be gone by now, and a folder away or there again. */
+  private changeDisk(): void {
+    if (!this.isOnBadDisk) return;
+    server.lists.forEach((list) => {
+      const isAway = this.disk() < 0.3;
+      list.isAway = (folder) => isAway && folder === "/copy";
+      const { isGone } = list;
+      const gone = new Set(list.rows.filter(() => this.disk() < 0.03).map((row) => row.path));
+      list.isGone = (path) => gone.has(path) || isGone(path);
+    });
   }
 
   /** The three buttons of the lock dialog (LockConfirmDialog.tsx). */
@@ -494,7 +543,7 @@ class RandomUser {
     const question = store().execute.lockConflict!;
     const { paths, op, originalPaths, ...rest } = question;
     const all = originalPaths ?? [];
-    const unlocked = all.filter((path) => !paths.includes(path));
+
     const yes = this.chance(0.7);
     const close = () =>
       useAppStore.setState((s) => {
@@ -520,11 +569,11 @@ class RandomUser {
         this.witness.skipping(names);
         return yes
           ? store().removeFromList(names, paths, { undoable })
-          : store().removeFromList(names, [], { undoable, leaveClips: paths });
+          : store().removeFromList(names, [], { undoable, leftForLock: paths });
       }
       if (op === "restore") {
-        return store().restoreToReview(yes ? all : unlocked, {
-          confirmedLocked: yes ? paths : [],
+        return store().restoreToReview(answeredMarks(question, yes).paths, {
+          ...(yes ? { confirmedLocked: paths } : { leftForLock: paths }),
           relock: rest.relock,
           freed: rest.freed,
           undoId: rest.undoId,
@@ -562,6 +611,9 @@ class RandomUser {
     const files = items.map((row) => row.file_path);
     const mark = this.pick(["delete", "", "ignore"] as const);
     const verb = this.pick(["delete", "", "__ignore__", "__lock__", "__unlock__"]);
+    // "dup" and "other" find the clips as well.
+    const patterns = ["/dup", "dup", "other", "clip"];
+    const pattern = this.isOnBadDisk ? patterns[Math.floor(this.disk() * 4)] : "/dup";
     const presses: Press[] = [
       load,
       ["lock in another window", () => this.lockInAnotherWindow()],
@@ -591,19 +643,20 @@ class RandomUser {
           const locked = manifest.groups.flatMap((g) => g.items.filter((row) => row.is_locked));
           const lockedPaths = locked.map((row) => row.file_path);
           const written = paths.filter((path) => !lockedPaths.includes(path));
+          const left = paths.filter((path) => lockedPaths.includes(path));
           const run = () => store().applyBulkDecision(mark);
-          this.witness.touching(paths);
+          this.witness.touching(left);
           return written.length === 0
             ? run()
-            : witness.press("mark", run, { paths: written, value: mark });
+            : witness.press("mark", run, { paths: written, value: mark, left });
         },
       ],
       [
-        `set action ${verb} /dup`,
+        `set action ${verb} ${pattern}`,
         () => {
           useAppStore.setState((s) => {
             s.action.field = "File Name";
-            s.action.pattern = "/dup";
+            s.action.pattern = pattern;
             s.action.action = verb;
           });
           const names = saved(manifest.path!)
@@ -612,7 +665,7 @@ class RandomUser {
           const how = this.pick([{}, { skipLocked: true }, { confirmedLocked: names }]);
           const dups = manifest.groups
             .flatMap((g) => g.items.map((row) => row.file_path))
-            .filter((path) => path.startsWith("/dup"));
+            .filter((path) => path.includes(pattern));
           // It says which files it found, but not which ones it left out for their lock.
           if (!("skipLocked" in how)) witness.touching(dups, { isMaybe: true });
           return witness
@@ -646,6 +699,7 @@ class RandomUser {
 
   /** @param answer to its question about locks: the user agrees to no more than before */
   private execute(answer?: Parameters<typeof start.executeDecisions>[0]): Promise<void> {
+    this.changeDisk();
     if (answer === undefined) {
       this.agreedDeletes = store()
         .manifest.groups.flatMap((g) => g.items)
@@ -717,13 +771,22 @@ class RandomUser {
 
 async function play(
   seed: number,
-  { isOnBadLine = false, hasClips = false, hasTwins = false, hasFilesInUse = false, steps = 14 } = {}
+  {
+    isOnBadLine = false,
+    hasClips = false,
+    hasTwins = false,
+    hasFilesInUse = false,
+    isOnBadDisk = false,
+    steps = 14,
+  } = {}
 ): Promise<{ story: string; window: string; file: string }[]> {
-  const user = new RandomUser(seed, isOnBadLine, hasClips, hasTwins, hasFilesInUse);
+  const user = new RandomUser(seed, isOnBadLine, hasClips, hasTwins, hasFilesInUse, isOnBadDisk);
   useAppStore.setState(start, true);
   const wrong: { story: string; window: string; file: string }[] = [];
   const photos = hasTwins ? ", twins" : hasClips ? ", clips" : "";
-  const how = `${isOnBadLine ? ", bad line" : ""}${photos}${hasFilesInUse ? ", files in use" : ""}`;
+  const line = isOnBadLine ? ", bad line" : "";
+  const disk = isOnBadDisk ? ", bad disk" : "";
+  const how = `${line}${photos}${hasFilesInUse ? ", files in use" : ""}${disk}`;
   const story = () => `seed ${seed}${how}\n${user.story.join("\n")}`;
   const compare = () => {
     const { path } = store().manifest;
@@ -763,9 +826,12 @@ async function play(
   user.witness.stop();
   user.witness.checkTold(server);
   if (hasFilesInUse && store().manifest.path !== null) {
-    // Few of his own Executes meet a Live Photo with a file in use.
-    await user.executeAtLast();
-    compare();
+    // Few of his own Executes meet a Live Photo with a file in use. What one Execute left,
+    // the next one finds.
+    for (let i = 0; i < (isOnBadDisk ? 3 : 1); i++) {
+      await user.executeAtLast();
+      compare();
+    }
   }
   for (const what of user.witness.wrong) wrong.push({ story: story(), window: what, file: "" });
   for (const path of user.deletedUnseen) {
@@ -805,8 +871,13 @@ describe("any order of presses, answers and failures", () => {
     await playMany({ hasClips: true, hasTwins: true, hasFilesInUse: true, steps: 40 }, 600);
   }, 120_000);
 
+  it("and when files are gone, a folder is away, and copies are locked or skipped", async () => {
+    const how = { hasClips: true, hasTwins: true, hasFilesInUse: true, isOnBadDisk: true };
+    await playMany({ ...how, steps: 40 }, 600);
+  }, 120_000);
+
   it.each([
-    [902609, "a Set Action that was refused did not send what a later one saved"],
+    [902609,"a Set Action that was refused did not send what a later one saved"],
     [2033961, "an Undo that did nothing did not send what a later one saved"],
   ])("longer, seed %i: %s", async (seed) => {
     expect(await play(seed, { steps: 40 })).toEqual([]);

@@ -7,6 +7,7 @@ import type { Group, RowState } from "../api/types";
 import { undoneToast } from "../lib/bulkApplyToast";
 import { lockFiles, setRows } from "../lib/patchGroups";
 import {
+  restoredBy,
   undoOnItsWay,
   UNTOUCHED,
   type FileChange,
@@ -18,6 +19,12 @@ import { touchedSince } from "./touches";
 import type { AppActions, AppStore, UndoToast } from "./types";
 
 type UndoActions = Pick<AppActions, "undoBulk" | "undoSkipNow" | "restoreToReview">;
+
+interface RestoreOpts {
+  confirmedLocked?: readonly string[];
+  /** Files that he has left out, by his answer to the question about locks. */
+  leftForLock?: readonly string[];
+}
 
 const UNDO = "Undo not saved";
 const pathOf = (row: RowState) => row.file_path;
@@ -68,14 +75,15 @@ export function createUndoActions(
     changes: () => FileChange[],
     freed: ReadonlySet<string>,
     isMine: (toast: UndoToast) => boolean,
-    confirmedLocked: readonly string[] = []
+    { confirmedLocked = [], leftForLock = [] }: RestoreOpts = {}
   ): Promise<void> {
     const list = get().manifest.path;
     if (list === null) return;
     const undo = undoOnItsWay(
       changes,
       () => touchedAfter(list, undoId),
-      () => get().manifest.groups
+      () => get().manifest.groups,
+      new Set(leftForLock)
     );
     const setUndoing = (undoing: boolean) => (state: AppStore) => {
       if (state.toast !== null && isMine(state.toast)) state.toast.undoing = undoing;
@@ -102,34 +110,38 @@ export function createUndoActions(
           notSaved: stoppedByLock(UNDO),
           relock: relock(),
           ...(freed.size > 0 ? { freed: [...freed] } : {}),
+          ...(undo.sent().freed ? { clipPaths: undo.sent().freed } : {}),
           undoId,
         }),
       // The message stays up: it is the only way back.
       failed: setUndoing(false),
       pressed: setUndoing(true),
       send: async (now) => {
-        const { rows, unmark } = undo.send(now);
+        const { rows, unmark, freed: also } = undo.send(now);
         if (rows.length === 0) return null;
         const pruned = new Set(prunedAfter(undoId).map(pathOf));
-        const isInReview = (path: string) => freed.has(path) && !pruned.has(path);
+        const isInReview = (path: string) =>
+          also?.includes(path) === true || (freed.has(path) && !pruned.has(path));
+        const unmarked = [...(unmark ?? []), ...(also ?? [])];
         const mark = rows
           .map(pathOf)
-          .filter((path) => freed.has(path) && unmark?.includes(path) !== true);
+          .filter((path) => freed.has(path) && !unmarked.includes(path));
         return postRestore({
           manifest_path: list,
           file_paths: rows.map(pathOf).filter((path) => !isInReview(path)),
           ...(confirmedLocked.length > 0 ? { confirmed_locked: [...confirmedLocked] } : {}),
           relock: relock(),
-          ...(unmark === undefined ? {} : { unmark }),
+          ...(unmarked.length > 0 ? { unmark: unmarked } : {}),
           ...(mark.length > 0 ? { mark } : {}),
         });
       },
       saved: (answer, now) => (answer === null ? now : answer.groups),
       done: (state, answer) => {
         if (state.toast === null || !isMine(state.toast)) return;
-        const { rows, left } = undo.sent();
-        const restored = Math.min(answer?.restored ?? 0, rows.length);
-        const others = rows.length + left.length - restored;
+        const { left } = undo.sent();
+        const wanted = restoredBy(undo.sent());
+        const restored = Math.min(answer?.restored ?? 0, wanted);
+        const others = wanted + left.length - restored;
         state.toast = undoneToast(nextToastId, { restored, left: others });
       },
     });
@@ -149,7 +161,8 @@ export function createUndoActions(
       const undo = undoOnItsWay(
         () => changes,
         () => touchedAfter(list, toast.id),
-        () => get().manifest.groups
+        () => get().manifest.groups,
+        excluded
       );
       // The Undo of a lock has no opinion on the marks, and sends none.
       const wasLocked = toast.kind === "bulk-unlock";
@@ -159,8 +172,9 @@ export function createUndoActions(
       };
       const finish = (state: AppStore) => {
         if (state.toast?.id !== toast.id) return;
-        const { rows, left } = undo.sent();
-        const counts = { restored: rows.length, left: left.length, named: toast.affectedCount };
+        const { left } = undo.sent();
+        const restored = restoredBy(undo.sent());
+        const counts = { restored, left: left.length, named: toast.affectedCount };
         state.toast = undoneToast(nextToastId, counts);
       };
       // A7 (#999): ONE PATCH. Each row carries its prior decision and prior lock.
@@ -231,7 +245,7 @@ export function createUndoActions(
     },
 
     async restoreToReview(paths, opts = {}) {
-      const { confirmedLocked = [], relock = [], freed = [], undoId } = opts;
+      const { confirmedLocked = [], relock = [], freed = [], undoId, leftForLock } = opts;
       // The dialog said a row it named comes back unlocked.
       const isRelocked = (path: string) =>
         relock.includes(path) && !confirmedLocked.includes(path);
@@ -246,7 +260,7 @@ export function createUndoActions(
         () => paths.map(change),
         new Set(freed),
         ({ kind }) => kind === "skip-now",
-        confirmedLocked
+        { confirmedLocked, leftForLock }
       );
     },
   };

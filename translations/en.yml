@@ -921,7 +921,7 @@ web:
     files_failed_title: "Files Failed to Delete"
     # Why the clip of a Live Photo is in that list.
     reason:
-      clip_photo_not_deleted: "The photo of this Live Photo was not deleted, so its clip was kept too."
+      clip_photo_not_deleted: "A photo of this Live Photo stays, so its clip was kept too."
       clip_photo_not_recorded: "The photo of this Live Photo was deleted, but the list could not be updated. The next Execute will delete the clip."
     # Dialog chrome (web audit fix 5 — was hardcoded English).
     # "— Review" restored from Qt's execute_dialog.title (copy audit E6): the

@@ -197,7 +197,7 @@ describe("caution role on the execute banners", () => {
     const lines = screen.getAllByRole("listitem").map((line) => line.textContent);
     expect(lines).toEqual([
       "C:/a.jpg — in use",
-      "C:/a.mov — The photo of this Live Photo was not deleted, so its clip was kept too.",
+      "C:/a.mov — A photo of this Live Photo stays, so its clip was kept too.",
       expect.stringMatching(/^C:\/b.mov — The photo of this Live Photo was deleted, but the list/),
     ]);
   });

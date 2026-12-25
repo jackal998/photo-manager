@@ -23,7 +23,7 @@ from typing import Any
 
 from core.app_service.action_resolve import resolve_matched_paths
 from core.app_service.gc_pause import no_garbage_collection
-from core.app_service.live_clips import clips_to_free
+from core.app_service.live_clips import clips_left_with_photos, clips_to_free
 from core.app_service.lock_gate import apply_gated_writes, verdict_from_named
 from core.app_service.path_safety import files_under_roots
 from core.app_service.review_view import file_state, list_state, serialize_groups
@@ -194,7 +194,9 @@ def bulk_decide(
     -------
     dict with keys:
         - ``matched``: int — number of paths in the affected set.
-        - ``affected_paths``: list[str] — the path strings.
+        - ``affected_paths``: list[str] — the path strings. Without the clips of Live
+          Photos that stay with a photo the pattern found as well (R-REVIEW-7); a
+          preview has them all.
         - ``freed_clips``: list[str] — clips that lost their delete mark, because the
           action keeps or skips their photo (R-REVIEW-7); absent on preview.
         - ``action_applied``: ``"decision"`` | ``"lock"`` | ``"unlock"``.
@@ -282,8 +284,10 @@ def bulk_decide(
         repo.batch_update_lock_state(manifest_path, {p: lock_value for p in safe}, verb="bulk_lock")
     else:
         with repo.write_txn(manifest_path, verb="bulk_decide") as tx:
+            left = tx.locked_paths() if skip_locked else set()
+            staying = clips_left_with_photos(groups_objs, set(safe), left, decision_value)
+            safe = [p for p in safe if p not in staying]
             if decision_value != "delete":
-                left = tx.locked_paths() if skip_locked else set()
                 freed = clips_to_free(groups_objs, {p for p in safe if p not in left})
                 if allowed_roots:
                     freed = files_under_roots(freed, allowed_roots)

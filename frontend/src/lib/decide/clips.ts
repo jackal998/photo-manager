@@ -59,7 +59,7 @@ export function splitClips<Row extends ClipRow>(items: readonly Row[]): SplitGro
 
 /** What a clip does when nothing but its own photos counts, a skipped one included. */
 function followedMark(clip: Clip<ClipRow>, choice: Choice): Mark {
-  if (clip.row.photo_skipped) return "keep";
+  if (clip.row.photo_skipped && clip.photoPaths.length > 0) return "keep";
   return clip.photoPaths.every((path) => markOf(choice, path) === "delete")
     ? "delete"
     : "keep";

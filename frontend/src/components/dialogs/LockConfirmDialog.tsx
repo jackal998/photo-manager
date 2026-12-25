@@ -180,7 +180,6 @@ export function LockConfirmDialog() {
     //     the user asked to remove (silent under-action).
     //   - decision: re-running with only lockedPaths would leave the unlocked
     //     rows' decision unset (silent under-action), same reasoning as remove.
-    const original = lockConflict?.originalPaths ?? [];
     const marks = lockConflict && answeredMarks(lockConflict, true);
     const pressed = pressedGroup(lockConflict);
     const execution = lockConflict && answeredExecute(lockConflict, true, groups);
@@ -200,7 +199,8 @@ export function LockConfirmDialog() {
         void decideGroup({ ...pressed, confirmedLocked: lockedPaths });
       }
     } else if (op === "restore") {
-      void restoreToReview(original, { confirmedLocked: lockedPaths, relock, freed, undoId });
+      const opts = { confirmedLocked: lockedPaths, relock, freed, undoId };
+      void restoreToReview(marks?.paths ?? [], opts);
     } else {
       // #1007 — a forced Skip offers Undo like any other Skip.
       void removeFromList(marks?.paths ?? [], lockedPaths, { undoable });
@@ -223,15 +223,12 @@ export function LockConfirmDialog() {
       return;
     }
     // Capture before clearConflict() nulls the store field.
-    const lockedSet = new Set(lockedPaths);
     const original = lockConflict?.originalPaths ?? [];
     const marks = lockConflict && answeredMarks(lockConflict, false);
     const pressed = pressedGroup(lockConflict);
     const execution = lockConflict && answeredExecute(lockConflict, false, groups);
     const undoable = lockConflict?.undoable;
     const { relock, freed, undoId } = lockConflict ?? {};
-    // Filter the original scope to exclude locked paths, then re-run.
-    const unlockedPaths = original.filter((p) => !lockedSet.has(p));
     clearConflict();
     if (op === "execute") {
       // Re-run execute with only the unlocked subset in scope.
@@ -257,10 +254,11 @@ export function LockConfirmDialog() {
       }
     } else if (op === "restore") {
       // Restore only the unlocked subset; the locked rows stay dismissed.
-      void restoreToReview(unlockedPaths, { relock, freed, undoId });
+      const opts = { relock, freed, undoId, leftForLock: lockedPaths };
+      void restoreToReview(marks?.paths ?? [], opts);
     } else {
       // Re-run remove with only the unlocked subset.
-      void removeFromList(marks?.paths ?? [], [], { undoable, leaveClips: lockedPaths });
+      void removeFromList(marks?.paths ?? [], [], { undoable, leftForLock: lockedPaths });
     }
   }
 

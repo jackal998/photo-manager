@@ -67,6 +67,9 @@ export class SavedList {
   deleted: string[] = [];
   /** A file that cannot be deleted now: another program holds it open, say. */
   isHeldOpen: (path: string) => boolean = () => false;
+  /** Not on the disk now: the file was deleted elsewhere, or its whole folder is away. */
+  isGone: (path: string) => boolean = () => false;
+  isAway: (folder: string) => boolean = () => false;
 
   constructor(public rows: SavedRow[]) {}
 
@@ -74,6 +77,9 @@ export class SavedList {
   private isPhotoSkipped(clip: SavedRow): boolean {
     return this.photosOf(clip).some((row) => row.outcome === "ignored");
   }
+
+  isThere = (row: SavedRow): boolean =>
+    row.outcome !== "deleted" && !this.isGone(row.path) && !this.isAway(row.folder ?? "/");
 
   private photosOf({ isVideo, capture, group, folder }: SavedRow): SavedRow[] {
     if (!isVideo || capture === undefined) return [];
@@ -170,11 +176,13 @@ export class SavedList {
   private restore(body: RestoreRequest): unknown {
     const { file_paths, confirmed_locked = [], relock = [], unmark, mark = [] } = body;
     const marked = this.inReview(mark, "");
-    this.refuseLocked(marked, confirmed_locked);
+    const freed = this.inReview(unmark ?? [], "delete");
+    this.refuseLocked([...marked, ...freed], confirmed_locked);
     this.refuseLocked(
       this.named(file_paths).filter((row) => row.outcome === "ignored"),
       confirmed_locked
     );
+    for (const row of freed) [row.decision, row.locked] = ["", false];
     for (const row of marked) [row.decision, row.locked] = ["delete", relock.includes(row.path)];
     const back = this.move(file_paths, confirmed_locked, "ignored", "", relock, unmark, mark);
     return { restored: back.length + marked.length, groups: this.view() };
@@ -299,10 +307,8 @@ export class SavedList {
       // The last clip of a copy in another folder, when it went with its own photos.
       const capture = inList.filter((row) => row.capture === clip.capture && row.group === clip.group);
       const videos = capture.filter((row) => row.isVideo);
-      const isLeftOver = (row: SavedRow) => {
-        const photos = this.photosOf(row).filter((photo) => photo.outcome === "");
-        return photos.length > 0 && photos.every(isMarked);
-      };
+      const isLeftOver = (row: SavedRow) =>
+        this.photosOf(row).filter((photo) => photo.outcome === "").every(isMarked);
       const order = (row: SavedRow) => `${row.locked ? 1 : 0}${row.path}`;
       const first = videos.filter(isLeftOver).sort((a, b) => (order(a) < order(b) ? -1 : 1))[0];
       const isOwnFreed = videos.some((row) =>
@@ -311,6 +317,34 @@ export class SavedList {
       const isCopyKept = capture.some((row) => !row.isVideo && kept.includes(row));
       return isCopyKept && !isOwnFreed && videos.every(isMarked) && first === clip;
     });
+  }
+
+  /** The clips that Set Action leaves although it found them: it found a photo of them too. */
+  private leftWithPhotos(found: readonly SavedRow[], isDelete: boolean, skipLocked: boolean) {
+    const isLeft = (row: SavedRow) => skipLocked && row.locked;
+    const goes = (row: SavedRow) => row.decision === "delete" || (found.includes(row) && !isLeft(row));
+    const clips = found.filter((row) => this.photosOf(row).some((photo) => found.includes(photo)));
+    const left = clips.filter((clip) => {
+      const photos = this.photosOf(clip).filter((photo) => photo.outcome !== "deleted");
+      const isWithLocked = photos.some((photo) => found.includes(photo) && isLeft(photo));
+      const isStaying = (photo: SavedRow) => photo.outcome === "ignored" || !goes(photo);
+      return isWithLocked || (isDelete && photos.some(isStaying));
+    });
+    if (!isDelete) return left;
+    const others = clips.filter((clip) => !left.includes(clip));
+    const lastOf = new Map<string, SavedRow>();
+    const order = (row: SavedRow) => `${row.decision === "delete" ? 1 : 0}${row.path}`;
+    for (const clip of [...others].sort((a, b) => (order(a) < order(b) ? -1 : 1))) {
+      const capture = this.rows.filter(
+        (row) => row.outcome === "" && row.capture === clip.capture && row.group === clip.group
+      );
+      const stays = (row: SavedRow) => !goes(row) || (row.decision !== "delete" && left.includes(row));
+      const isNeeded = capture.some((row) => !row.isVideo && stays(row));
+      const hasOther = capture.some((row) => row.isVideo && stays(row));
+      const key = `${clip.group} ${clip.capture}`;
+      if (isNeeded && !hasOther && !lastOf.has(key)) lastOf.set(key, clip);
+    }
+    return [...left, ...lastOf.values()];
   }
 
   private bulkDecide(body: BulkDecideRequest): unknown {
@@ -324,6 +358,8 @@ export class SavedList {
     if (isLockVerb) {
       for (const row of rows) row.locked = locks;
     } else {
+      const staying = this.leftWithPhotos(rows, body.action === "delete", body.skip_locked === true);
+      rows = rows.filter((row) => !staying.includes(row));
       if (body.skip_locked === true) rows = rows.filter((row) => !row.locked);
       const isLeft = (row: SavedRow) => body.skip_locked === true && row.locked;
       freed = body.action === "delete" ? [] : this.freedBy(rows).filter((row) => !isLeft(row));
@@ -350,26 +386,31 @@ export class SavedList {
   }
 
   /**
-   * What an Execute of `planned` leaves, and why: a file held open, and the clip of such
-   * a photo. The last clip of a Live Photo also stays for a copy in another folder.
+   * What an Execute of `planned` leaves, and why: a file held open, and the clip of a
+   * photo that stays (ClipsOfExecute in core/app_service/live_clips.py).
    */
   private leftByDelete(planned: readonly SavedRow[]): Map<SavedRow, string> {
     const left = new Map(
       planned.filter((row) => this.isHeldOpen(row.path)).map((row) => [row, "file is in use"])
     );
-    const isLeft = (row: SavedRow) => left.has(row);
-    const clips = planned.filter((row) =>
-      this.photosOf(row).some((photo) => planned.includes(photo))
-    );
+    const isDeletedNow = (row: SavedRow) => planned.includes(row) && !left.has(row) && this.isThere(row);
     const leave = (clip: SavedRow) => left.set(clip, "clip_photo_not_deleted");
-    clips.filter((clip) => this.photosOf(clip).some(isLeft)).forEach(leave);
+    const clips = planned.filter((row) => {
+      const photos = this.photosOf(row);
+      const isWith = photos.some((photo) => planned.includes(photo) || photo.outcome === "deleted");
+      return isWith && photos.every((photo) => planned.includes(photo) || photo.outcome === "deleted");
+    });
+    planned
+      .filter((row) => this.photosOf(row).some((photo) => planned.includes(photo) && left.has(photo)))
+      .forEach(leave);
     for (const clip of clips) {
-      const { capture, group } = clip;
-      const files = this.rows.filter((row) => row.capture === capture && row.group === group);
-      const stays = (row: SavedRow) =>
-        row.outcome !== "deleted" && (isLeft(row) || !planned.includes(row));
-      const isPhotoLeft = files.some((row) => !row.isVideo && isLeft(row));
-      if (isPhotoLeft && !files.some((row) => row.isVideo && stays(row))) leave(clip);
+      const files = this.rows.filter(
+        (row) => row.capture === clip.capture && row.group === clip.group && row.outcome !== "deleted"
+      );
+      const isSureGone = (row: SavedRow) => this.isGone(row.path) && !this.isAway(row.folder ?? "/");
+      const isPhotoLeft = files.some((row) => !row.isVideo && !isDeletedNow(row) && !isSureGone(row));
+      const hasClip = files.some((row) => row.isVideo && !isDeletedNow(row) && this.isThere(row));
+      if (isPhotoLeft && !hasClip) leave(clip);
     }
     return left;
   }
@@ -386,8 +427,10 @@ export class SavedList {
       throw new Refusal({ code: "list_changed" });
     }
     const failed = this.leftByDelete(rows.filter((row) => row.decision === "delete"));
+    const missing = rows.filter((row) => row.decision === "delete" && !this.isThere(row));
+    for (const row of missing) failed.delete(row);
     for (const row of rows) {
-      if (failed.has(row)) continue;
+      if (failed.has(row) || missing.includes(row)) continue;
       row.outcome = row.decision === "delete" ? "deleted" : "ignored";
       row.locked = false;
       if (row.decision === "delete") this.deleted.push(row.path);
@@ -396,7 +439,7 @@ export class SavedList {
       success_paths: rows.filter((row) => row.outcome === "deleted").map((row) => row.path),
       failed: [...failed].map(([row, reason]) => [row.path, reason]),
       ignored: rows.filter((row) => row.outcome === "ignored").map((row) => row.path),
-      missing: [],
+      missing: missing.map((row) => row.path),
       db_write_failed: [],
       log_path: null,
       groups: this.view(),

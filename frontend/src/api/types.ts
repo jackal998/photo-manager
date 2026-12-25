@@ -325,7 +325,8 @@ export interface RestoreRequest {
   confirmed_locked?: string[];
   /** Rows that were locked before the skip: they come back locked (#1007). */
   relock?: string[];
-  /** Rows that come back without their delete mark: clips of photos that stay by now. */
+  /** Rows that come back without their delete mark: clips of photos that stay by now. One
+   *  that is still in the review loses its mark, and is not in `file_paths`. */
   unmark?: string[];
   /** Clips that the skip had freed: they get their delete mark back. One that is still in
    *  the review is not in `file_paths`. */

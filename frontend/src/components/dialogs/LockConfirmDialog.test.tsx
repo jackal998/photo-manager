@@ -239,7 +239,7 @@ describe("LockConfirmDialog", () => {
     // he left: one of them can be the clip of a photo that he skips.
     expect(removeFromListMock).toHaveBeenCalledWith(["/photos/ok.jpg"], [], {
       undoable: true,
-      leaveClips: ["/photos/locked.jpg"],
+      leftForLock: ["/photos/locked.jpg"],
     });
     expect(executeDecisionsMock).not.toHaveBeenCalled();
   });
@@ -359,7 +359,7 @@ describe("LockConfirmDialog", () => {
     expect(setDecisionsMock).toHaveBeenCalledWith(
       ["/photos/ok.jpg", "/photos/also-ok.jpg"],
       "ignore",
-      { leaveClips: lockedPaths }
+      { leftForLock: lockedPaths }
     );
     expect(executeDecisionsMock).not.toHaveBeenCalled();
     expect(removeFromListMock).not.toHaveBeenCalled();
@@ -708,7 +708,7 @@ describe("LockConfirmDialog — op restore (#981)", () => {
     await user.click(screen.getByTestId(LOCK_CONFIRM_BTN_UNLOCKED_ONLY));
     expect(restoreMock).toHaveBeenCalledWith(
       ["/photos/ok.jpg", "/photos/also-ok.jpg"],
-      { relock: ["/photos/ok.jpg"], undoId: 7 }
+      { relock: ["/photos/ok.jpg"], undoId: 7, leftForLock: lockedPaths }
     );
     expect(executeDecisionsMock).not.toHaveBeenCalled();
   });

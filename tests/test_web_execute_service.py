@@ -943,8 +943,8 @@ class TestRestoreToReview:
         assert _read_col(manifest, str(f1), "is_locked") == 0
 
     def test_unmark_clears_the_delete_mark_of_the_row_it_names_only(self, tmp_path):
-        """R-REVIEW-7: the clip of a photo that stays comes back unmarked. A row
-        that is not restored keeps its mark, whatever is named."""
+        """R-REVIEW-7: the clip of a photo that stays comes back unmarked, and one that
+        is still in the review loses its mark in the same write."""
         manifest, (f0, f1, f2) = self._three_row_group(tmp_path)
         repo = ManifestRepository()
         with repo.write_txn(str(manifest), verb="set_decision") as txn:
@@ -958,7 +958,7 @@ class TestRestoreToReview:
         )
 
         marks = {f: _read_col(manifest, str(f), "user_decision") for f in (f0, f1, f2)}
-        assert marks == {f0: "delete", f1: "", f2: "delete"}
+        assert marks == {f0: "delete", f1: "", f2: ""}
         assert _read_col(manifest, str(f1), "outcome") == ""
 
     def test_never_returns_a_deleted_row_to_review(self, tmp_path):

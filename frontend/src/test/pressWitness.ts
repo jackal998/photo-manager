@@ -22,7 +22,7 @@
 import type { DecisionValue, ExecuteRequest } from "../api/types";
 import { useAppStore } from "../store/useAppStore";
 import { BroughtMarks, deletesShown, type Kind } from "./broughtMarks";
-import { ClipWitness, marksShown, type MarksShown } from "./clipWitness";
+import { ClipWitness, marksShown, type MarksShown, type TakenBack } from "./clipWitness";
 import { ExecuteWitness, type SavedPress } from "./executeWitness";
 import type { FakeReviewServer, SavedList } from "./fakeReviewServer";
 
@@ -34,6 +34,8 @@ interface Seen {
   /** Of a mark: the files the user chose. Of a decision for a group: the files that the
    *  window showed as marked before, as "Done as marked" saves those as they are. */
   named: readonly string[];
+  /** Of a mark: the files among them that are left for their lock. */
+  left: readonly string[];
   shownBefore: MarksShown;
   isExecuting: boolean;
   /** What the window showed as marked for delete right after the press. */
@@ -67,6 +69,11 @@ interface Skip {
   shownBefore: MarksShown;
   /** So many touches there were with this one. */
   touches: number;
+}
+
+/** The presses that a saved Undo may have taken back. */
+interface Undone {
+  presses: readonly TakenBack[];
 }
 
 /** What a saved press made of the marks. */
@@ -133,6 +140,9 @@ export class PressWitness {
   private readonly lastKept = new Map<string, number>();
   private toldAt = -1;
   private lastShown: Shown | null = null;
+  /** The files that the window showed on Skip when a decision for a group asked, until it
+   *  is answered. One answer can bring the next question. */
+  private readonly skippedWhenAsked = new Set<string>();
   /** Set Action shows nothing before its answer: the window is behind until then. */
   private setActionsOnTheirWay = 0;
   /** What each request changed in the file, and the presses that can have sent it. */
@@ -260,8 +270,8 @@ export class PressWitness {
   }
 
   /**
-   * The user presses; `marks`: these files get this value. `left`: the clips that he has
-   * left out himself, by his answer to a question about locks.
+   * The user presses; `marks`: these files get this value. `left`: files that he has chosen
+   * too, and that are left for their lock.
    * @param agreed locks that he has agreed to open
    */
   press<T>(
@@ -272,8 +282,15 @@ export class PressWitness {
   ): T {
     const list = useAppStore.getState().manifest.path ?? "";
     const at = this.presses.length;
-    if (marks !== undefined) this.touching(marks.paths);
-    const chosen = marks && [...marks.paths, ...(marks.left ?? [])];
+    const left = marks?.left ?? [];
+    const chosen = marks && [...marks.paths, ...left];
+    const withLocked = new Set(marks && this.clips.followers(list, marks.paths, left));
+    const pressed = marks && marks.paths.filter((path) => !withLocked.has(path));
+    // A clip that he marks together with its photo goes with it: he pressed on the photo.
+    const along = new Set(
+      marks?.value === "delete" ? this.clips.followers(list, marks.paths, chosen) : []
+    );
+    if (pressed !== undefined) this.touching(pressed.filter((path) => !along.has(path)));
     const named = chosen ?? (kind === "group" ? deletesShown() : []);
     const { groupDecision: decided, toast, execute, manifest } = useAppStore.getState();
     const shownBefore = marksShown(manifest.groups);
@@ -282,6 +299,7 @@ export class PressWitness {
       list,
       about: "",
       named,
+      left,
       shownBefore,
       isExecuting: execute.executeRunning,
       deletes: new Set(),
@@ -308,13 +326,24 @@ export class PressWitness {
     const isAsMarked = kind === "group" && now.groupDecision?.source === "as-marked";
     if (!hasAsked && !isAsMarked && (kind === "mark" || kind === "group")) {
       const { groups } = now.manifest;
-      this.clips.pressed(manifest.groups, groups, chosen ?? null, execute.executeRunning);
+      const about = chosen === undefined ? null : { named: chosen, left };
+      // Execute skips the files on Skip for good: a delete mark can come too late for one,
+      // so its clip may stay. And the answer to a question is for the marks it was about.
+      const mayBeLate = (path: string) =>
+        (execute.executeRunning && shownBefore.get(path) === "ignore") ||
+        (kind === "group" && this.skippedWhenAsked.has(path));
+      this.clips.pressed(manifest.groups, groups, about, mayBeLate);
+    }
+    if (kind === "group" && !hasAsked) this.skippedWhenAsked.clear();
+    if (kind === "group" && hasAsked) {
+      shownBefore.forEach((mark, path) => mark === "ignore" && this.skippedWhenAsked.add(path));
     }
     this.presses[at] = {
       kind: hasAsked ? "none" : kind,
       list,
-      about: marks ? this.aboutMark(list, marks.paths, marks.value) : "",
+      about: marks && pressed ? this.aboutMark(list, pressed, marks.value) : "",
       named,
+      left,
       shownBefore,
       isExecuting: execute.executeRunning,
       deletes: new Set(deletesShown()),
@@ -354,7 +383,12 @@ export class PressWitness {
       this.lastMarks = this.lastMarks.filter((mark) => mark.list !== list);
       return result;
     }
-    marks.paths.forEach((path) => {
+    // What becomes of a clip that he has chosen with its photo, the photo says.
+    const followers = new Set(this.clips.followers(list, marks.paths, chosen));
+    const byThemselves = marks.paths.filter(
+      (path) => !followers.has(path) || (marks.value !== "delete" && !withLocked.has(path))
+    );
+    byThemselves.forEach((path) => {
       this.lastSet.set(`${list} ${path}`, marks.value);
       if (marks.value === "delete") this.ownDeletes.set(`${list} ${path}`, at);
       else this.lastKept.set(`${list} ${path}`, at);
@@ -363,7 +397,7 @@ export class PressWitness {
     const isSame = (mark: Mark) => mark.list === list && marks.paths.includes(mark.path);
     this.lastMarks = [
       ...this.lastMarks.filter((mark) => !isSame(mark)),
-      ...marks.paths.map((path) => ({ list, path, value: marks.value, at })),
+      ...byThemselves.map((path) => ({ list, path, value: marks.value, at })),
     ];
     return result;
   }
@@ -399,6 +433,11 @@ export class PressWitness {
         const isHisOwn = row.decision === this.lastSet.get(`${list} ${path}`);
         const isLeft = kind === "undo" || value !== "delete";
         if (isHisOwn && row.decision !== "delete" && isLeft) continue;
+        // A Skip of its photo was on its way, and has freed the clip.
+        const isOfSkipped = rows.some(
+          (one) => one.outcome === "ignored" && this.clips.clipsOf(list, one.path).includes(path)
+        );
+        if (isOfSkipped && value === "delete" && row.decision === "") continue;
         if (row.decision !== value) {
           if (notAbout.has(path)) continue;
           this.wrong.push(`the last press showed ${path} as "${value}", and nobody said it is not`);
@@ -429,10 +468,16 @@ export class PressWitness {
         route === "/api/execute" ? this.executions.executing(name, list, scope) : [];
       const isPlanned = (r: SavedList["rows"][0]) =>
         r.outcome === "" && r.decision === "delete" && (scope?.includes(r.path) ?? true);
-      const planned = new Set(list.rows.filter(isPlanned).map((r) => r.path));
+      const pathsIn = (test: (row: SavedList["rows"][0]) => boolean) =>
+        new Set(list.rows.filter(test).map((r) => r.path));
+      const planned = pathsIn(isPlanned);
+      const deletedBefore = pathsIn((r) => r.outcome === "deleted");
+      const wasMarked = pathsIn((r) => r.outcome === "" && r.decision === "delete");
       const said = answer(route, body); // Throws when it is refused.
       this.wrong.push(...executed);
-      if (route === "/api/execute") this.wrong.push(...this.executions.executed(list, planned));
+      if (route === "/api/execute") {
+        this.wrong.push(...this.executions.executed(list, planned, deletedBefore));
+      }
       const changes: Changes = new Map(
         list.rows
           .filter((r) => r.decision !== before.get(r.path))
@@ -462,21 +507,34 @@ export class PressWitness {
           this.clips.saved(
             name,
             before,
-            by.flatMap((one) => one.named),
-            kind === "mark",
+            kind === "mark" ? by : by.map(({ named }) => ({ named: [], left: named, isGroup: true })),
             (path) => this.elsewhere.has(`${name} ${path}`),
             (path) => by.every((one) => one.deletes.has(path) && !this.mayBeLate(one, path))
           );
         }
       }
+      const undone: Undone | undefined =
+        kind === "undo" && !isLock
+          ? this.undoneBy(name, body as MarkRequest & object)
+          : route === "/api/restore"
+            ? this.restoredBy(name, body as { file_paths: string[] })
+            : undefined;
       if (route !== "/api/manifest" && route !== "/api/lock") {
-        this.executions.saved(name, list, wasLocked, this.savedPress(route, body, said));
+        const isLetStay = (r: SavedList["rows"][0]) =>
+          r.outcome === "" &&
+          r.decision !== "delete" &&
+          (wasMarked.has(r.path) || !wasInReview.has(r.path));
+        const press = undone
+          ? { takesBack: undone.presses, isGroup: false, chosen: [], kept: pathsWhere(isLetStay) }
+          : this.savedPress(name, route, body, said);
+        this.executions.saved(name, list, { locked: wasLocked, marked: wasMarked }, press);
       }
-      if (kind === "undo" && !isLock) this.checkTouched(name, body as MarkRequest & object, before);
-      if (route === "/api/restore") {
-        const isBack = (r: SavedList["rows"][0]) => r.outcome === "" && !wasInReview.has(r.path);
-        const marked = pathsWhere((r) => isBack(r) && r.decision === "delete");
-        this.checkRestored(name, body as { file_paths: string[] }, marked);
+      if (undone !== undefined) {
+        const isNow = (r: SavedList["rows"][0]) => r.outcome === "" && r.decision === "delete";
+        const marked = pathsWhere((r) => isNow(r) && !wasMarked.has(r.path));
+        this.clips.undone(name, marked, undone.presses, (path) =>
+          this.elsewhere.has(`${name} ${path}`)
+        );
       }
       return said;
     };
@@ -488,31 +546,40 @@ export class PressWitness {
     return isExecuting && onSkip.some((path) => this.clips.clipsOf(list, path).includes(clip));
   }
 
-  private savedPress(route: string, body: unknown, said: unknown): SavedPress {
+  private savedPress(list: string, route: string, body: unknown, said: unknown): SavedPress {
     const kind = kindOf(route, body);
     const { file_paths = [], action, decisions = [] } = body as Partial<
       MarkRequest & { action: string }
     >;
-    const isUndo = kind === "undo" || route === "/api/restore";
-    const press = { isUndo, isGroup: kind === "group", chosen: [], kept: [] };
+    const press = { isGroup: kind === "group", chosen: [], kept: [] };
     if (route === "/api/remove") return { ...press, kept: file_paths };
     if (kind === "mark") {
-      return {
-        ...press,
-        chosen: this.lastSavedBy.flatMap((i) => this.presses[i].named),
-        kept: decisions.filter((d) => d.decision !== "delete").map((d) => d.file_path),
-      };
+      const chosen = this.lastSavedBy.flatMap((i) => {
+        const { named, left } = this.presses[i];
+        const followers = this.clips.followers(list, named);
+        // What he has left for its lock is his own choice, also when it is open by now.
+        return named.filter((path) => left.includes(path) || !followers.includes(path));
+      });
+      const kept = decisions.filter((d) => d.decision !== "delete").map((d) => d.file_path);
+      return { ...press, chosen, kept };
     }
-    const isKept = kind === "action" && (action === "" || action === "__ignore__");
-    return isKept ? { ...press, kept: (said as { affected_paths: string[] }).affected_paths } : press;
+    if (kind === "group") {
+      const by = this.lastSavedBy.map((i) => this.presses[i].shownBefore);
+      return { ...press, wasShownMarked: (path) => by.some((was) => was.get(path) === "delete") };
+    }
+    if (kind !== "action") return press;
+    const { affected_paths: found } = said as { affected_paths: string[] };
+    if (action === "" || action === "__ignore__") {
+      const value = action === "" ? "" : "ignore";
+      found.forEach((path) => this.lastSet.set(`${list} ${path}`, value));
+      return { ...press, kept: found };
+    }
+    const followers = this.clips.followers(list, found);
+    return { ...press, chosen: found.filter((path) => !followers.includes(path)) };
   }
 
   /** An Undo was saved: did it leave alone what was pressed after its action? */
-  private checkTouched(
-    list: string,
-    body: MarkRequest & object,
-    before: ReadonlyMap<string, DecisionValue>
-  ): void {
+  private undoneBy(list: string, body: MarkRequest & object): Undone {
     const touches = this.touches.slice(0, this.touchesThen.get(body));
     const isOff = ({ offer, takesBack }: Seen, at: number, path: string, isDelete: boolean) =>
       takesBack !== undefined &&
@@ -528,36 +595,34 @@ export class PressWitness {
     const isPressed = (path: string, isDelete: boolean) =>
       undos.length > 0 && undos.every((i) => isOff(this.presses[i], i, path, isDelete));
     const actions = undos.flatMap((i) => this.presses[i].takesBack ?? []).filter((i) => i >= 0);
-    const { rows } = this.clips.listOf(list);
-    const marked = rows.filter((r) => r.decision === "delete" && before.get(r.path) !== "delete");
-    this.clips.undone(
-      list,
-      marked.map((r) => r.path),
-      actions.map((i) => ({
-        shownBefore: this.presses[i].shownBefore,
-        isPressed: (path) => isPressed(path, true),
-      })),
-      (path) => this.elsewhere.has(`${list} ${path}`)
-    );
     for (const { file_path: path, decision } of body.decisions) {
       if (!isPressed(path, decision === "delete")) continue;
+      // The clip of a photo that it lets stay loses its delete mark, whoever has set it.
+      if (decision === "" && this.clips.isClip(list, path)) continue;
       this.wrong.push(`an Undo set ${path}, which the user had pressed something on since`);
     }
+    return {
+      presses: actions.map((i) => ({
+        shownBefore: this.presses[i].shownBefore,
+        isPressed: (path) => isPressed(path, true),
+        isSurelyPressed: (path) => isPressed(path, false),
+      })),
+    };
   }
 
   /** The Undo of a Skip was saved. */
-  private checkRestored(list: string, body: { file_paths: string[] }, marked: string[]): void {
+  private restoredBy(list: string, body: { file_paths: string[] }): Undone {
     const touches = this.touches.slice(0, this.touchesThen.get(body));
     const skips = this.skips.filter(
       (skip) => skip.list === list && skip.paths.some((path) => body.file_paths.includes(path))
     );
-    const taken = skips.map(({ shownBefore, touches: from }) => ({
-      shownBefore,
-      isPressed: (path: string) =>
-        touches.slice(from).some((one) => one.list === list && one.paths.has(path) && !one.isMaybe),
-    }));
-    const isExcused = (path: string) => this.elsewhere.has(`${list} ${path}`);
-    this.clips.undone(list, marked, taken, isExcused);
+    return {
+      presses: skips.map(({ shownBefore, touches: from }) => {
+        const isPressed = (path: string) =>
+          touches.slice(from).some((one) => one.list === list && one.paths.has(path) && !one.isMaybe);
+        return { shownBefore, isPressed, isSurelyPressed: isPressed };
+      }),
+    };
   }
 
   private saved(list: string, kind: Kind, what: string, changes: Changes): void {
