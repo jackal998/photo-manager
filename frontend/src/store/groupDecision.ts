@@ -52,8 +52,15 @@ import type {
 
 type GroupDecisionActions = Pick<
   AppActions,
-  "decideGroup" | "keepBest" | "keepAsMarked" | "undoGroupDecision"
+  "decideGroup" | "keepBest" | "readSuggestions" | "keepAsMarked" | "undoGroupDecision"
 >;
+
+/** lib/apiErrorText.ts turns these into words. */
+const NO_SUGGESTION = "409 Conflict: suggestion_not_known";
+const NONE_KEPT = "409 Conflict: none_kept";
+
+const areAllDelete = (rows: readonly RowState[]) =>
+  rows.every((row) => row.decision === "delete");
 
 /**
  * The last decision as the server saved it; `saved` is null while it is not saved.
@@ -171,6 +178,14 @@ export function createGroupDecisionActions(
 
     const before = items.map(rowState);
     const after = rowsAfter(items, wanted, confirmedLocked);
+    // Keep best always keeps a file, but one that is left alone for its lock can be marked
+    // for delete. Without it no file would stay, and nobody has asked for that.
+    const keepsOne = source === "keep-best" || lockedLeft > 0;
+    if (keepsOne && areAllDelete(after) && !areAllDelete(before)) {
+      const name = notSavedName(groupNumber, filePaths, true);
+      presses.cannot({ list: manifestPath, files: filePaths, name, error: new Error(NONE_KEPT) });
+      return { ok: false, reason: "failed", isLast: true, isLocked: true };
+    }
     const wasHandled = group.handled ?? false;
     const rowsChange = changedRows(before, after).length > 0;
     if (!rowsChange && wasHandled) {
@@ -269,7 +284,7 @@ export function createGroupDecisionActions(
         };
         return sent.saved;
       },
-      saved: (saved, all) => setRows(saved.after, { filePaths, value: true })(all),
+      saved: ({ after: rows }) => setRows(rows, { filePaths, value: true }),
       done: (state, saved) => {
         if (state.groupDecision?.id !== id) return;
         state.groupDecision = { ...saved, undoing: state.groupDecision.undoing };
@@ -292,6 +307,20 @@ export function createGroupDecisionActions(
     decideGroup,
 
     async keepBest(groupNumber, opts) {
+      const { groups, path } = get().manifest;
+      const isThisList = opts.pressed === undefined || opts.pressed.manifestPath === path;
+      const group = findGroup(groups, groupNumber, opts.pressed?.filePaths);
+      if (path !== null && isThisList && group?.isSuggestionOld === true) {
+        const files = onePerFile(group.items).map((row) => row.file_path);
+        presses.cannot({
+          list: path,
+          files,
+          name: notSavedName(group.group_number, files, true),
+          error: new Error(NO_SUGGESTION),
+        });
+        await listOnScreen.reread(path);
+        return;
+      }
       const items = itemsOf(groupNumber, opts.pressed);
       const best = withClips(items, keepBestState(items));
       // Ruling Q5: the header button never overrides a lock and never opens a
@@ -304,6 +333,11 @@ export function createGroupDecisionActions(
         source: "keep-best",
         pressed: opts.pressed,
       });
+    },
+
+    async readSuggestions() {
+      const { path } = get().manifest;
+      if (path !== null) await listOnScreen.reread(path);
     },
 
     async keepAsMarked(groupNumber) {
@@ -394,7 +428,7 @@ export function createGroupDecisionActions(
           );
           return saved;
         },
-        saved: (saved, all) => (saved === null ? all : change(all)),
+        saved: (saved) => (saved === null ? (groups) => groups : change),
         done: (state) => finish(state, true),
         landed: (state) => finish(state, true),
       });

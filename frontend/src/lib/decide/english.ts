@@ -33,6 +33,8 @@ export const ENGLISH = {
   "web.decide.message.decided_before": "You decided this group before.",
   "web.decide.message.last_group": "This is the last group left.",
   "web.decide.message.no_earlier": "There is no earlier group.",
+  "web.decide.message.no_suggestion":
+    "Files have left this group, so its best copy is being worked out again. Nothing was marked. Press Enter again in a moment, or choose the files yourself.",
   "web.decide.message.save_failed": "Group {g} could not be saved. It still needs your look.",
   "web.decide.message.save_failed_handled":
     "Group {g} could not be saved. The decision from before still holds.",

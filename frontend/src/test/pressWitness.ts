@@ -16,6 +16,10 @@
 //   - A delete mark that a read of the list brings to the screen, after a read that
 //     failed or after its own answer got lost and another list was opened, has a message
 //     about it next to it, or the Undo of what made it, until the user presses again.
+//   - A decision for a group never leaves every file of it marked for delete, on the
+//     screen or in the file, unless all of them were shown so before: only marks on
+//     chosen files, or by a pattern, can do that. And Keep best never marks the file that
+//     is the best one of those the group has then.
 //   - The clips of Live Photos go where their photos go: see clipWitness.ts.
 
 import type { DecisionValue } from "../api/types";
@@ -240,6 +244,9 @@ export class PressWitness {
     if (!hasAsked && (kind === "mark" || kind === "group")) {
       const { groups } = useAppStore.getState().manifest;
       this.clips.pressed(manifest.groups, groups, marks?.paths ?? []);
+      if (kind === "group") {
+        groupsShown().forEach((g) => this.checkOneIsKept(g.marks, named, "on the screen"));
+      }
     }
     this.presses[at] = {
       kind: hasAsked ? "none" : kind,
@@ -293,6 +300,22 @@ export class PressWitness {
       ...marks.paths.map((path) => ({ list, path, value: marks.value, at })),
     ];
     return result;
+  }
+
+  /** @param before what the window showed as marked for delete before the press */
+  private checkOneIsKept(
+    marks: readonly [path: string, value: DecisionValue][],
+    before: readonly string[],
+    where: string
+  ): void {
+    if (marks.some(([path, value]) => value !== "delete" || this.isElsewhere(path))) return;
+    if (marks.every(([path]) => before.includes(path))) return;
+    const files = marks.map(([path]) => path).join(" ");
+    this.wrong.push(`one press on a group left every file marked for delete, ${where}: ${files}`);
+  }
+
+  private isElsewhere(path: string): boolean {
+    return [...this.elsewhere].some((one) => one.endsWith(` ${path}`));
   }
 
   /** All answers are here: is every mark in its file, or told as not saved? */
@@ -373,6 +396,19 @@ export class PressWitness {
         this.saved(name, kind, what, changes);
         if (kind === "mark" || kind === "group") {
           const by = this.lastSavedBy.map((i) => this.presses[i]);
+          if (kind === "group" && by.length > 0) {
+            const marks = list.rows
+              .filter((r) => file_paths.includes(r.path))
+              .map((r) => [r.path, r.decision] as [string, DecisionValue]);
+            const named = by.flatMap((one) => one.named);
+            this.checkOneIsKept(marks, named, "in the file");
+            list.view().flatMap((g) => g.items)
+              .filter((row) => file_paths.includes(row.file_path) && !named.includes(row.file_path))
+              .filter((row) => row.suggestion === "keep" && row.user_decision === "delete")
+              .forEach(({ file_path: path }) =>
+                this.wrong.push(`Keep best marked ${path}, the best of the files in its group`)
+              );
+          }
           this.clips.saved(
             name,
             before,

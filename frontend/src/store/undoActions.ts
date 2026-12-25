@@ -93,7 +93,7 @@ export function createUndoActions(
           relock: relock(),
         });
       },
-      saved: (answer, now) => (answer === null ? now : answer.groups),
+      saved: (answer) => (answer === null ? (groups) => groups : answer.groups),
       done: (state, answer) => {
         if (state.toast === null || !isMine(state.toast)) return;
         const { rows, left } = undo.sent();
@@ -171,7 +171,7 @@ export function createUndoActions(
           }
           await patchDecisions(list, rows.map((row) => ({ ...row })), { confirmedLocked });
         },
-        saved: (_answer, groups) => change(groups),
+        saved: () => change,
         done: finish,
         landed: finish,
       });

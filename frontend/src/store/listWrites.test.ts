@@ -346,6 +346,106 @@ describe("Execute", () => {
       expect(shown()).toBe(read(saved().view()));
       expect(shown()).toBe("1: best1 dup1:delete other1");
     });
+
+    it("leaves a deleted file in the list when that could not be written down", async () => {
+      await open();
+      saved().cannotWrite = ["/other2"];
+      void store().setDecisions(["/dup2", "/other2"], "delete");
+      await answerAll();
+      void store().executeDecisions();
+      await settle();
+      await step();
+      void store().setDecisions(["/dup1"], "delete");
+      await answerOthers();
+      await answerExecute();
+      expect(shown()).toBe(read(saved().view()));
+      expect(shown()).toBe("1: best1 dup1:delete other1\n2: best2 other2:delete");
+    });
+
+    describe("and Keep best is pressed before the list could be read", () => {
+      /** The best copy is deleted; both files left were to go because of it. */
+      async function executeBest(): Promise<void> {
+        serve({ [LIST]: [...group("1", { other: { suggestion: "delete" } }), ...group("2")] });
+        await open();
+        void store().setDecisions(["/best1"], "delete");
+        await answerAll();
+        void store().executeDecisions();
+        await settle();
+        await step();
+        void store().setDecisions(["/best2"], ""); // in the dialog, while Execute runs
+        await answerOthers();
+        await answerExecute();
+        expect(shown().split("\n")[0]).toBe("1: dup1 other1");
+      }
+      const pressKeepBest = async () => {
+        void store().keepBest(1, { askAboutLocks: false });
+        await answerAll();
+      };
+
+      it("it goes by the files that are left, as the answer of Execute has them", async () => {
+        await executeBest();
+        await pressKeepBest();
+        expect(shown().split("\n")[0]).toBe("1 handled: dup1:locked other1:delete");
+        expect(shown()).toBe(read(saved().view()));
+      });
+
+      it("it marks nothing and says so while nobody knows which one is the best", async () => {
+        // The server could not read the list after Execute (execute_service.py).
+        const { answer: usual } = SavedList.prototype;
+        vi.spyOn(SavedList.prototype, "answer").mockImplementation(function (
+          this: SavedList,
+          route,
+          body
+        ) {
+          const said = usual.call(this, route, body) as object;
+          return route === "/api/execute" ? { ...said, groups: [] } : said;
+        });
+        await executeBest();
+        await pressKeepBest();
+        expect(shown().split("\n")[0]).toBe("1: dup1 other1");
+        expect(store().manifest.error).toBe(
+          "Group 1 not saved, still left: 409 Conflict: suggestion_not_known"
+        );
+        // The press has the list read, so the next one works.
+        await pressKeepBest();
+        expect(shown().split("\n")[0]).toBe("1 handled: dup1:locked other1:delete");
+        expect(store().manifest.error).toBeNull();
+      });
+    });
+  });
+});
+
+describe("Keep best on a group whose best copy is locked and marked for delete", () => {
+  const openIt = async () => {
+    const marked = { decision: "delete", locked: true } as const;
+    serve({ [LIST]: group("1", { best: marked, other: { suggestion: "delete" } }) });
+    await open();
+  };
+  const nothingIsMarked = () => {
+    expect(shown()).toBe("1: best1:delete:locked dup1 other1");
+    expect(read(saved().view())).toBe(shown());
+    expect(store().manifest.error).toBe(
+      "Group 1 not saved, still left: 409 Conflict: none_kept"
+    );
+  };
+
+  it("the button marks nothing, for no file would stay", async () => {
+    await openIt();
+    void store().keepBest(1, { askAboutLocks: false });
+    await answerAll();
+    nothingIsMarked();
+  });
+
+  it("the menu, and then only the unlocked files, marks nothing either", async () => {
+    await openIt();
+    void store().keepBest(1, { askAboutLocks: true });
+    await answerAll();
+    const { decide, paths } = store().execute.lockConflict!;
+    const left = withLockedLeft(store().manifest.groups[0].items, decide!, paths);
+    useAppStore.setState((s) => void (s.execute.lockConflict = null)); // the dialog closes
+    void store().decideGroup({ ...decide!, ...left, groupNumber: 1, lockedLeft: 1 });
+    await answerAll();
+    nothingIsMarked();
   });
 });
 
@@ -838,6 +938,8 @@ describe("any order of presses, answers and failures", () => {
     [21021937, "the Undo of Set Action opened a lock of the user's own", { isOnBadLine: true, steps: 40 }],
     [22000817, "the Undo of a decision opened a lock that the decision had not set", { steps: 40 }],
     [5010441, "the answer of Execute hid a delete mark, which came up later", {}],
+    [2001456, "Keep best after Execute marked the best of the files left", {}],
+    [300012364, "Keep best marked every file: the best one was locked and marked", {}],
   ])("seed %i, which once went wrong unseen: %s", async (seed, _what, how) => {
     expect(await play(seed, how)).toEqual([]);
   });

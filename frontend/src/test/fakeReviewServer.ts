@@ -44,6 +44,16 @@ const liveCapture = ({ capture }: SavedRow, shown: readonly SavedRow[]): string 
   return isLive ? capture! : null;
 };
 
+/**
+ * Worked out again for the files that are shown (best_copy_plan in auto_select.py). When
+ * the best copy has gone, the next one is kept: the first that "Keep best" would delete.
+ */
+const suggestionOf = (row: SavedRow, shown: readonly SavedRow[]): SavedRow["suggestion"] => {
+  const hasBest = shown.some((one) => one.suggestion === "keep");
+  const next = hasBest ? undefined : shown.find((one) => one.suggestion === "delete");
+  return row === next ? "keep" : row.suggestion;
+};
+
 /** What goes wrong with a request, if anything. */
 export type Trouble = "refused" | "answer-lost" | null;
 
@@ -65,6 +75,8 @@ class Refusal extends Error {
 export class SavedList {
   handled = new Set<string>();
   deleted: string[] = [];
+  /** Execute deletes them from the disk, but cannot write it down: they stay in the list. */
+  cannotWrite: readonly string[] = [];
 
   constructor(public rows: SavedRow[]) {}
 
@@ -91,7 +103,7 @@ export class SavedList {
               live_capture: liveCapture(row, rows),
               user_decision: row.decision,
               is_locked: row.locked,
-              suggestion: row.suggestion,
+              suggestion: suggestionOf(row, rows),
               confidence_level: "medium",
               file_size_bytes: 1,
               action: "",
@@ -287,17 +299,21 @@ export class SavedList {
     if (body.shown_state !== undefined && body.shown_state !== listState(this.view())) {
       throw new Refusal({ code: "list_changed" });
     }
+    const pathsWith = (decision: DecisionValue) =>
+      rows.filter((row) => row.decision === decision).map((row) => row.path);
+    const [deleted, ignored] = [pathsWith("delete"), pathsWith("ignore")];
+    this.deleted.push(...deleted);
     for (const row of rows) {
+      if (this.cannotWrite.includes(row.path)) continue;
       row.outcome = row.decision === "delete" ? "deleted" : "ignored";
       row.locked = false;
-      if (row.decision === "delete") this.deleted.push(row.path);
     }
     return {
-      success_paths: rows.filter((row) => row.outcome === "deleted").map((row) => row.path),
+      success_paths: deleted,
       failed: [],
-      ignored: rows.filter((row) => row.outcome === "ignored").map((row) => row.path),
+      ignored,
       missing: [],
-      db_write_failed: [],
+      db_write_failed: deleted.filter((path) => this.cannotWrite.includes(path)),
       log_path: null,
       groups: this.view(),
     };

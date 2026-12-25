@@ -993,12 +993,16 @@ export interface AppActions {
 
   /**
    * "Keep best · delete rest" on one group: what `FileRow.suggestion` says.
-   * The header button leaves locked files alone (Q5); the menu item asks.
+   * The header button leaves locked files alone (Q5); the menu item asks. While that is
+   * not known (`Group.isSuggestionOld`) it marks nothing, says so and reads the list.
    */
   keepBest(
     groupNumber: number,
     opts: { askAboutLocks: boolean; pressed?: PressedGroup }
   ): Promise<void>;
+
+  /** Read the list for the suggestions that are missing (`Group.isSuggestionOld`). */
+  readSuggestions(): Promise<void>;
 
   /** "Keep all" / "Done, as marked": the marks stay as they are, the group is handled. */
   keepAsMarked(groupNumber: number): Promise<void>;

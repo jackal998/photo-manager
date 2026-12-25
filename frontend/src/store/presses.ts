@@ -65,6 +65,8 @@ export interface Presses {
   /** Count a press that is not sent here. */
   next(): number;
   last(): number;
+  /** A decision for a group that cannot be made now: nothing is sent, and it is told. */
+  cannot(press: { list: string; files: readonly string[]; name: string; error: unknown }): void;
   /** Ask the user, about this or (null) in a dialog of its own. */
   ask(question: LockConflict | null, also?: (state: AppStore) => void): true;
 }
@@ -400,6 +402,15 @@ export function createPresses(set: ImmerSetFn, listOnScreen: ListOnScreen): Pres
     send,
     next,
     last: () => last,
+    cannot({ list, files, name, error }) {
+      next();
+      touch(list, files, { isDecision: true });
+      set((state) => {
+        messages.startAgain(state, list, state.execute.lockConflict);
+        closeQuestion(state);
+        messages.say(state, { about: {}, list, said: "not saved", name, error });
+      });
+    },
     ask(question, also) {
       next();
       // Asked before anything was sent. The other questions are about a press that was.

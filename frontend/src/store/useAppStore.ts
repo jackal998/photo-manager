@@ -445,7 +445,7 @@ export const useAppStore = create<AppStore>()(
           await patchDecisions(manifestPath, [...decisions, ...ofClips], { confirmedLocked });
           return along;
         },
-        saved: (along, groups) => mark.savedAs(along)(groups),
+        saved: (along) => mark.savedAs(along),
       });
       return is === "saved";
     },
@@ -465,7 +465,7 @@ export const useAppStore = create<AppStore>()(
             manifestPath,
             paths.map((p) => ({ file_path: p, locked }))
           ),
-        saved: (_answer, groups) => change(groups),
+        saved: () => change,
       });
       return is === "saved";
     },
@@ -1440,7 +1440,7 @@ export const useAppStore = create<AppStore>()(
           nameFiles(answer.affected_paths);
           return answer;
         },
-        saved: ({ changed, groups }, shown) => (changed ? setRows(changed)(shown) : groups),
+        saved: ({ changed, groups }) => (changed ? setRows(changed) : groups),
         done: (state, answer) => {
           state.action.previewMatched = answer.matched;
           state.action.previewSample = answer.affected_paths;
