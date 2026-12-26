@@ -612,6 +612,7 @@ web:
     files_not_known: "It is not known whether the change to {n} files was saved."
     group_not_known: "It is not known whether group {g} was saved."
     undo_not_known: "It is not known whether the Undo was saved."
+    grouping_not_known: "It is not known whether the grouping was changed."
     bulk_decide_not_known: "It is not known whether the bulk action was applied."
     file_after_all: "The change to 1 file was saved after all."
     files_after_all: "The change to {n} files was saved after all."

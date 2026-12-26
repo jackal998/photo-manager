@@ -222,4 +222,43 @@ describe("where the list stands afterwards", () => {
       false,
     ]);
   });
+
+  it("is where it was when the change could not be made", async () => {
+    show();
+    click(rowGroupTestid("3")); // x y: group 4 in the other way
+    await act(async () => {
+      await store().readOtherWays([STRICT]);
+    });
+    const answer = vi.mocked(globalThis.fetch).getMockImplementation()!;
+    let refuse = () => {};
+    vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+      if (init?.method === "POST") {
+        await new Promise<void>((resolve) => (refuse = resolve));
+        return new Response(JSON.stringify({ detail: "busy" }), { status: 500 });
+      }
+      if (!String(input).includes("/api/manifest")) return answer(input, init);
+      const groups = LISTS[WIDE];
+      const read = { manifest_path: "/list.db", grouping: WIDE, groups, total_groups: 3, total_files: 9 };
+      return new Response(JSON.stringify(read));
+    });
+    let done = Promise.resolve();
+    act(() => void (done = store().changeGrouping(STRICT)));
+    expect(place().group).toBe(4);
+    expect(isOpen(4, "x")).toBe(false);
+    await act(async () => {
+      refuse();
+      await done;
+    });
+    expect(place()).toEqual({ selected: [], file: null, group: 3 });
+    expect([isOpen(1, "a"), isOpen(2, "c"), isOpen(3, "x")]).toEqual([true, true, false]);
+  });
+
+  it("does not select another file for one that the text filter hides", async () => {
+    show();
+    click(rowFileTestid("3", "x"));
+    act(() => store().setFilterText("a"));
+    expect(isOpen(3, "x")).toBe(false);
+    await change(STRICT);
+    expect(place()).toEqual({ selected: ["/p/x"], file: "/p/x", group: null });
+  });
 });

@@ -75,7 +75,8 @@ class Refusal extends Error {
 }
 
 export class SavedList {
-  handled = new Set<string>();
+  /** The files whose group was answered: a group is handled when each of its files is. */
+  private answered = new Set<string>();
   deleted: string[] = [];
   /** Execute deletes them from the disk, but cannot write it down: they stay in the list. */
   cannotWrite: readonly string[] = [];
@@ -107,26 +108,37 @@ export class SavedList {
     );
   }
 
+  private groupOf = (row: SavedRow, way = this.way): string =>
+    way === "look_alikes" ? (row.part ?? row.group) : row.group;
+
+  isHandled = (group: string): boolean =>
+    this.rows.every((row) => row.group !== group || this.answered.has(row.path));
+
+  /** In another window. */
+  setHandled(group: string): void {
+    for (const row of this.rows) if (row.group === group) this.answered.add(row.path);
+  }
+
   /** What the review shows: a file alone in its group only when it is marked, and then
    *  not among the groups of the list (_shown_groups in manifest_repository.py). */
   view(way = this.way): Group[] {
     const byGroup = new Map<string, SavedRow[]>();
     for (const row of this.rows) {
       if (row.outcome !== "") continue;
-      const name = way === "look_alikes" ? (row.part ?? row.group) : row.group;
+      const name = this.groupOf(row, way);
       byGroup.set(name, [...(byGroup.get(name) ?? []), row]);
     }
     const all = [...byGroup.values()];
     const listed = all.filter((rows) => rows.length > 1);
     const alone = all.filter(
       ([row, ...others]) =>
-        others.length === 0 && row.part !== undefined && row.decision === "delete"
+        others.length === 0 && row.part !== undefined && ["delete", "ignore"].includes(row.decision)
     );
     return [...listed, ...alone]
       .map((rows, i) => ({
         group_number: i < listed.length ? i + 1 : listed.length - i - 1,
         member_count: rows.length,
-        handled: this.handled.has(rows[0].group),
+        handled: rows.every((row) => this.answered.has(row.path)),
         items: rows.map(
           (row) =>
             ({
@@ -307,8 +319,8 @@ export class SavedList {
       }
     }
     for (const row of this.named(body.handled?.file_paths ?? [])) {
-      if (body.handled?.value) this.handled.add(row.group);
-      else this.handled.delete(row.group);
+      if (body.handled?.value) this.answered.add(row.path);
+      else this.answered.delete(row.path);
     }
     return { updated: body.decisions.length };
   }
@@ -340,14 +352,16 @@ export class SavedList {
       body.confirmed_locked
     );
     const before = rows.map(state);
-    const handled_before = this.handled.has(rows[0].group);
+    const handled_before = rows.every((row) => this.answered.has(row.path));
     for (const row of rows) {
       const decision = wanted(row);
       row.locked = body.lock_paths.includes(row.path) || (row.locked && decision === row.decision);
       row.decision = decision;
     }
-    this.handled.add(rows[0].group);
-    const opened_by_undo = handled_before ? [] : rows.map((row) => row.path);
+    // Also the files that have left the review: one can come back.
+    const all = this.rows.filter((row) => this.groupOf(row) === this.groupOf(rows[0]));
+    const opened_by_undo = all.map(({ path }) => path).filter((path) => !this.answered.has(path));
+    for (const { path } of all) this.answered.add(path);
     return { before, after: rows.map(state), handled_before, opened_by_undo };
   }
 

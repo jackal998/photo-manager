@@ -268,7 +268,8 @@ export function createGroupDecisionActions(
         };
         sent.lost = null;
         if (state.groupDecision?.id !== id) return;
-        state.groupDecision = { ...sent.saved, undoing: state.groupDecision.undoing };
+        const { groupNumber: number, undoing } = state.groupDecision;
+        state.groupDecision = { ...sent.saved, groupNumber: number, undoing };
       },
       change: decideGroupOf(filePaths[0], wanted, confirmedLocked),
       mustKnow: clipsMarkedAlone(items, wanted.deletePaths).length > 0,
@@ -308,7 +309,9 @@ export function createGroupDecisionActions(
       saved: ({ after: rows }) => setRows(rows, { filePaths, value: true }),
       done: (state, saved) => {
         if (state.groupDecision?.id !== id) return;
-        state.groupDecision = { ...saved, undoing: state.groupDecision.undoing };
+        // Another way of grouping can have given the group another number meanwhile.
+        const { groupNumber: number, undoing } = state.groupDecision;
+        state.groupDecision = { ...saved, groupNumber: number, undoing };
         const isMarked = new Set(saved.after.filter(isDelete).map(pathOf));
         const freed = decision.after.filter((row) => isDelete(row) && !isMarked.has(row.file_path));
         if (freed.length > 0) state.manifest.error ??= filesNotSaved(freed.length);

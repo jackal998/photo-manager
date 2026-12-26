@@ -77,7 +77,8 @@ export function closedAfter(
 
 /**
  * The file that the user would look for: `path` itself when a group on the screen has it,
- * or else the next file of the old order that is in one, or the last one before it.
+ * or else the next file of the old order that is in one, or the last one before it. Null
+ * when `path` was not on the screen (`before`) either: nobody is looking at it.
  */
 export function fileAfter(
   before: readonly Group[],
@@ -87,7 +88,8 @@ export function fileAfter(
   const shown = new Set(pathsOf(after));
   if (shown.has(path)) return path;
   const order = pathsOf(before);
-  const at = Math.max(order.indexOf(path), 0);
+  const at = order.indexOf(path);
+  if (at < 0) return null;
   return (
     order.slice(at).find((other) => shown.has(other)) ??
     order.slice(0, at).reverse().find((other) => shown.has(other)) ??

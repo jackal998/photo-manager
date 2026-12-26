@@ -506,6 +506,7 @@ web:
     files_not_known: "還不知道 {n} 個檔案的變更是否已儲存。"
     group_not_known: "還不知道群組 {g} 是否已儲存。"
     undo_not_known: "還不知道這次復原是否已儲存。"
+    grouping_not_known: "還不知道分組方式是否已變更。"
     bulk_decide_not_known: "還不知道批次動作是否已套用。"
     file_after_all: "1 個檔案的變更其實已經儲存。"
     files_after_all: "{n} 個檔案的變更其實已經儲存。"

@@ -175,6 +175,8 @@ function followCursor(row: ActiveRow | null, onScreen: ReadonlyMap<string, numbe
     return;
   }
   if (still.length !== chosen.length) setSelection(still);
+  const { selectedGroupId, selectedFilePath } = preview;
+  const isGone = selectedFilePath !== null && !listed.has(selectedFilePath);
   if (row !== null) setSelectedGroup(row.groupNumber);
-  else if (preview.selectedGroupId !== null) setSelectedGroup(null);
+  else if (selectedGroupId !== null || isGone) setSelectedGroup(null);
 }

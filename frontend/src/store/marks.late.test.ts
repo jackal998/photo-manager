@@ -112,7 +112,7 @@ describe("ways to a wrong delete mark", () => {
 
     expect(marks("/dup1")).toEqual(["delete"]);
     expect(error()).toBe("1 file not saved: HTTP 500: database is locked");
-    expect(list().handled.has("1")).toBe(false);
+    expect(list().isHandled("1")).toBe(false);
   });
 
   it("an Undo brings back no delete mark that the user had cleared before the decision", async () => {
@@ -231,7 +231,7 @@ describe("a mark that meets a lock this window has not read", () => {
     keepAll(1);
     await answerAll();
     expect([question(), error(), ...marks("/dup1")]).toEqual([null, null, ""]);
-    expect(list().handled.has("1")).toBe(true);
+    expect(list().isHandled("1")).toBe(true);
   });
 });
 
@@ -312,7 +312,7 @@ describe("what was not saved", () => {
     keepAll(1);
     server.travelling[0].step("answer-lost");
     await answerAll();
-    expect(list().handled.has("1")).toBe(true);
+    expect(list().isHandled("1")).toBe(true);
     expect(store().manifest.groups[0].handled).toBe(true);
     expect(error()).toBeNull();
   });
