@@ -51,7 +51,7 @@ describe("deleteTotals (#906)", () => {
         ],
       },
     ];
-    expect(deleteTotals(groups)).toEqual({ count: 2, bytes: 5_000_000 });
+    expect(deleteTotals(groups)).toEqual({ count: 2, bytes: 5_000_000, notInList: 0 });
   });
 
   it("counts a LOCKED delete row — the lock blocks writes, not the total", () => {
@@ -67,11 +67,11 @@ describe("deleteTotals (#906)", () => {
         ],
       },
     ];
-    expect(deleteTotals(groups)).toEqual({ count: 1, bytes: 500 });
+    expect(deleteTotals(groups)).toEqual({ count: 1, bytes: 500, notInList: 0 });
   });
 
   it("is zero on an empty manifest", () => {
-    expect(deleteTotals([])).toEqual({ count: 0, bytes: 0 });
+    expect(deleteTotals([])).toEqual({ count: 0, bytes: 0, notInList: 0 });
   });
 
   it("treats a missing size as 0 rather than poisoning the sum with NaN", () => {
@@ -85,6 +85,6 @@ describe("deleteTotals (#906)", () => {
         items: [broken, mkRow("dup.jpg", "delete", 700)],
       },
     ];
-    expect(deleteTotals(groups)).toEqual({ count: 2, bytes: 700 });
+    expect(deleteTotals(groups)).toEqual({ count: 2, bytes: 700, notInList: 0 });
   });
 });

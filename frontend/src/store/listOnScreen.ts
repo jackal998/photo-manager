@@ -176,7 +176,9 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
 
   async function groupsAgain(list: string): Promise<Group[]> {
     try {
-      return (await getManifest(list)).groups;
+      const { groups, grouping } = await getManifest(list);
+      if (isOpen(list)) set((state) => void (state.manifest.grouping = grouping));
+      return groups;
     } catch {
       throw new Error(NOT_LOADED);
     }
@@ -199,9 +201,14 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
 
   /** Read the list after a write that got no answer. */
   async function readAgain(list: string): Promise<Group[]> {
-    const { groups } = await readList(list);
+    const { groups, grouping } = await readList(list);
     const also = wasRead(list, groups);
-    if (isOpen(list)) learn(list, groups, also);
+    if (isOpen(list)) {
+      learn(list, groups, (state) => {
+        state.manifest.grouping = grouping;
+        also?.(state);
+      });
+    }
     else if (also !== undefined) set(also);
     return groups;
   }

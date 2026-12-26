@@ -223,6 +223,7 @@ export function createGroupDecisionActions(
       before,
       after,
       handledBefore: wasHandled,
+      opens: wasHandled ? [] : filePaths,
       lockedLeft,
       undoing: false,
     };
@@ -263,6 +264,7 @@ export function createGroupDecisionActions(
           ...decision,
           before: withoutUnseenDeletes(had, before),
           handledBefore: wasHandled && hadHandled,
+          opens: wasHandled && hadHandled ? [] : filePaths,
         };
         sent.lost = null;
         if (state.groupDecision?.id !== id) return;
@@ -291,12 +293,15 @@ export function createGroupDecisionActions(
           if (!(error instanceof ApiConflictError)) sent.lost = error;
           throw error;
         });
+        // The window had not shown it handled: then its Undo opens it again.
+        const handledBefore = saved.handled_before && wasHandled;
         sent.saved = {
           ...decision,
           before: withoutUnseenDeletes(saved.before, before),
           after: saved.after,
-          // The window had not shown it handled: then its Undo opens it again.
-          handledBefore: saved.handled_before && wasHandled,
+          handledBefore,
+          // A part of the group that was answered by itself stays answered.
+          opens: handledBefore || !saved.handled_before ? saved.opened_by_undo : filePaths,
         };
         return sent.saved;
       },
@@ -389,7 +394,7 @@ export function createGroupDecisionActions(
       );
       const filePaths = decision.after.map(pathOf);
       const change = (groups: Group[]) =>
-        setRows(undo.of(groups).rows, { filePaths, value: now().handledBefore })(groups);
+        setRows(undo.of(groups).rows, { filePaths: now().opens, value: false })(groups);
       let isReopened = false;
       /** A newer decision has its own message and its own Undo. */
       const finish = (state: AppStore, isDone: boolean) => {
@@ -440,14 +445,16 @@ export function createGroupDecisionActions(
           isReopened = isOpenedBy(saved, groups);
           // Of a group that a Skip took out of the list, only the file knows it.
           const isThere = groupOf(groups, filePaths) !== undefined;
-          const mayReopen = isReopened || (!isThere && !saved.handledBefore);
+          const mayReopen = isReopened || (!isThere && saved.opens.length > 0);
           if (rows.length === 0 && !mayReopen) return saved;
           await patchDecisions(
             manifestPath,
             rows.map((row) => ({ ...row })),
             {
               confirmedLocked: [...new Set([...locksMadeBy(saved, rows), ...confirmed])],
-              handled: { file_paths: filePaths, value: saved.handledBefore },
+              ...(saved.opens.length === 0
+                ? {}
+                : { handled: { file_paths: [...saved.opens], value: false } }),
             }
           );
           return saved;
@@ -515,8 +522,8 @@ function groupOf(groups: readonly Group[], filePaths: readonly string[]): Group 
   return groups.find((group) => group.items.some((row) => paths.has(row.file_path)));
 }
 
-function isOpenedBy({ after, handledBefore }: GroupDecision, groups: readonly Group[]): boolean {
-  return !handledBefore && groupOf(groups, after.map(pathOf))?.handled === true;
+function isOpenedBy({ opens }: GroupDecision, groups: readonly Group[]): boolean {
+  return groupOf(groups, opens)?.handled === true;
 }
 
 /**

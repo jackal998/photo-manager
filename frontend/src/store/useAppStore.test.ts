@@ -2083,6 +2083,26 @@ describe("useAppStore action slice (bulk-decide)", () => {
     expect(useAppStore.getState().action.previewMatched).toBe(0);
   });
 
+  it("applyBulkDecide names the way of grouping it was made for, and reads the list again when that is gone", async () => {
+    // "All but the best of each group" does something else in another way.
+    useAppStore.setState((s) => ({
+      manifest: { ...s.manifest, path: "/m/test.db", grouping: "wide", groups: [makeGroup(1, ["/a", "/b"])] },
+      action: { ...s.action, field: "Score", pattern: "__top_n__:1:asc", action: "delete" },
+    }));
+    vi.mocked(client.bulkDecide)
+      .mockReset()
+      .mockRejectedValueOnce(new client.ApiConflictError("list_changed"));
+    const now = makeGroup(1, ["/a", "/c"]);
+    vi.mocked(client.getManifest).mockResolvedValueOnce({
+      manifest_path: "/m/test.db",
+      groups: [now],
+      grouping: "strict",
+    } as never);
+    await useAppStore.getState().applyBulkDecide();
+    expect(client.bulkDecide).toHaveBeenCalledWith(expect.objectContaining({ grouping: "wide" }));
+    expect(useAppStore.getState().manifest).toMatchObject({ grouping: "strict", groups: [now] });
+  });
+
   it("previewBulkDecide drops a stale out-of-order response (latest wins)", async () => {
     // Preview A is issued first but resolves LAST; preview B is issued second
     // and resolves first. Only B (the latest request) may commit — A's late

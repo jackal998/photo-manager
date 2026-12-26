@@ -341,6 +341,7 @@ export const useAppStore = create<AppStore>()(
       });
       try {
         await listOnScreen.load(path, (state, data) => {
+          state.manifest.grouping = data.grouping;
           state.manifest.totalGroups = data.total_groups;
           state.manifest.totalFiles = data.total_files;
           state.manifest.confirmBelow = data.confirm_below ?? "high";
@@ -1458,7 +1459,8 @@ export const useAppStore = create<AppStore>()(
       const undoId = (_toastSeq += 1);
       // The server says which files the pattern finds; not when it refuses.
       const nameFiles = touch(manifestPath, null, { action: { undoId, shown: groupsSeen } });
-      await presses.send({
+      const { grouping } = get().manifest;
+      const outcome = await presses.send({
         list: manifestPath,
         files: [],
         name: () => name,
@@ -1486,6 +1488,7 @@ export const useAppStore = create<AppStore>()(
             skip_locked: skipLocked,
             preview: false,
             shown_state: listState(groups),
+            grouping,
           });
           nameFiles([...answer.affected_paths, ...(answer.freed_clips ?? [])]);
           return answer;
@@ -1514,6 +1517,13 @@ export const useAppStore = create<AppStore>()(
           }
         },
       });
+      if (
+        outcome.is === "failed" &&
+        outcome.error instanceof ApiConflictError &&
+        outcome.error.code === "list_changed"
+      ) {
+        await listOnScreen.reread(manifestPath);
+      }
       set((state) => {
         state.action.actionRunning = false;
       });

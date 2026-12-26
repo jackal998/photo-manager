@@ -30,6 +30,7 @@
 // (visibleSelectedPaths), so a verb never reaches a group that has left the list.
 
 import type { ConfirmBelow, Group } from "@/api/types";
+import { listedGroups } from "@/lib/listed";
 import { groupLook } from "@/lib/needsLook";
 
 /** Which of the three switches is on; null: none. */
@@ -88,10 +89,11 @@ export function filterGroups(
   filterText: string,
   look: LookFilter | null = null
 ): Group[] {
+  const listed = listedGroups(groups);
   const scoped: readonly Group[] =
     look === null
-      ? groups
-      : groups.filter((group) => groupLook(group, look.below) === look.show);
+      ? listed
+      : listed.filter((group) => groupLook(group, look.below) === look.show);
   const needle = filterText.trim().toLowerCase();
   if (needle === "") return scoped as Group[];
 

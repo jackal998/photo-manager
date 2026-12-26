@@ -15,6 +15,7 @@
 // unit test walk every `SimilarityKind` without mounting a modal.
 
 import type { Group, Similarity } from "@/api/types";
+import { isListed } from "@/lib/listed";
 import type { TranslateFn } from "@/lib/reason";
 import { similarityBadgeState } from "@/lib/similarityBadge";
 
@@ -38,6 +39,8 @@ export interface DeleteConfirmRow {
    * a keeper-free phrasing rather than printing "of null".
    */
   refBasename: string | null;
+  /** False for a file that is in no group of the list (lib/listed.ts). */
+  isInList?: boolean;
 }
 
 /** Delete rows sharing one folder, with the subtotal Q6 asks for. */
@@ -107,6 +110,7 @@ export function deleteFolderBuckets(
         // A Ref row that is itself marked delete does not describe itself as a
         // duplicate "of" anything — it gets the `reason_ref` phrasing below.
         refBasename: row.similarity.kind === "ref" ? null : refBasename,
+        isInList: isListed(group),
       });
     }
   }
@@ -131,10 +135,14 @@ export interface DeleteReason {
 export function deleteReason(
   row: Pick<
     DeleteConfirmRow,
-    "similarity" | "refBasename" | "action" | "same_file_as_ref" | "refStays"
+    "similarity" | "refBasename" | "action" | "same_file_as_ref" | "refStays" | "isInList"
   >,
   t: TranslateFn
 ): DeleteReason {
+  // Its group is not on the screen, so nothing can be said about it.
+  if (row.isInList === false) {
+    return { text: t("web.delete_confirm.reason_not_in_list", "Marked in another grouping.") };
+  }
   const ref = row.refBasename;
   if (similarityBadgeState(row) === "identical" && ref !== null) {
     if (row.refStays) {

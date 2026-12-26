@@ -307,7 +307,8 @@ export class SavedList {
       row.decision = decision;
     }
     this.handled.add(rows[0].group);
-    return { before, after: rows.map(state), handled_before };
+    const opened_by_undo = handled_before ? [] : rows.map((row) => row.path);
+    return { before, after: rows.map(state), handled_before, opened_by_undo };
   }
 
   /** The marked clips whose photos `kept` stay now (core/app_service/live_clips.py). */

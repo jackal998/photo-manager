@@ -31,15 +31,18 @@ class MainVM:
         # manifest reload starts with a clean slate.
         self.removed_from_list_paths: list[str] = []
 
-    def load_from_repo(self, repo, path: str) -> None:
+    def load_from_repo(self, repo, path: str, grouping: str | None = None) -> None:
         """Load from a repository (e.g. ManifestRepository).
 
         Args:
             repo: Repository with a `load(path)` method.
             path: Path to the manifest file.
+            grouping: A way of grouping other than the one the list uses.
         """
         self._manifest_path = path
-        items: list[PhotoRecord] = list(repo.load(path))
+        items: list[PhotoRecord] = list(
+            repo.load(path) if grouping is None else repo.load(path, grouping)
+        )
         self._group_records(items)
         # Reset removed-from-list bookkeeping on every load — carrying
         # the previous session's removals into a freshly-loaded manifest
@@ -50,7 +53,11 @@ class MainVM:
         grouped: dict[int, list[PhotoRecord]] = defaultdict(list)
         for item in items:
             grouped[item.group_number].append(item)
-        self.groups = [PhotoGroup(group_number=k, items=v) for k, v in sorted(grouped.items())]
+        # The files that are in no group of the list come last (PhotoGroup.is_listed).
+        self.groups = [
+            PhotoGroup(group_number=k, items=v)
+            for k, v in sorted(grouped.items(), key=lambda one: (one[0] < 0, one[0]))
+        ]
         # Compose the within-group sort: score-DESC is the design default
         # for #187 ("highest-quality copy at the top of each group"). User-
         # configured ``sorting.defaults`` from settings.json act as

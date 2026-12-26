@@ -20,7 +20,7 @@ _DECISIONS = ("", "ignore", "delete")
 
 
 def _group_now(tx: ManifestTxn, file_paths: Collection[str]) -> tuple[str, dict[str, dict[str, Any]], bool]:
-    """``(group id, its files as they are now by path, handled)``.
+    """``(group, its files as they are now by path, handled)``.
 
     Raises ValueError("group_changed") unless the files are exactly the ones the review
     shows in one group: a new scan or another window may have changed it since.
@@ -40,7 +40,7 @@ def _group_now(tx: ManifestTxn, file_paths: Collection[str]) -> tuple[str, dict[
         state[path] = {"file_path": path, "decision": decision, "locked": locked}
     if state.keys() != set(file_paths):
         raise ValueError("group_changed")
-    return group_id, state, any(handled for *_, handled in rows)
+    return group_id, state, all(handled for *_, handled in rows)
 
 
 def _change(row: dict[str, Any], deletes: Collection[str], locks: Collection[str]) -> DecisionWrite | None:
@@ -83,7 +83,10 @@ def decide_group(
 
     Returns:
         ``before`` and ``after``: ``{file_path, decision, locked}`` of every file, in
-        the order of ``file_paths``; ``handled_before``: whether the group was decided.
+        the order of ``file_paths``; ``handled_before``: whether the group was decided;
+        ``opened_by_undo``: the files that were not handled before, also those that have
+        left the review. In a wide group a part can have been answered already, in a
+        stricter way of grouping.
 
     Raises:
         FileNotFoundError: manifest_path does not exist on disk.
@@ -106,12 +109,14 @@ def decide_group(
     verdict, named = verdict_from_named(confirmed_locked, False)
     with ManifestRepository().write_txn(manifest_path, verb="decide_group") as tx:
         group_id, before, handled_before = _group_now(tx, file_paths)
+        opened_by_undo = tx.files_not_handled(group_id)
         changes = [_change(row, deletes, locks) for row in before.values()]
         apply_gated_writes(tx, [write for write in changes if write], verdict, named=named)
-        tx.set_group_handled([group_id], True)
+        tx.set_group_handled(group_id)
         _, after, _ = _group_now(tx, file_paths)
     return {
         "before": [before[path] for path in file_paths],
         "after": [after[path] for path in file_paths],
         "handled_before": handled_before,
+        "opened_by_undo": opened_by_undo,
     }

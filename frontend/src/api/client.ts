@@ -157,7 +157,7 @@ export async function patchDecisions(
   decisions: DecisionEntry[],
   opts?: {
     confirmedLocked?: string[];
-    /** Also set "handled" on the group of these files, in the same write. */
+    /** Also set "handled" on these files, in the same write. */
     handled?: { file_paths: string[]; value: boolean };
   }
 ): Promise<PatchDecisionsResult> {

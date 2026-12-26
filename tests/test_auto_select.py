@@ -1080,6 +1080,11 @@ class TestReducedCopyCandidates:
     def test_an_undated_smaller_file_beside_a_dated_larger_one(self):
         assert self._pairs({}, {}) == [("/copy.jpg", "/kept.jpg")]
 
+    def test_a_larger_file_of_another_shot_of_the_burst_proves_nothing(self):
+        """Catches: the only file of one shot is marked because the next shot is larger."""
+        assert self._pairs({"content_group_id": "p1"}, {"content_group_id": "p2"}) == []
+        assert self._pairs({"content_group_id": "p1"}, {"content_group_id": "p1"}) != []
+
     @pytest.mark.parametrize(("copy", "kept"), [
         ({"shot_date": "2024-01-01T10:00:00"}, {}),
         ({}, {"shot_date": None}),

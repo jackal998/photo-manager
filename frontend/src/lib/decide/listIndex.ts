@@ -5,6 +5,7 @@
 
 import type { ConfirmBelow, Group } from "@/api/types";
 import { onePerFile } from "@/lib/groupState";
+import { listedGroups } from "@/lib/listed";
 import { groupLook, type Look } from "@/lib/needsLook";
 import type { DecideGroup } from "./types";
 
@@ -39,7 +40,7 @@ function lookAt(group: Group, below: ConfirmBelow): Look {
 function build(groups: readonly Group[], below: ConfirmBelow, round: Round): ListIndex {
   const byNumber = new Map<number, Group>();
   const count = { left: 0, handled: 0, similar: 0, none: 0 };
-  for (const group of groups) {
+  for (const group of listedGroups(groups)) {
     byNumber.set(group.group_number, group);
     count[lookAt(group, below)] += 1;
   }

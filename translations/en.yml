@@ -521,6 +521,8 @@ web:
     # "is this session worth continuing"». Both count the WHOLE manifest, not
     # the filtered view, because that is what Execute acts on.
     marked_to_delete: "⊗ {count} marked to delete"
+    # Shown instead when {m} of them are in no group of the way of grouping in use.
+    marked_not_in_list: "⊗ {n} to delete ({m} not in this list)"
     reclaims: "↺ reclaims {size}"
     needs_look: "⚑ Needs your look · {count}"
     needs_look_tip: "Show only the groups you still have to look at: confidence below your confirm threshold (Advanced settings), not handled yet. Click again to show all."
@@ -1241,6 +1243,8 @@ web:
     # naming a file we do not have would be worse than a vaguer sentence.
     reason_near_generic: "Near match — same group"
     reason_linked_generic: "Linked match"
+    # A marked file that is in no group of the way of grouping in use.
+    reason_not_in_list: "Marked in another grouping."
   # "Decide one by one": the full-window view, and its way in from the list.
   # A text may hold another one: {kept}, {marked}, {count}, {items}, {files}, {clips}.
   decide:

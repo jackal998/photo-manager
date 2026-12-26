@@ -150,7 +150,8 @@ function decide(body: DecideGroupRequest): Response {
   }
   target.handled = true;
   server.decided.push(body);
-  return json({ before, after: target.items.map(state), handled_before });
+  const opened_by_undo = handled_before ? [] : target.items.map((row) => row.file_path);
+  return json({ before, after: target.items.map(state), handled_before, opened_by_undo });
 }
 
 function patch(body: Patch): Response {

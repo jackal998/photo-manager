@@ -3,6 +3,7 @@
 // then may it answer with the changed files alone. Mirrors `list_state` in
 // core/app_service/review_view.py.
 import type { Group } from "../api/types";
+import { isListed } from "./listed";
 
 const TABLE = Uint32Array.from({ length: 256 }, (_, byte) => {
   let value = byte;
@@ -15,6 +16,8 @@ const TABLE = Uint32Array.from({ length: 256 }, (_, byte) => {
 export function listState(groups: readonly Group[]): number {
   const lines: string[] = [];
   for (const group of groups) {
+    // It was marked and is no more: the server leaves it out then.
+    if (!isListed(group) && group.items.every((row) => row.user_decision === "")) continue;
     lines.push(`${group.group_number}\t${group.handled ? 1 : 0}`);
     for (const row of group.items) {
       lines.push(`${row.file_path}\t${row.user_decision}\t${row.is_locked ? 1 : 0}`);

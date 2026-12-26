@@ -95,3 +95,15 @@ class PhotoGroup:
     group_number: int
     items: list[PhotoRecord] = field(default_factory=list)
     is_expanded: bool = False
+
+    @property
+    def is_listed(self) -> bool:
+        """False: one marked file that the way of grouping in use leaves alone. Execute
+        runs its mark, so it is counted and named, but it is in no group of the list."""
+        return self.group_number >= 0
+
+    @property
+    def is_handled(self) -> bool:
+        """The user has decided the whole group. A wide group is handled when each of its
+        parts is: a part can be answered by itself, in a stricter way of grouping."""
+        return bool(self.items) and all(item.group_handled for item in self.items)

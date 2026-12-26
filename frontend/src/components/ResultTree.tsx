@@ -33,6 +33,7 @@ import {
   type ColumnId,
 } from "@/lib/resultColumns";
 import { estimateRowSize } from "@/lib/rowMetrics";
+import { listedGroups } from "@/lib/listed";
 import { groupLook } from "@/lib/needsLook";
 import { filterGroups, lookFilter } from "@/lib/rowFilter";
 import type { DecisionValue, FileRow as FileRowData } from "@/api/types";
@@ -770,7 +771,7 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
     );
   }
 
-  if (manifest.groups.length === 0) {
+  if (listedGroups(manifest.groups).length === 0) {
     return (
       <div
         data-testid={MAIN_RESULT_TREE}

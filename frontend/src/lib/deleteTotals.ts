@@ -14,12 +14,15 @@
 // in the direction of "fewer files than I am about to delete".
 
 import type { Group } from "@/api/types";
+import { isListed } from "@/lib/listed";
 
 export interface DeleteTotals {
   /** Rows whose `user_decision` is `delete` across the WHOLE manifest. */
   count: number;
   /** Byte sum of those rows — what Execute would reclaim. */
   bytes: number;
+  /** How many of them are in no group of the list (lib/listed.ts). */
+  notInList: number;
 }
 
 /**
@@ -32,14 +35,16 @@ export interface DeleteTotals {
 export function deleteTotals(groups: readonly Group[]): DeleteTotals {
   let count = 0;
   let bytes = 0;
+  let notInList = 0;
   for (const group of groups) {
     for (const row of group.items) {
       if (row.user_decision !== "delete") continue;
       count += 1;
+      if (!isListed(group)) notInList += 1;
       // A row whose size never made it into the manifest contributes 0 rather
       // than NaN — one missing column must not blank the whole reclaim figure.
       bytes += Number.isFinite(row.file_size_bytes) ? row.file_size_bytes : 0;
     }
   }
-  return { count, bytes };
+  return { count, bytes, notInList };
 }

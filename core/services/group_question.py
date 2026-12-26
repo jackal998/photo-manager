@@ -68,8 +68,17 @@ def open_question(
         records: The files of one group.
         deletes: What "Keep best" would mark in it.
         live_clips: Clips whose photo is in the group. They go with it.
+
+    A part of the group that was answered by itself, in a stricter way of grouping, is
+    not asked about again. A group that is handled altogether gives the question it had:
+    that is the one an Undo opens.
     """
-    asked = [(row_confidence_level(record), record) for record in records]
+    is_part = any(not record.group_handled for record in records)
+    asked = [
+        (row_confidence_level(record), record)
+        for record in records
+        if not (is_part and record.group_handled)
+    ]
     asked = [(level, record) for level, record in asked if level in _ASKED]
     if not asked:
         return None

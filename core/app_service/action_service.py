@@ -51,7 +51,7 @@ def _require_manifest(manifest_path: str) -> None:
 
 
 
-def _load_vm(manifest_path: str):
+def _load_vm(manifest_path: str, grouping: str | None = None):
     """Load a MainVM from the manifest and return it.
 
     Mirrors the internal load logic in review_service.load_review so
@@ -63,7 +63,7 @@ def _load_vm(manifest_path: str):
     settings = load_settings()
     default_sort = settings.get("sorting.defaults", [])
     vm = MainVM(default_sort=default_sort)
-    vm.load_from_repo(ManifestRepository(), manifest_path)
+    vm.load_from_repo(ManifestRepository(), manifest_path, grouping)
     return vm
 
 
@@ -85,8 +85,7 @@ def _after_write(vm, manifest_path: str) -> tuple[list[PhotoGroup], bool]:
     repo.reconcile_skip_directory_rows(manifest_path)
     rows = repo.review_state(manifest_path)
     sizes = Counter(row[1] for row in rows)
-    fresh = {row[0]: row for row in rows if sizes[row[1]] > 1}
-    shown = sum(size for size in sizes.values() if size > 1)
+    fresh = {row[0]: row for row in rows}
 
     def still_together(group: PhotoGroup) -> bool:
         if not all(record.file_path in fresh for record in group.items):
@@ -95,7 +94,7 @@ def _after_write(vm, manifest_path: str) -> tuple[list[PhotoGroup], bool]:
         return len(ids) == 1 and sizes[ids.pop()] == len(group.items)
 
     if not (
-        len(fresh) == shown == sum(len(group.items) for group in vm.groups)
+        len(fresh) == len(rows) == sum(len(group.items) for group in vm.groups)
         and all(still_together(group) for group in vm.groups)
     ):
         return _load_vm(manifest_path).groups, False
@@ -146,6 +145,7 @@ def bulk_decide(
     skip_locked: bool = False,
     preview: bool = False,
     shown_state: int | None = None,
+    grouping: str | None = None,
 ) -> dict[str, Any]:
     """Apply a decision or lock mutation to all rows matching ``pattern`` on ``field``.
 
@@ -189,6 +189,10 @@ def bulk_decide(
     shown_state:
         :func:`list_state` of the list the caller shows. The answer holds only the
         changed files when it fits, else the whole list.
+    grouping:
+        The way of grouping of the list the caller shows. "The best 1 of each group" is
+        something else in another way, so the call is refused when the list uses another
+        one by now.
 
     Returns
     -------
@@ -212,6 +216,8 @@ def bulk_decide(
     re.error:
         ``pattern`` is an invalid regex (plain-regex branch only).
     ValueError:
+        ``("list_changed",)``: the list is grouped in another way than ``grouping``.
+    ValueError:
         ``action`` is not a recognized sentinel.
     ValueError("locked_paths", [...], matched_total):
         Decision action would affect a locked row that is not named in
@@ -226,8 +232,12 @@ def bulk_decide(
     # is a public HTTP boundary, so an incoherent body is refused here (route → 422).
     verdict, named = verdict_from_named(confirmed_locked, skip_locked)
 
-    vm = _load_vm(manifest_path)
-    groups_objs = vm.groups
+    way = ManifestRepository().grouping(manifest_path)
+    if grouping is not None and grouping != way:
+        raise ValueError("list_changed")
+    vm = _load_vm(manifest_path, way)
+    # What the list does not show is not chosen by a pattern either.
+    groups_objs = [group for group in vm.groups if group.is_listed]
 
     # Resolve matching paths — re.error propagates (route → 400).
     resolved: list[str] = resolve_matched_paths(groups_objs, field, pattern)
@@ -281,9 +291,14 @@ def bulk_decide(
     repo = ManifestRepository()
     freed: list[str] = []
     if kind in ("lock", "unlock"):
-        repo.batch_update_lock_state(manifest_path, {p: lock_value for p in safe}, verb="bulk_lock")
+        with repo.write_txn(manifest_path, verb="bulk_lock") as tx:
+            if tx.grouping != way:
+                raise ValueError("list_changed")
+            tx.set_locks({p: lock_value for p in safe})
     else:
         with repo.write_txn(manifest_path, verb="bulk_decide") as tx:
+            if tx.grouping != way:
+                raise ValueError("list_changed")
             left = tx.locked_paths() if skip_locked else set()
             if decision_value == "delete":
                 staying = clips_left_with_photos(groups_objs, set(safe), left)
