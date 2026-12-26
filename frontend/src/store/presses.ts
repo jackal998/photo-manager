@@ -38,6 +38,8 @@ export interface Press<T> extends ListWrite<T> {
   ask?: (refusal: ApiConflictError) => boolean;
   /** Store changes as soon as it is known that it was not saved. */
   failed?: (state: AppStore) => void;
+  /** It marks `files`. The way of grouping can have changed since the user saw them. */
+  isMark?: boolean;
   /** It was saved, and only its answer got lost. */
   landed?: (state: AppStore) => void;
   /** Tells it somewhere else; false: it could not. */
@@ -373,6 +375,15 @@ export function createPresses(set: ImmerSetFn, listOnScreen: ListOnScreen): Pres
     return { is: "failed", error, isLast: own.isLast };
   }
 
+  function isAnyNotShown(files: readonly string[]): boolean {
+    const missing = new Set(files);
+    for (const { items } of listOnScreen.shown()) {
+      for (const row of items) missing.delete(row.file_path);
+      if (missing.size === 0) return false;
+    }
+    return missing.size > 0;
+  }
+
   async function send<T>(args: Press<T>): Promise<Outcome> {
     const mine = next();
     const { list, files, sets = () => [], ask, failed, pressed, isTail = false } = args;
@@ -410,6 +421,8 @@ export function createPresses(set: ImmerSetFn, listOnScreen: ListOnScreen): Pres
         },
       });
       answered(own, sets(answer));
+      // The list has a marked file also when it is in no group, but it has to be read for it.
+      if (args.isMark && isAnyNotShown(files)) void listOnScreen.reread(list);
       return { is: "saved" };
     } catch (error) {
       // Only a refusal is sure to have saved nothing; for the others see `lookFor`.

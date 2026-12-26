@@ -443,6 +443,7 @@ export const useAppStore = create<AppStore>()(
       const { is } = await presses.send<readonly string[]>({
         list: manifestPath,
         files,
+        isMark: true,
         undoId: opts.undoId,
         // A clip depends on the marks of its photos, so those have to be known.
         mustKnow: mark.isAboutClips,

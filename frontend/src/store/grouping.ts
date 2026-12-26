@@ -2,7 +2,7 @@
 // together, and never a mark, a lock or what was handled; so it asks nothing, and its Undo
 // is the same change back. Where the cursor stands after it: components/result/useWayPlace.ts.
 import { ApiConflictError, postGrouping } from "../api/client";
-import type { Group, RegroupedResponse } from "../api/types";
+import type { Group } from "../api/types";
 import { deleteTotals } from "../lib/deleteTotals";
 import { findGroup } from "../lib/groupState";
 import { inOtherWay, isKnownWay, wayBack, type GroupingWay } from "../lib/regroup";
@@ -10,7 +10,6 @@ import { isGroupToast } from "./groupDecision";
 import { textOf, type ListOnScreen } from "./listOnScreen";
 import { readAhead, readyWay } from "./otherWays";
 import type { AppActions, AppStore, ImmerSetFn, UndoToast } from "./types";
-import { tasksStarted, writesOnTheirWay } from "./writeQueue";
 
 export function createGroupingActions(
   set: ImmerSetFn,
@@ -51,15 +50,15 @@ export function createGroupingActions(
     },
 
     async changeGrouping(way, isUndo = false) {
-      const { path: list, grouping: before, totalGroups, totalFiles } = manifest();
+      const { path: list, grouping: before, error: said } = manifest();
       if (list === null || !isKnownWay(before) || way === before) return;
       changes += 1;
       const turn = changes;
       const pressId = nextToastId();
       const ready = readyWay(way, manifest());
       const groupsBefore = manifest().groups;
-      const startedBefore = tasksStarted();
       let next: Group[] | null = null;
+      let isAsRead = false;
       let atOnce: readonly Group[] | null = null;
 
       /** What was pressed after this change keeps its message and its Undo. */
@@ -69,27 +68,16 @@ export function createGroupingActions(
           state.toast = message(pressId, before, groups, isUndo);
         }
       };
-      const show =
-        (answer: RegroupedResponse, groups: readonly Group[]) => (state: AppStore) => {
-          state.manifest.grouping = way;
-          state.manifest.totalGroups = answer.total_groups;
-          state.manifest.totalFiles = answer.total_files;
-          state.manifest.error = null;
-          offerUndo(state, groups);
-        };
-      // A mark made while the old way was still on the screen can be on a file that the
-      // server did not name, because it was not marked yet. A read that waits already can
-      // be in front of that mark, so this one comes after both.
-      const readAfterMarks = async () => {
-        await writesOnTheirWay(list);
-        await listOnScreen.reread(list);
+      const show = (groups: readonly Group[]) => (state: AppStore) => {
+        state.manifest.grouping = way;
+        if (state.manifest.error === said) state.manifest.error = null;
+        offerUndo(state, groups);
       };
       // Together with the list: the window finds the cursor again by both.
       const takenBack = (state: AppStore) => {
         state.manifest.grouping = before;
-        state.manifest.totalGroups = totalGroups;
-        state.manifest.totalFiles = totalFiles;
         if (state.toast?.kind.startsWith("regrouped")) state.toast = null;
+        keepNewerDecision(state, pressId, state.manifest.groups);
       };
 
       try {
@@ -98,19 +86,18 @@ export function createGroupingActions(
           ...(ready !== null && {
             change: (groups: Group[]) => inOtherWay(groups, ready.answer) ?? groups,
             said: ready.groups,
-            pressed: show(ready.answer, ready.groups),
+            pressed: show(ready.groups),
             takenBack,
           }),
           send: async (groups) => {
             const answer = await postGrouping(list, way);
             next = inOtherWay(groups, answer);
+            isAsRead = ready !== null && isSameList(ready.answer.replaced, answer.replaced);
             return answer;
           },
           saved: () => next,
-          done: (state, answer) => {
-            if (ready === null) show(answer, state.manifest.groups)(state);
-            state.manifest.totalGroups = answer.total_groups;
-            state.manifest.totalFiles = answer.total_files;
+          done: (state) => {
+            if (ready === null) show(state.manifest.groups)(state);
           },
         });
         if (ready !== null) atOnce = manifest().groups;
@@ -122,25 +109,24 @@ export function createGroupingActions(
         if (turn !== changes) return; // a later change has said how the list stands
         if (!isRefused && isRead && manifest().grouping === way) {
           set((state) => offerUndo(state, state.manifest.groups));
-          if (writesOnTheirWay(list) !== null) await readAfterMarks();
           return;
         }
-        const said = isRead ? "not saved" : "not known";
-        listOnScreen.report(list, new Error(`Grouping ${said}: ${textOf(error)}`));
+        const outcome = isRead ? "not saved" : "not known";
+        listOnScreen.report(list, new Error(`Grouping ${outcome}: ${textOf(error)}`));
         return;
       }
       if (!listOnScreen.isOpen(list)) return;
-      if (ready === null && tasksStarted() !== startedBefore + 1) {
-        await readAfterMarks();
-      }
       // So that the way back is as quick. It is known already when the server gave what the
       // window had, and nothing was pressed since.
-      const isAsRead = ready !== null && manifest().groups === atOnce;
-      const known = isAsRead ? wayBack(groupsBefore, before, ready.answer) : undefined;
+      const isKnown = ready !== null && isAsRead && manifest().groups === atOnce;
+      const known = isKnown ? wayBack(groupsBefore, before, ready.answer) : undefined;
       void readAhead(before, manifest, known);
     },
   };
 }
+
+const isSameList = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((path, i) => path === b[i]);
 
 /**
  * Drops the last decision about a group when it is older than `pressId`. A newer one stays,

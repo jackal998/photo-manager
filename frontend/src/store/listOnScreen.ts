@@ -17,6 +17,7 @@
 import { ApiConflictError, getManifest } from "../api/client";
 import type { Group, ManifestResponse } from "../api/types";
 import { frozenAsOne } from "../lib/frozenAsOne";
+import { isListed } from "../lib/listed";
 import {
   changedHere,
   keepSameGroups,
@@ -24,7 +25,7 @@ import {
   withoutDeletes,
   type Change,
 } from "../lib/patchGroups";
-import type { AppStore, ImmerSetFn } from "./types";
+import type { AppStore, ImmerSetFn, ManifestState } from "./types";
 import { inOrder, tasksStarted, writesOnTheirWay } from "./writeQueue";
 
 type StoreChange = (state: AppStore) => void;
@@ -149,7 +150,7 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
     if (!isNew && also === undefined) return;
     frozenAsOne(groups);
     set((state) => {
-      if (isNew) state.manifest.groups = groups;
+      if (isNew) Object.assign(state.manifest, { groups, ...totalsOf(groups) });
       also?.(state);
     });
   }
@@ -351,13 +352,20 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
   return { isOpen, shown, write, load, reread, onceRead, besideWrites, report };
 }
 
+/** Counted here and not taken from an answer, so no write can leave an old number. */
+function totalsOf(groups: readonly Group[]): Pick<ManifestState, "totalGroups" | "totalFiles"> {
+  const listed = groups.filter(isListed);
+  return {
+    totalGroups: listed.length,
+    totalFiles: listed.reduce((count, group) => count + group.items.length, 0),
+  };
+}
+
 /** What a read says about the list as a whole. */
 export const headOf =
-  ({ grouping, total_groups, total_files }: ManifestResponse): StoreChange =>
+  ({ grouping }: ManifestResponse): StoreChange =>
   ({ manifest }) => {
     manifest.grouping = grouping;
-    manifest.totalGroups = total_groups;
-    manifest.totalFiles = total_files;
   };
 
 /** Questions, messages and Undo are about the list that was open until now. */
