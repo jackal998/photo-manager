@@ -21,6 +21,8 @@ export interface TileProps {
   facts: Facts;
   isCursor: boolean;
   onToggle: () => void;
+  /** In place of the band and the caption. */
+  text?: ReactNode;
 }
 
 interface PictureTileProps extends TileProps {
@@ -39,7 +41,7 @@ interface TileFrameProps extends TileProps {
 
 /** The frame, the band and the caption; also around the pictures of a close-up. */
 export function TileFrame({ besideWidth, pictureRef, children, ...tile }: TileFrameProps) {
-  const { row, number, band, facts, isCursor, onToggle } = tile;
+  const { row, number, band, facts, isCursor, onToggle, text } = tile;
   const isBeside = besideWidth !== undefined;
   return (
     <section
@@ -65,8 +67,12 @@ export function TileFrame({ besideWidth, pictureRef, children, ...tile }: TileFr
         {children}
       </div>
       <div className={cn("flex min-w-0 flex-col", isBeside ? "flex-1" : "flex-shrink-0")}>
-        <Band band={band} row={row} number={number} isCursor={isCursor} onToggle={onToggle} />
-        <Caption row={row} facts={facts} isBeside={isBeside} />
+        {text ?? (
+          <>
+            <Band band={band} row={row} number={number} isCursor={isCursor} onToggle={onToggle} />
+            <Caption row={row} facts={facts} isBeside={isBeside} />
+          </>
+        )}
       </div>
     </section>
   );

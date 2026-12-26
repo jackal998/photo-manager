@@ -5,7 +5,7 @@ import { bandText, type Band as BandData } from "@/lib/decide/bands";
 import type { DecideRow, Mark } from "@/lib/decide/types";
 import { cn } from "@/lib/utils";
 import { decideBandTestid } from "@/testids";
-import { Keycap, MarkSign, Sign } from "./parts";
+import { Caret, Keycap, MarkSign, Sign } from "./parts";
 import { useDecideText } from "./useDecideText";
 
 interface SmallBandProps {
@@ -19,27 +19,15 @@ interface BandProps extends SmallBandProps {
   onToggle: () => void;
 }
 
-const colors = (mark: Mark) =>
+export const bandColors = (mark: Mark) =>
   mark === "keep" ? "bg-dec-keep-bg text-ink" : "bg-dec-delete-bg text-white";
 
-const dashes = ({ saved, mark }: BandData) =>
+export const bandDashes = ({ saved, mark }: Pick<BandData, "saved" | "mark">) =>
   !saved &&
   cn(
     "outline-1 -outline-offset-4 outline-dashed",
     mark === "keep" ? "outline-dec-keep-ink" : "outline-white"
   );
-
-function Caret() {
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 8 12"
-      className="-mr-0.5 h-3 w-2 flex-shrink-0 fill-current"
-    >
-      <path d="M0 0l8 6-8 6z" />
-    </svg>
-  );
-}
 
 /** The number, drawn as a key when there is a key for it. */
 function PictureNumber({ number, className }: { number: number; className?: string }) {
@@ -63,8 +51,8 @@ export function Band({ band, row, number, isCursor, onToggle }: BandProps) {
         // Two lines on a narrow picture: the words are never cut off.
         "flex min-h-8 w-full flex-shrink-0 items-center gap-2 px-3 py-0.5 text-left text-[13px] font-semibold leading-[14px]",
         "focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-warm",
-        colors(band.mark),
-        dashes(band)
+        bandColors(band.mark),
+        bandDashes(band)
       )}
     >
       {isCursor && <Caret />}
@@ -87,7 +75,7 @@ export function SmallBand({ band, number, isCursor }: SmallBandProps) {
     <span
       className={cn(
         "flex h-7 w-full items-center justify-center gap-2 text-[13px]",
-        colors(band.mark)
+        bandColors(band.mark)
       )}
     >
       {isCursor && <Caret />}

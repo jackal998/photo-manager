@@ -41,6 +41,8 @@ export const MAIN_STATUS_NEEDS_LOOK = "main-status-needs-look";
 export const MAIN_STATUS_HANDLED = "main-status-handled";
 export const MAIN_STATUS_SIMILAR = "main-status-similar";
 export const MAIN_SIMILAR_NOTE = "main-similar-note";
+export const MAIN_MANY_NOTE = "main-many-note";
+export const MAIN_MANY_OPEN = "main-many-open";
 export const MAIN_STATUS_DECIDE = "main-status-decide";
 export const DECIDE_VIEW = "decide-view";
 export const DECIDE_BACK = "decide-back";
@@ -67,6 +69,25 @@ export const DECIDE_SUMMARY_BACK = "decide-summary-back";
 export const DECIDE_SUMMARY_HANDLED = "decide-summary-handled";
 export const DECIDE_SUMMARY_GO_ON = "decide-summary-go-on";
 export const DECIDE_SIMILAR_NOT_COUNTED = "decide-similar-not-counted";
+export const MANY_VIEW = "many-view";
+export const MANY_BACK = "many-back";
+export const MANY_COUNTS = "many-counts";
+export const MANY_HANDLED = "many-handled";
+export const MANY_ACCEPT = "many-accept";
+export const MANY_TAKEN_OUT = "many-taken-out";
+export const MANY_UNDO = "many-undo";
+export const MANY_CLOSER_BTN = "many-closer-btn";
+export const MANY_PREVIOUS = "many-previous";
+export const MANY_PAGE = "many-page";
+export const MANY_NEXT = "many-next";
+export const MANY_KEYS_BTN = "many-keys-btn";
+export const MANY_CLOSER = "many-closer";
+export const MANY_CLOSER_TOGGLE = "many-closer-toggle";
+export const MANY_CLOSER_BACK = "many-closer-back";
+export const MANY_SUMMARY = "many-summary";
+export const MANY_SUMMARY_BACK = "many-summary-back";
+export const MANY_SUMMARY_GO_ON = "many-summary-go-on";
+export const MANY_SUMMARY_HANDLED = "many-summary-handled";
 export const MAIN_LIST_EMPTY = "main-list-empty";
 export const MAIN_GO_ON = "main-go-on";
 export const MAIN_GROUP_WIDER = "main-group-wider";
@@ -90,6 +111,7 @@ export const MENU_VIEW_LANG_EN = "menu-view-lang-en";
 export const MENU_VIEW_LANG_ZH = "menu-view-lang-zh";
 export const MENU_VIEW_SORT_KEEP_FIRST = "menu-view-sort-keep-first";
 export const MENU_VIEW_SORT_DELETE_FIRST = "menu-view-sort-delete-first";
+export const MENU_VIEW_DECIDE_MANY = "menu-view-decide-many";
 export const MENU_VIEW_SORT_CLEAR = "menu-view-sort-clear";
 export const FS_BROWSER = "fs-browser";
 export const FS_BROWSER_UP = "fs-browser-up";
@@ -284,6 +306,18 @@ export function decideBandTestid(number: number): string {
 
 export function decideStripTestid(number: number): string {
   return `decide-strip-${number}`;
+}
+
+export function manyGroupTestid(place: number): string {
+  return `many-group-${place}`;
+}
+
+export function manyToggleTestid(place: number): string {
+  return `many-toggle-${place}`;
+}
+
+export function manyPicturesTestid(place: number): string {
+  return `many-pictures-${place}`;
 }
 
 export function rowDecisionTestid(groupId: string, basename: string): string {

@@ -47,7 +47,7 @@ export function createPageDecision(
         lockedLeft: 0,
         undoing: false,
       };
-      return sendDecision(get, listOnScreen, presses, {
+      const result = await sendDecision(get, listOnScreen, presses, {
         decision,
         parts,
         pressed: (state) => {
@@ -66,6 +66,11 @@ export function createPageDecision(
           return answer.groups;
         },
       });
+      // A lock this window did not know: with it, the group is not one of the page's.
+      if (!result.ok && result.isLocked && listOnScreen.isOpen(manifestPath)) {
+        await listOnScreen.reread(manifestPath);
+      }
+      return result;
     },
   };
 }

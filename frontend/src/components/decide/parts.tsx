@@ -37,6 +37,13 @@ const SIGNS = {
     </>
   ),
   back: <path d="M8.5 3 4.5 7l4 4" strokeWidth="1.6" />,
+  look: (
+    <>
+      <circle cx="6" cy="6" r="4.2" strokeWidth="1.8" />
+      <path d="M9.2 9.2 12.6 12.6" strokeWidth="1.8" />
+    </>
+  ),
+  many: <path d="M2 2h4v4H2zM8 2h4v4H8zM2 8h4v4H2zM8 8h4v4H8z" strokeWidth="1.5" />,
   lock: (
     <>
       <path d="M4.5 6V4.5a2.5 2.5 0 0 1 5 0V6" strokeWidth="1.5" />
@@ -58,6 +65,19 @@ export function Sign({ of, className }: { of: keyof typeof SIGNS; className?: st
       )}
     >
       {SIGNS[of]}
+    </svg>
+  );
+}
+
+/** Where the cursor is. */
+export function Caret({ className }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 8 12"
+      className={cn("-mr-0.5 h-3 w-2 flex-shrink-0 fill-current", className)}
+    >
+      <path d="M0 0l8 6-8 6z" />
     </svg>
   );
 }

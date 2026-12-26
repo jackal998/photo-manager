@@ -70,6 +70,7 @@ Each entry lives in its Area file under [`features/`](features/). The table belo
 | [Preview pane — no-autoplay video default](features/preview-pane.md#preview-pane--no-autoplay-video-default) | Preview pane |
 | [Preview pane — per-device request coordinator + 1-ahead prefetch](features/preview-pane.md#preview-pane--per-device-request-coordinator--1-ahead-prefetch) | Preview pane |
 | [Review tree — why and how sure](features/review.md#review-tree--why-and-how-sure) | Review |
+| [Review — Decide many at once](features/review.md#review--decide-many-at-once) | Review |
 | [Review — Decide one by one](features/review.md#review--decide-one-by-one) | Review |
 | [Review — The clip of a Live Photo goes with its photo](features/review.md#review--the-clip-of-a-live-photo-goes-with-its-photo) | Review |
 | [Review — Undo of Keep best under named confirmation](features/review.md#review--undo-of-keep-best-under-named-confirmation) | Review |

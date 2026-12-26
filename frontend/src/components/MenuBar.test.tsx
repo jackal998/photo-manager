@@ -23,8 +23,13 @@ import {
   MENU_LIST,
   MENU_LIST_REMOVE_FROM_LIST,
   MENU_VIEW,
+  MENU_VIEW_DECIDE_MANY,
   MENU_VIEW_LANG_ZH,
 } from "@/testids";
+import { loadList } from "@/components/decide/viewFixture";
+import { many } from "@/components/decideMany/manyFixture";
+import { NO_SESSION } from "@/lib/decideMany/session";
+import { useDecideMany } from "@/store/decideMany";
 
 function setup(overrides: Partial<ComponentProps<typeof MenuBar>> = {}) {
   const handlers = {
@@ -135,6 +140,20 @@ describe("MenuBar", () => {
     await user.click(screen.getByTestId(MENU_VIEW));
     await user.click(await screen.findByTestId(MENU_VIEW_LANG_ZH));
     expect(h.onSetLocale).toHaveBeenCalledWith("zh_TW");
+  });
+
+  it.each([
+    ["opens the screen", 2, true],
+    ["is off with only one such group", 1, false],
+  ])("View → Decide many at once %s", async (_, count, isOpen) => {
+    loadList(many(count));
+    useDecideMany.setState({ session: NO_SESSION });
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    setup();
+    await user.click(screen.getByTestId(MENU_VIEW));
+    await user.click(await screen.findByTestId(MENU_VIEW_DECIDE_MANY));
+    expect(useDecideMany.getState().session.isOpen).toBe(isOpen);
+    useDecideMany.setState({ session: NO_SESSION });
   });
 
   it("List → Remove from List is disabled without a selection", async () => {
