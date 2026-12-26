@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable
+from typing import NamedTuple
 
 from scanner.media import is_video
 
@@ -17,24 +18,31 @@ from scanner.media import is_video
 ALONE = "alone:"
 
 
-def look_alike_groups(
-    rows: Iterable[tuple[str, str | None, str | None, str | None]],
-) -> dict[str, str]:
-    """``path -> group`` for each of the ``(path, group, content group, content
-    identifier)`` rows whose stricter group is not simply its content group."""
-    whole: dict[str, list[tuple[str, str, str | None]]] = defaultdict(list)
-    for path, group, content, identifier in rows:
-        if group and content:
-            whole[group].append((path, content, identifier or None))
-    found: dict[str, str] = {}
+class Member(NamedTuple):
+    """A row of the list. Not known by its path: some lists hold a file in two groups."""
+
+    row: int
+    path: str
+    group: str | None
+    content: str | None
+    capture: str | None  # the content identifier of a Live Photo
+
+
+def look_alike_groups(rows: Iterable[Member]) -> dict[int, str]:
+    """``row -> group`` for the rows whose stricter group is not simply their content group."""
+    whole: dict[str, list[Member]] = defaultdict(list)
+    for one in rows:
+        if one.group and one.content:
+            whole[one.group].append(one)
+    found: dict[int, str] = {}
     for members in whole.values():
-        if any(identifier for _, _, identifier in members):
+        if any(one.capture for one in members):
             found.update(_keep_captures_whole(members))
     return found
 
 
-def _keep_captures_whole(members: list[tuple[str, str, str | None]]) -> dict[str, str]:
-    joined = {content: content for _, content, _ in members}
+def _keep_captures_whole(members: list[Member]) -> dict[int, str]:
+    joined = {one.content: one.content for one in members}
 
     def root(content: str) -> str:
         while joined[content] != content:
@@ -42,25 +50,25 @@ def _keep_captures_whole(members: list[tuple[str, str, str | None]]) -> dict[str
         return content
 
     first: dict[str, str] = {}
-    for _, content, identifier in members:
-        if identifier is not None:
-            a, b = root(first.setdefault(identifier, content)), root(content)
+    for one in members:
+        if one.capture:
+            a, b = root(first.setdefault(one.capture, one.content)), root(one.content)
             joined[max(a, b)] = min(a, b)
 
-    parts: dict[str, list[tuple[str, str, str | None]]] = defaultdict(list)
-    for member in members:
-        parts[root(member[1])].append(member)
+    parts: dict[str, list[Member]] = defaultdict(list)
+    for one in members:
+        parts[root(one.content)].append(one)
     return {
-        path: name
+        one.row: name
         for part, files in parts.items()
         for name in [ALONE + part if _is_one_live_photo(files) else part]
-        for path, content, _ in files
-        if name != content
+        for one in files
+        if name != one.content
     }
 
 
-def _is_one_live_photo(files: list[tuple[str, str, str | None]]) -> bool:
+def _is_one_live_photo(files: list[Member]) -> bool:
     """A photo and its own clip, with no copy of either."""
-    if len(files) != 2 or not files[0][2] or files[0][2] != files[1][2]:
+    if len(files) != 2 or not files[0].capture or files[0].capture != files[1].capture:
         return False
-    return is_video(files[0][0]) != is_video(files[1][0])
+    return is_video(files[0].path) != is_video(files[1].path)

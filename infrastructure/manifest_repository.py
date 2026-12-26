@@ -63,7 +63,7 @@ from infrastructure.list_settings import (
     write_grouping,
 )
 from infrastructure.utils import get_exif_datetime_original, get_filesystem_creation_datetime
-from scanner.look_alikes import ALONE, look_alike_groups
+from scanner.look_alikes import ALONE, Member, look_alike_groups
 from scanner.media import SKIP_DIRECTORIES, is_video
 
 
@@ -463,12 +463,13 @@ def _add_look_alike_groups(conn: sqlite3.Connection) -> None:
     try:
         conn.execute("ALTER TABLE migration_manifest ADD COLUMN look_alike_group_id TEXT")
         rows = conn.execute(
-            "SELECT source_path, group_id, content_group_id, content_identifier "
+            "SELECT id, source_path, group_id, content_group_id, content_identifier "
             "FROM migration_manifest WHERE content_group_id <> ''"
         ).fetchall()
+        # By id: source_path has no index, and each row would read the whole table.
         conn.executemany(
-            "UPDATE migration_manifest SET look_alike_group_id = ? WHERE source_path = ?",
-            [(group, path) for path, group in look_alike_groups(rows).items()],
+            "UPDATE migration_manifest SET look_alike_group_id = ? WHERE id = ?",
+            [(group, row) for row, group in look_alike_groups(map(Member._make, rows)).items()],
         )
     except BaseException as exc:
         if is_ours:
