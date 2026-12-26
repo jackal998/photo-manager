@@ -2,7 +2,7 @@
 
 import { useMemo, type ReactNode } from "react";
 
-import { GoOnButton, SimilarNotCounted } from "@/components/grouping/GoOn";
+import { GoOnToCompare, GoOnToLook, SimilarNotCounted } from "@/components/grouping/GoOn";
 import { summarize, summaryValueText } from "@/lib/decide/counts";
 import { toDecideGroup, type ListIndex, type Round } from "@/lib/decide/listIndex";
 import { deleteTotals } from "@/lib/deleteTotals";
@@ -107,11 +107,7 @@ export function Summary({ index, round, onSeeHandled, onGoOn }: SummaryProps) {
             <Keycap>Esc</Keycap>
           </button>
           {round === "left" && (
-            <GoOnButton
-              testid={DECIDE_SUMMARY_GO_ON}
-              className="min-h-11 text-[14px]"
-              onPick={onGoOn}
-            />
+            <GoOnToLook testid={DECIDE_SUMMARY_GO_ON} onPick={onGoOn} />
           )}
           <button
             type="button"
@@ -122,6 +118,13 @@ export function Summary({ index, round, onSeeHandled, onGoOn }: SummaryProps) {
             {say("summary.see_handled")}
           </button>
         </div>
+        {round === "left" && (
+          <GoOnToCompare
+            testid={DECIDE_SUMMARY_GO_ON}
+            onPick={onGoOn}
+            className="items-start"
+          />
+        )}
       </div>
     </div>
   );

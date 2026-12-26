@@ -4,7 +4,7 @@ import { useCallback, useLayoutEffect, useState, type RefObject } from "react";
 import type { GroupingWay } from "@/lib/regroup";
 import { useAppStore } from "@/store/useAppStore";
 
-export function useGoOnWith(
+export function useGroupBy(
   list: RefObject<HTMLElement | null>,
   /** The first group on the screen; null when there is none. */
   firstGroup: number | null,

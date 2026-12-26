@@ -21,6 +21,8 @@ export const ENGLISH = {
   "web.decide.button.keys": "Keys",
   "web.decide.message.nothing_yet": "Nothing is marked until you press Enter.",
   "web.decide.message.similar": "Taken at different moments. Nothing has to be done here.",
+  "web.decide.message.regrouped_similar":
+    "Now grouping {w}. No mark changed. Nothing to do here.",
   "web.decide.message.split": "Group {g}: {kept} kept, {marked} marked for delete.",
   "web.decide.message.all_kept": "Group {g}: all {kept} kept, none marked.",
   "web.decide.message.none_kept": "Group {g}: no file kept, {marked} marked for delete.",
@@ -117,6 +119,8 @@ export const ENGLISH = {
 
 /** Texts of the list that the view says too, when the way of grouping changes. */
 export const LIST_ENGLISH = {
+  "web.tree.done_as_marked": "Done, as marked",
+  "web.tree.keep_all_unmark": "Keep all, unmark {n}",
   "web.toast.regrouped": "Now grouping {w}. No mark changed.",
   "web.grouping.look_alikes_in_text": "look-alikes",
   "web.grouping.look_alikes_and_bursts_in_text": "look-alikes and bursts",

@@ -14,6 +14,7 @@ import {
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "@/lib/utils";
+import { useDecideView } from "@/store/decideView";
 import { useAppStore } from "@/store/useAppStore";
 import { MAIN_LIST_EMPTY, MAIN_RESULT_TREE } from "@/testids";
 import { useT } from "@/i18n/useT";
@@ -21,7 +22,7 @@ import { NoneLeft, NoneSimilar } from "./grouping/GoOn";
 import { GroupRow } from "./result/GroupRow";
 import { FileRow } from "./result/FileRow";
 import { ColumnHeaderRow } from "./result/ColumnHeaderRow";
-import { useGoOnWith } from "./result/useGoOnWith";
+import { useGroupBy } from "./result/useGroupBy";
 import { useListPlace } from "./result/useListPlace";
 import { useOpenDecideView } from "./result/useOpenDecideView";
 import { useResortAnimation } from "./result/useResortAnimation";
@@ -608,7 +609,7 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
     [vrows, activateIndex, setSelection, setSelectedGroup]
   );
   useListPlace({ scrollRef, allGroups, groups, goToGroup });
-  const goOnWith = useGoOnWith(scrollRef, vrows[0]?.groupNumber ?? null, goToGroup);
+  const groupBy = useGroupBy(scrollRef, vrows[0]?.groupNumber ?? null, goToGroup);
 
   const openDecideView = useOpenDecideView(
     scrollRef,
@@ -851,11 +852,14 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
           className="flex flex-col items-center gap-[10px] px-4 py-16 text-center text-sm text-ink-muted"
         >
           {look.show === "left" ? (
-            <NoneLeft onPick={goOnWith} />
+            <NoneLeft
+              onPick={groupBy}
+              onCompare={(way) => void useDecideView.getState().goOnWith(way)}
+            />
           ) : look.show === "handled" ? (
             <p>{t("web.tree.none_handled", "No group is handled yet.")}</p>
           ) : (
-            <NoneSimilar onPick={goOnWith} />
+            <NoneSimilar onPick={groupBy} />
           )}
         </div>
       )}

@@ -2,8 +2,9 @@
 //
 // The answer holds only the groups that are not the same in every way: a tenth of a long
 // list. tests/test_grouping_way.py does the same merge and compares it with a new read.
-import type { FileRow, Group, RegroupedResponse } from "../api/types";
-import { isListed } from "./listed";
+import type { ConfirmBelow, FileRow, Group, RegroupedResponse } from "../api/types";
+import { isListed, listedGroups } from "./listed";
+import { groupLook } from "./needsLook";
 
 /** From strict to wide, as in infrastructure/list_settings.py. */
 export const GROUPING_WAYS = ["look_alikes", "look_alikes_and_bursts"] as const;
@@ -15,6 +16,28 @@ export const widerWays = (way: string | undefined): readonly GroupingWay[] =>
 
 export const isKnownWay = (way: string | undefined): way is GroupingWay =>
   GROUPING_WAYS.some((known) => known === way);
+
+/**
+ * The groups of similar photos that only `wider` brings together: they hold files of more
+ * than one group of `now`, or files that are in no group there.
+ */
+export function newSimilar(
+  now: readonly Group[],
+  wider: readonly Group[],
+  below: ConfirmBelow
+): Group[] {
+  const groupOf = new Map<string, number>();
+  for (const group of listedGroups(now)) {
+    for (const { file_path } of group.items) groupOf.set(file_path, group.group_number);
+  }
+  const isNew = ({ items }: Group) => {
+    const first = groupOf.get(items[0].file_path);
+    return first === undefined || items.some((row) => groupOf.get(row.file_path) !== first);
+  };
+  return listedGroups(wider).filter(
+    (group) => groupLook(group, below) === "similar" && isNew(group)
+  );
+}
 
 /**
  * `groups` in the way of the answer. Null when the two do not fit: files have left the

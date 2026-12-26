@@ -15,7 +15,8 @@ and one photo like no other), then thirty pairs.
   5. After a reload the list opens in the way that was chosen last.
   6. The strip has room for everything it shows in windows of 1280, 1024 and 800 pixels.
   7. A list of one burst: its two pairs are decided one by one in the stricter way. The page
-     without a group offers the wider way, and that opens the whole burst. The marks stay.
+     without a group says that this is enough, and offers to compare the whole burst. Undo
+     leads back to the page. Enter in the burst keeps the mark of the first round.
 """
 from __future__ import annotations
 
@@ -33,7 +34,7 @@ from infrastructure.list_settings import LOOK_ALIKES, LOOK_ALIKES_AND_BURSTS, re
 from qa.web._invariants import open_manifest_via_picker, set_row_decision
 from qa.web._pw import PWContext
 from qa.web.testid_constants import (
-    DECIDE_KEYS_PANEL,
+    DECIDE_ENTER,
     DECIDE_MESSAGE,
     DECIDE_SUMMARY,
     DECIDE_SUMMARY_GO_ON,
@@ -58,7 +59,7 @@ from scanner.manifest import write_manifest
 
 _BURSTS, _PAIRS = 8, 30
 _CURSOR = "[data-cursor]"
-_GO_ON = "Go on with look-alikes and bursts: 1 more group to look at"
+_GO_ON = "Go on with look-alikes and bursts: 1 new group of similar photos"
 
 
 def _row(path: Path, group: str, picture: str | None, is_copy: bool, taken: str) -> ManifestRow:
@@ -226,8 +227,6 @@ def _go_on(page, db_path: str) -> None:
     page.keyboard.press("ArrowDown")
     page.keyboard.press("Enter")
     expect(page.get_by_test_id(DECIDE_VIEW)).to_be_visible()
-    if page.get_by_test_id(DECIDE_KEYS_PANEL).count():
-        page.keyboard.press("Enter")
     _decide_group(page, 1, "2", "Enter")  # Without the second picture.
     _decide_group(page, 2, "a")
     marked = _saved(db_path)
@@ -238,29 +237,28 @@ def _go_on(page, db_path: str) -> None:
     page.keyboard.press("Enter")
     expect(page.get_by_test_id(DECIDE_SUMMARY)).to_be_visible()
 
-    # The empty list behind the view offers the same; its first group gets the cursor.
+    # The whole burst opens at once, with the mark of the first round. Undo leads back.
+    _press_go_on(page, DECIDE_SUMMARY_GO_ON)
+    _expect_burst(page)
+    with page.expect_response(lambda r: "/api/grouping" in r.url and r.request.method == "POST"):
+        page.keyboard.press("u")
+    expect(page.get_by_test_id(DECIDE_SUMMARY_GO_ON)).to_have_text(_GO_ON)
+    assert _saved(db_path) == marked
+
+    # The empty list behind the view offers the same.
     page.keyboard.press("Escape")
     expect(page.get_by_test_id(MAIN_GO_ON)).to_have_text(_GO_ON)
     _press_go_on(page, MAIN_GO_ON)
-    expect(page.get_by_test_id(row_group_testid("1"))).to_contain_text("5 files")
-    page.keyboard.press("Enter")
-    expect(page.get_by_test_id(DECIDE_VIEW)).to_have_attribute("data-group", "1")
-    page.keyboard.press("Escape")
+    _expect_burst(page)
+    _decide_group(page, 1, "Enter")
+    print(f"probe_status: s87 went on to compare, saved = {_saved(db_path)}")
     assert _saved(db_path) == (LOOK_ALIKES_AND_BURSTS, marked[1])
 
-    # Back, and now from the view: the burst opens right there.
-    _choose(page, MAIN_GROUPING_LOOK_ALIKES)
-    expect(page.get_by_test_id(MAIN_GO_ON)).to_be_visible()
-    page.get_by_test_id(MAIN_STATUS_NEEDS_LOOK).click()
-    page.get_by_test_id(row_group_testid("1")).focus()
-    page.keyboard.press("Enter")
-    _decide_group(page, 1, "Enter")
-    _press_go_on(page, DECIDE_SUMMARY_GO_ON)
+
+def _expect_burst(page) -> None:
     expect(page.get_by_test_id(DECIDE_VIEW)).to_have_attribute("data-group", "1")
-    message = page.get_by_test_id(DECIDE_MESSAGE)
-    expect(message).to_have_text("Now grouping look-alikes and bursts. No mark changed.")
-    print(f"probe_status: s87 went on in the view, saved = {_saved(db_path)}")
-    assert _saved(db_path) == (LOOK_ALIKES_AND_BURSTS, marked[1])
+    expect(page.get_by_test_id(DECIDE_MESSAGE)).to_contain_text("Nothing to do here.")
+    expect(page.get_by_test_id(DECIDE_ENTER)).to_contain_text("Done, as marked")
 
 
 def run(*, base_url: str) -> None:
@@ -274,6 +272,7 @@ def run(*, base_url: str) -> None:
         with PWContext(base_url=base_url) as ctx:
             page = ctx.new_page()
             page.set_viewport_size({"width": 1280, "height": 800})
+            page.request.patch("/api/settings", data={"updates": {"ui.decide_view.keys_seen": True}})
             page.goto("/")
             open_manifest_via_picker(page, db_path, timeout=30_000)
             _there_and_back(page, db_path)

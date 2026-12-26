@@ -75,13 +75,17 @@ export const messageOf = (
 export const noteOf = (key: string): Message => messageOf("note", [text(key)]);
 
 /** In the words of the list: LIST_ENGLISH in ./english. */
-export const regroupedMessage = (way: GroupingWay): Message =>
+export const regroupedMessage = (way: GroupingWay, round: Round): Message =>
   messageOf("regrouped", [
     {
-      key: "web.toast.regrouped",
+      key: round === "left" ? "web.toast.regrouped" : "web.decide.message.regrouped_similar",
       params: { w: { key: `web.grouping.${way}_in_text`, params: {} } },
     },
   ]);
+
+/** It is about the first group after the change, and leaves with it. */
+const withoutRegrouped = (message: Message | null): Message | null =>
+  message?.kind === "regrouped" ? null : message;
 
 export const notRegroupedMessage = (isKnown: boolean): Message =>
   messageOf("failed", [
@@ -233,6 +237,7 @@ export function openGroup(
     isArmed: false,
     closeUp: null,
     history,
+    message: withoutRegrouped(session.message),
     note: group.handled
       ? messageOf("before", [text("message.decided_before")])
       : null,
@@ -247,6 +252,7 @@ export function openSummary(session: Session): Session {
     cursor: "",
     isArmed: false,
     closeUp: null,
+    message: withoutRegrouped(session.message),
     note: null,
   };
 }

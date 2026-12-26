@@ -2,7 +2,7 @@
 import { useEffect, useMemo } from "react";
 
 import { countLook } from "@/lib/needsLook";
-import { widerWays, type GroupingWay } from "@/lib/regroup";
+import { newSimilar, widerWays, type GroupingWay } from "@/lib/regroup";
 import { ifCurrent, useOtherWays } from "@/store/otherWays";
 import { useAppStore } from "@/store/useAppStore";
 
@@ -23,11 +23,17 @@ export function useWork(way: GroupingWay): Work | null {
   return useMemo(() => (groups === undefined ? null : countLook(groups, below)), [groups, below]);
 }
 
+interface WiderWay extends Work {
+  way: GroupingWay;
+  /** Those of `similar` that this way brings together and the way in use does not. */
+  fresh: number;
+}
+
 /**
- * The nearest wider way that has groups of this kind, and how many. Null: there is none,
- * or it is not known yet. Reads those ways, so use it only where the answer is shown.
+ * The wider ways, the nearest first, as far as they are known. Reads them, so use it only
+ * where the answer is shown.
  */
-export function useWider(kind: keyof Work): { way: GroupingWay; count: number } | null {
+export function useWiderWays(): readonly WiderWay[] {
   const manifest = useAppStore((s) => s.manifest);
   const ready = useOtherWays((s) => s.ready);
   const readOtherWays = useAppStore((s) => s.readOtherWays);
@@ -37,12 +43,14 @@ export function useWider(kind: keyof Work): { way: GroupingWay; count: number } 
     void readOtherWays(widerWays(grouping));
   }, [groups, grouping, readOtherWays]);
   return useMemo(() => {
+    const below = manifest.confirmBelow ?? "high";
+    const known: WiderWay[] = [];
     for (const way of widerWays(manifest.grouping)) {
-      const known = ifCurrent(ready[way], manifest);
-      if (known === null) return null;
-      const count = countLook(known.groups, manifest.confirmBelow ?? "high")[kind];
-      if (count > 0) return { way, count };
+      const wider = ifCurrent(ready[way], manifest)?.groups;
+      if (wider === undefined) break;
+      const { left, similar } = countLook(wider, below);
+      known.push({ way, left, similar, fresh: newSimilar(manifest.groups, wider, below).length });
     }
-    return null;
-  }, [manifest, ready, kind]);
+    return known;
+  }, [manifest, ready]);
 }

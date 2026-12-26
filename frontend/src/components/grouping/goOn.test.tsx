@@ -5,12 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Group } from "@/api/types";
 import {
+  changeServer,
   group,
   LIST,
   loadList,
+  look,
   openGroup,
   press,
   row,
+  server,
   setUp,
   tearDown,
   wait,
@@ -21,6 +24,8 @@ import { useDecideView } from "@/store/decideView";
 import { useOtherWays } from "@/store/otherWays";
 import { useAppStore } from "@/store/useAppStore";
 import {
+  DECIDE_ENTER,
+  DECIDE_KEEP_ALL,
   DECIDE_MESSAGE,
   DECIDE_SIMILAR_NOT_COUNTED,
   DECIDE_SUMMARY,
@@ -138,7 +143,9 @@ describe("the view, when no group is left", () => {
     await click(DECIDE_SUMMARY_GO_ON);
     expect(store().manifest.grouping).toBe(WIDE);
     expect(openGroup()).toBe("2");
-    expect(text(DECIDE_MESSAGE)).toBe("Now grouping look-alikes and bursts. No mark changed.");
+    expect(text(DECIDE_MESSAGE)).toBe(
+      "Now grouping look-alikes and bursts. No mark changed.UndoU"
+    );
     // The keys of the group work at once.
     expect(screen.getByTestId(DECIDE_VIEW)).toHaveFocus();
   });
@@ -152,11 +159,11 @@ describe("the view, when no group is left", () => {
   });
 
   it("has no such button in the widest way, or when a wider one leaves nothing", async () => {
-    lists[WIDE] = [pair(1, true), { ...burst, handled: true }, similar(3, "sea"), similar(4, "sky")];
+    lists[WIDE] = [pair(1, true), pair(2, true), similar(3, "sea")];
     await showView(WIDE);
     expect(screen.queryByTestId(DECIDE_SUMMARY_GO_ON)).toBeNull();
     expect(text(DECIDE_SIMILAR_NOT_COUNTED)).toContain(
-      "2 groups of similar photos are not counted here. Nothing has to be done in them."
+      "1 group of similar photos is not counted here. Nothing has to be done in it."
     );
     act(() => useDecideView.getState().close());
     load(STRICT);
@@ -182,6 +189,157 @@ describe("the view, when no group is left", () => {
     await act(async () => useDecideView.getState().goOnWith(WIDE));
     await wait();
     expect(openGroup()).toBe("2");
+  });
+});
+
+/** The two pairs were decided, each with a mark; the wider way puts them in one group of
+ *  photos of different moments. The app asks nothing about it. */
+const marked = (name: string) => row(name, { user_decision: "delete" });
+const joined: Group = {
+  ...group(2, [
+    row("1-1.jpg", { suggestion: "keep" }),
+    marked("1-2.jpg"),
+    row("2-1.jpg", { suggestion: "keep" }),
+    marked("2-2.jpg"),
+  ]),
+  question: null,
+  other_moments: true,
+};
+const COMPARE = "Go on with look-alikes and bursts: 2 new groups of similar photos";
+
+describe("a wider way that asks nothing, but brings photos together", () => {
+  beforeEach(() => {
+    lists = {
+      [STRICT]: [
+        group(1, [row("1-1.jpg"), marked("1-2.jpg")], true),
+        group(2, [row("2-1.jpg"), marked("2-2.jpg")], true),
+        similar(3, "sea"),
+      ],
+      [WIDE]: [{ ...similar(1, "sea") }, joined, similar(3, "sky")],
+    };
+  });
+  const goOn = async () => {
+    await showView(STRICT);
+    await click(DECIDE_SUMMARY_GO_ON);
+    changeServer(lists[WIDE]);
+  };
+
+  it("offers it after the work is done, and opens the first group that is new", async () => {
+    await showView(STRICT);
+    expect(text(DECIDE_SUMMARY)).toContain("You can stop here. If you like, go on:");
+    expect(text(DECIDE_SUMMARY_GO_ON)).toBe(COMPARE);
+    await click(DECIDE_SUMMARY_GO_ON);
+    expect(store().manifest.grouping).toBe(WIDE);
+    expect(openGroup()).toBe("2");
+    expect(text(DECIDE_MESSAGE)).toBe(
+      "Now grouping look-alikes and bursts. No mark changed. Nothing to do here.UndoU"
+    );
+    expect(screen.getByTestId(DECIDE_VIEW)).toHaveFocus();
+    // The list behind it shows the same groups when the view closes.
+    expect(store().resultView).toMatchObject({ similarOnly: true, needsLookOnly: false });
+    press("n");
+    await wait();
+    expect(openGroup()).toBe("3");
+    expect(text(DECIDE_MESSAGE)).not.toContain("Now grouping");
+  });
+
+  it("Enter in a group with marks keeps them, and A says how many it takes away", async () => {
+    await goOn();
+    expect(text(DECIDE_ENTER)).toContain("Done, as marked");
+    expect(text(DECIDE_KEEP_ALL)).toContain("Keep all, unmark 2");
+    await look();
+    press("Enter");
+    await wait();
+    const { decided } = server;
+    expect(decided).toHaveLength(1);
+    const marks = store()
+      .manifest.groups.flatMap((g) => g.items)
+      .filter((item) => item.user_decision === "delete")
+      .map((item) => item.basename);
+    expect(marks).toEqual(["1-2.jpg", "2-2.jpg"]);
+  });
+
+  it("the Enter button says what it does once the choice is changed", async () => {
+    await goOn();
+    await look();
+    press("3"); // The kept files come first.
+    await wait();
+    expect(text(DECIDE_ENTER)).toContain("Keep 3 files, mark 1 for delete");
+  });
+
+  it("a group without marks is kept as a whole", async () => {
+    await goOn();
+    press("n");
+    await wait();
+    expect(text(DECIDE_ENTER)).toContain("Keep all 2");
+    expect(text(DECIDE_KEEP_ALL)).toContain("Keep all 2");
+  });
+
+  it("Undo goes back to the page, also from a later group", async () => {
+    await goOn();
+    press("n");
+    press("u");
+    await wait();
+    expect(store().manifest.grouping).toBe(STRICT);
+    expect(text(DECIDE_SUMMARY_GO_ON)).toBe(COMPARE);
+    expect(store().resultView.similarOnly).toBe(false);
+  });
+
+  it("Undo goes back also when the last group was decided just before", async () => {
+    lists[STRICT][1] = { ...lists[STRICT][1], handled: false };
+    await showView(STRICT);
+    await look();
+    press("Enter");
+    await wait();
+    await click(DECIDE_SUMMARY_GO_ON);
+    expect(openGroup()).toBe("2");
+    press("u");
+    await wait();
+    expect(store().manifest.grouping).toBe(STRICT);
+    expect(screen.getByTestId(DECIDE_SUMMARY)).toBeInTheDocument();
+  });
+
+  it("Undo after a decision takes that decision back, and not the way", async () => {
+    await goOn();
+    press("n");
+    await look();
+    press("Enter");
+    await wait();
+    press("u");
+    await wait();
+    expect(store().manifest.grouping).toBe(WIDE);
+    expect(openGroup()).toBe("3");
+  });
+
+  it("a change that was not saved leads back to the page", async () => {
+    await showView(STRICT);
+    refusal = new Response(JSON.stringify({ detail: "locked" }), { status: 409 });
+    await click(DECIDE_SUMMARY_GO_ON);
+    expect(store().manifest.grouping).toBe(STRICT);
+    expect(screen.getByTestId(DECIDE_SUMMARY)).toBeInTheDocument();
+    expect(text(DECIDE_MESSAGE)).toContain("The grouping could not be changed.");
+    expect(store().resultView.similarOnly).toBe(false);
+  });
+
+  it("opens the view from the list, and Undo closes it again", async () => {
+    await showList(STRICT, () => store().setNeedsLookOnly(true));
+    render(<DecideView />);
+    expect(text(MAIN_GO_ON)).toBe(COMPARE);
+    await click(MAIN_GO_ON);
+    expect(openGroup()).toBe("2");
+    press("u");
+    await wait();
+    expect(screen.queryByTestId(DECIDE_VIEW)).toBeNull();
+    expect(store().manifest.grouping).toBe(STRICT);
+    expect(store().resultView.needsLookOnly).toBe(true);
+    expect(text(MAIN_GO_ON)).toBe(COMPARE);
+  });
+
+  it("offers nothing when the wider way has the same groups", async () => {
+    lists[WIDE] = lists[STRICT];
+    await showView(STRICT);
+    expect(screen.queryByTestId(DECIDE_SUMMARY_GO_ON)).toBeNull();
+    expect(text(DECIDE_SUMMARY)).not.toContain("You can stop here");
   });
 });
 

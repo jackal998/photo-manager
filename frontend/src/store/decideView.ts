@@ -29,12 +29,10 @@ import {
   messageOf,
   noteOf,
   NOT_KNOWN_GONE,
-  notRegroupedMessage,
   notKnownText,
   openGroup,
   openOrSummary,
   openSummary,
-  regroupedMessage,
   remember,
   saysNotKnown,
   undoneText,
@@ -46,6 +44,7 @@ import {
 import { markOf, type Choice, type DecideGroup } from "@/lib/decide/types";
 import type { GroupingWay } from "@/lib/regroup";
 import { isKeysPanelClosed } from "./decideKeysPanel";
+import { createGoOn, type From } from "./decideGoOn";
 import { createLooked, type Seen } from "./decideLooked";
 import { decidedAgain, undoNow } from "./groupDecision";
 import type { GroupDecisionResult, UndoOpts } from "./types";
@@ -88,11 +87,13 @@ export interface DecideView {
   session: Session;
   /** The list goes to this group when the view has closed. */
   returnTo: number | null;
+  /** Where "Go on with ..." was pressed. Null: not in this session of the view. */
+  cameFrom: From | null;
 
   /** Open at this group if it is one of the round or handled, or else at the first one
    *  left. Not while a list is loading: another one may be on its way. */
   open(groupNumber: number | null, round?: Round): void;
-  /** From the page without a group: group the list in this way, and open the first group. */
+  /** No group is left: group the list in this wider way, and open the first group of it. */
   goOnWith(way: GroupingWay): Promise<void>;
   close(): void;
   listReturned(): void;
@@ -295,9 +296,20 @@ export const useDecideView = create<DecideView>()((set, get) => {
   function leaveList(): void {
     asked = null;
     undoable = null;
-    set({ returnTo: null });
+    set({ returnTo: null, cameFrom: null });
     step((now) => ({ ...CLOSED, opening: now.opening + 1 }));
   }
+
+  const wider = createGoOn({
+    session,
+    step,
+    open: (groupNumber, round) => get().open(groupNumber, round),
+    close: () => get().close(),
+    index: currentIndex,
+    openFirstLeft,
+    cameFrom: () => get().cameFrom,
+    setCameFrom: (cameFrom) => set({ cameFrom }),
+  });
 
   // Before anything is drawn: the numbers here are always those of the list shown.
   useAppStore.subscribe(({ manifest: now }, { manifest: before }) => {
@@ -319,6 +331,7 @@ export const useDecideView = create<DecideView>()((set, get) => {
   return {
     session: CLOSED,
     returnTo: null,
+    cameFrom: null,
 
     open(groupNumber, round = "left") {
       const { manifest, groupDecision } = useAppStore.getState();
@@ -348,32 +361,10 @@ export const useDecideView = create<DecideView>()((set, get) => {
       });
     },
 
-    async goOnWith(way) {
-      const { path: list } = useAppStore.getState().manifest;
-      const isThere = () => useAppStore.getState().manifest.grouping === way;
-      const openFirst = () =>
-        step((now) => ({ ...openFirstLeft(now), message: regroupedMessage(way) }));
-      const saving = useAppStore.getState().changeGrouping(way);
-      const wasAtOnce = isThere();
-      if (wasAtOnce) openFirst();
-      await saving;
-      const { manifest } = useAppStore.getState();
-      if (manifest.path !== list || !session().isOpen) return;
-      if (!isThere()) {
-        const isKnown = !manifest.error?.startsWith("Grouping not known");
-        step((now) => {
-          // The groups of before are back, and the one that was opened is decided in them.
-          const isLeft = now.group !== null && currentIndex().isLeft(now.group);
-          const stands = isLeft ? now : openFirstLeft(now);
-          return { ...stands, message: notRegroupedMessage(isKnown), note: null };
-        });
-      } else if (!wasAtOnce && session().group === null) {
-        openFirst();
-      }
-    },
+    goOnWith: wider.goOnWith,
 
     close() {
-      set({ returnTo: lastShown(session()) });
+      set({ returnTo: lastShown(session()), cameFrom: null });
       step(closed);
     },
 
@@ -405,6 +396,7 @@ export const useDecideView = create<DecideView>()((set, get) => {
     },
 
     undo(opts) {
+      if (wider.undo()) return;
       const { groupDecision, undoGroupDecision } = useAppStore.getState();
       if (groupDecision === null || groupDecision.undoing) return;
       const { id, manifestPath } = groupDecision;

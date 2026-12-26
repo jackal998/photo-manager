@@ -451,6 +451,9 @@ web:
     go_on_plural: "改用「{w}」繼續：還有 {n} 組要看"
     not_counted_singular: "另有 1 組相似照片沒有計入，這些不用處理。"
     not_counted_plural: "另有 {n} 組相似照片沒有計入，這些不用處理。"
+    may_go_on: "看到這裡就可以了。如果想把更多一起拍的照片放在同一組比較、自己挑選，也可以繼續。這些照片建議全部保留。"
+    compare_singular: "改用「{w}」繼續：新組成 1 組相似照片"
+    compare_plural: "改用「{w}」繼續：新組成 {n} 組相似照片"
     wider_similar_singular: "依「{w}」分組時有 1 組。"
     wider_similar_plural: "依「{w}」分組時有 {n} 組。"
     group_by: "改用「{w}」分組"
@@ -1082,6 +1085,7 @@ web:
     message:
       nothing_yet: "按下 Enter 之前，不會標記任何檔案。"
       similar: "在不同時刻拍的照片。這裡不用處理。"
+      regrouped_similar: "已改依「{w}」分組。標記沒有改變，這裡也不用處理。"
       split: "群組 {g}：保留 {kept}，{marked}已標記為刪除。"
       all_kept: "群組 {g}：{kept}全部保留，沒有標記。"
       none_kept: "群組 {g}：沒有保留檔案，{marked}已標記為刪除。"

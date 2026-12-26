@@ -4,7 +4,7 @@
 // and only in the part they belong to: "Keep 1 file + 1 clip, mark 1 for
 // delete". Pictures plus clips is always the number of rows in the list.
 
-import { isUnchanged, savedChoice } from "./choice";
+import { isAsSaved, isUnchanged, noneKept, savedChoice } from "./choice";
 import { clipMarks, lockedClipsLeftAlone, splitClips } from "./clips";
 import { text, type Text } from "./text";
 import type { Choice, DecideGroup, DecideRow, Mark } from "./types";
@@ -70,6 +70,25 @@ export function enterText(
 export function keepAllText(items: readonly DecideRow[]): Text {
   const all: Choice = new Map();
   return text("keep_all", { count: count(tally(items, all).kept) });
+}
+
+/**
+ * The two buttons of a group of similar photos that holds marks, in the words of the
+ * list. Null: it holds none, and the buttons say what they always say.
+ */
+export function markedTexts(
+  group: DecideGroup,
+  choice: Choice
+): { enter: Text | null; keepAll: Text } | null {
+  const n = group.items.filter((row) => row.user_decision === "delete").length;
+  if (n === 0 || group.handled) return null;
+  return {
+    enter:
+      isAsSaved(group, choice) && !noneKept(choice)
+        ? { key: "web.tree.done_as_marked", params: {} }
+        : null,
+    keepAll: { key: "web.tree.keep_all_unmark", params: { n } },
+  };
 }
 
 /**
