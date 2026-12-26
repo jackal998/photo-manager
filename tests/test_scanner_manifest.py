@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from infrastructure import decision_log
 from scanner.dedup import ManifestRow
 from scanner.manifest import write_manifest, print_summary
 
@@ -341,6 +342,36 @@ class TestWriteManifest:
                 "SELECT source_path FROM migration_manifest"
             ).fetchall()]
         assert paths == ["/a.jpg"]
+
+
+class TestMarksOfTheScan:
+    def test_no_mark_reads_the_whole_table(self, tmp_path):
+        """Catches: the write takes 200 s for 40,000 files, because each of 20,000 marks
+        looks for its file in all rows."""
+        rows = [_row(f"/a/{i}.jpg", "EXACT") for i in range(3)]
+        statements: list[str] = []
+        connect = sqlite3.connect
+
+        def traced(*args, **kwargs):
+            conn = connect(*args, **kwargs)
+            conn.set_trace_callback(statements.append)
+            return conn
+
+        out = tmp_path / "manifest.sqlite"
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr("scanner.manifest.sqlite3.connect", traced)
+            write_manifest(rows, out, keepers={"/a/0.jpg"}, non_keepers_for_delete={"/a/1.jpg"})
+
+        marks = [s for s in statements if "SET user_decision" in s and not s.startswith("--")]
+        assert len(marks) == 2
+        with sqlite3.connect(out) as conn:
+            assert dict(conn.execute("SELECT source_path, user_decision FROM migration_manifest")) == {
+                "/a/0.jpg": "", "/a/1.jpg": "delete", "/a/2.jpg": ""
+            }
+            decision_log._prepare_snapshot(conn)
+            for mark in marks:
+                plan = " ".join(step[3] for step in conn.execute(f"EXPLAIN QUERY PLAN {mark}"))
+                assert "SCAN migration_manifest" not in plan
 
 
 # ── print_summary ──────────────────────────────────────────────────────────
