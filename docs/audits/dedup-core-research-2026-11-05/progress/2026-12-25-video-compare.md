@@ -30,7 +30,9 @@
   video that is not part of a Live Photo has to be read.
 - **Decoder:** the app has none that is enough. pillow-heif brings HEVC only, many copies
   are H.264. PyAV 18.1.1 reads both; its Windows wheel is 29 MB. It would be a new runtime
-  dependency, so the owner decides.
+  dependency, so the owner decides. **Correction (2026-12-26):** the app does have one. The
+  packaged app carries ffmpeg for playing videos (#854). It gives the same pictures within
+  one grey level in the same time, so the comparison uses that and PyAV was not added.
 - **First run on real videos, limits unchanged:** no two different videos were called the
   same. Of 20 copies made from real videos 16 were found, 19 were asked for. Two misses are
   screens or skies where almost nothing moves; they stay "not shown to be the same". Two

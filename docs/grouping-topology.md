@@ -30,6 +30,7 @@ Grouping runs in `scanner/dedup.py::classify` as the last pass,
   afterwards (`_join_shots`). They give no row a verdict. GROUPING "22" asks the same question, with
   stricter limits, for hashes further apart and for dark pictures (`_far_candidates`). GROUPING "23" changes no edge:
   it only turns an EXACT row into REVIEW when the camera's clock shows another shot.
+  GROUPING "24" joins two videos of one recording in the same way (`same_videos`, `scanner/video_look.py`).
 - **pair edges** (`_collect_pair_edges`) for a Live Photo still and its video.
   GROUPING "10": a filename never creates an edge. An edge exists only when a
   video and another file of the same capture carry the same Apple

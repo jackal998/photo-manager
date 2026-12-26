@@ -258,6 +258,13 @@ code decides it, and which test or scenario pins it.
 - **Pins:** `tests/test_other_shot.py::test_another_shot_is_similar_and_never_marked`, `tests/test_other_shot.py::test_a_copy_with_another_date_stays_exact`, `tests/test_other_shot.py::test_equal_picture_data_outranks_the_dates`, `tests/test_other_shot.py::test_no_proof_of_two_shots`, `tests/test_other_shot.py::test_which_digits_name_another_moment`, `tests/test_other_shot.py::test_the_new_name_adds_no_delete_mark`, `tests/test_other_shot.py::test_a_marked_copy_of_the_kept_file_stays_exact`
 - **Status:** pinned
 
+### R-SCAN-20 — Videos of one recording share a group, and that never makes a file a delete candidate
+
+- **Rule:** Two videos whose files differ share one group when their lengths differ by at most 0.25 s, all five compared places look alike, and what moves at them is alike. A second take of the same scene, a video in which nothing moves and a video that cannot be read in full join nothing. A clip of a Live Photo is not compared. The pair gets no duplicate verdict: only byte-identical copies in the group can be marked, and one file of every content stays. It merges groups and never splits one. Takes effect at the next scan.
+- **Owning code:** `scanner/video_look.py::same_recordings`, `core/app_service/video_pass.py::videos_to_compare`, `scanner/dedup.py::_join_shots`, `core/services/auto_select.py::_protected_rows`
+- **Pins:** `tests/test_video_look.py::test_a_copy_saved_again_is_the_same_recording`, `tests/test_video_look.py::test_a_second_take_from_the_same_tripod_is_not`, `tests/test_video_look.py::test_two_takes_in_which_nothing_moves_are_not`, `tests/test_video_pass.py::test_equal_files_are_read_once_and_live_clips_never`, `tests/test_dedup_same_video.py::test_groups_of_equal_files_go_in_whole`, `tests/test_dedup_same_video.py::test_only_equal_files_are_ever_marked`
+- **Status:** pinned
+
 ### R-SCAN-16 — A smaller copy without a date is named for the review and never marked
 
 - **Rule:** With auto-select on, a near-duplicate without a capture date is compared with the kept file of its group when that file is a camera photo (make, model and exposure time in its EXIF), is dated, and has more pixels and more bytes. When the two show the same, the row's reason says that it looks like a smaller copy. Its action and confidence do not change, so nothing marks it: two versions of one photo that differ only in a tiny detail can pass. Not compared: screenshots, receipts and scans, damaged, transparent or animated files, a copy that also carries a motion clip or a second picture, a copy below 512 or above 2,560 pixels, more than 8 bits per colour, videos, RAW files, and a photo with its own Live video.
