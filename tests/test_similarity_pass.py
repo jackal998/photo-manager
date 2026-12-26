@@ -8,13 +8,20 @@ was never measured.
 
 from __future__ import annotations
 
+import sqlite3
+import weakref
+from contextlib import closing
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance
 
+from core.app_service.review_service import group_by, load_review
 from core.app_service.similarity_pass import apply_similarity_to_rows
+from infrastructure.list_settings import LOOK_ALIKES, LOOK_ALIKES_AND_BURSTS
 from scanner.dedup import HashResult, ManifestRow
+from scanner.manifest import write_manifest
+from scanner.similarity import Signature
 from scanner.thumb_store import ThumbBytes
 from scanner.thumbnail import thumbnail_from_image
 from scanner.walker import FileRecord
@@ -172,3 +179,118 @@ class TestMeasuredGroup:
 
         assert dark.similarity is None
         assert measured == 0
+
+
+class TestBothWaysOfGrouping:
+    """A burst of two pictures, each with a darker copy."""
+
+    def _burst(self) -> tuple[list[ManifestRow], list[HashResult]]:
+        rows, hashes = [], []
+        for name, seed, score in (("a", 6, 0.9), ("b", 7, 0.6)):
+            picture = _scene(seed)
+            for copy, action, thumb in (
+                (name, "", _thumb(picture)),
+                (f"{name}_dark", "REVIEW_DUPLICATE", _thumb(_darker(picture))),
+            ):
+                path = f"/p/{copy}.jpg"
+                row = _row(path, action, copy, score=score)
+                row.content_group_id = f"/p/{name}.jpg"
+                rows.append(row)
+                hashes.append(_hashed(path, copy, thumb))
+                score -= 0.1
+        return rows, hashes
+
+    @staticmethod
+    def _shown(manifest: Path, way: str) -> dict[str, dict]:
+        load_review(str(manifest))  # brings the file to the current schema
+        # A window shows the short answer to a change, and a new one reads the list.
+        short, whole = (
+            {row["basename"]: row["similarity"] for group in answer["groups"] for row in group["items"]}
+            for answer in (group_by(str(manifest), way), load_review(str(manifest)))
+        )
+        assert short == whole
+        return whole
+
+    def test_each_group_shows_how_alike_its_own_files_look(self, tmp_path):
+        """The files of a part once had a number against a Ref that is in another
+        group, so the whole part showed dashes."""
+        rows, hashes = self._burst()
+        assert apply_similarity_to_rows(rows, hashes) == 3
+        manifest = tmp_path / "list.sqlite"
+        write_manifest(rows, manifest)
+
+        wide = self._shown(manifest, LOOK_ALIKES_AND_BURSTS)
+        strict = self._shown(manifest, LOOK_ALIKES)
+        assert wide["a.jpg"]["kind"] == strict["a.jpg"]["kind"] == "ref"
+        assert wide["a_dark.jpg"] == strict["a_dark.jpg"]
+        assert wide["b.jpg"]["kind"] == "passenger"
+        assert strict["b.jpg"] == {"kind": "ref", "percent": None}
+        assert strict["b_dark.jpg"]["kind"] == "percent"
+        assert wide["b_dark.jpg"]["percent"] < strict["b_dark.jpg"]["percent"] < 99
+
+    def test_a_list_of_an_older_version_shows_a_dash_and_no_wrong_number(self, tmp_path):
+        rows, hashes = self._burst()
+        apply_similarity_to_rows(rows, hashes)
+        manifest = tmp_path / "list.sqlite"
+        write_manifest(rows, manifest)
+        with closing(sqlite3.connect(manifest)) as db:
+            db.execute("ALTER TABLE migration_manifest DROP COLUMN look_alike_similarity")
+            db.commit()
+
+        strict = self._shown(manifest, LOOK_ALIKES)
+        assert strict["b_dark.jpg"] == {"kind": "none", "percent": None}
+        assert strict["a_dark.jpg"]["kind"] == "percent"
+
+    def test_a_part_that_is_alone_in_its_group_by_now_keeps_its_numbers(self, tmp_path):
+        """The short answer once left it out, as a group that is the same in both ways, and
+        the window went on to show the dash of the wide way."""
+        rows, hashes = self._burst()
+        apply_similarity_to_rows(rows, hashes)
+        manifest = tmp_path / "list.sqlite"
+        write_manifest(rows, manifest)
+        load_review(str(manifest))  # brings the file to the current schema
+        with closing(sqlite3.connect(manifest)) as db:
+            db.execute(
+                "UPDATE migration_manifest SET outcome = 'deleted' WHERE content_group_id = '/p/a.jpg'"
+            )
+            db.commit()
+
+        assert self._shown(manifest, LOOK_ALIKES)["b_dark.jpg"]["kind"] == "percent"
+        # Its Ref is another one than the numbers of the wide way are against.
+        assert self._shown(manifest, LOOK_ALIKES_AND_BURSTS)["b_dark.jpg"]["percent"] is None
+
+    def test_a_long_burst_needs_no_more_memory_than_a_short_one(self, monkeypatch):
+        """Every signature of a group was once kept: 2 MB for each photo of a burst."""
+        alive: weakref.WeakSet[Signature] = weakref.WeakSet()
+        most = 0
+        original = Signature.from_image.__func__
+
+        def counted(cls, image):
+            nonlocal most
+            signature = original(cls, image)
+            alive.add(signature)
+            most = max(most, len(alive))
+            return signature
+
+        monkeypatch.setattr(Signature, "from_image", classmethod(counted))
+        rows, hashes = [], []
+        for number in range(12):
+            path = f"/p/{number}.jpg"
+            row = _row(path, "", str(number), score=1 - number / 100)
+            row.content_group_id = f"part {number // 4}"
+            rows.append(row)
+            hashes.append(_hashed(path, str(number), _thumb(_scene(number))))
+        assert apply_similarity_to_rows(rows, hashes) == 11
+        # The Ref of the burst, the Ref of the part, the file itself, and one going away.
+        assert most <= 4
+
+    def test_a_part_whose_ref_was_not_measured_shows_a_dash(self, tmp_path):
+        """The other files of the part have a number against the Ref of the whole
+        group, which must not be shown as one against this Ref."""
+        rows, hashes = self._burst()
+        hashes[2] = _hashed("/p/b.jpg", "b", None)
+        apply_similarity_to_rows(rows, hashes)
+        manifest = tmp_path / "list.sqlite"
+        write_manifest(rows, manifest)
+
+        assert self._shown(manifest, LOOK_ALIKES)["b_dark.jpg"] == {"kind": "none", "percent": None}

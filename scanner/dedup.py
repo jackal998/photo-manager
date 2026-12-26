@@ -289,6 +289,9 @@ class ManifestRow:
     # and groups whose Ref has none. Persisted
     # (``similarity`` column).
     similarity: int | None = None
+    # The same number against the Ref of the row's look-alike group, only where that
+    # is another file than the Ref of the whole group. Persisted.
+    look_alike_similarity: int | None = None
     # GROUPING 20: set only on the rows of a group that a burst or a moved camera
     # (GROUPING 21, 22) joined. Rows
     # with the same value are the ones the pictures alone would have grouped (a

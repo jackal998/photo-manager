@@ -12,24 +12,34 @@ from __future__ import annotations
 import io
 from collections import defaultdict
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 
 from PIL import Image
 
 from core.app_service.review_view import pick_ref_winner
 from scanner.dedup import HashResult, ManifestRow
+from scanner.look_alikes import look_alike_groups_of_scan
 from scanner.similarity import Signature, percent, similarity
 
 
-def _signature(hashed: HashResult) -> Signature | None:
+def _signature(hashed: HashResult | None) -> Signature | None:
     """The signature read from a row's thumbnail, or ``None`` when the
     thumbnail cannot be read back or decoded. Such a row gets no number."""
-    if hashed.thumb is None:
+    if hashed is None or hashed.thumb is None:
         return None
     try:
         with Image.open(io.BytesIO(hashed.thumb.bytes())) as thumbnail:
             return Signature.from_image(thumbnail)
     except (OSError, ValueError, IndexError, RuntimeError):
         return None
+
+
+@dataclass(frozen=True)
+class _Ref:
+    """What the numbers of a group are against. Without a signature there are none."""
+
+    row: ManifestRow
+    signature: Signature | None
 
 
 def apply_similarity_to_rows(
@@ -47,14 +57,20 @@ def apply_similarity_to_rows(
     group were taken against this very picture. Rows without a thumbnail
     (video, a picture that did not decode) and every row of a group whose
     Ref has no thumbnail keep ``None``.
+    The look-alike groups inside a group (``infrastructure/list_settings.py``) get
+    ``row.look_alike_similarity`` in the same way, each against its own Ref. The one that
+    has the Ref of the whole group gets none: its numbers would be the same.
     Stops early, leaving the remaining groups unmeasured, once ``cancelled()``.
     ``progress`` hears how many of the grouped rows are dealt with, after each group.
     """
     hashed_by_path = {str(h.record.path): h for h in hash_results}
-    groups: dict[str, list[ManifestRow]] = defaultdict(list)
-    for row in rows:
+    rows = list(rows)
+    stricter = look_alike_groups_of_scan(rows)
+    groups: dict[str, list[tuple[ManifestRow, str]]] = defaultdict(list)
+    for i, row in enumerate(rows):
         if row.group_id:
-            groups[row.group_id].append(row)
+            part = stricter.get(i) or row.content_group_id or row.group_id
+            groups[row.group_id].append((row, part))
     measured = done = 0
     total = sum(map(len, groups.values()))
     for members in groups.values():
@@ -62,23 +78,52 @@ def apply_similarity_to_rows(
             break
         progress(done, total)
         done += len(members)
-        ref = pick_ref_winner(members)
-        ref_hashed = hashed_by_path.get(ref.source_path) if ref is not None else None
-        ref_signature = _signature(ref_hashed) if ref_hashed is not None else None
-        if ref_signature is None:
-            continue
-        ref.similarity = percent(1.0, identical=True)
-        for row in members:
-            hashed = hashed_by_path.get(row.source_path)
-            if row is ref or hashed is None:
-                continue
-            if hashed.sha256 == ref_hashed.sha256:
-                row.similarity = percent(1.0, identical=True)
-            else:
-                signature = _signature(hashed)
-                if signature is None:
-                    continue
-                row.similarity = percent(similarity(ref_signature, signature), identical=False)
-            measured += 1
+        parts: dict[str, list[ManifestRow]] = defaultdict(list)
+        for row, part in members:
+            parts[part].append(row)
+        ref = _ref_of([row for row, _ in members], hashed_by_path)
+        for files in parts.values():
+            part_ref = None
+            if len(files) > 1 and (ref is None or not any(row is ref.row for row in files)):
+                part_ref = _ref_of(files, hashed_by_path)
+            for row in files:
+                numbers = _numbers(row, (ref, part_ref), hashed_by_path)
+                if numbers[0] is not None:
+                    row.similarity = numbers[0]
+                    measured += ref is not None and row is not ref.row
+                if numbers[1] is not None:
+                    row.look_alike_similarity = numbers[1]
     progress(done, total)
     return measured
+
+
+def _ref_of(rows: list[ManifestRow], hashed_by_path: dict[str, HashResult]) -> _Ref | None:
+    row = pick_ref_winner(rows)
+    return None if row is None else _Ref(row, _signature(hashed_by_path.get(row.source_path)))
+
+
+def _numbers(
+    row: ManifestRow, refs: tuple[_Ref | None, ...], hashed_by_path: dict[str, HashResult]
+) -> list[int | None]:
+    """The number of ``row`` against each of ``refs``, or None where there is none.
+
+    A signature takes about 2 MB, so only those of the Refs are kept: a burst can have
+    hundreds of files. The thumbnail of ``row`` is read once, and only when it is needed.
+    """
+    numbers: list[int | None] = []
+    own: Signature | None = None
+    is_read = False
+    for ref in refs:
+        if ref is None or ref.signature is None:
+            numbers.append(None)
+        elif row is ref.row or row.source_hash == ref.row.source_hash:
+            numbers.append(percent(1.0, identical=True))
+        else:
+            if not is_read:
+                kept = next((other for other in refs if other is not None and other.row is row), None)
+                own = _signature(hashed_by_path.get(row.source_path)) if kept is None else kept.signature
+                is_read = True
+            numbers.append(
+                None if own is None else percent(similarity(ref.signature, own), identical=False)
+            )
+    return numbers

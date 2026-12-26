@@ -63,6 +63,7 @@ from infrastructure.list_settings import (
     ensure_list_settings,
     group_key,
     read_grouping,
+    similarity_column,
     write_grouping,
 )
 from infrastructure.utils import get_exif_datetime_original, get_filesystem_creation_datetime
@@ -92,7 +93,8 @@ WHERE  outcome = '' AND group_id <> ''
 
 # Which groups are there, in every way of grouping, without what is in them.
 _GROUP_KEYS_SQL = """
-SELECT source_path, group_id, {key}, user_decision, {parts}
+SELECT source_path, group_id, {key}, user_decision, {parts},
+       look_alike_similarity IS NOT NULL
 FROM   migration_manifest
 WHERE  outcome = '' AND group_id <> ''
 """
@@ -138,7 +140,7 @@ SELECT id, source_path, source_label, group_id, hamming_distance, reason,
        match_confidence,
        -- How alike the row and its group's Ref look (0-100), measured at the
        -- end of the scan; NULL in older manifests and for unmeasured rows.
-       similarity,
+       {similarity},
        -- GROUPING 20: which rows of a burst-joined group are one picture's copies.
        content_group_id,
        -- SHA-256 of the file: which rows are the same file as the group's Ref.
@@ -228,6 +230,9 @@ _MIGRATIONS = [
     # 1 = the user decided the whole group. Set on every row of the group, hidden
     # ones too. An older manifest and a new scan start with no group decided.
     ("group_handled", "INTEGER NOT NULL DEFAULT 0"),
+    # ``similarity`` for the look-alike group of the row, where that has another Ref.
+    # Nullable, no DEFAULT: an older manifest has the number of the whole group only.
+    ("look_alike_similarity", "INTEGER"),
 ]
 
 # #433 — drop the legacy ``dest_path`` column and migrate ``action='MOVE'``
@@ -279,6 +284,8 @@ _POST_DROP_COLUMNS = (
     "group_handled",
     # Same trap as #820. Added by _add_look_alike_groups.
     "look_alike_group_id",
+    # Same trap as #820. Keep in step with _MIGRATIONS.
+    "look_alike_similarity",
 )
 
 _UPDATE_LOCK_SQL = f"""
@@ -442,6 +449,7 @@ def _drop_move_dest_path(conn: sqlite3.Connection) -> None:
             content_group_id TEXT,
             group_handled    INTEGER NOT NULL DEFAULT 0,
             look_alike_group_id TEXT,
+            look_alike_similarity INTEGER,
             is_locked        INTEGER NOT NULL DEFAULT 0,
             outcome          TEXT    NOT NULL DEFAULT ''
         );
@@ -639,6 +647,11 @@ def _records(
                 yield record
             except Exception as exc:  # pylint: disable=broad-exception-caught
                 logger.warning("Skipping {}: {}", row[1], exc)
+
+
+def _load_sql(way: str, only: str = "") -> str:
+    """_LOAD_ALL_SQL for one way of grouping."""
+    return _LOAD_ALL_SQL.format(key=group_key(way), similarity=similarity_column(way), only=only)
 
 
 def _photo_record(row: tuple, group_number: int) -> PhotoRecord:
@@ -1386,8 +1399,7 @@ class ManifestRepository:
         self.reconcile_skip_directory_rows(manifest_path)
         conn = _connect(manifest_path)
         try:
-            key = group_key(grouping or read_grouping(conn))
-            all_rows = conn.execute(_LOAD_ALL_SQL.format(key=key, only="")).fetchall()
+            all_rows = conn.execute(_load_sql(grouping or read_grouping(conn))).fetchall()
             skipped_photos = _live_photos(conn.execute(_SKIPPED_LIVE_SQL))
         finally:
             conn.close()
@@ -1411,9 +1423,12 @@ class ManifestRepository:
             sql = _GROUP_KEYS_SQL.format(key=group_key(way), parts=group_key(LOOK_ALIKES))
             rows = conn.execute(sql).fetchall()
             parts: dict[str, set[str]] = defaultdict(set)
-            for _, wide, _, _, part in rows:
+            # One part can be all that is left of a group, and still have its own numbers.
+            split: set[str] = set()
+            for _, wide, _, _, part, has_own_number in rows:
                 parts[wide].add(part)
-            split = {wide for wide, names in parts.items() if len(names) > 1}
+                if has_own_number or len(parts[wide]) > 1:
+                    split.add(wide)
             numbers: list[int] = []
             total_groups = total_files = 0
             keys = (_Row(row[1], row[2], row[3], row) for row in rows)
@@ -1429,8 +1444,7 @@ class ManifestRepository:
             for start in range(0, len(names), _PATH_CHUNK):
                 some = names[start : start + _PATH_CHUNK]
                 only = f"AND group_id IN ({', '.join('?' * len(some))})"
-                sql = _LOAD_ALL_SQL.format(key=group_key(way), only=only)
-                full += conn.execute(sql, some).fetchall()
+                full += conn.execute(_load_sql(way, only), some).fetchall()
             skipped_photos = _live_photos(conn.execute(_SKIPPED_LIVE_SQL))
         finally:
             conn.close()

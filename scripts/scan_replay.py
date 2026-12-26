@@ -22,7 +22,7 @@ checkout. What it prints holds no path and no file name, errors included.
 A replay sees a change in grouping, scoring and marking (``decide_and_write`` in
 ``core/app_service/scan_runner.py``). It does not see one in reading, hashing or
 EXIF: that needs a new export. Two things are left out because they need the photos:
-the ``similarity`` number, and the hint on a small copy, which ``compare`` counts
+the similarity numbers, and the hint on a small copy, which ``compare`` counts
 apart. Neither marks a file.
 """
 from __future__ import annotations
@@ -314,7 +314,7 @@ def replay(facts: Path, out: Path, cancel: _CancelToken) -> int:
 # --- Compare ----------------------------------------------------------------------
 
 # Read from the photos, which a replay does not open.
-_NOT_COMPARED = frozenset({"similarity"})
+_NOT_COMPARED = frozenset({"similarity", "look_alike_similarity"})
 
 
 def _way(path: Path) -> str:

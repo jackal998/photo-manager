@@ -9,7 +9,7 @@ from pathlib import Path
 from infrastructure import decision_log
 from infrastructure.list_settings import write_grouping
 from scanner.dedup import ManifestRow
-from scanner.look_alikes import Member, look_alike_groups
+from scanner.look_alikes import look_alike_groups_of_scan
 
 # Owned here since A5: the only user is the fresh temp DB write in
 # write_manifest, where nothing can be locked yet. Every other decision write
@@ -51,7 +51,8 @@ CREATE TABLE IF NOT EXISTS migration_manifest (
     similarity       INTEGER,
     content_group_id TEXT,
     group_handled    INTEGER NOT NULL DEFAULT 0,
-    look_alike_group_id TEXT
+    look_alike_group_id TEXT,
+    look_alike_similarity INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_source_hash ON migration_manifest(source_hash);
 CREATE INDEX IF NOT EXISTS idx_phash       ON migration_manifest(phash);
@@ -67,8 +68,9 @@ INSERT INTO migration_manifest
      pixel_width, pixel_height,
      exif_tag_count, gps_present, xmp_derived, score,
      subsec_time_original, offset_time_original, match_confidence, phash_quality,
-     content_identifier, similarity, content_group_id, look_alike_group_id)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?,  ?, ?, ?, ?, ?, ?,  ?, ?, ?, ?,  ?, ?, ?, ?,  ?, ?, ?, ?)
+     content_identifier, similarity, content_group_id, look_alike_group_id,
+     look_alike_similarity)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?,  ?, ?, ?, ?, ?, ?,  ?, ?, ?, ?,  ?, ?, ?, ?,  ?, ?, ?, ?,  ?)
 """
 
 
@@ -157,10 +159,7 @@ def write_manifest(
         conn.executescript(_DDL)
         conn.executescript(decision_log.DDL)
         decision_log.insert_carried(conn, carried_log)
-        look_alikes = look_alike_groups(
-            Member(i, r.source_path, r.group_id, r.content_group_id, r.content_identifier)
-            for i, r in enumerate(rows)
-        )
+        look_alikes = look_alike_groups_of_scan(rows)
         conn.executemany(
             _INSERT,
             [
@@ -191,6 +190,7 @@ def write_manifest(
                     r.similarity,
                     r.content_group_id,
                     look_alikes.get(i),
+                    r.look_alike_similarity,
                 )
                 for i, r in enumerate(rows)
             ],

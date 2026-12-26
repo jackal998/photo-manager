@@ -25,6 +25,13 @@ _GROUP_KEY = {
     LOOK_ALIKES_AND_BURSTS: "group_id",
 }
 
+# How alike a row and the Ref of its group look, in each way. A look-alike group with the
+# Ref of the whole group has no number of its own, nor has a list of an older version.
+_SIMILARITY = {
+    LOOK_ALIKES: "COALESCE(look_alike_similarity, similarity)",
+    LOOK_ALIKES_AND_BURSTS: "similarity",
+}
+
 _CREATE = """
 CREATE TABLE IF NOT EXISTS list_settings (
     key   TEXT PRIMARY KEY,
@@ -65,3 +72,8 @@ def write_grouping(conn: sqlite3.Connection, way: str) -> None:
 def group_key(way: str) -> str:
     """The SQL expression that names a row's group in this way."""
     return _GROUP_KEY[way]
+
+
+def similarity_column(way: str) -> str:
+    """The SQL expression for a row's similarity in this way."""
+    return _SIMILARITY[way]
