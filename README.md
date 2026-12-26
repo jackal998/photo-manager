@@ -555,7 +555,9 @@ SQL update — ~1–3 seconds for 100k rows, zero file I/O.
   `content_group_id` records which rows of such a group are copies of one picture; `NULL`
   in every other group and in manifests scanned before the column. `look_alike_group_id`
   is set where the stricter way of grouping needs another group than that, so that a Live
-  Photo and its clip stay together; an older manifest gets it when it is opened
+  Photo and its clip stay together; an older manifest gets it when it is opened.
+  `look_alike_similarity` is the similarity number of that way, set where its group has
+  another Ref than the whole group; an older manifest has none and shows a dash there
 - **Decided groups** — `group_handled` is 1 on every row of a group the user has decided as a
   whole, 0 in a new scan and in older manifests
 - **Keep-worthiness scoring** — composite score in `[0.0, 1.0]` per file (#187);

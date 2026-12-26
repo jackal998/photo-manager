@@ -10,9 +10,12 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from scanner.media import is_video
+
+if TYPE_CHECKING:
+    from scanner.dedup import ManifestRow
 
 # Starts the name of a part that is one Live Photo and nothing else: one photo is no group.
 ALONE = "alone:"
@@ -39,6 +42,14 @@ def look_alike_groups(rows: Iterable[Member]) -> dict[int, str]:
         if any(one.capture for one in members):
             found.update(_keep_captures_whole(members))
     return found
+
+
+def look_alike_groups_of_scan(rows: Iterable[ManifestRow]) -> dict[int, str]:
+    """The same for the rows of a scan, by their place in ``rows``."""
+    return look_alike_groups(
+        Member(i, r.source_path, r.group_id, r.content_group_id, r.content_identifier)
+        for i, r in enumerate(rows)
+    )
 
 
 def _keep_captures_whole(members: list[Member]) -> dict[int, str]:
