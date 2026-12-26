@@ -73,6 +73,12 @@ describe("which switch a group is under", () => {
     expect(groupLook({ ...similar(1), handled: true }, "high")).toBe("handled");
   });
 
+  it("does not call a group similar that the user only leaves to the app", () => {
+    const undated = { ...similar(1), question: "medium" as const };
+    expect(groupLook(undated, "high")).toBe("left");
+    expect(groupLook(undated, "medium")).toBe("none");
+  });
+
   it("does not ask any more when the window took the unsure file out", () => {
     const sure = { ...open(1), items: [row("/p/1a.jpg", { confidence_level: null })] };
     expect(groupLook(sure, "high")).toBe("none");
@@ -112,6 +118,31 @@ it("one switch at a time, with the line that says there is nothing to do", async
   fireEvent.click(screen.getByTestId(MAIN_STATUS_SIMILAR));
   fireEvent.click(screen.getByTestId(MAIN_STATUS_DECIDE));
   expect(openGroup()).toBe("2");
+});
+
+it("says so when a sure copy is not marked yet", async () => {
+  const copy = shot("/p/2c.jpg", "2026-04-01T10:15:02", { suggestion: "delete", confidence_level: "high" });
+  await show([open(1), { ...similar(2), items: [...similar(2).items, copy] }]);
+  act(() => useDecideView.getState().close());
+  act(() => useAppStore.getState().setSimilarOnly(true));
+  render(<SimilarNote />);
+  expect(screen.getByTestId(MAIN_SIMILAR_NOTE).textContent).toContain("copy not marked yet: 1");
+  act(() => useDecideView.getState().open(2, "similar"));
+  await look();
+  expect(screen.getByTestId(DECIDE_MESSAGE).textContent).not.toContain("Nothing has to be done");
+});
+
+it("Keep all on similar photos without a mark can be undone too", async () => {
+  await show([open(1), similar(2)]);
+  act(() => useDecideView.getState().close());
+  render(<Toast />);
+  await act(() => useAppStore.getState().keepAsMarked(2));
+  await wait();
+  expect(savedGroup(2).handled).toBe(true);
+  expect(document.body.textContent).toContain("Group 2: all 2 files kept, none marked.");
+  await act(async () => void (await useAppStore.getState().undoGroupDecision()));
+  await wait();
+  expect(savedGroup(2).handled).toBe(false);
 });
 
 describe("the header", () => {
@@ -205,6 +236,34 @@ describe("decide one by one", () => {
     expect(byId(DECIDE_SUMMARY)).toContain("No group of similar photos is left");
     expect(server.decided).toHaveLength(2);
     expect([savedMarks(2), savedMarks(3)]).toEqual(["kk", "kk"]);
+  });
+
+  it("U takes back the group on the message, not one from the round before", async () => {
+    await show([open(1), similar(2), similar(3)]);
+    press("Enter");
+    await wait();
+    const first = savedMarks(1);
+    act(() => useDecideView.getState().close());
+    act(() => useDecideView.getState().open(3, "similar"));
+    await look();
+    press("a");
+    await wait();
+    expect(byId(DECIDE_MESSAGE)).toContain("Group 3");
+    press("u");
+    await wait();
+    expect(savedGroup(3).handled).toBe(false);
+    expect(savedGroup(1).handled).toBe(true);
+    expect(savedMarks(1)).toBe(first);
+  });
+
+  it("P does not lead from similar photos back into the other round", async () => {
+    await show([open(1), similar(2)]);
+    act(() => useDecideView.getState().close());
+    act(() => useDecideView.getState().open(2, "similar"));
+    await look();
+    press("p");
+    await wait();
+    expect(openGroup()).toBe("2");
   });
 
   it("Enter on a header of similar photos opens that group", async () => {

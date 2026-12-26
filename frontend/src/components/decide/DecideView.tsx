@@ -22,6 +22,7 @@ import { closeUpPair } from "@/lib/decide/pair";
 import { largePaths, largePicture } from "@/lib/decide/pictures";
 import { choiceIn, type Session } from "@/lib/decide/session";
 import type { DecideGroup } from "@/lib/decide/types";
+import { hasNothingToDo } from "@/lib/needsLook";
 import { useDecideKeysPanel } from "@/store/decideKeysPanel";
 import { useDecideView } from "@/store/decideView";
 import { useAppStore } from "@/store/useAppStore";
@@ -251,6 +252,7 @@ function OpenView() {
     close();
   };
   const group: DecideGroup | null = open?.group ?? null;
+  const inList = group === null ? undefined : index.find(group.group_number);
   return (
     <div
       ref={root}
@@ -272,6 +274,7 @@ function OpenView() {
         message={session.note ?? session.message}
         left={index.left}
         round={session.round}
+        isSimilar={inList !== undefined && hasNothingToDo(inList)}
         handled={index.handled}
         onSeeHandled={seeHandled}
       />

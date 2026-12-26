@@ -7,6 +7,7 @@ import { ChevronRight, ChevronDown } from "lucide-react";
 import { useT } from "@/i18n/useT";
 import { formatBytes } from "@/lib/format";
 import { groupFolderSuffix, groupMoments, groupSizeTotal } from "@/lib/groupSummary";
+import { hasCopyToMark } from "@/lib/needsLook";
 import {
   groupDoneTestid,
   groupHandledTestid,
@@ -95,9 +96,7 @@ export function GroupRow({
   const moments = useMemo(() => (isSimilar ? groupMoments(items) : null), [isSimilar, items]);
   // Photos of different moments all stay, so there is no best one to keep. Only a copy
   // that nobody has marked yet is left for the button.
-  const hasCopyToMark = items.some(
-    (item) => item.suggestion === "delete" && item.user_decision !== "delete"
-  );
+  const isCopyLeft = hasCopyToMark(items);
 
   // A role="button" with no accessible NAME of its own is named by its whole
   // subtree, so a screen reader announced this row as "Group 1 · 5 files ·
@@ -235,7 +234,7 @@ export function GroupRow({
         </span>
       )}
       <span className="flex-1" />
-      {onKeepBest !== undefined && (!isSimilar || hasCopyToMark) && (
+      {onKeepBest !== undefined && (!isSimilar || isCopyLeft) && (
         // Q5: «Promote it to the group header … it is the fast path through
         // the entire screen and a right-click action is invisible to the users
         // who most need it». The ml-4 is load-bearing, not spacing taste —

@@ -25,7 +25,7 @@ import {
   withLockedLeft,
   withoutFreedClips,
 } from "../lib/clipsInList";
-import { groupNeedsLook } from "../lib/needsLook";
+import { groupLook, groupNeedsLook } from "../lib/needsLook";
 import { decideGroupOf, setRows } from "../lib/patchGroups";
 import {
   rowsOf,
@@ -227,7 +227,8 @@ export function createGroupDecisionActions(
       undoing: false,
     };
     // Nothing the user can see changes: nothing to report and nothing to undo.
-    const isReported = rowsChange || wasLeft;
+    const isReported =
+      rowsChange || (!wasHandled && groupLook(group, confirmBelow ?? "high") !== "none");
     const shownAs = new Map(after.map((row) => [row.file_path, row.decision]));
     const endsLocked = ({ file_path }: RowState) =>
       after.some((row) => row.file_path === file_path && row.locked);

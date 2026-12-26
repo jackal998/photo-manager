@@ -109,5 +109,10 @@ def test_the_least_sure_file_names_the_level():
     assert open_question([BEST, _similar("b.jpg", None), low], set()) == "low"
 
 
+def test_every_pair_counts_not_only_the_first_file():
+    files = [_file("a.jpg"), _file("b.jpg", NOON + timedelta(hours=26)), _file("c.jpg", NOON - timedelta(hours=2))]
+    assert has_other_moments(files, set()) is True
+
+
 def test_photos_that_leave_do_not_count_as_moments():
     assert has_other_moments([BEST, _similar("b.jpg", LATER)], {"/p/b.jpg"}) is False

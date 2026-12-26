@@ -25,6 +25,7 @@ interface TopBarProps {
   message: Message | null;
   left: number;
   round: Round;
+  isSimilar: boolean;
   handled: number;
   onSeeHandled: () => void;
 }
@@ -67,7 +68,15 @@ const BUTTON =
   "inline-flex h-8 flex-shrink-0 items-center gap-2 rounded-[8px] border border-[#d8c9ae] bg-white px-2.5 " +
   "text-ink hover:bg-panel-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-warm";
 
-export function TopBar({ group, message, left, round, handled, onSeeHandled }: TopBarProps) {
+export function TopBar({
+  group,
+  message,
+  left,
+  round,
+  isSimilar,
+  handled,
+  onSeeHandled,
+}: TopBarProps) {
   const { say, render } = useDecideText();
   const close = useDecideView((s) => s.close);
   const { bar, level } = useShed(group, message, left, handled, say("top.back"));
@@ -109,7 +118,7 @@ export function TopBar({ group, message, left, round, handled, onSeeHandled }: T
         )}
       </div>
       {(group !== null || message !== null) && (
-        <MessageLine message={message} round={round} withPictures={level < 1} />
+        <MessageLine message={message} isSimilar={isSimilar} withPictures={level < 1} />
       )}
       <div className="flex min-w-0 flex-1 basis-0 items-center justify-end gap-3 overflow-hidden whitespace-nowrap text-[14px]">
         <span data-testid={DECIDE_LEFT} className="flex flex-shrink-0 items-center gap-1.5 font-bold">
