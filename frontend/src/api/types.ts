@@ -82,7 +82,7 @@ export interface FileRow {
  *  a look and gets no keeper stamp. */
 export type ConfirmBelow = "high" | "medium";
 
-/** GROUPING 20 — what a burst does to the groups (`scan.burst_grouping`). */
+/** GROUPING 20 — how a new list opens, with its bursts or without (`scan.burst_grouping`). */
 export type BurstGrouping = "camera_run" | "content";
 
 /** PR-4a — the auto-select rule ids, and one on/off flag per id. */
@@ -280,7 +280,7 @@ export interface SettingsMap {
   "scan.auto_select.rules"?: Partial<Record<string, unknown>> | null;
   /** The keys panel of "Decide one by one" has opened by itself once. */
   "ui.decide_view.keys_seen"?: boolean | null;
-  /** GROUPING 20: the burst grouping mode; any other value is refused with 422. */
+  /** GROUPING 20: how a new list opens; any other value is refused with 422. */
   "scan.burst_grouping"?: BurstGrouping | null;
 }
 

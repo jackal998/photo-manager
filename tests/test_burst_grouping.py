@@ -319,7 +319,8 @@ class TestThroughTheScan:
     """Files on disk to the written manifest, then Keep best on the result."""
 
     def _scan(
-        self, tmp_path: Path, mode: str, seconds: tuple[int, ...] = (0, 1, 10), copy: bool = False
+        self, tmp_path: Path, mode: str, seconds: tuple[int, ...] = (0, 1, 10), copy: bool = False,
+        **settings: bool,
     ) -> Path:
         from core.app_service.cancel_token import _CancelToken
         from core.app_service.dtos import ScanConfig
@@ -334,7 +335,7 @@ class TestThroughTheScan:
             _photo(src / "0copy.jpg", seed=0, second=seconds[0], software="two")
         out = tmp_path / "manifest.sqlite"
         run_pipeline(
-            ScanConfig(sources={"src": src}, output_path=out, burst_grouping=mode),
+            ScanConfig(sources={"src": src}, output_path=out, burst_grouping=mode, **settings),
             _CancelToken(), _SpyBus(),
         )
         return out
@@ -435,16 +436,26 @@ class TestThroughTheScan:
         lists = {}
         for mode, way in (("camera_run", LOOK_ALIKES_AND_BURSTS), ("content", LOOK_ALIKES)):
             (tmp_path / mode).mkdir()
-            manifest = self._scan(tmp_path / mode, mode, copy=True)
+            manifest = self._scan(
+                tmp_path / mode, mode, copy=True,
+                auto_select_enabled=True, auto_select_aggressive_delete=True,
+            )
             with sqlite3.connect(manifest) as conn:
                 assert read_grouping(conn) == way
+                judged = {
+                    Path(path).name: rest
+                    for path, *rest in conn.execute(
+                        "SELECT source_path, action, score, user_decision FROM migration_manifest"
+                    )
+                }
+            assert "delete" in {decision for _, _, decision in judged.values()}
             shown = load_review(str(manifest))
             assert shown["grouping"] == way
             files = [{i["basename"] for i in g["items"]} for g in shown["groups"]]
             assert files == ([{"0.jpg", "0copy.jpg", "1.jpg"}] if way != LOOK_ALIKES else [{"0.jpg", "0copy.jpg"}])
             # Two folders, so the groups have other names; what they hold is the same.
             lists[mode] = {
-                name: (Path(group).name if group else group, *rest)
+                name: (Path(group).name if group else group, *rest, judged[name])
                 for name, (group, _, *rest) in self._rows(manifest).items()
             }
         assert lists["camera_run"] == lists["content"]

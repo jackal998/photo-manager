@@ -28,7 +28,12 @@ import scripts.scan_replay as tool
 from core.app_service.dtos import ScanConfig
 from core.app_service.small_copy_pass import REASON
 from core.services.auto_select_rules import DEFAULT_RULES
-from infrastructure.list_settings import LOOK_ALIKES, read_grouping
+from infrastructure.list_settings import (
+    LOOK_ALIKES,
+    LOOK_ALIKES_AND_BURSTS,
+    read_grouping,
+    write_grouping,
+)
 from qa.web._small_copy import camera_exif, write_small_copy
 from scanner.dedup import HashResult
 from scanner.facts import Fingerprint
@@ -120,6 +125,13 @@ def test_a_replay_is_the_scan_and_needs_no_photo(scanned, tmp_path, capfd):
     capfd.readouterr()
     assert _run("compare", scanned / "scan.sqlite", tmp_path / "again.sqlite", "--same") == 0
     assert "small-copy hint of 1 files" in capfd.readouterr().out
+
+    # A lost setting changes no row, only the way in which the list opens.
+    with contextlib.closing(sqlite3.connect(tmp_path / "again.sqlite")) as db:
+        write_grouping(db, LOOK_ALIKES_AND_BURSTS)
+        db.commit()
+    assert _run("compare", scanned / "scan.sqlite", tmp_path / "again.sqlite", "--same") == 1
+    assert "Opens grouped by: look_alikes -> look_alikes_and_bursts" in capfd.readouterr().out
 
     # With the photos there it does not read them either: that would bring the hint back.
     assert _run("replay", "--facts", scanned / "facts.sqlite", "--out", tmp_path / "third.sqlite") == 0
