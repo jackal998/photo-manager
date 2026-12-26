@@ -65,6 +65,7 @@ from infrastructure.list_settings import (
     write_grouping,
 )
 from infrastructure.utils import get_exif_datetime_original, get_filesystem_creation_datetime
+from scanner.look_alikes import ALONE, look_alike_groups
 from scanner.media import SKIP_DIRECTORIES, is_video
 
 
@@ -275,6 +276,8 @@ _POST_DROP_COLUMNS = (
     "content_group_id",
     # Same trap as #820. Keep in step with _MIGRATIONS.
     "group_handled",
+    # Same trap as #820. Added by _add_look_alike_groups.
+    "look_alike_group_id",
 )
 
 _UPDATE_LOCK_SQL = f"""
@@ -437,6 +440,7 @@ def _drop_move_dest_path(conn: sqlite3.Connection) -> None:
             similarity       INTEGER,
             content_group_id TEXT,
             group_handled    INTEGER NOT NULL DEFAULT 0,
+            look_alike_group_id TEXT,
             is_locked        INTEGER NOT NULL DEFAULT 0,
             outcome          TEXT    NOT NULL DEFAULT ''
         );
@@ -451,6 +455,39 @@ def _drop_move_dest_path(conn: sqlite3.Connection) -> None:
         COMMIT;
         """
     )
+
+
+def _add_look_alike_groups(conn: sqlite3.Connection) -> None:
+    """Give a list of an older version its stricter groups.
+
+    Not in _MIGRATIONS, because the column and what is in it belong in one transaction:
+    a column that stayed empty would take the clips of Live Photos away from them.
+    """
+    names = {row[1] for row in conn.execute("PRAGMA table_info(migration_manifest)")}
+    if "look_alike_group_id" in names:
+        return
+    is_ours = not conn.in_transaction
+    if is_ours:
+        conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute("ALTER TABLE migration_manifest ADD COLUMN look_alike_group_id TEXT")
+        rows = conn.execute(
+            "SELECT source_path, group_id, content_group_id, content_identifier "
+            "FROM migration_manifest WHERE content_group_id <> ''"
+        ).fetchall()
+        conn.executemany(
+            "UPDATE migration_manifest SET look_alike_group_id = ? WHERE source_path = ?",
+            [(group, path) for path, group in look_alike_groups(rows).items()],
+        )
+    except BaseException as exc:
+        if is_ours:
+            conn.rollback()
+        # Another reader of the same list was first, and has filled it too.
+        if "duplicate column name" not in str(exc).lower():
+            raise
+        return
+    if is_ours:
+        conn.commit()
 
 
 def migrate_manifest_schema(conn: sqlite3.Connection) -> None:
@@ -497,6 +534,7 @@ def migrate_manifest_schema(conn: sqlite3.Connection) -> None:
             # that fails far from the cause. Re-raise everything else.
             if "duplicate column name" not in str(exc).lower():
                 raise
+    _add_look_alike_groups(conn)
     _drop_move_dest_path(conn)
     ensure_decision_log(conn)
     ensure_list_settings(conn)
@@ -547,7 +585,8 @@ def _shown_groups(rows: Iterable[_Row]) -> Iterator[tuple[bool, list[tuple]]]:
     A stricter way can leave a file alone that a wider one shows in a group. If that file
     is marked, Execute runs its mark, for Execute reads the marks and not the way. Such a
     file comes alone with ``is_listed`` False: it is counted and named like every other
-    one that goes, and is in no group of the list.
+    one that goes, and is in no group of the list. A Live Photo that is left alone comes
+    whole, so that its clip still follows it.
     """
     by_shot: dict[str, dict[str, list[_Row]]] = defaultdict(lambda: defaultdict(list))
     for row in rows:
@@ -556,10 +595,12 @@ def _shown_groups(rows: Iterable[_Row]) -> Iterator[tuple[bool, list[tuple]]]:
         parts = by_shot[wide]
         for key in sorted(parts):
             part = [one.row for one in parts[key]]
-            if len(part) > 1:
+            is_alone = len(parts) > 1 and (len(part) == 1 or key.startswith(ALONE))
+            if is_alone:
+                if any(one.decision in _EXECUTED for one in parts[key]):
+                    yield False, part
+            elif len(part) > 1:
                 yield True, part
-            elif len(parts) > 1 and parts[key][0].decision in _EXECUTED:
-                yield False, part
 
 
 class Regrouped(NamedTuple):
@@ -586,8 +627,8 @@ def _records(
         number = next(numbers) if is_listed else 0
         for row in db_rows:
             try:
-                # The row's own id: it stays the same when another one goes.
-                record = _photo_record(row, number if is_listed else -row[0])
+                # A row's own id: it stays the same when another group goes.
+                record = _photo_record(row, number if is_listed else -db_rows[0][0])
                 if skipped_photos and is_video(record.file_path):
                     # In the widest way, whatever the one in use: a clip must not
                     # lose the photo that keeps it.

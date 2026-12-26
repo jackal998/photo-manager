@@ -6,6 +6,7 @@ import { completeDeleteGroupIds, findAllDeleteGroupIds } from "@/components/exec
 import { deleteFolderBuckets, deleteReason } from "@/lib/deleteConfirmRows";
 import { deleteTotals } from "@/lib/deleteTotals";
 import { countLook } from "@/lib/needsLook";
+import { markWithClips, withoutFiles } from "@/lib/patchGroups";
 import { filterGroups } from "@/lib/rowFilter";
 
 function group(groupNumber: number, ...names: string[]): Group {
@@ -49,5 +50,24 @@ describe("a marked file that is in no group of the list", () => {
     expect(filterGroups(groups, "", { show: "left", below: "high" })).toEqual([groups[0]]);
     expect(countLook(groups, "high").left).toBe(1);
     expect(listIndex(groups, "high")).toMatchObject({ order: [1], left: 1 });
+  });
+
+  it("stays counted when a Skip takes another file out of the list", () => {
+    const left = withoutFiles(["C:\\p\\b.jpg"])(groups);
+    expect(left).toEqual([groups[1]]);
+    expect(withoutFiles(["C:\\p\\alone.jpg"])(groups)).toEqual([groups[0]]);
+  });
+
+  it("takes its clip along when it is a Live Photo that is kept after all", () => {
+    const live = group(-8, "s2.heic", "s2.mov");
+    const items = live.items.map((row) => ({
+      ...row,
+      live_capture: "two",
+      media_type: row.basename.endsWith(".mov") ? "video" : "image",
+    })) as FileRow[];
+    const shown = [groups[0], { ...live, items }];
+    const kept = markWithClips(shown, [items[0].file_path], new Set(), "", [], () => false);
+    expect(kept.clipsIn(shown).map((row) => row.basename)).toEqual(["s2.mov"]);
+    expect(deleteTotals(kept.change(shown)).count).toBe(2);
   });
 });

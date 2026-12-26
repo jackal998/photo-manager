@@ -32,7 +32,7 @@ import { useAppStore } from "@/store/useAppStore";
 import { describeApiError } from "@/lib/apiErrorText";
 import { nextSelection, type SelectionResult } from "@/lib/multiSelect";
 import { deleteFolderBuckets } from "@/lib/deleteConfirmRows";
-import { listedGroups } from "@/lib/listed";
+import { isListed, listedGroups } from "@/lib/listed";
 import {
   EXECUTE_DIALOG,
   EXECUTE_BTN_EXECUTE,
@@ -126,7 +126,10 @@ export function completeDeleteGroupIds(
   const scope = scopePaths === null ? null : new Set(scopePaths);
   const ids: number[] = [];
   for (const group of groups) {
-    const items = group.items;
+    // Of a photo in no group of the list only the marked files are asked about.
+    const items = isListed(group)
+      ? group.items
+      : group.items.filter((item) => item.user_decision === "delete");
     if (items.length === 0) continue;
     if (scope === null) {
       if (items.every((item) => item.user_decision === "delete")) {

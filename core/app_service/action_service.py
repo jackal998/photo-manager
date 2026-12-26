@@ -291,7 +291,10 @@ def bulk_decide(
     repo = ManifestRepository()
     freed: list[str] = []
     if kind in ("lock", "unlock"):
-        repo.batch_update_lock_state(manifest_path, {p: lock_value for p in safe}, verb="bulk_lock")
+        with repo.write_txn(manifest_path, verb="bulk_lock") as tx:
+            if tx.grouping != way:
+                raise ValueError("list_changed")
+            tx.set_locks({p: lock_value for p in safe})
     else:
         with repo.write_txn(manifest_path, verb="bulk_decide") as tx:
             if tx.grouping != way:

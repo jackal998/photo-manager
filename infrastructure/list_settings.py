@@ -1,7 +1,7 @@
 """How the user wants to see a list, stored in the list file itself.
 
 A scan stores two ways of grouping at once, one inside the other, so changing the way
-needs no new scan: ``group_id`` holds the wider groups, and ``content_group_id`` says
+needs no new scan: ``group_id`` holds the wider groups, and scanner/look_alikes.py says
 which part of such a group a file belongs to. The way in use is one value in the file.
 It goes along when the list is saved under another name.
 """
@@ -21,7 +21,7 @@ DEFAULT_GROUPING = LOOK_ALIKES_AND_BURSTS
 
 # The group of a row in each way. A name from this table only, never from a request.
 _GROUP_KEY = {
-    LOOK_ALIKES: "COALESCE(content_group_id, group_id)",
+    LOOK_ALIKES: "COALESCE(look_alike_group_id, content_group_id, group_id)",
     LOOK_ALIKES_AND_BURSTS: "group_id",
 }
 

@@ -8,12 +8,15 @@ from pathlib import Path
 
 from infrastructure import decision_log
 from scanner.dedup import ManifestRow
+from scanner.look_alikes import look_alike_groups
 
 # Owned here since A5: the only user is the fresh temp DB write in
 # write_manifest, where nothing can be locked yet. Every other decision write
 # goes through ManifestTxn.write_decisions (infrastructure/manifest_repository.py).
-_UPDATE_DECISION_SQL = """
-UPDATE migration_manifest SET user_decision = ? WHERE source_path = ?
+# It runs after decision_log.snapshot_paths, as ROWS_OF_PATH needs: by source_path alone
+# each of 20,000 marks read all 40,000 rows, 200 s in a scan of that size.
+_UPDATE_DECISION_SQL = f"""
+UPDATE migration_manifest SET user_decision = :decision WHERE {decision_log.ROWS_OF_PATH}
 """
 
 _DDL = """
@@ -46,7 +49,8 @@ CREATE TABLE IF NOT EXISTS migration_manifest (
     content_identifier TEXT,
     similarity       INTEGER,
     content_group_id TEXT,
-    group_handled    INTEGER NOT NULL DEFAULT 0
+    group_handled    INTEGER NOT NULL DEFAULT 0,
+    look_alike_group_id TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_source_hash ON migration_manifest(source_hash);
 CREATE INDEX IF NOT EXISTS idx_phash       ON migration_manifest(phash);
@@ -62,8 +66,8 @@ INSERT INTO migration_manifest
      pixel_width, pixel_height,
      exif_tag_count, gps_present, xmp_derived, score,
      subsec_time_original, offset_time_original, match_confidence, phash_quality,
-     content_identifier, similarity, content_group_id)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?,  ?, ?, ?, ?, ?, ?,  ?, ?, ?, ?,  ?, ?, ?, ?,  ?, ?, ?)
+     content_identifier, similarity, content_group_id, look_alike_group_id)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?,  ?, ?, ?, ?, ?, ?,  ?, ?, ?, ?,  ?, ?, ?, ?,  ?, ?, ?, ?)
 """
 
 
@@ -149,6 +153,9 @@ def write_manifest(
         conn.executescript(_DDL)
         conn.executescript(decision_log.DDL)
         decision_log.insert_carried(conn, carried_log)
+        look_alikes = look_alike_groups(
+            (r.source_path, r.group_id, r.content_group_id, r.content_identifier) for r in rows
+        )
         conn.executemany(
             _INSERT,
             [
@@ -178,6 +185,7 @@ def write_manifest(
                     r.content_identifier,
                     r.similarity,
                     r.content_group_id,
+                    look_alikes.get(r.source_path),
                 )
                 for r in rows
             ],
@@ -210,7 +218,7 @@ def write_manifest(
             if decisions:
                 conn.executemany(
                     _UPDATE_DECISION_SQL,
-                    [(v, k) for k, v in decisions.items()],
+                    [{"decision": v, "path": k} for k, v in decisions.items()],
                 )
             if lock_states:
                 conn.executemany(

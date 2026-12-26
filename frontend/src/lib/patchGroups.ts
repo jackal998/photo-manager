@@ -3,6 +3,7 @@
 import type { FileRow, Group, RowState } from "../api/types";
 import { chosenFiles, clipMarkOf, clipsAlong, clipsOf, groupsWithLive } from "./clipsInList";
 import { onePerFile, rowsAfter, type GroupState } from "./groupState";
+import { isListed } from "./listed";
 
 /** Gives the list with one change in it. */
 export type Change = (groups: Group[]) => Group[];
@@ -302,7 +303,8 @@ export function withoutDeletes(groups: Group[]): Group[] {
   return markFiles(marked, "")(groups);
 }
 
-/** These files have left the review, and with them a group that has one file left. */
+/** These files have left the review, and with them a group that has one file left. A file
+ *  that was in no group of the list was alone before, and stays. */
 export function withoutFiles(paths: readonly string[]): Change {
   const gone = new Set(paths);
   return (groups) => {
@@ -310,7 +312,8 @@ export function withoutFiles(paths: readonly string[]): Change {
       const items = group.items.filter((row) => !gone.has(row.file_path));
       return { ...group, items, member_count: items.length };
     });
-    return next === groups ? groups : next.filter((group) => group.items.length > 1);
+    if (next === groups) return groups;
+    return next.filter(({ items, ...group }) => items.length > (isListed(group) ? 1 : 0));
   };
 }
 
