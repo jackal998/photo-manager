@@ -165,7 +165,7 @@ export function StatusBar({ statusText }: StatusBarProps) {
         data-testid={MAIN_STATUS_STRIP}
         className="flex h-[30px] items-center gap-[14px] px-4 text-[11.5px] text-ink-muted"
       >
-        <p data-testid={MAIN_STATUS_BAR} className="truncate">
+        <p data-testid={MAIN_STATUS_BAR} className="min-w-[5rem] truncate">
           {statusText}
         </p>
         {showTotals && (
@@ -178,7 +178,10 @@ export function StatusBar({ statusText }: StatusBarProps) {
                 count: deleteCount,
               })}
             </span>
-            <span data-testid={MAIN_STATUS_RECLAIM} className="whitespace-nowrap">
+            <span
+              data-testid={MAIN_STATUS_RECLAIM}
+              className="whitespace-nowrap max-[1000px]:hidden"
+            >
               {t("web.status.reclaims", "↺ reclaims {size}", {
                 size: formatBytes(deleteBytes),
               })}
@@ -235,10 +238,12 @@ export function StatusBar({ statusText }: StatusBarProps) {
         />
         {/* «Right-aligned, because it is a view preference and belongs
             furthest from the data.» */}
-        <span className="whitespace-nowrap text-ink-hairline">
+        <span className="whitespace-nowrap text-ink-hairline max-[1100px]:hidden">
           {t("web.density.label", "Density")}
         </span>
-        <DensityToggle />
+        <div className="contents max-[860px]:hidden">
+          <DensityToggle />
+        </div>
       </div>
 
       {/* Additive error line (#712): manifest.error is written by ~9 store
