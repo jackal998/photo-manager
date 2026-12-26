@@ -25,4 +25,12 @@ describe("listState", () => {
       ])
     ).toBe(2814402409);
   });
+
+  it("counts a marked file that is in no group of the list, until its mark is taken off", () => {
+    // Else Execute would delete a file that the user was not asked about.
+    const pair = group(1, ["C:\\a.jpg", "", false], ["C:\\b.jpg", "", false]);
+    const alone = (decision: string) => group(-7, ["C:\\c.jpg", decision, false]);
+    expect(listState([pair, alone("delete")])).not.toBe(listState([pair]));
+    expect(listState([pair, alone("")])).toBe(listState([pair]));
+  });
 });

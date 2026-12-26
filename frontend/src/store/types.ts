@@ -39,7 +39,10 @@ export interface ScanState {
 
 export interface ManifestState {
   path: string | null;
+  /** Also marked files that are in no group of the list: see lib/listed.ts. */
   groups: Group[];
+  /** The way of grouping the groups are made in; what a bulk action is meant for. */
+  grouping?: string;
   totalGroups: number;
   totalFiles: number;
   /** PR-3 — the saved confirm threshold; the needs-look filter reads it. */
@@ -389,6 +392,8 @@ export interface GroupDecision {
   before: RowState[];
   after: RowState[];
   handledBefore: boolean;
+  /** The files whose group its Undo opens again. */
+  opens: readonly string[];
   lockedLeft: number;
   /** True while its Undo is on its way. */
   undoing: boolean;

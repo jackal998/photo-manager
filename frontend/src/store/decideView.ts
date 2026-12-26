@@ -12,6 +12,7 @@ import { isUnchanged, keepAll, needsSecondEnter, orderFiles } from "@/lib/decide
 import type { Point } from "@/lib/decide/closeUp";
 import { decidedMessage } from "@/lib/decide/counts";
 import { followList, groupWith, movesBetween } from "@/lib/decide/followList";
+import { listedGroups } from "@/lib/listed";
 import { listIndex, toDecideGroup, type ListIndex, type Round } from "@/lib/decide/listIndex";
 import { firstLeft, goNext, goPrevious, nextLeft } from "@/lib/decide/navigation";
 import { buildRequest, lockedThatWouldChange, withoutLocked } from "@/lib/decide/request";
@@ -291,12 +292,13 @@ export const useDecideView = create<DecideView>()((set, get) => {
   useAppStore.subscribe(({ manifest: now }, { manifest: before }) => {
     if (now.path !== before.path) return leaveList();
     if (now.groups === before.groups || session().listPath !== now.path) return;
-    const moves = movesBetween(before.groups, now.groups);
+    const [had, has] = [listedGroups(before.groups), listedGroups(now.groups)];
+    const moves = movesBetween(had, has);
     const { returnTo } = get();
     if (moves !== null && returnTo !== null) {
       set({ returnTo: moves.near(returnTo, () => true) });
     }
-    step((view) => followList(view, before.groups, now.groups, currentIndex(), moves));
+    step((view) => followList(view, had, has, currentIndex(), moves));
   });
   useAppStore.subscribe(({ execute: now }, { execute: before }) => {
     const isGone = before.lockConflict !== null && now.lockConflict !== before.lockConflict;

@@ -1,0 +1,45 @@
+import { describe, expect, it } from "vitest";
+
+import type { FileRow, Group } from "@/api/types";
+import { listIndex } from "@/lib/decide/listIndex";
+import { deleteFolderBuckets } from "@/lib/deleteConfirmRows";
+import { deleteTotals } from "@/lib/deleteTotals";
+import { countLook } from "@/lib/needsLook";
+import { filterGroups } from "@/lib/rowFilter";
+
+function group(groupNumber: number, ...names: string[]): Group {
+  const items = names.map(
+    (name) =>
+      ({
+        file_path: `C:\\p\\${name}`,
+        folder: "C:\\p\\",
+        basename: name,
+        user_decision: "delete",
+        is_locked: false,
+        file_size_bytes: 10,
+        confidence_level: "low",
+        similarity: { kind: "ref" },
+      }) as FileRow
+  );
+  // An unsure file that is alone asks something, whoever looks at it.
+  return { group_number: groupNumber, member_count: items.length, items, question: "low" } as Group;
+}
+
+// The second one is what a stricter way of grouping leaves of a group: one marked file.
+const groups = [group(1, "a.jpg", "b.jpg"), group(-7, "alone.jpg")];
+
+describe("a marked file that is in no group of the list", () => {
+  it("is counted and named with the files that will be deleted", () => {
+    expect(deleteTotals(groups)).toEqual({ count: 3, bytes: 30 });
+    const named = deleteFolderBuckets(groups).flatMap((bucket) => bucket.rows);
+    expect(named.map((row) => row.basename)).toEqual(["a.jpg", "b.jpg", "alone.jpg"]);
+  });
+
+  it("is no group: not in the list, not in a filter, not in a count, not in the view", () => {
+    expect(filterGroups(groups, "")).toEqual([groups[0]]);
+    expect(filterGroups(groups, "alone")).toEqual([]);
+    expect(filterGroups(groups, "", { show: "left", below: "high" })).toEqual([groups[0]]);
+    expect(countLook(groups, "high").left).toBe(1);
+    expect(listIndex(groups, "high")).toMatchObject({ order: [1], left: 1 });
+  });
+});

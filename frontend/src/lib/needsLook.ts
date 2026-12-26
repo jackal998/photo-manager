@@ -8,6 +8,7 @@
 // client does not recognise stays visible rather than hiding a decision.
 
 import type { ConfirmBelow, FileRow, Group } from "@/api/types";
+import { listedGroups } from "@/lib/listed";
 
 const LEVEL_RANK: Readonly<Record<"low" | "medium" | "high", number>> = {
   low: 0,
@@ -68,6 +69,6 @@ export function countLook(
   below: ConfirmBelow
 ): Record<Look, number> {
   const count = { left: 0, handled: 0, similar: 0, none: 0 };
-  for (const group of groups) count[groupLook(group, below)] += 1;
+  for (const group of listedGroups(groups)) count[groupLook(group, below)] += 1;
   return count;
 }

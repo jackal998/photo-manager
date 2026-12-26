@@ -107,6 +107,8 @@ export interface Group {
 export interface ManifestResponse {
   manifest_path: string;
   groups: Group[];
+  /** The way of grouping in use (infrastructure/list_settings.py). */
+  grouping?: string;
   total_groups: number;
   total_files: number;
   /** PR-3 — the saved confirm threshold; absent on a pre-PR-3 backend. */
@@ -440,6 +442,8 @@ export interface BulkDecideRequest {
   preview?: boolean;
   /** `listState` of the list shown. Without it the answer is the whole list. */
   shown_state?: number;
+  /** The way of grouping shown. Another one in the file: 409 list_changed. */
+  grouping?: string;
 }
 
 export interface BulkDecideResult {
@@ -481,4 +485,6 @@ export interface DecideGroupResult {
   before: RowState[];
   after: RowState[];
   handled_before: boolean;
+  /** The files that were not handled before: what an Undo opens again. */
+  opened_by_undo: string[];
 }

@@ -223,6 +223,7 @@ export function createGroupDecisionActions(
       before,
       after,
       handledBefore: wasHandled,
+      opens: wasHandled ? [] : filePaths,
       lockedLeft,
       undoing: false,
     };
@@ -291,12 +292,15 @@ export function createGroupDecisionActions(
           if (!(error instanceof ApiConflictError)) sent.lost = error;
           throw error;
         });
+        // The window had not shown it handled: then its Undo opens it again.
+        const handledBefore = saved.handled_before && wasHandled;
         sent.saved = {
           ...decision,
           before: withoutUnseenDeletes(saved.before, before),
           after: saved.after,
-          // The window had not shown it handled: then its Undo opens it again.
-          handledBefore: saved.handled_before && wasHandled,
+          handledBefore,
+          // A part of the group that was answered by itself stays answered.
+          opens: handledBefore || !saved.handled_before ? saved.opened_by_undo : filePaths,
         };
         return sent.saved;
       },
@@ -447,7 +451,9 @@ export function createGroupDecisionActions(
             rows.map((row) => ({ ...row })),
             {
               confirmedLocked: [...new Set([...locksMadeBy(saved, rows), ...confirmed])],
-              handled: { file_paths: filePaths, value: saved.handledBefore },
+              ...(saved.handledBefore
+                ? {}
+                : { handled: { file_paths: [...saved.opens], value: false } }),
             }
           );
           return saved;

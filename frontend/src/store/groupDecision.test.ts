@@ -73,6 +73,9 @@ const state = (row: FileRow): RowState => ({
   locked: row.is_locked,
 });
 
+/** Files of a part that was answered by itself, in a stricter way of grouping. */
+let answeredBefore: string[] = [];
+
 function serve(route: string, body: Call["body"]): Response {
   if (route.endsWith("/api/manifest")) return json({ manifest_path: LIST, groups: saved });
   if (route.endsWith("/api/action/decide-group")) {
@@ -107,7 +110,10 @@ function serve(route: string, body: Call["body"]): Response {
       row.is_locked = after[i].locked;
     });
     target.handled = true;
-    return json({ before, after, handled_before });
+    const opened_by_undo = handled_before
+      ? []
+      : target.items.map((row) => row.file_path).filter((path) => !answeredBefore.includes(path));
+    return json({ before, after, handled_before, opened_by_undo });
   }
   if (route.endsWith("/api/decision")) {
     const refused = body.decisions
@@ -334,6 +340,16 @@ describe("Undo", () => {
     expect(read(saved)).toBe(start);
     expect(sent("/api/decision")).toHaveLength(1);
     expect(store().toast).toBeNull();
+  });
+
+  it("does not open again what was answered about a part of the group", async () => {
+    open([usual()]);
+    answeredBefore = [usual().items[0].file_path];
+    await store().keepAsMarked(1);
+    await store().undoGroupDecision();
+    answeredBefore = [];
+    const [, ...others] = usual().items.map((row) => row.file_path);
+    expect(sent("/api/decision")[0].body.handled).toEqual({ file_paths: others, value: false });
   });
 
   it("of a group decided before keeps it handled", async () => {

@@ -5,6 +5,7 @@
 import { useMemo } from "react";
 
 import { useT } from "@/i18n/useT";
+import { listedGroups } from "@/lib/listed";
 import { groupLook, hasCopyToMark } from "@/lib/needsLook";
 import { useAppStore } from "@/store/useAppStore";
 import { MAIN_SIMILAR_NOTE } from "@/testids";
@@ -17,7 +18,7 @@ export function SimilarNote() {
   const withCopy = useMemo(
     () =>
       isOn
-        ? groups.filter((g) => groupLook(g, below) === "similar" && hasCopyToMark(g.items)).length
+        ? listedGroups(groups).filter((g) => groupLook(g, below) === "similar" && hasCopyToMark(g.items)).length
         : 0,
     [isOn, groups, below]
   );
