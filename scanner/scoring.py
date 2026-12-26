@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Iterable, Optional, TYPE_CHECKING
 
@@ -308,6 +309,7 @@ def _score_exif_completeness(row: "ManifestRow") -> float:
     return min(count / baseline, 1.0)
 
 
+@lru_cache(maxsize=4096)
 def _moment(text: str | None) -> datetime | None:
     try:
         return datetime.fromisoformat(text).replace(tzinfo=None) if text else None
