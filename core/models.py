@@ -21,6 +21,9 @@ class PhotoRecord:
     # New canonical dates
     creation_date: datetime | None = None
     shot_date: datetime | None = None
+    # The digits of ``shot_date`` below a second, as the camera wrote them. Text: "05"
+    # is not "5". None when it wrote none, and in lists made before #820.
+    shot_subsec: str | None = None
     gps_latitude: float | None = None
     gps_longitude: float | None = None
     pixel_height: int | None = None

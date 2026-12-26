@@ -527,7 +527,8 @@ SQL update — ~1–3 seconds for 100k rows, zero file I/O.
   keeps its whole-second format on purpose, so these are what separate frames
   of a burst shot inside the same second. Both are `NULL` on manifests written
   before #820 and on files whose camera wrote neither tag — a re-scan fills
-  them. No scoring weight reads them yet
+  them. No scoring weight reads them; the review reads `subsec_time_original` to see
+  that two photos of one second are two shots (`R-REVIEW-10`)
 - **Persisted match confidence** — `match_confidence` (`"high"` / `"low"` /
   NULL) is written to the manifest so the review-time "Apply best-copy" action
   applies the same rule as the scan-time aggressive auto-select: a pHash-only

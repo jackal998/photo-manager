@@ -61,6 +61,20 @@ def test_a_date_that_does_not_name_another_moment_keeps_the_question(other):
     assert _said(BEST, _similar("b.jpg", other)) == ("medium", False)
 
 
+@pytest.mark.parametrize("taken", [NOON, NOON + timedelta(hours=8)], ids=["same second", "other zone"])
+def test_two_shots_of_one_second_ask_nothing(taken):
+    """The camera wrote different digits below the second: it was pressed twice."""
+    best = _file("a.jpg", score=0.9, shot_subsec="120")
+    assert _said(best, _similar("b.jpg", taken, shot_subsec="480")) == (None, True)
+
+
+@pytest.mark.parametrize("digits", [None, "", "12", "120", "121", "000", "1x"])
+def test_digits_that_prove_no_second_shot_keep_the_question(digits):
+    """Lost, cut, rounded or damaged digits: it may be a copy of the kept file."""
+    best = _file("a.jpg", score=0.9, shot_subsec="1205")
+    assert _said(best, _similar("b.jpg", NOON, shot_subsec=digits)) == ("medium", False)
+
+
 def test_one_undated_file_keeps_the_question_of_the_whole_group():
     assert _said(BEST, _similar("b.jpg", LATER), _similar("c.jpg", None)) == ("medium", True)
 
