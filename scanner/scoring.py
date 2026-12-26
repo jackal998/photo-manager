@@ -27,7 +27,7 @@ This implementation is a two-tier architecture:
   Tier 2 — Eight weighted continuous signals (configurable weights)
     resolution       w=0.25   within-group normalised pixel count
     exif_complete    w=0.20   census tag count vs. format baseline
-    date_provenance  w=0.15   dated; less when the date is that of a later save
+    date_provenance  w=0.15   dated; less when a later save may have written it
     gps_present      w=0.08   binary
     filename         w=0.12   penalise copy / (N) / edited / thumb …
     path             w=0.08   penalise Downloads/, WhatsApp/, temp/ …
@@ -161,7 +161,7 @@ _HEIC_SUFFIXES: frozenset[str] = frozenset({"heic", "heif"})
 
 # File systems and tools round a time to another second.
 _SAME_TIME = timedelta(seconds=2)
-# Nobody edits a photo so soon after taking it; the frames of a burst are that close.
+# The frames of a burst are this close: an earlier one says nothing against a date.
 _SOON = timedelta(minutes=1)
 _ZONE_STEP = timedelta(minutes=15)
 _ZONE_MAX = timedelta(hours=26)
@@ -315,29 +315,36 @@ def _moment(text: str | None) -> datetime | None:
         return None
 
 
-def _is_later_shot_date(date: datetime, other: datetime | None) -> bool:
-    """True when ``date`` is later than ``other`` and no time zone explains that.
-
-    Zones are whole quarters of an hour apart, and at most 26 hours."""
-    if other is None or date - other <= _SOON:
-        return False
-    beside_a_zone = (date - other + _SAME_TIME) % _ZONE_STEP
-    return date - other > _ZONE_MAX or beside_a_zone > 2 * _SAME_TIME
+def _is_same_moment(one: datetime, other: datetime) -> bool:
+    """True when the two are equal, or a time zone apart: whole quarters of an hour, and
+    at most 26 hours."""
+    gap = abs(one - other)
+    return gap <= _ZONE_MAX + _SAME_TIME and (gap + _SAME_TIME) % _ZONE_STEP <= 2 * _SAME_TIME
 
 
 def _score_date_provenance(row: "ManifestRow", picture_rows: Iterable["ManifestRow"]) -> float:
-    """1.0 for a date in the file, 0.3 for one that a later save wrote, 0.0 for none.
+    """1.0 for a date in the file, 0.3 for one that a later save may have written, 0.0
+    for none.
 
-    A shot date equal to the file time says little by itself: a camera writes its file at
-    that very moment, and so does an app that saves an edit and dates it now. What tells
-    them apart is another copy of the picture with an earlier date. An online album that
-    saves a photo again may write its date in UTC; that copy is not an earlier one."""
+    A shot date equal to the file time has two readings: a camera writes its file at that
+    very moment, and so does an app that saves an edit and dates it now. The other copies
+    of the picture tell them apart. One of the same moment confirms the date; an online
+    album that saves a photo again may write it in UTC. One that is older speaks against
+    it. Without either the doubt stays, so that an edit never beats an undated original."""
     if not row.shot_date:
         return 0.0
     shot, saved = _moment(row.shot_date), _moment(row.mtime)
     if shot is None or saved is None or abs(shot - saved) > _SAME_TIME:
         return 1.0
-    return 0.3 if any(_is_later_shot_date(shot, _moment(r.shot_date)) for r in picture_rows) else 1.0
+    confirmed = False
+    for other in (_moment(copy.shot_date) for copy in picture_rows if copy is not row):
+        if other is None:
+            continue
+        if _is_same_moment(shot, other):
+            confirmed = True
+        elif shot - other > _SOON:
+            return 0.3
+    return 1.0 if confirmed else 0.3
 
 
 def _score_gps(row: "ManifestRow") -> float:
