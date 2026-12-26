@@ -211,6 +211,10 @@ def top_score_path_per_group(rows: Iterable) -> set[str]:
 # excluded by default — fail-safe.
 _DUPLICATE_ACTIONS = frozenset({"EXACT", "REVIEW_DUPLICATE"})
 
+# The reason of a REVIEW_DUPLICATE that was compared with the kept file in full detail
+# and looks like it, only smaller (core/app_service/small_copy_pass.py).
+SMALLER_COPY_REASON = "looks like a smaller copy of the kept picture"
+
 # PR-3 — the confidence threshold ("confirm below"). The setting names the
 # lowest level auto-select decides on alone: a group with any row below it
 # is "needs your look" and gets no keeper stamp. ``"high"`` is the default
@@ -413,6 +417,21 @@ def _without_a_twin(rows: list, deletes: set[str]) -> set[str]:
     }
 
 
+def _one_of_each_picture(rows: list, unproven: set[str]) -> set[str]:
+    """Paths in ``unproven`` without those that equal another one of them.
+
+    None equals a file that stays, so all would stay, also two with the same bytes.
+    The better one is enough; it proves the other."""
+    staying: dict[str, list] = defaultdict(list)
+    for row in sorted(
+        (row for row in rows if row.source_path in unproven),
+        key=lambda row: (not row.shot_date, -row.score, row.source_path),
+    ):
+        if not any(_same_picture(row, kept) for kept in staying[row.group_id]):
+            staying[row.group_id].append(row)
+    return {row.source_path for group in staying.values() for row in group}
+
+
 def doubt_unproven_copies(
     rows: list, *, confirm_below: str, rules: RuleToggles = LEGACY_RULES
 ) -> set[str]:
@@ -429,7 +448,7 @@ def doubt_unproven_copies(
         return set()
     keepers = top_score_path_per_group(rows)
     base, _ = _aggressive_sets(rows, keepers, confirm_below=confirm_below, rules=rules)
-    unproven = _without_a_twin(rows, base)
+    unproven = _one_of_each_picture(rows, _without_a_twin(rows, base))
     originals = {row.source_path: row for row in rows if row.source_path not in base}
     for row in rows:
         original = originals.get(getattr(row, "duplicate_of", None))
@@ -445,11 +464,9 @@ def call_other_shots_similar(rows: list, deletes: Collection[str]) -> int:
     """GROUPING 23: turn every ``EXACT`` row that is another shot than its original
     (``other_shot``) into a ``REVIEW_DUPLICATE``. Return how many.
 
-    Runs last and leaves ``match_confidence`` alone, so no mark and no "Keep best" can
-    change: before auto-select, a shot that stays for its new name would prove its own
-    byte copy, which was never marked before, and that copy would go. A row that is
-    marked because a file that stays is the same picture remains ``EXACT``: it is a
-    copy of that one."""
+    Runs last and leaves ``match_confidence`` alone, so no mark can change; "Keep best"
+    lets such a shot stay. A row that is marked because a file that stays is the same
+    picture remains ``EXACT``: it is a copy of that one."""
     marked = set(deletes)
     copies = marked - _without_a_twin(rows, marked)
     changed = [
@@ -736,6 +753,14 @@ def non_keepers_for_aggressive_delete(
     return base | followers
 
 
+def _is_copy(record: object) -> bool:
+    """What "Keep best" may offer to delete: see :func:`best_copy_plan`."""
+    action = getattr(record, "action", "")
+    return action == "EXACT" or (
+        action == "REVIEW_DUPLICATE" and getattr(record, "reason", "") == SMALLER_COPY_REASON
+    )
+
+
 def best_copy_plan(records: Iterable) -> tuple[set[str], set[str]]:
     """Return ``(keepers, deletes)``: what "Keep best" does to ONE group.
 
@@ -743,9 +768,12 @@ def best_copy_plan(records: Iterable) -> tuple[set[str], set[str]]:
     it from there, so the two can never differ. Every other row is left alone. Without
     a scored row there is nothing to keep and both sets are empty.
 
-    PR-3: a user-invoked best-copy keeps #517 semantics (threshold "medium"); the
-    user is already looking at this group. PR-4a: the rule toggles are engine rules
-    and do not apply here (decision 3 in
+    Only a copy goes: an ``EXACT`` row, or one that was compared with the kept file in
+    full detail (:data:`SMALLER_COPY_REASON`). A photo that is merely similar stays. Of
+    284 such photos without a date that this once offered to delete, 193 showed something
+    else than the kept one, and so did 86 of 89 taken in the same second.
+
+    The rule toggles are engine rules and do not apply here (decision 3 in
     docs/audits/auto-select-prd-2026-11/pr4-design.md).
 
     Args:
@@ -778,7 +806,7 @@ def _plain_best_copy_plan(records: list) -> tuple[set[str], set[str]] | None:
         rec.file_path
         for rec in scored
         if rec.file_path != keeper
-        and getattr(rec, "action", "") in _DUPLICATE_ACTIONS
+        and _is_copy(rec)
         and getattr(rec, "match_confidence", None) != "low"
     }
 
@@ -790,7 +818,7 @@ def _full_best_copy_plan(records: list) -> tuple[set[str], set[str]]:
             group_id="g",
             source_path=rec.file_path,
             score=rec.score,
-            action=getattr(rec, "action", ""),
+            action=rec.action if _is_copy(rec) else "",
             match_confidence=getattr(rec, "match_confidence", None),
             content_group_id=getattr(rec, "content_group_id", None),
         )

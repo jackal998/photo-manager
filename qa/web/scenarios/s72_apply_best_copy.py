@@ -11,12 +11,12 @@ docs/design/web-port-tech-design.md:2265).
 Semantics under test (the review-time twin of scan-time auto-select,
 core.services.auto_select): within the target group, the top-score row
 becomes the keeper (user_decision="" + is_locked=True); every row the
-classifier positively identified as a duplicate (EXACT / REVIEW_DUPLICATE)
-gets user_decision="delete" — except a row whose stored match_confidence is
+classifier called a copy (EXACT) gets user_decision="delete", a merely similar
+one (REVIEW_DUPLICATE) stays (R-REVIEW-9) — and so does a copy whose match_confidence is
 "low" (a pHash-only match with no independent dHash agreement, #517), which is
 left untouched exactly as the scan-time aggressive path leaves it. The
-near-duplicates fixture carries no "low" row, so the expected split below is
-the same as s57's (see core.services.auto_select.best_copy_plan).
+near-duplicates fixture carries no "low" row (see
+core.services.auto_select.best_copy_plan).
 
 Fixture: qa/sandbox/near-duplicates/ (5 JPEGs; neardup_00_q95.jpg is the
 highest-score row — the SAME fixture + expected keeper/non-keeper split as
@@ -68,10 +68,9 @@ _EXPECTED_NON_KEEPERS = {
     "neardup_03_q72.jpg",
     "neardup_04_q65.jpg",
 }
-# Classifier actions the service treats as a positively-identified duplicate
-# (mirrors core.services.auto_select._DUPLICATE_ACTIONS). A ref-tier
-# non-keeper (action == "") is the reference and must be left untouched.
-_DUPLICATE_ACTIONS = frozenset({"REVIEW_DUPLICATE", "EXACT"})
+# Only a copy goes (R-REVIEW-9). A similar file and a ref-tier non-keeper
+# (action == "", the reference) must be left untouched.
+_COPY = "EXACT"
 
 
 def _get_manifest(base_url: str, db_path: str) -> dict:
@@ -125,19 +124,22 @@ def _assert_best_copy_applied(state: dict[str, dict], *, context: str) -> None:
             f"[{context}] Non-keeper {name}.is_locked={r['is_locked']!r}, expected "
             f"False — apply-best-copy must NOT lock non-keepers."
         )
-        if r["action"] in _DUPLICATE_ACTIONS:
+        if r["action"] == _COPY:
             assert r["user_decision"] == "delete", (
                 f"[{context}] Non-keeper duplicate {name} (action={r['action']!r}) "
                 f"expected user_decision='delete'. Got {r['user_decision']!r}."
             )
             deleted += 1
         else:
-            # Ref-tier non-keeper — observed, not asserted-delete (platform-
-            # dependent which variant classifies as the reference; s57 D3).
+            # Which variant is the reference depends on the platform (s57 D3).
+            assert r["user_decision"] == "", (
+                f"[{context}] {name} (action={r['action']!r}) is no copy, so it must stay. "
+                f"Got {r['user_decision']!r}."
+            )
             print(
-                f"probe_status: s72 [{context}] ref-tier non-keeper {name} "
+                f"probe_status: s72 [{context}] non-copy {name} "
                 f"(action={r['action']!r}) user_decision={r['user_decision']!r} "
-                f"— not auto-deleted (correct: references are kept)."
+                f"— stays (correct: only copies go)."
             )
 
     assert deleted >= 1, (

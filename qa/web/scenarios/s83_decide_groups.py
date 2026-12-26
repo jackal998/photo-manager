@@ -4,8 +4,8 @@ WEB-ONLY. There is no Qt driver: the desktop client was removed in #646. What on
 live run settles is that the window, the server and the list file agree after each
 press: the marks are read from the SQLite file, not from the page.
 
-Fixture: three groups of three files, made here: a picture and two smaller, more
-compressed copies of it, so every group needs a look.
+Fixture: three groups of four files, made here: a picture, two copies of it saved
+again, and a small one that is only similar, so every group needs a look.
 
 With "Needs your look" on:
   1. "Keep all" on the first group: it leaves, the count goes down, no file is marked,
@@ -53,7 +53,8 @@ from qa.web.testid_constants import (
     row_group_testid,
 )
 
-_COPIES = ((0, 512, 95), (1, 384, 80), (2, 256, 60))  # (number, width, JPEG quality)
+# Keep best marks 1 and 2, which the scan calls copies, and lets 3 stay (R-REVIEW-9).
+_COPIES = ((0, 512, 95), (1, 512, 92), (2, 512, 90), (3, 256, 60))  # (number, width, JPEG quality)
 
 
 def _make_folder(tmpdir: str) -> str:
@@ -130,11 +131,11 @@ def run(*, base_url: str) -> None:
             expect(groups).to_have_count(2)
             expect(left).to_have_text("⚑ Needs your look · 2")
             expect(handled).to_have_text("✓ Handled · 1")
-            expect(toast).to_contain_text("all 3 files kept, none marked.")
+            expect(toast).to_contain_text("all 4 files kept, none marked.")
             stored = _stored(db_path)
             print(f"probe_status: s83 after Keep all = {stored}")
             assert set(_group_of(stored, first).values()) == {("", 0, 1)}, stored
-            assert sum(state[2] for state in stored.values()) == 3, "another group became handled"
+            assert sum(state[2] for state in stored.values()) == 4, "another group became handled"
 
             # ── 2. The cursor went on: D marks a file of the next group ─────
             second = _shown_picture(page)
@@ -142,14 +143,14 @@ def run(*, base_url: str) -> None:
             with page.expect_response(lambda r: "/api/decision" in r.url, timeout=15_000):
                 page.keyboard.press("d")
             marked = _group_of(_stored(db_path), second)
-            assert sorted(state[0] for state in marked.values()) == ["", "", "delete"], (
+            assert sorted(state[0] for state in marked.values()) == ["", "", "", "delete"], (
                 f"D after the decision must mark one file of the next group: {marked}"
             )
             done = page.locator('[data-testid^="group-done-"]').first
             expect(done).to_have_text("Done, as marked")
             _press(page, done)
             expect(groups).to_have_count(1)
-            expect(toast).to_contain_text("2 files kept, 1 marked for delete.")
+            expect(toast).to_contain_text("3 files kept, 1 marked for delete.")
             decided = {name: (mark, lock, 1) for name, (mark, lock, _) in marked.items()}
             assert _group_of(_stored(db_path), second) == decided
 
@@ -163,7 +164,7 @@ def run(*, base_url: str) -> None:
             # ── 3. Keep best from the menu asks about a locked copy ─────────
             third = _shown_picture(page)
             group_id = groups.first.get_attribute("data-testid").removeprefix("row-group-")
-            victim = f"{third}_2.jpg"  # the smallest copy is never the best one
+            victim = f"{third}_2.jpg"
             lock = page.locator(f'[data-testid^="row-lock-"][data-testid$="{victim}"]')
             _press(page, lock, "/api/lock", "PATCH")
             before = _group_of(_stored(db_path), third)
@@ -184,6 +185,7 @@ def run(*, base_url: str) -> None:
             print(f"probe_status: s83 after Keep best, unlocked only = {best}")
             assert best == {
                 f"{third}_0.jpg": ("", 1, 1), f"{third}_1.jpg": ("delete", 0, 1), victim: ("", 1, 1),
+                f"{third}_3.jpg": ("", 0, 1),
             }, best
             expect(toast).to_contain_text("1 locked file unchanged")
 
