@@ -5,8 +5,9 @@ rewrote the date, the place or the keywords of one of them. Auto-select reads it
 to decide that a file may go (``core.services.auto_select``), so the rule here is
 the safe way round: a short list names the metadata that MAY differ, and every
 other byte of the file counts. Colour profiles, bit depth, RAW rendering tags, a
-second picture, the HDR layer, a motion clip after the picture and bytes this
-reader does not know are all in it, without being named.
+second picture, the HDR layer and bytes this reader does not know are all in it,
+without being named. What a phone or an editor put after a JPEG picture (a motion
+clip, a depth map) counts one way: the file without it may go for the one that has it.
 
 It is taken in the hash pass from bytes already in memory. Nothing is decoded and
 no file is read twice. ``None`` (a damaged file, an unknown format) matches
@@ -77,6 +78,8 @@ _IPTC = 0x0404
 _PHOTOSHOP_METADATA = frozenset({_IPTC, 0x0425, 0x03ED})
 
 _JPEG_COMMENT = 0xFE
+# In picture data FF 00 is a value and FF D0 to D7 a restart: neither ends anything.
+_JPEG_MARKER = re.compile(rb"\xff([^\x00\x01\xd0-\xd7\xff])", re.DOTALL)
 _JPEG_EXIF = (0xE1, b"Exif\0\0")
 _JPEG_XMP = (0xE1, b"http://ns.adobe.com/xap/1.0/\0")
 _JPEG_PHOTOSHOP = (0xED, b"Photoshop 3.0\0")
@@ -297,11 +300,11 @@ def _jpeg_parts(data: bytes, view: memoryview) -> Iterator[Part]:
             at += 1
             continue
         if marker == 0xDA:
-            # The picture data, and whatever a phone or an editor put after it.
-            if data.find(b"\xff\xd9", at) < 0:
-                raise ValueError("cut off")
+            end = _jpeg_end(data, at)
+            yield "picture", view[at:end]
             # Zeros at the very end are padding.
-            yield "picture", view[at:len(data.rstrip(b"\0"))]
+            if more := view[end:len(data.rstrip(b"\0"))]:
+                yield _FACT, ("text", "after the picture: " + hashlib.sha256(more).hexdigest())
             return
         after = at + 2 + int.from_bytes(data[at + 2:at + 4], "big")
         kind = next(
@@ -318,6 +321,23 @@ def _jpeg_parts(data: bytes, view: memoryview) -> Iterator[Part]:
             yield f"segment {marker:x}", view[at:after]
         at = after
     raise ValueError("no picture data")
+
+
+def _jpeg_end(data: bytes, at: int) -> int:
+    """Where the picture whose first scan starts at ``at`` ends. It may come in several
+    scans, with tables between them. A damaged one has no certain end: then the rest of
+    the file counts as the picture."""
+    start = at
+    while found := _JPEG_MARKER.search(data, at):
+        if found[1] == b"\xd9":
+            return found.end()
+        length = int.from_bytes(data[found.end():found.end() + 2], "big")
+        if length < 2:
+            break
+        at = found.end() + length
+    if data.find(b"\xff\xd9", start) < 0:
+        raise ValueError("cut off")
+    return len(data.rstrip(b"\0"))
 
 
 def _png_parts(data: bytes, view: memoryview) -> Iterator[Part]:
@@ -394,6 +414,10 @@ def _tiff_entries(data: bytes, order: str, at: int) -> tuple[int, list[tuple[int
     number = struct.unpack_from(order + "H", data, at)[0]
     for entry in range(at + 2, at + 2 + number * 12, 12):
         tag, kind, count = struct.unpack_from(order + "HHI", data, entry)
+        # iOS ends some maker notes with a field that holds a number and nothing else. A
+        # tool that writes the date anew leaves it out.
+        if not any(data[entry + 2:entry + 12]):
+            continue
         size = _TIFF_SIZES[kind] * count
         start = entry + 8 if size <= 4 else struct.unpack_from(order + "I", data, entry + 8)[0]
         if start + size > len(data):

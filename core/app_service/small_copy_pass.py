@@ -14,13 +14,13 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from core.services.auto_select import reduced_copy_candidates
+from core.services.auto_select import SMALLER_COPY_REASON, reduced_copy_candidates
 from scanner.dedup import ManifestRow
 from scanner.small_copy import is_reduced_copy
 
 # Two full-size pictures are in memory per worker.
 _WORKERS = 4
-REASON = "looks like a smaller copy of the kept picture"
+REASON = SMALLER_COPY_REASON
 
 
 def name_reduced_copies(

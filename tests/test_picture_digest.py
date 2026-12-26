@@ -216,6 +216,32 @@ class TestJpeg:
         assert scanned(first, "jpeg") not in (None, scanned(second, "jpeg"))
         assert scanned(self.PLAIN + b"\0" * 100, "jpeg") == plain  # padding
 
+    def test_what_follows_the_picture_must_be_in_the_kept_file(self, scanned):
+        """A service sends a motion photo back without its clip. That copy may go for the
+        full file; the full file may never go for the copy, nor for another clip."""
+        plain, full, other = (
+            scanned(self.PLAIN + clip, "jpeg") for clip in (b"", b"\0\0\0\x18ftypmp42 a clip", b"\0\0\0\x18ftypmp42 b clip")
+        )
+        assert plain.content == full.content == other.content
+        assert held_by(full.facts, plain.facts)
+        assert not held_by(plain.facts, full.facts) and not held_by(other.facts, full.facts)
+
+    def test_a_picture_in_several_scans_ends_after_the_last(self):
+        """Catches: the picture ends at a table between two scans, so the rest of it counts
+        as something added."""
+        plain = _saved(_photo(), "JPEG", quality=90, progressive=True)
+        assert plain.count(b"\xff\xda") > 1
+        assert picture_digest(plain).facts == frozenset()
+        assert picture_digest(plain + b"clip").content == picture_digest(plain).content
+
+    def test_a_damaged_picture_counts_to_the_end_of_the_file(self):
+        """A marker nobody writes stands in the pixels, so its end is not certain. The copy
+        still matches the same bytes and nothing else."""
+        at = self.PLAIN.index(b"\xff\xda") + 60
+        broken = self.PLAIN[:at] + b"\xff\x05\x00\x00" + self.PLAIN[at:]
+        assert picture_digest(broken) is not None
+        assert picture_digest(broken + b"clip").content != picture_digest(broken).content
+
     def test_a_picture_without_its_end_marker_has_none(self):
         """A download cut short can still decode; it may never match."""
         assert picture_digest(self.PLAIN[:-2]) is None
@@ -545,6 +571,20 @@ class TestRaw:
         assert noted(b"the first field", b"the second", swapped=True) == plain
         assert noted(b"the first field", b"the third!") != plain
         assert noted(b"the first field", b"the second", tail=b"more") != plain
+
+    def test_an_empty_field_of_the_maker_note_is_no_difference(self):
+        """iOS ends some notes with a field that is a number and zeros; a tool that writes
+        the date anew drops it. Before, such a file had no fingerprint, so no copy of it
+        could be proven."""
+        def noted(*empty: bytes) -> Fingerprint | None:
+            at = len(NOTE_HEAD) + 2 + 12 * (1 + len(empty)) + 4
+            body = struct.pack(">HHHII", 1 + len(empty), 1, 7, 9, at) + b"".join(empty) + bytes(4)
+            return picture_digest(_raw((37500, 7, NOTE_HEAD + body + b"the field")))
+
+        plain = noted()
+        assert plain is not None
+        assert noted(struct.pack(">HHII", 82, 0, 0, 0)) == plain
+        assert noted(struct.pack(">HHII", 82, 0, 0, 7)) is None  # it holds something unknown
 
     def test_pieces_that_overlap_or_repeat_give_none(self):
         """A damaged directory could hide data behind another field, or make a

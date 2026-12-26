@@ -1028,10 +1028,21 @@ class TestUnprovenCopies:
         assert self._plan(*self._pair(picture_digest=b"other"), b8=False)[1] == {"/copy.jpg"}
         assert self._plan(*self._pair(picture_digest=b"other"), b8=False, level="high")[1] == set()
 
-    def test_the_twin_must_be_a_file_that_stays(self):
+    def test_of_two_equal_copies_that_differ_from_the_kept_file_one_stays(self):
+        """Catches: both go, though nothing kept is their picture; or both stay, though
+        they are one file twice."""
         first, second = self._pair(picture_digest=b"other")
         third = _File("/third.jpg", "g1", 0.4, action="EXACT", match_confidence="high", picture_digest=b"other")
-        assert self._plan(first, second, third) == (2, set(), {"g1"})
+        assert self._plan(first, second, third) == (1, {"/third.jpg"}, {"g1"})
+
+    def test_a_chain_of_unproven_copies_keeps_the_file_that_proves(self):
+        """The better of two equal copies has no date, the other one has: the date stays."""
+        first, second = self._pair(picture_digest=b"other", shot_date=None)
+        third = _File(
+            "/third.jpg", "g1", 0.4, action="EXACT", match_confidence="high", picture_digest=b"other",
+        )
+        assert third.shot_date and second.score > third.score
+        assert self._plan(first, second, third)[1] == {second.source_path}
 
     @pytest.mark.parametrize(("fingerprint", "look"), [(b"same", set()), (b"other", {"g1"})])
     def test_a_kept_copy_that_differs_from_its_original_asks_for_a_look(self, fingerprint, look):
@@ -1206,7 +1217,12 @@ class TestBestCopyPlan:
         import random
         from types import SimpleNamespace
 
-        from core.services.auto_select import _full_best_copy_plan, _plain_best_copy_plan, best_copy_plan
+        from core.services.auto_select import (
+            SMALLER_COPY_REASON,
+            _full_best_copy_plan,
+            _plain_best_copy_plan,
+            best_copy_plan,
+        )
 
         rng = random.Random(20261225)
         short = full = 0
@@ -1219,6 +1235,7 @@ class TestBestCopyPlan:
                     score=rng.choice([None, 0.0, 0.3, 0.3, 0.9, 0.9]),
                     action=rng.choice(["", "KEEP", "UNDATED", "EXACT", "REVIEW_DUPLICATE"]),
                     match_confidence=rng.choice([None, "low", "medium", "high"]),
+                    reason=rng.choice(["", SMALLER_COPY_REASON]),
                     content_group_id=rng.choice([None, "p1", "p2"]) if burst else None,
                     source_hash=rng.choice([None, "h1", "h2"]),
                     content_identifier=rng.choice([None, "C1"]),

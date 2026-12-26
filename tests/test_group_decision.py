@@ -11,6 +11,7 @@ from app.web.main import create_app
 from core.app_service import action_service
 from core.app_service.action_service import bulk_decide
 from core.app_service.review_service import load_review
+from core.services.auto_select import SMALLER_COPY_REASON
 from infrastructure.manifest_repository import ManifestRepository
 from scanner.dedup import ManifestRow
 from scanner.manifest import write_manifest
@@ -19,9 +20,9 @@ from tests.keep_best import keep_best
 FILES = ("a1", "a2", "a3", "a4", "b1", "b2")
 
 
-def _row(path, action="", group="g1", score=0.5, **more):
+def _row(path, action="", group="g1", score=0.5, reason="", **more):
     return ManifestRow(source_path=str(path), source_label="s", action=action, source_hash=str(path), phash=None,
-                       hamming_distance=None, duplicate_of=None, reason="", group_id=group, score=score,
+                       hamming_distance=None, duplicate_of=None, reason=reason, group_id=group, score=score,
                        file_size_bytes=1, **more)
 
 
@@ -275,7 +276,12 @@ def test_the_other_actions_answer_with_the_mark(lib, monkeypatch):
 GROUPS = {
     "a byte copy and a near one": (
         [_row("a.jpg", score=0.9), _row("b.jpg", "EXACT", score=0.5), _row("c.jpg", "REVIEW_DUPLICATE", score=0.4)],
-        ["keep", "delete", "delete"]),
+        ["keep", "delete", None]),
+    "a near one that is only smaller": (
+        [_row("a.jpg", score=0.9), _row("b.jpg", "REVIEW_DUPLICATE", score=0.5, reason=SMALLER_COPY_REASON)],
+        ["keep", "delete"]),
+    "shots that look alike": (
+        [_row("a.jpg", score=0.9), _row("b.jpg", "REVIEW_DUPLICATE", score=0.5)], ["keep", None]),
     "the copy scores best": ([_row("a.jpg", score=0.5), _row("b.jpg", "EXACT", score=0.9)], [None, "keep"]),
     "an unsure match": (
         [_row("a.jpg", score=0.9), _row("b.jpg", "REVIEW_DUPLICATE", score=0.5, match_confidence="low"),

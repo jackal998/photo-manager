@@ -272,8 +272,8 @@ def test_ctrl_c_stops_the_run_and_writes_no_list(scanned, tmp_path, capfd, monke
      "1 split"),
     ("UPDATE migration_manifest SET user_decision = 'delete' WHERE source_path LIKE '%two.jpg'",
      "Delete marks: 2 -> 3 (1 added"),
-    ("UPDATE migration_manifest SET match_confidence = 'high' WHERE source_path LIKE '%two.jpg'",
-     "Keep best would mark: 3 -> 4 (1 added"),
+    ("UPDATE migration_manifest SET match_confidence = 'high', action = 'EXACT' WHERE source_path LIKE '%two.jpg'",
+     "Keep best would mark: 2 -> 3 (1 added"),
     ("DELETE FROM migration_manifest WHERE source_path LIKE '%much later.jpg'", "1 missing"),
 ], ids=["a group is split", "a mark is added", "Keep best would mark more", "a file is missing"])
 def test_compare_refuses_what_the_owner_does_not_allow(scanned, tmp_path, capfd, change, number):

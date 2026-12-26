@@ -63,6 +63,7 @@ from qa.web.testid_constants import (
     row_file_testid,
     row_lock_testid,
 )
+from core.services.auto_select import SMALLER_COPY_REASON
 from scanner.dedup import ManifestRow
 from scanner.manifest import write_manifest
 
@@ -90,7 +91,7 @@ def _make_list(folder: Path, db_path: str) -> None:
                         phash=None,
                         hamming_distance=None if is_best else 2,
                         duplicate_of=None,
-                        reason="",
+                        reason="" if is_best or is_clip else SMALLER_COPY_REASON,  # so Keep best marks it
                         file_size_bytes=path.stat().st_size,
                         shot_date=f"2026-04-0{group}T10:00:00",
                         mtime=f"2026-04-0{group}T10:00:00",

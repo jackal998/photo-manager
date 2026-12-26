@@ -132,15 +132,14 @@ def test_which_digits_name_another_moment(one, other, differ):
     assert is_other_shot(a, b) is is_other_shot(b, a) is differ
 
 
-def test_the_new_name_adds_no_delete_mark(tmp_path):
-    """Catches: the shot, now similar, stays for sure, so it proves its own byte copy,
-    which was never marked before."""
+def test_another_shot_stays_and_only_its_byte_copy_goes(tmp_path):
+    """Catches: the shot itself is marked for delete, because it looks like the first one."""
     _photo(tmp_path / "a.jpg", 1)
     _photo(tmp_path / "b.jpg", 2, seconds=3, subsec="294")
     (tmp_path / "c.jpg").write_bytes((tmp_path / "b.jpg").read_bytes())
     rows = _scan(tmp_path)
     assert [rows[name]["action"] for name in ("b.jpg", "c.jpg")] == ["REVIEW_DUPLICATE", "EXACT"]
-    assert {r["user_decision"] for r in rows.values()} == {""}
+    assert {name: r["user_decision"] for name, r in rows.items()} == {"a.jpg": "", "b.jpg": "", "c.jpg": "delete"}
 
 
 def test_a_marked_copy_of_the_kept_file_stays_exact():

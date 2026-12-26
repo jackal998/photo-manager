@@ -726,7 +726,7 @@ class TestAutoSelectPipeline:
             bus,
         )
 
-        assert any(msg.startswith("Rules v5: ") for msg in bus.logs), bus.logs
+        assert any(msg.startswith("Rules v6: ") for msg in bus.logs), bus.logs
 
 
 # ── #793 acceptance — exiftool-missing mode + malformed EXIF ───────────────
