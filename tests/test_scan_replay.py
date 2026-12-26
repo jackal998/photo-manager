@@ -28,6 +28,12 @@ import scripts.scan_replay as tool
 from core.app_service.dtos import ScanConfig
 from core.app_service.small_copy_pass import REASON
 from core.services.auto_select_rules import DEFAULT_RULES
+from infrastructure.list_settings import (
+    LOOK_ALIKES,
+    LOOK_ALIKES_AND_BURSTS,
+    read_grouping,
+    write_grouping,
+)
 from qa.web._small_copy import camera_exif, write_small_copy
 from scanner.dedup import HashResult
 from scanner.facts import Fingerprint
@@ -62,9 +68,9 @@ def scanned(tmp_path_factory) -> Path:
     other shots, a photo with byte copies, a photo with a small copy that has no date,
     and a tiny copy, which the scan logs by its name.
 
-    The settings are not the defaults and change the result: the dots and the receipt
-    are one camera's shots of one moment, so only "content" keeps them apart, and the
-    priority decides which of the byte copies is the original."""
+    The settings are not the defaults and change the result: the list opens in the
+    stricter way of grouping, and the priority decides which of the byte copies is the
+    original."""
     root = tmp_path_factory.mktemp("replay")
     old, new = root / "family photos" / "old", root / "family photos" / "new"
     old.mkdir(parents=True)
@@ -74,7 +80,9 @@ def scanned(tmp_path_factory) -> Path:
     _photo(old / "two.jpg", 2, seconds=1, subsec="294")
     _photo(old / "much later.jpg", 3, seconds=86400, subsec="111")
     dots = Image.frombytes("RGB", (12, 9), random.Random(5).randbytes(12 * 9 * 3))
-    dots.resize((800, 600)).save(old / "dots.jpg", exif=camera_exif())
+    taken = camera_exif()
+    taken.get_ifd(0x8769)[0x9003] = "2001:02:03 04:05:06"  # no burst with the receipt
+    dots.resize((800, 600)).save(old / "dots.jpg", exif=taken)
     shutil.copy(old / "dots.jpg", new / "dots copy.jpg")
     shutil.copy(old / "dots.jpg", new / "dots second copy.jpg")
     photo, _ = write_small_copy(new)
@@ -104,6 +112,8 @@ def test_a_replay_is_the_scan_and_needs_no_photo(scanned, tmp_path, capfd):
     assert "delete" in {r["user_decision"] for r in rows.values()}
     assert REASON in {r["reason"] for r in rows.values()}
     assert rows["dots.jpg"]["group_id"] != rows["a_photo.jpg"]["group_id"]
+    with contextlib.closing(sqlite3.connect(scanned / "scan.sqlite")) as db:
+        assert read_grouping(db) == LOOK_ALIKES
     assert "duplicate of dots copy.jpg" in rows["dots.jpg"]["reason"]
 
     photos = scanned / "family photos"
@@ -115,6 +125,13 @@ def test_a_replay_is_the_scan_and_needs_no_photo(scanned, tmp_path, capfd):
     capfd.readouterr()
     assert _run("compare", scanned / "scan.sqlite", tmp_path / "again.sqlite", "--same") == 0
     assert "small-copy hint of 1 files" in capfd.readouterr().out
+
+    # A lost setting changes no row, only the way in which the list opens.
+    with contextlib.closing(sqlite3.connect(tmp_path / "again.sqlite")) as db:
+        write_grouping(db, LOOK_ALIKES_AND_BURSTS)
+        db.commit()
+    assert _run("compare", scanned / "scan.sqlite", tmp_path / "again.sqlite", "--same") == 1
+    assert "Opens grouped by: look_alikes -> look_alikes_and_bursts" in capfd.readouterr().out
 
     # With the photos there it does not read them either: that would bring the hint back.
     assert _run("replay", "--facts", scanned / "facts.sqlite", "--out", tmp_path / "third.sqlite") == 0

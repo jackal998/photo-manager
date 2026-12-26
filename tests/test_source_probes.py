@@ -464,6 +464,7 @@ _TRANSLATION_MOVE_ALLOWLIST: dict[str, str] = {
     # is the design's, not a resurrection of the folder-MOVE action.
     "web.delete_confirm.recycle_note": "send2trash wording fixed by design REPLY Q6 (#917)",
     "web.grouping.look_alikes_and_bursts_help": "says that the camera moved between two shots, not a file",
+    "web.scan.burst_grouping_camera_run_help": "the same sentence, in the scan setting",
 }
 
 

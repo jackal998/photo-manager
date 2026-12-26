@@ -91,9 +91,9 @@ Each entry lives in its Area file under [`features/`](features/). The table belo
 | [Scan flow — rescan confirm](features/scan.md#scan-flow--rescan-confirm) | Scan |
 | [Scan flow — visual selection of KEEP rows after scan](features/scan.md#scan-flow--visual-selection-of-keep-rows-after-scan) | Scan |
 | [Scan grouping — a lone Live Photo is not a group](features/scan.md#scan-grouping--a-lone-live-photo-is-not-a-group) | Scan |
-| [Scan grouping — burst grouping mode (setting)](features/scan.md#scan-grouping--burst-grouping-mode-setting) | Scan |
 | [Scan grouping — complementary RAW + lossy pair](features/scan.md#scan-grouping--complementary-raw--lossy-pair) | Scan |
 | [Scan grouping — EXACT requires pixel identity](features/scan.md#scan-grouping--exact-requires-pixel-identity) | Scan |
+| [Scan grouping — how new lists are grouped (setting)](features/scan.md#scan-grouping--how-new-lists-are-grouped-setting) | Scan |
 | [Scan grouping — low-confidence matches never group](features/scan.md#scan-grouping--low-confidence-matches-never-group) | Scan |
 | [Scan grouping — pHash contrast (quality) gate](features/scan.md#scan-grouping--phash-contrast-quality-gate) | Scan |
 | [Scan grouping — same-moment bursts become a stack](features/scan.md#scan-grouping--same-moment-bursts-become-a-stack) | Scan |

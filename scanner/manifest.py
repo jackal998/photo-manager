@@ -7,6 +7,7 @@ import sqlite3
 from pathlib import Path
 
 from infrastructure import decision_log
+from infrastructure.list_settings import write_grouping
 from scanner.dedup import ManifestRow
 from scanner.look_alikes import Member, look_alike_groups
 
@@ -77,6 +78,7 @@ def write_manifest(
     *,
     keepers: "set[str] | None" = None,
     non_keepers_for_delete: "set[str] | None" = None,
+    grouping: str | None = None,
 ) -> None:
     """Create (or overwrite) the SQLite manifest at ``output``.
 
@@ -117,6 +119,8 @@ def write_manifest(
         non_keepers_for_delete: Paths receiving
             ``user_decision='delete'`` (the aggressive #393 path).
             Ignored when ``keepers`` is ``None``.
+        grouping: The way of grouping in which the list opens
+            (``infrastructure/list_settings.py``). ``None``: the default one.
     """
     output.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = output.with_name(output.name + ".tmp.sqlite")
@@ -228,6 +232,8 @@ def write_manifest(
                 )
             decision_log.append_changes(conn, ctx)
 
+        if grouping is not None:
+            write_grouping(conn, grouping)
         conn.commit()
         # Force WAL checkpoint so the temp DB has no live sidecars when
         # the connection closes — keeps the rename single-file atomic.

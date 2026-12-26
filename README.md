@@ -549,8 +549,9 @@ SQL update — ~1–3 seconds for 100k rows, zero file I/O.
   the device-written identity that pairs a Live Photo still with its video. HEIC and video identities are read
   through exiftool, so a scan without exiftool makes no Live Photo pairs. Pre-GROUPING-10
   rows are `NULL`
-- **Burst grouping** — by default a run of shots from one camera, each at most 2 s after the
-  one before, is one group (`scan.burst_grouping`: `camera_run` or `content`).
+- **Burst grouping** — a run of shots from one camera, each at most 2 s after the one before,
+  is one group. `scan.burst_grouping` only chooses how a new list opens: with the bursts
+  (`camera_run`, the default) or with look-alikes only (`content`).
   `content_group_id` records which rows of such a group are copies of one picture; `NULL`
   in every other group and in manifests scanned before the column. `look_alike_group_id`
   is set where the stricter way of grouping needs another group than that, so that a Live

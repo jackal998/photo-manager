@@ -21,5 +21,4 @@ What a changed list must not do, each with a test: show an older reading over a 
 lose a mark that is made meanwhile, stay in the new way when it was not saved, or keep files
 selected that nobody sees.
 
-New lists still open in the way that the scan setting for bursts gives them. Next: scan
-always for both ways, and let that setting choose the way a new list starts in.
+New lists open in the way that a scan setting names: `2026-12-26-start-way.md`.

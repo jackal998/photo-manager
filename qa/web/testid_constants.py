@@ -436,14 +436,14 @@ SCAN_CONFIRM_BELOW = "scan-confirm-below"
 'high' (default) or 'medium'. Saved on change to scan.auto_select.confirm_below."""
 
 SCAN_BURST_GROUPING = "scan-burst-grouping"
-"""GROUPING 20 — the 'Burst: how photos are grouped' radio group (Advanced
+"""GROUPING 20 — the 'How new lists are grouped' radio group (Advanced
 settings, above Rules). Saved on change to scan.burst_grouping."""
 
 SCAN_BURST_GROUPING_CAMERA_RUN = "scan-burst-grouping-camera-run"
-"""Its 'Whole burst in one group' radio (camera_run, the default)."""
+"""Its 'Look-alikes and bursts' radio (camera_run, the default)."""
 
 SCAN_BURST_GROUPING_CONTENT = "scan-burst-grouping-content"
-"""Its 'Only photos that look alike' radio (content)."""
+"""Its 'Look-alikes' radio (content)."""
 
 SCAN_BURST_GROUPING_ERROR = "scan-burst-grouping-error"
 """The line shown when the setting could not be saved."""

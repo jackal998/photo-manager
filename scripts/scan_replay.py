@@ -57,6 +57,7 @@ from core.app_service.scan_runner import decide_and_write, run_pipeline  # noqa:
 from core.app_service.small_copy_pass import REASON as SMALL_COPY_REASON  # noqa: E402
 from core.services.auto_select import best_copy_plan  # noqa: E402
 from core.services.auto_select_rules import RuleToggles  # noqa: E402
+from infrastructure.list_settings import read_grouping  # noqa: E402
 from scanner.dedup import GROUPING_STRATEGY_VERSION, HashResult  # noqa: E402
 from scanner.facts import Fingerprint  # noqa: E402
 from scanner.grey_store import GreySigStore, StoredGreySig  # noqa: E402
@@ -316,6 +317,11 @@ def replay(facts: Path, out: Path, cancel: _CancelToken) -> int:
 _NOT_COMPARED = frozenset({"similarity"})
 
 
+def _way(path: Path) -> str:
+    with _reading(path) as db:
+        return read_grouping(db)
+
+
 def _list(path: Path) -> dict[str, dict]:
     with _reading(path) as db:
         rows = [dict(row) for row in db.execute("SELECT * FROM migration_manifest")]
@@ -374,7 +380,10 @@ def compare(before: Path, after: Path, same: bool = False) -> int:
     best_added = len(new_best - old_best)
     whole = sum(1 for g in new_groups if g <= new_marks)
 
+    old_way, new_way = _way(before), _way(after)
     print(f"Files: {len(old_list):,} -> {len(new_list):,} ({missing:,} missing, {extra:,} new)")
+    if old_way != new_way:
+        print(f"Opens grouped by: {old_way} -> {new_way}")
     print(f"Groups: {len(old_groups):,} -> {len(new_groups):,}"
           f" ({split:,} split, {joined:,} new or grown)")
     print(f"Files in groups: {sum(map(len, old_groups)):,} -> {sum(map(len, new_groups)):,}")
@@ -417,7 +426,7 @@ def compare(before: Path, after: Path, same: bool = False) -> int:
     print(f"Not compared: similarity, and the small-copy hint of {hints:,} files")
 
     if same:
-        good = not (missing or extra or differs or other_columns)
+        good = not (missing or extra or differs or other_columns or old_way != new_way)
         print("RESULT: the same" if good else "RESULT: NOT the same")
     else:
         against = [text for count, text in (
