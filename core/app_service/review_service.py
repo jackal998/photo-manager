@@ -14,6 +14,7 @@ from typing import Any
 
 from core.app_service.gc_pause import no_garbage_collection
 from core.app_service.lock_gate import apply_gated_writes, verdict_from_named
+from core.models import PhotoGroup
 from infrastructure.manifest_repository import DecisionWrite, ManifestRepository
 from infrastructure.settings import load_settings
 from app.viewmodels.main_vm import MainVM
@@ -39,9 +40,11 @@ def _require_manifest(manifest_path: str) -> None:
         raise FileNotFoundError(f"Manifest not found: {manifest_path!r}")
 
 
-def _load_groups(manifest_path: str, settings: Any) -> list[Any]:
+def _load_groups(
+    manifest_path: str, settings: Any, grouping: str | None = None
+) -> list[PhotoGroup]:
     vm = MainVM(default_sort=settings.get("sorting.defaults", []))
-    vm.load_from_repo(ManifestRepository(), manifest_path)
+    vm.load_from_repo(ManifestRepository(), manifest_path, grouping)
     return vm.groups
 
 
@@ -75,8 +78,9 @@ def load_review(
         {
             "manifest_path": str,
             "groups": [...],
+            "grouping": the way of grouping, see infrastructure/list_settings.py,
             "total_groups": int,
-            "total_files": int,
+            "total_files": int, both of the groups in the list
             "roots": [sorted distinct folder_path strings],
             "confirm_below": "high" | "medium" (PR-3 threshold),
         }
@@ -88,9 +92,11 @@ def load_review(
     if settings is None:
         settings = load_settings()
 
-    groups = serialize_groups(_load_groups(manifest_path, settings))
-
-    total_files = sum(g["member_count"] for g in groups)
+    # Read once, so that the answer names the way it is grouped in.
+    grouping = ManifestRepository().grouping(manifest_path)
+    loaded = _load_groups(manifest_path, settings, grouping)
+    groups = serialize_groups(loaded)
+    listed = [group for group in loaded if group.is_listed]
 
     # Collect distinct folder_path values from ALL items for allowed_roots.
     roots: list[str] = sorted(
@@ -105,8 +111,9 @@ def load_review(
     return {
         "manifest_path": manifest_path,
         "groups": groups,
-        "total_groups": len(groups),
-        "total_files": total_files,
+        "grouping": grouping,
+        "total_groups": len(listed),
+        "total_files": sum(len(group.items) for group in listed),
         "roots": roots,
         "confirm_below": resolve_confirm_below(
             settings.get("scan.auto_select.confirm_below")
@@ -191,7 +198,7 @@ def set_decisions(
         written = len(apply_gated_writes(tx, writes, verdict, named=named))
         if handled is not None:
             paths, value = handled
-            tx.set_group_handled(tx.groups_of(paths), value)
+            tx.set_files_handled(paths, value)
         return written
 
 

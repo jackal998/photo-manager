@@ -82,6 +82,7 @@ async def post_bulk_decide(body: BulkDecideRequest, request: Request) -> BulkDec
             body.preview,
             [str(r) for r in roots],
             body.shown_state,
+            body.grouping,
         )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -100,6 +101,8 @@ async def post_bulk_decide(body: BulkDecideRequest, request: Request) -> BulkDec
             if len(args) > 2:
                 detail["matched_total"] = args[2]
             raise HTTPException(status_code=409, detail=detail) from exc
+        if args and args[0] == "list_changed":
+            raise HTTPException(status_code=409, detail={"code": "list_changed"}) from exc
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=422, detail=f"Bulk decide failed: {exc}") from exc
@@ -117,6 +120,7 @@ def _run_bulk_decide(
     preview: bool,
     allowed_roots: list[str],
     shown_state: int | None,
+    grouping: str | None,
 ) -> dict:
     """Blocking worker — runs in the default thread pool.
 
@@ -137,6 +141,7 @@ def _run_bulk_decide(
         skip_locked=skip_locked,
         preview=preview,
         shown_state=shown_state,
+        grouping=grouping,
     )
 
 

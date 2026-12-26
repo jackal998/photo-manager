@@ -314,8 +314,7 @@ def list_state(groups: list[Any]) -> int:
     """
     lines: list[str] = []
     for group in groups:
-        handled = any(getattr(item, "group_handled", False) for item in group.items)
-        lines.append(f"{group.group_number}\t{int(handled)}")
+        lines.append(f"{group.group_number}\t{int(group.is_handled)}")
         lines += [
             f"{item.file_path}\t{_normalize_decision(item.user_decision or '')}\t{int(item.is_locked)}"
             for item in group.items
@@ -328,6 +327,10 @@ def serialize_groups(groups: list[Any]) -> list[dict[str, Any]]:
 
     Preserves item order as given — MainVM already produces correctly
     ordered groups (score-DESC within each group).
+
+    A file that is in no group of the list (PhotoGroup.is_listed) comes too, as a group
+    of one with a number below zero: the window counts and names it with the others that
+    Execute deletes.
     """
     result: list[dict[str, Any]] = []
     # In a pass of its own: between the large rows below it takes twice as long.
@@ -366,7 +369,7 @@ def serialize_groups(groups: list[Any]) -> list[dict[str, Any]]:
         result.append({
             "group_number": group_number,
             "member_count": len(items_list),
-            "handled": any(getattr(record, "group_handled", False) for record in items_list),
+            "handled": group.is_handled,
             "question": open_question(items_list, deletes, live_clips),
             "other_moments": has_other_moments(items_list, deletes, live_clips),
             "items": file_rows,

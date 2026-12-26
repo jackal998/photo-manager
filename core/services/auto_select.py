@@ -556,11 +556,13 @@ def reduced_copy_candidates(rows: list) -> list[tuple]:
             if _area(kept) > _area(row) > 0
             and (kept.file_size_bytes or 0) > (row.file_size_bytes or 0) > 0
         ]
-        # In a burst the content group names the picture the copy belongs to.
+        # In a burst the content group names the picture the copy belongs to. A larger
+        # file of another shot proves nothing: the copy would go as the last one of its own.
         content = getattr(row, "content_group_id", None)
-        same_picture = [kept for kept in larger if content and kept.content_group_id == content]
-        if same_picture or larger:
-            pairs.append((row, (same_picture or larger)[0]))
+        if content:
+            larger = [kept for kept in larger if kept.content_group_id == content]
+        if larger:
+            pairs.append((row, larger[0]))
     return pairs
 
 

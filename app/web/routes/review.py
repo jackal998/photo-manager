@@ -73,6 +73,7 @@ def get_manifest(path: str = "", request: Request = None) -> dict:  # type: igno
     return {
         "manifest_path": result["manifest_path"],
         "groups": result["groups"],
+        "grouping": result["grouping"],
         "total_groups": result["total_groups"],
         "total_files": result["total_files"],
         "confirm_below": result["confirm_below"],

@@ -197,7 +197,7 @@ class DecisionItem(BaseModel):
 
 
 class HandledUpdate(BaseModel):
-    """Whether the user has decided the whole groups these files belong to."""
+    """Whether the user has decided the groups of these files, for these files alone."""
 
     file_paths: list[str]
     value: bool
@@ -252,6 +252,8 @@ class BulkDecideRequest(BaseModel):
     preview: bool = False
     # What the window shows, see core.app_service.review_view.list_state.
     shown_state: int | None = None
+    # The way of grouping the window shows. Another one in the list: 409 list_changed.
+    grouping: str | None = None
 
 
 class GroupFileState(BaseModel):
@@ -294,6 +296,8 @@ class DecideGroupResult(BaseModel):
     before: list[GroupFileState]
     after: list[GroupFileState]
     handled_before: bool
+    # What an Undo opens again: the files that were not handled before.
+    opened_by_undo: list[str]
 
 
 class WebScanRequest(BaseModel):
