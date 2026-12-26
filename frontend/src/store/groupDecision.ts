@@ -264,6 +264,7 @@ export function createGroupDecisionActions(
           ...decision,
           before: withoutUnseenDeletes(had, before),
           handledBefore: wasHandled && hadHandled,
+          opens: wasHandled && hadHandled ? [] : filePaths,
         };
         sent.lost = null;
         if (state.groupDecision?.id !== id) return;

@@ -24,9 +24,9 @@ from core.app_service.review_service import (
     set_decisions,
 )
 from infrastructure.list_settings import LOOK_ALIKES, LOOK_ALIKES_AND_BURSTS
-from infrastructure.manifest_repository import ManifestRepository
+from infrastructure.manifest_repository import ManifestRepository, migrate_manifest_schema
 from scanner.dedup import ManifestRow
-from scanner.look_alikes import look_alike_groups
+from scanner.look_alikes import Member, look_alike_groups
 from scanner.manifest import write_manifest
 
 # One burst of three shots: two copies of the first, two of the second, one alone.
@@ -352,13 +352,57 @@ def test_a_list_of_an_older_version_learns_which_files_are_one_live_photo(tmp_pa
 
 def test_one_capture_brings_its_two_pictures_together():
     """An original and its edited version, with the same clip beside each of them."""
-    assert look_alike_groups([
+    assert _groups_of([
         ("o.heic", "g", "o", "live"), ("e.heic", "g", "e", "live"),
         ("o.mov", "g", "clip", "live"), ("e.mov", "g", "clip", "live"),
         ("x.jpg", "g", "x", None),
         # The same photo once more, in another burst: that stays another group.
         ("far.heic", "h", "far", "live"), ("far2.jpg", "h", "far2", None),
-    ]) == {"o.heic": "clip", "e.heic": "clip"}
+    ]) == {0: "clip", 1: "clip"}
+
+
+def _groups_of(rows: list[tuple]) -> dict[int, str]:
+    return look_alike_groups(Member(i, *row) for i, row in enumerate(rows))
+
+
+def test_a_file_in_two_groups_stays_with_its_clip_in_both():
+    """Catches: what is found for the second group, written on the row in the first."""
+    rows = [
+        ("s.heic", "g", "s", "live"), ("s.mov", "g", "clip", "live"), ("g.jpg", "g", "a", None),
+        ("s.heic", "h", "t", "live"), ("s.mov", "h", "clip2", "live"), ("h.jpg", "h", "b", None),
+    ]
+    found = _groups_of(rows)
+    assert found[0] == found[1] != found[3] == found[4]
+    assert set(found) == {0, 1, 3, 4}
+
+
+def test_a_large_old_list_opens_at_once(tmp_path):
+    """Catches: one read of the whole table for each Live Photo (11 s for 4,000 of them).
+    A second window then gave up waiting."""
+    lib = _List(tmp_path)
+    kinds = ("heic", "mov")
+    write_manifest([
+        ManifestRow(
+            source_path=f"{i}.{kind}", source_label="s", source_hash=str(i), phash=None, action="",
+            hamming_distance=None, duplicate_of=None, reason="", group_id=f"burst{i // 5}",
+            content_group_id=f"{i}.{kind}", content_identifier=f"live{i}",
+        )
+        for i in range(4000) for kind in kinds
+    ], Path(lib.path))
+    with closing(sqlite3.connect(lib.path)) as conn:
+        with conn:
+            conn.execute("ALTER TABLE migration_manifest DROP COLUMN look_alike_group_id")
+        steps = 0
+
+        def count() -> None:
+            nonlocal steps
+            steps += 1
+
+        conn.set_progress_handler(count, 1000)
+        migrate_manifest_schema(conn)
+        sql = "SELECT COUNT(*) FROM migration_manifest WHERE look_alike_group_id LIKE 'alone:%'"
+        assert conn.execute(sql).fetchone() == (8000,)
+    assert steps < 5_000  # in thousands of database steps, so no clock is needed
 
 
 @pytest.mark.parametrize("action", ["__lock__", "__unlock__", "delete"])

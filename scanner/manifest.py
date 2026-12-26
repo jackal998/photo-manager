@@ -8,7 +8,7 @@ from pathlib import Path
 
 from infrastructure import decision_log
 from scanner.dedup import ManifestRow
-from scanner.look_alikes import look_alike_groups
+from scanner.look_alikes import Member, look_alike_groups
 
 # Owned here since A5: the only user is the fresh temp DB write in
 # write_manifest, where nothing can be locked yet. Every other decision write
@@ -154,7 +154,8 @@ def write_manifest(
         conn.executescript(decision_log.DDL)
         decision_log.insert_carried(conn, carried_log)
         look_alikes = look_alike_groups(
-            (r.source_path, r.group_id, r.content_group_id, r.content_identifier) for r in rows
+            Member(i, r.source_path, r.group_id, r.content_group_id, r.content_identifier)
+            for i, r in enumerate(rows)
         )
         conn.executemany(
             _INSERT,
@@ -185,9 +186,9 @@ def write_manifest(
                     r.content_identifier,
                     r.similarity,
                     r.content_group_id,
-                    look_alikes.get(r.source_path),
+                    look_alikes.get(i),
                 )
-                for r in rows
+                for i, r in enumerate(rows)
             ],
         )
 
