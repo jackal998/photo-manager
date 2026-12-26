@@ -137,6 +137,7 @@ Each entry lives in its Area file under [`features/`](features/). The table belo
 | [Web — settings dialog](features/web-ui.md#web--settings-dialog) | Web UI |
 | [Web — Similar photos](features/web-ui.md#web--similar-photos) | Web UI |
 | [Web — sort by decision (Action header)](features/web-ui.md#web--sort-by-decision-action-header) | Web UI |
+| [Web — Ways of grouping](features/web-ui.md#web--ways-of-grouping) | Web UI |
 <!-- features-index:end -->
 
 ---

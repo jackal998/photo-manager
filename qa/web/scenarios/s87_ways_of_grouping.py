@@ -1,0 +1,205 @@
+"""Web scenario s87 — the list in another way of grouping, without a scan.
+
+WEB-ONLY. There is no Qt driver: the desktop client was removed in #646. What only a
+live run settles is that the list stands still under the user's eyes while its groups
+change, that the way is kept in the list file, and that the strip has room for the button.
+
+Fixture: a list file written here. Eight bursts of five photos (two pairs of look-alikes
+and one photo like no other), then thirty pairs.
+
+  1. The button names the way in use; the panel says how many groups each way leaves.
+  2. "Look-alikes" splits the bursts at once. The photo the user stood at is still under
+     the cursor, at the same height, and no mark has changed in the file.
+  3. A marked photo that is in no group now is named in the message and counted in the strip.
+  4. Undo brings the groups of before back, again at the same height.
+  5. After a reload the list opens in the way that was chosen last.
+  6. The strip has room for everything it shows in windows of 1280, 1024 and 800 pixels.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import sqlite3
+import tempfile
+from contextlib import closing
+from pathlib import Path
+
+from PIL import Image
+from playwright.sync_api import expect
+
+from infrastructure.list_settings import LOOK_ALIKES, LOOK_ALIKES_AND_BURSTS, read_grouping
+from qa.web._invariants import open_manifest_via_picker, set_row_decision
+from qa.web._pw import PWContext
+from qa.web.testid_constants import (
+    MAIN_GROUPING_BUTTON,
+    MAIN_GROUPING_LOOK_ALIKES,
+    MAIN_GROUPING_LOOK_ALIKES_AND_BURSTS,
+    MAIN_GROUPING_PANEL,
+    MAIN_STATUS_DELETE_COUNT,
+    MAIN_STATUS_STRIP,
+    MAIN_TOAST,
+    MAIN_TOAST_UNDO,
+    row_decision_testid,
+    row_file_testid,
+    row_group_testid,
+)
+from scanner.dedup import ManifestRow
+from scanner.manifest import write_manifest
+
+_BURSTS, _PAIRS = 8, 30
+_CURSOR = "[data-cursor]"
+
+
+def _row(path: Path, group: str, picture: str | None, is_copy: bool, taken: str) -> ManifestRow:
+    return ManifestRow(
+        source_path=str(path),
+        source_label="A",
+        action="REVIEW_DUPLICATE" if is_copy else "",
+        source_hash=path.name,
+        phash=None,
+        hamming_distance=2 if is_copy else None,
+        duplicate_of=None,
+        reason="near-duplicate (hamming=2)" if is_copy else "",
+        file_size_bytes=path.stat().st_size,
+        shot_date=taken,
+        mtime=taken,
+        group_id=group,
+        content_group_id=picture,
+        pixel_width=320,
+        pixel_height=240,
+        score=0.4 if is_copy else 0.9,
+        match_confidence="medium" if is_copy else None,
+        similarity=96 if is_copy else 100,
+    )
+
+
+def _make_list(folder: Path, db_path: str) -> None:
+    files: list[tuple[str, str, str | None, str]] = []
+    for burst in range(1, _BURSTS + 1):
+        group = f"a{burst:02d}"
+        for name in ("p1", "p1b", "p2", "p2b", "p3"):
+            files.append((f"{group}_{name}.jpg", group, f"{group}_{name[:2]}", f"2026-04-{burst:02d}T10:00:0{name[1]}"))
+    for pair in range(1, _PAIRS + 1):
+        group = f"b{pair:02d}"
+        files += [(f"{group}_{name}.jpg", group, None, f"2026-05-{pair:02d}T10:00:00") for name in ("p1", "p1b")]
+    rows = []
+    for number, (name, group, picture, taken) in enumerate(files):
+        path = folder / name
+        Image.new("RGB", (320, 240), (number * 2, 255 - number * 2, 120)).save(path, "JPEG")
+        rows.append(_row(path, group, picture, name.endswith("b.jpg"), taken))
+    write_manifest(rows, Path(db_path))
+
+
+def _saved(db_path: str) -> tuple[str, list[str]]:
+    """The way of grouping in the file, and the files marked for delete."""
+    with closing(sqlite3.connect(f"file:{Path(db_path).as_posix()}?mode=ro", uri=True)) as conn:
+        marked = conn.execute(
+            "SELECT source_path FROM migration_manifest WHERE user_decision = 'delete'"
+        ).fetchall()
+        return read_grouping(conn), sorted(Path(path).name for (path,) in marked)
+
+
+def _place(page, name: str) -> float:
+    """How far from the top of the window the cursor's row is; it must be the row of `name`."""
+    cursor = page.locator(_CURSOR)
+    expect(cursor).to_contain_text(name)
+    box = cursor.bounding_box()
+    assert box is not None
+    return box["y"]
+
+
+def _choose(page, way_testid: str) -> None:
+    page.get_by_test_id(MAIN_GROUPING_BUTTON).click()
+    panel = page.get_by_test_id(MAIN_GROUPING_PANEL)
+    expect(panel).to_be_visible()
+    with page.expect_response(lambda r: "/api/grouping" in r.url and r.request.method == "POST"):
+        page.get_by_test_id(way_testid).click()
+    expect(panel).to_have_count(0)
+
+
+def _there_and_back(page, db_path: str) -> None:
+    """Steps 1 to 4."""
+    button = page.get_by_test_id(MAIN_GROUPING_BUTTON)
+    expect(button).to_contain_text("Grouping: look-alikes and bursts")
+    set_row_decision(page, row_decision_testid("1", "a01_p3.jpg"), "Delete")
+
+    # A photo in the middle of the list, below all the bursts.
+    page.get_by_test_id(row_file_testid("1", "a01_p3.jpg")).click(position={"x": 200, "y": 20})
+    wanted = page.get_by_test_id(row_file_testid("14", "b06_p1b.jpg"))
+    page.mouse.move(400, 400)
+    for _ in range(80):
+        if wanted.count():
+            break
+        page.mouse.wheel(0, 300)
+        page.wait_for_timeout(30)
+    wanted.click(position={"x": 200, "y": 20})
+    page.wait_for_timeout(200)
+    before = _place(page, "b06_p1b.jpg")
+
+    button.click()
+    left = {
+        way: page.get_by_test_id(way)
+        for way in (MAIN_GROUPING_LOOK_ALIKES, MAIN_GROUPING_LOOK_ALIKES_AND_BURSTS)
+    }
+    total = {MAIN_GROUPING_LOOK_ALIKES: 2 * _BURSTS + _PAIRS, MAIN_GROUPING_LOOK_ALIKES_AND_BURSTS: _BURSTS + _PAIRS}
+    for way, row in left.items():
+        expect(row).to_have_attribute("data-left", str(total[way]))
+    page.keyboard.press("Escape")
+
+    _choose(page, MAIN_GROUPING_LOOK_ALIKES)
+    expect(page.get_by_test_id(MAIN_TOAST)).to_contain_text(
+        "Now grouping look-alikes. No mark changed: still 1 file to delete, 1 not in this list."
+    )
+    expect(page.get_by_test_id(MAIN_STATUS_DELETE_COUNT)).to_contain_text("not in this list")
+    after = _place(page, "b06_p1b.jpg")
+    expect(page.get_by_test_id(row_file_testid(str(2 * _BURSTS + 6), "b06_p1b.jpg"))).to_be_visible()
+    print(f"probe_status: s87 cursor row at {before} -> {after}, saved = {_saved(db_path)}")
+    assert abs(after - before) <= 2, "the row under the cursor must not move"
+    assert _saved(db_path) == (LOOK_ALIKES, ["a01_p3.jpg"])
+
+    with page.expect_response(lambda r: "/api/grouping" in r.url and r.request.method == "POST"):
+        page.get_by_test_id(MAIN_TOAST_UNDO).click()
+    expect(page.get_by_test_id(MAIN_TOAST)).to_contain_text("Grouping look-alikes and bursts again")
+    back = _place(page, "b06_p1b.jpg")
+    assert abs(back - before) <= 2, f"the row under the cursor must not move: {before} -> {back}"
+    assert _saved(db_path) == (LOOK_ALIKES_AND_BURSTS, ["a01_p3.jpg"])
+
+
+def _kept_with_the_list(page, db_path: str) -> None:
+    """Step 5."""
+    _choose(page, MAIN_GROUPING_LOOK_ALIKES)
+    page.reload()
+    if page.get_by_test_id(MAIN_GROUPING_BUTTON).count() == 0:
+        open_manifest_via_picker(page, db_path, timeout=30_000)
+    expect(page.get_by_test_id(MAIN_GROUPING_BUTTON)).to_have_text("Grouping: look-alikes ▴")
+    expect(page.get_by_test_id(row_group_testid("1"))).to_contain_text("2 files")
+
+
+def _room_in_the_strip(page) -> None:
+    """Step 6, with the longer name."""
+    _choose(page, MAIN_GROUPING_LOOK_ALIKES_AND_BURSTS)
+    strip = page.get_by_test_id(MAIN_STATUS_STRIP)
+    for width in (1280, 1024, 800):
+        page.set_viewport_size({"width": width, "height": 800})
+        page.wait_for_timeout(150)
+        too_wide = strip.evaluate("(el) => el.scrollWidth - el.clientWidth")
+        print(f"probe_status: s87 strip at {width}: too wide by {too_wide}")
+        assert too_wide <= 0, f"the strip is cut off at {width} pixels"
+
+
+def run(*, base_url: str) -> None:
+    """Go to the stricter way and back, and look where the list stands."""
+    tmpdir = tempfile.mkdtemp(prefix="qa_s87_")
+    db_path = os.path.join(tmpdir, "manifest.db")
+    _make_list(Path(tmpdir), db_path)
+    try:
+        with PWContext(base_url=base_url) as ctx:
+            page = ctx.new_page()
+            page.set_viewport_size({"width": 1280, "height": 800})
+            page.goto("/")
+            open_manifest_via_picker(page, db_path, timeout=30_000)
+            _there_and_back(page, db_path)
+            _kept_with_the_list(page, db_path)
+            _room_in_the_strip(page)
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)

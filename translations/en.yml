@@ -532,6 +532,20 @@ web:
     similar_tip: "Show only the groups of photos taken at different moments. The app suggests to keep them all. Click again to show all."
     similar_note: "Photos taken at different moments. The app suggests to keep them all. Nothing to do here, unless you want to choose yourself."
     similar_note_copies: "Photos taken at different moments. The app suggests to keep them all. Groups that also hold a copy not marked yet: {n}. Keep best · delete rest marks it."
+  # Which photos stand in one group. {w} is one of the two names inside a sentence.
+  grouping:
+    button: "Grouping: {w}"
+    title: "Which photos go into one group?"
+    left: "Groups that need your look"
+    similar: "Similar photos, nothing to do"
+    foot: "The app suggests to keep photos taken at different moments. Changing this needs no new scan and changes no mark."
+    unknown: "not counted yet"
+    look_alikes: "Look-alikes"
+    look_alikes_in_text: "look-alikes"
+    look_alikes_help: "Photos that look the same or nearly the same: copies, but also photos taken at different moments."
+    look_alikes_and_bursts: "Look-alikes and bursts"
+    look_alikes_and_bursts_in_text: "look-alikes and bursts"
+    look_alikes_and_bursts_help: "Also photos that look different but were taken together: in a burst, or after the camera moved a little."
   # The single-slot undo toast (#878 slice G). Open questions Q5 put this in
   # place of a confirm dialog on "Keep best · delete rest", so this copy is the
   # only account the user gets of what a bulk write just did — and the locked
@@ -545,6 +559,12 @@ web:
     group_unmarked_singular: "Group {g}: all {m} {fileWord} kept, 1 mark taken back."
     group_unmarked_plural: "Group {g}: all {m} {fileWord} kept, {u} marks taken back."
     group_none_kept: "Group {g}: no file kept, {d} marked for delete."
+    regrouped: "Now grouping {w}. No mark changed."
+    regrouped_marked_singular: "Now grouping {w}. No mark changed: still 1 file to delete."
+    regrouped_marked_plural: "Now grouping {w}. No mark changed: still {n} files to delete."
+    regrouped_not_in_list_singular: "Now grouping {w}. No mark changed: still 1 file to delete, {m} not in this list."
+    regrouped_not_in_list_plural: "Now grouping {w}. No mark changed: still {n} files to delete, {m} not in this list."
+    regrouped_back: "Grouping {w} again. No mark changed."
     # Slice TB reuses the same single slot for the toolbar's bulk verbs. Their
     # selection can span groups, so the sentence names the VERB instead of a
     # group — {verb} is interpolated from web.decision.*, the one decision
@@ -587,6 +607,7 @@ web:
     group_not_saved: "Group {g} could not be saved."
     group_not_saved_left: "Group {g} could not be saved. It still needs your look."
     undo_not_saved: "Undo could not be saved."
+    grouping_not_saved: "The grouping could not be changed."
     file_not_known: "It is not known whether the change to 1 file was saved."
     files_not_known: "It is not known whether the change to {n} files was saved."
     group_not_known: "It is not known whether group {g} was saved."

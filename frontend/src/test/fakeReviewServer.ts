@@ -20,6 +20,8 @@ import { listState } from "../lib/listState";
 export interface SavedRow {
   path: string;
   group: string;
+  /** Its group in the stricter way of grouping, when that is another one. */
+  part?: string;
   decision: DecisionValue;
   locked: boolean;
   suggestion: "keep" | "delete" | null;
@@ -83,7 +85,11 @@ export class SavedList {
   isGone: (path: string) => boolean = () => false;
   isAway: (folder: string) => boolean = () => false;
 
-  constructor(public rows: SavedRow[]) {}
+  constructor(
+    public rows: SavedRow[],
+    /** The way of grouping in use; a list that has none is from an older server. */
+    public way?: string
+  ) {}
 
   /** A photo of this clip in its folder was skipped, so it is still on the disk. */
   private isPhotoSkipped(clip: SavedRow): boolean {
@@ -101,19 +107,26 @@ export class SavedList {
     );
   }
 
-  /** What the review shows: a group with one file left is not in it. */
-  view(): Group[] {
+  /** What the review shows: a file alone in its group only when it is marked, and then
+   *  not among the groups of the list (_shown_groups in manifest_repository.py). */
+  view(way = this.way): Group[] {
     const byGroup = new Map<string, SavedRow[]>();
     for (const row of this.rows) {
       if (row.outcome !== "") continue;
-      byGroup.set(row.group, [...(byGroup.get(row.group) ?? []), row]);
+      const name = way === "look_alikes" ? (row.part ?? row.group) : row.group;
+      byGroup.set(name, [...(byGroup.get(name) ?? []), row]);
     }
-    return [...byGroup]
-      .filter(([, rows]) => rows.length > 1)
-      .map(([name, rows], i) => ({
-        group_number: i + 1,
+    const all = [...byGroup.values()];
+    const listed = all.filter((rows) => rows.length > 1);
+    const alone = all.filter(
+      ([row, ...others]) =>
+        others.length === 0 && row.part !== undefined && row.decision === "delete"
+    );
+    return [...listed, ...alone]
+      .map((rows, i) => ({
+        group_number: i < listed.length ? i + 1 : listed.length - i - 1,
         member_count: rows.length,
-        handled: this.handled.has(name),
+        handled: this.handled.has(rows[0].group),
         items: rows.map(
           (row) =>
             ({
@@ -142,6 +155,28 @@ export class SavedList {
             }) as FileRow
         ),
       }));
+  }
+
+  private totals(way = this.way) {
+    const listed = this.view(way).filter((group) => group.group_number > 0);
+    return {
+      total_groups: listed.length,
+      total_files: listed.reduce((count, group) => count + group.items.length, 0),
+    };
+  }
+
+  /** What `way` changes: the groups that are not the same in both (review_service.py). */
+  private regrouped(way: string): unknown {
+    const names = new Set(
+      this.rows.filter((row) => (row.part ?? row.group) !== row.group).map((row) => row.group)
+    );
+    const replaced = this.rows
+      .filter((row) => row.outcome === "" && names.has(row.group))
+      .map((row) => row.path);
+    const groups = this.view(way).filter((group) =>
+      group.items.some((row) => replaced.includes(row.file_path))
+    );
+    return { grouping: way, groups, replaced, ...this.totals(way) };
   }
 
   private named(paths: readonly string[]): SavedRow[] {
@@ -210,7 +245,12 @@ export class SavedList {
   answer(route: string, body: unknown): unknown {
     switch (route) {
       case "/api/manifest":
-        return { groups: this.view(), total_groups: 0, total_files: 0 };
+        return { groups: this.view(), grouping: this.way, ...this.totals() };
+      case "/api/grouping": {
+        const { manifest_path: isChange, grouping } = body as Record<string, string>;
+        if (isChange !== undefined) this.way = grouping;
+        return this.regrouped(grouping);
+      }
       case "/api/lock": {
         const { locks } = body as { locks: { file_path: string; locked: boolean }[] };
         for (const lock of locks) {
@@ -490,8 +530,9 @@ export class FakeReviewServer {
   readonly fetch: typeof globalThis.fetch = async (input, init) => {
     const url = new URL(String(input), "http://localhost");
     if (url.pathname === "/api/settings") return json(this.settings);
-    const body = init?.body == null ? {} : JSON.parse(String(init.body));
-    const name: string = url.searchParams.get("path") ?? body.manifest_path;
+    const query = Object.fromEntries(url.searchParams);
+    const body = init?.body == null ? query : JSON.parse(String(init.body));
+    const name: string = query.path ?? body.manifest_path;
     const list = this.lists.get(name)!;
     this.onSent(body);
     const trouble = await this.stage(url.pathname, name, true);

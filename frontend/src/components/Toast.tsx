@@ -21,7 +21,9 @@
 // `KeepBestToast` in store/types.ts for why).
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { regroupedText } from "@/components/grouping/groupingText";
 import { useT } from "@/i18n/useT";
+import { isKnownWay } from "@/lib/regroup";
 import { isGroupToast } from "@/store/groupDecision";
 import { useAppStore } from "@/store/useAppStore";
 import { DECISION_VOCAB } from "@/components/result/DecisionControl";
@@ -37,6 +39,8 @@ export function Toast() {
   const undoBulk = useAppStore((s) => s.undoBulk);
   const undoGroupDecision = useAppStore((s) => s.undoGroupDecision);
   const undoSkipNow = useAppStore((s) => s.undoSkipNow);
+  const changeGrouping = useAppStore((s) => s.changeGrouping);
+  const grouping = useAppStore((s) => s.manifest.grouping);
 
   const [paused, setPaused] = useState(false);
   // Milliseconds still owed when the timer was last paused. Tracked rather
@@ -101,7 +105,10 @@ export function Toast() {
   // immediate Skip (#909) writes no decision at all: the rows LEAVE the
   // review, and the sentence says so with the count the issue requires.
   let message: string;
-  if (toast.kind === "undone") {
+  const isRegrouped = toast.kind === "regrouped" || toast.kind === "regrouped-back";
+  if (isRegrouped && isKnownWay(grouping)) {
+    message = regroupedText(toast, grouping, t);
+  } else if (toast.kind === "undone") {
     message =
       toast.affectedCount > 0
         ? t("web.toast.undone", "Undone for {count} {fileWord}", {
@@ -188,8 +195,11 @@ export function Toast() {
   }
   // A skip finalized `outcome`, so it is undone by /api/restore; a group
   // decision also takes back "handled"; the bulk verbs wrote decisions or locks.
+  const { wayBefore } = toast;
   const undo =
-    toast.kind === "skip-now"
+    toast.kind === "regrouped" && wayBefore !== undefined
+      ? () => changeGrouping(wayBefore, true)
+      : toast.kind === "skip-now"
       ? undoSkipNow
       : isGroupToast(toast)
         ? undoGroupDecision
@@ -256,7 +266,7 @@ export function Toast() {
             <span className="truncate text-ink-muted">{note}</span>
           </>
         )}
-        {toast.kind !== "undone" && (
+        {toast.kind !== "undone" && toast.kind !== "regrouped-back" && (
           <>
             <span className="text-ink-hairline">·</span>
             <button

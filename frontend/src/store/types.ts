@@ -7,6 +7,7 @@ import type { ColumnId, SortDirection } from "../lib/resultColumns";
 import type { DecisionSnapshot } from "../lib/decisionSort";
 import type { PanelId } from "../lib/panelWidths";
 import type { Density } from "../lib/density";
+import type { GroupingWay } from "../lib/regroup";
 import type { PrunePref } from "../lib/prune";
 
 // ---------------------------------------------------------------------------
@@ -266,6 +267,9 @@ export interface UndoToast {
     | "bulk-lock"
     | "bulk-unlock"
     | "skip-now"
+    /** Another way of grouping; the Undo of it gives "regrouped-back", without an Undo. */
+    | "regrouped"
+    | "regrouped-back"
     /** What an Undo did when it left files alone. It has no Undo itself. */
     | "undone";
   /** Delete marks that "Keep all, unmark n" took back. */
@@ -286,6 +290,10 @@ export interface UndoToast {
   freedCount?: number;
   /** "undone" only: files left alone because they were touched since. */
   leftCount?: number;
+  /** "regrouped" only: the way before it, and how many of the marked files (then
+   *  `affectedCount`) are in no group of the list now. */
+  wayBefore?: GroupingWay;
+  notInListCount?: number;
   /** Group decision only: files kept, and all files of the group. */
   keptCount?: number;
   totalCount?: number;
@@ -1089,6 +1097,15 @@ export interface AppActions {
       leftForLock?: string[];
     }
   ): Promise<void>;
+
+  /**
+   * Show the list in another way of grouping. No mark, lock or answer changes. At once
+   * when `readOtherWays` has read that way before; else with the answer to the write.
+   */
+  changeGrouping(way: GroupingWay, isUndo?: boolean): Promise<void>;
+
+  /** Read the list in these ways (store/otherWays.ts); the one in use needs no read. */
+  readOtherWays(ways: readonly GroupingWay[]): Promise<void>;
 
   /** Clear the toast (its timer expired, or Undo finished). */
   dismissToast(): void;

@@ -10,7 +10,7 @@ changes, and no mark, lock or answer is lost (`R-REVIEW-11`).
 
 This step is the part below the button: the way is stored in the list file
 (`infrastructure/list_settings.py`), and everything that shows, counts, marks or deletes
-follows it. The app has no control for it yet, so every list looks as before.
+follows it. The button is the second step (`2026-12-26-grouping-button.md`).
 
 Measured on a copy of the list of 2026-12-25 (40,241 files):
 
@@ -38,4 +38,4 @@ Four things that had to change with it:
   photo is kept. The review of this change found it. `look_alike_group_id` keeps the files
   of one Live Photo together (`scanner/look_alikes.py`); an older list gets it when it opens.
 
-Next: the button with the two ways, then "go on with the wider way" when a round is done.
+Next: "go on with the wider way" when a round is done.

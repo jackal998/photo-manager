@@ -463,6 +463,7 @@ _TRANSLATION_MOVE_ALLOWLIST: dict[str, str] = {
     # send2trash wording this probe's own comment permits — the passive form
     # is the design's, not a resurrection of the folder-MOVE action.
     "web.delete_confirm.recycle_note": "send2trash wording fixed by design REPLY Q6 (#917)",
+    "web.grouping.look_alikes_and_bursts_help": "says that the camera moved between two shots, not a file",
 }
 
 
@@ -553,7 +554,7 @@ def test_probe_no_legacy_move_wording_in_user_facing_translations():
 # be on _PLAIN_TRANSPORT_ALLOWLIST. A write that answers 409 locked_paths has to
 # go through the …OrConflict transport, or the lock-confirm dialog never opens
 # and the user sees a raw "HTTP 409" string (#1000). The allow-list holds only
-# the seven writers that touch no decision, outcome or lock row, each pinned to
+# the eight writers that touch no decision, outcome or lock row, each pinned to
 # the one path it may use. Boundaries come from the token stream (brace and
 # paren depth on comment- and string-masked source), not from line ranges, so
 # one declaration cannot be absorbed into another.
@@ -574,6 +575,10 @@ _PLAIN_TRANSPORT_ALLOWLIST: dict[str, tuple[str, str]] = {
         "checkpoints the WAL and copies the file; writes no decision, outcome or lock",
     ),
     "postReveal": ("/api/reveal", "opens the file manager; writes nothing"),
+    "postGrouping": (
+        "/api/grouping",
+        "stores the way the list is grouped in; writes no decision, outcome or lock",
+    ),
 }
 _TRANSPORT_PRIMITIVES = frozenset({"postJson", "patchJson"})
 _TOP_KEYWORD_RE = re.compile(

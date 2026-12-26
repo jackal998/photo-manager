@@ -226,6 +226,17 @@ Entries for the **Web UI** area of the feature inventory. The index and the sect
 
 ---
 
+### Web — Ways of grouping
+- **Area:** Web UI
+
+- **Entry point:** The button **Grouping: …** / 「分組：…」, first in the status strip (testid `main-grouping-button`), which names the way in use — [frontend/src/components/grouping/GroupingButton.tsx](../../frontend/src/components/grouping/GroupingButton.tsx).
+- **Trigger:** A click opens a panel above it with the two ways, the stricter one first; a click on a way, or the arrow keys and Enter, applies it and closes the panel. The button is disabled while a scan runs and when the list has no group in the wider way.
+- **Behaviour:** **Look-alikes** groups photos that look the same or nearly the same. **Look-alikes and bursts**, the way of every new list, also groups photos that look different but were taken together. The panel says for each way how many groups need a look and how many are under **Similar photos**. A change needs no scan and changes no mark, lock or answer. The message says so, says how many files are still marked for delete, and offers **Undo**. The photo under the cursor stays at the same height on the screen; when it is in no group any more, the cursor goes to the next photo that is. Files that leave the list also leave the selection, and a closed group stays closed when all its files were in closed groups. The way is kept in the list file.
+- **Conditions / variants:** The panel reads the other way ahead while it is open, so the change is on the screen at once; without that answer it comes when the server has answered. A marked file that is in no group now is still deleted by **Execute**: the message, the strip and the question before the delete all name such files (`R-REVIEW-11`). When the change cannot be saved, the list goes back to what the file holds and an error says so. In a narrow window the strip drops the size, then the key on **Decide one by one**, then the number of files; the button, the number of files to delete and the three switches stay.
+- **Related:** Pinned by `frontend/src/store/grouping.test.ts`, `frontend/src/lib/regroup.test.ts`, `frontend/src/components/grouping/grouping.test.tsx`, `tests/test_grouping_way.py` and [`qa/web/scenarios/s87_ways_of_grouping.py`](../../qa/web/scenarios/s87_ways_of_grouping.py).
+
+---
+
 ### Web — manifest decision persistence
 - **Area:** Web UI
 
