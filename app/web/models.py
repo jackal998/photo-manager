@@ -278,6 +278,13 @@ class BulkDecideResult(BaseModel):
     changed: list[GroupFileState] | None = None
 
 
+class GroupingUpdate(BaseModel):
+    """Body for POST /api/grouping: read the list in this way of grouping from now on."""
+
+    manifest_path: str
+    grouping: str
+
+
 class DecideGroupRequest(BaseModel):
     """Body for POST /api/action/decide-group: the decision for one whole group."""
 

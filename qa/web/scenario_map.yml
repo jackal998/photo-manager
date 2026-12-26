@@ -550,3 +550,7 @@ scenarios:
     playwright_module: qa.web.scenarios.s86_similar_photos
     status: done
     notes: "WEB-ONLY. No Qt driver: the desktop client was removed in #646. Four groups of two photos in a list file written by the scenario; the SQLite file is read after every decision. (1) The group with an undated photo needs a look; the three groups of photos of different moments are counted under 'Similar photos'. (2) That switch shows them with the line that nothing has to be done, no 'Keep best', and when they were taken. (3) 'Keep all, unmark 1' takes a mark back and Undo brings it back. (4) 'Decide one by one' from there goes through these groups only and marks nothing. (5) With the switch off it opens the group that needs a look."
+  - scenario: s87_ways_of_grouping
+    playwright_module: qa.web.scenarios.s87_ways_of_grouping
+    status: done
+    notes: "WEB-ONLY. No Qt driver: the desktop client was removed in #646. Eight bursts and thirty pairs in a list file written by the scenario; the SQLite file is read after every change. (1) The button names the way in use and the panel counts the groups of both. (2) 'Look-alikes' splits the bursts; the photo under the cursor stays at the same height and no mark changes. (3) A marked photo that is in no group now is named in the message and in the strip. (4) Undo brings the groups back, at the same height. (5) After a reload the list opens in the way chosen last. (6) The strip has room at 1280, 1024 and 800 pixels."

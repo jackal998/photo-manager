@@ -66,7 +66,7 @@ describe("Keep best that meets a lock this window has not read", () => {
     await answerAll();
     expect(question()).toBeNull();
     expect([saved("/dup1").decision, saved("/dup1").locked]).toEqual(["", true]);
-    expect(list().handled.has("1")).toBe(true);
+    expect(list().isHandled("1")).toBe(true);
   });
 
   it("asks nothing after its Undo, and is told as not saved", async () => {
@@ -77,7 +77,7 @@ describe("Keep best that meets a lock this window has not read", () => {
     expect(store().manifest.error).toBe(
       "Group 1 not saved, still left: 409 Conflict: locked_paths"
     );
-    expect(list().handled.has("1")).toBe(false);
+    expect(list().isHandled("1")).toBe(false);
   });
 
   it("still asks when the same button was pressed twice", async () => {
@@ -117,7 +117,7 @@ it("a failed decision with a newer one is not reported as not saved", async () =
   await answer("refused");
   await answerAll();
   expect(store().manifest.error).toBeNull();
-  expect(list().handled.has("1")).toBe(true);
+  expect(list().isHandled("1")).toBe(true);
 });
 
 it("a late Undo never takes back the decision of another group", async () => {
@@ -129,5 +129,5 @@ it("a late Undo never takes back the decision of another group", async () => {
   await answerAll();
   expect(question()).toBeNull();
   expect(store().manifest.error).toContain("locked_paths");
-  expect([...list().handled]).toEqual(["1", "2"]);
+  expect(["1", "2"].map(list().isHandled)).toEqual([true, true]);
 });

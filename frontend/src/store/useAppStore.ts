@@ -63,7 +63,8 @@ import { chosenFiles, clipMarkOf, clipsOnSkip } from "../lib/clipsInList";
 import { rowState } from "../lib/groupState";
 import { lockFiles, markWithClips, setRows, withoutFiles } from "../lib/patchGroups";
 import { createGroupDecisionActions } from "./groupDecision";
-import { createListOnScreen, textOf } from "./listOnScreen";
+import { createGroupingActions } from "./grouping";
+import { createListOnScreen, headOf, textOf } from "./listOnScreen";
 import { aboutFiles, createPresses, isLockRefusal, stoppedByLock } from "./presses";
 import { tookAlong, touch } from "./touches";
 import { createUndoActions } from "./undoActions";
@@ -341,9 +342,7 @@ export const useAppStore = create<AppStore>()(
       });
       try {
         await listOnScreen.load(path, (state, data) => {
-          state.manifest.grouping = data.grouping;
-          state.manifest.totalGroups = data.total_groups;
-          state.manifest.totalFiles = data.total_files;
+          headOf(data)(state);
           state.manifest.confirmBelow = data.confirm_below ?? "high";
           // PR-3 — a freshly loaded manifest starts with the toggle off.
           state.resultView.needsLookOnly = false;
@@ -444,6 +443,7 @@ export const useAppStore = create<AppStore>()(
       const { is } = await presses.send<readonly string[]>({
         list: manifestPath,
         files,
+        isMark: true,
         undoId: opts.undoId,
         // A clip depends on the marks of its photos, so those have to be known.
         mustKnow: mark.isAboutClips,
@@ -1645,6 +1645,7 @@ export const useAppStore = create<AppStore>()(
     },
 
     ...createUndoActions(get, presses, () => (_toastSeq += 1)),
+    ...createGroupingActions(set as ImmerSetFn, get, listOnScreen, () => (_toastSeq += 1)),
 
     dismissToast() {
       set((state) => {

@@ -432,6 +432,20 @@ web:
     similar_tip: "只顯示在不同時刻拍的照片，建議全部保留。再按一次顯示全部。"
     similar_note: "在不同時刻拍的照片，建議全部保留。這裡不用處理，除非你想自己挑選。"
     similar_note_copies: "在不同時刻拍的照片，建議全部保留。其中 {n} 組還有沒標記的副本，按「保留最佳 · 其餘刪除」就會標記。"
+  # 哪些照片放在同一組。{w} 是兩個名稱之一。
+  grouping:
+    button: "分組：{w}"
+    title: "哪些照片放在同一組？"
+    left: "需要你看的群組"
+    similar: "相似照片，不用處理"
+    foot: "在不同時刻拍的照片會建議保留。切換不用重新掃描，也不會改變任何標記。"
+    unknown: "尚未計算"
+    look_alikes: "幾乎一樣的照片"
+    look_alikes_in_text: "幾乎一樣的照片"
+    look_alikes_help: "看起來一樣或幾乎一樣的照片：有副本，也有在不同時刻拍的照片。"
+    look_alikes_and_bursts: "幾乎一樣的照片與連拍"
+    look_alikes_and_bursts_in_text: "幾乎一樣的照片與連拍"
+    look_alikes_and_bursts_help: "再加上看起來不同、但一起拍的照片：連拍，或鏡頭稍微移動後拍的。"
   # 單一插槽的復原提示（#878 slice G / Q5）。「保留最佳 · 其餘刪除」不再有確認
   # 對話框，這段文字就是使用者唯一得到的說明；鎖定那一行是按鈕的承諾：永遠不會
   # 覆蓋鎖定，而且跳過時一定要說出來。中文沒有單複數變化，兩個鍵刻意相同。
@@ -443,6 +457,12 @@ web:
     group_unmarked_singular: "群組 {g}：{m} 個{fileWord}全部保留，取消了 1 個標記。"
     group_unmarked_plural: "群組 {g}：{m} 個{fileWord}全部保留，取消了 {u} 個標記。"
     group_none_kept: "群組 {g}：沒有保留檔案，{d} 個已標記為刪除。"
+    regrouped: "已改依「{w}」分組。標記沒有改變。"
+    regrouped_marked_singular: "已改依「{w}」分組。標記沒有改變：仍有 1 個檔案待刪除。"
+    regrouped_marked_plural: "已改依「{w}」分組。標記沒有改變：仍有 {n} 個檔案待刪除。"
+    regrouped_not_in_list_singular: "已改依「{w}」分組。標記沒有改變：仍有 1 個檔案待刪除，其中 {m} 個不在清單中。"
+    regrouped_not_in_list_plural: "已改依「{w}」分組。標記沒有改變：仍有 {n} 個檔案待刪除，其中 {m} 個不在清單中。"
+    regrouped_back: "已回到依「{w}」分組。標記沒有改變。"
     # slice TB 的工具列批次動作共用同一個插槽。選取範圍可能跨群組，所以句子改
     # 為說出「動作」；{verb} 由 web.decision.* 帶入，與列控制項、右鍵選單同一套
     # 用語。
@@ -481,10 +501,12 @@ web:
     group_not_saved: "群組 {g} 無法儲存。"
     group_not_saved_left: "群組 {g} 無法儲存，仍需要你決定。"
     undo_not_saved: "無法儲存這次復原。"
+    grouping_not_saved: "無法變更分組方式。"
     file_not_known: "還不知道 1 個檔案的變更是否已儲存。"
     files_not_known: "還不知道 {n} 個檔案的變更是否已儲存。"
     group_not_known: "還不知道群組 {g} 是否已儲存。"
     undo_not_known: "還不知道這次復原是否已儲存。"
+    grouping_not_known: "還不知道分組方式是否已變更。"
     bulk_decide_not_known: "還不知道批次動作是否已套用。"
     file_after_all: "1 個檔案的變更其實已經儲存。"
     files_after_all: "{n} 個檔案的變更其實已經儲存。"

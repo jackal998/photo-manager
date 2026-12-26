@@ -186,6 +186,7 @@ export function createUndoActions(
         files: undo.paths(),
         name: () => UNDO,
         isUndo: true,
+        isMark: !isLockOnly,
         mustKnow: true,
         sets: () => (isLockOnly ? [] : undo.paths()),
         // A lock set after the message: ask, and keep the message.

@@ -192,6 +192,20 @@ MAIN_STATUS_RECLAIM = "main-status-reclaim"
 """'↺ reclaims X MB' in the status strip (#906) — the byte sum of the
 delete-marked rows, through the same formatBytes the rest of the UI uses."""
 
+MAIN_GROUPING_BUTTON = "main-grouping-button"
+"""'Grouping: …' at the left end of the status strip: names the way of grouping
+in use and opens the panel to change it."""
+
+MAIN_GROUPING_PANEL = "main-grouping-panel"
+"""The panel with every way of grouping, from strict to wide."""
+
+MAIN_GROUPING_LOOK_ALIKES = "main-grouping-look-alikes"
+"""The stricter way in the panel; `data-left` and `data-similar` hold its two
+numbers, empty while they are not known."""
+
+MAIN_GROUPING_LOOK_ALIKES_AND_BURSTS = "main-grouping-look-alikes-and-bursts"
+"""The wider way in the panel, with the same two attributes."""
+
 MAIN_STATUS_NEEDS_LOOK = "main-status-needs-look"
 """'⚑ Needs your look · N' toggle in the status strip (PR-3). Counts the
 groups under the confirm threshold that are not handled yet, over the WHOLE

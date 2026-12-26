@@ -26,6 +26,7 @@ import { formatBytes } from "@/lib/format";
 import { deleteTotals } from "@/lib/deleteTotals";
 import { countLook } from "@/lib/needsLook";
 import { OpenButton } from "@/components/decide/OpenButton";
+import { GroupingButton } from "@/components/grouping/GroupingButton";
 import type { Density } from "@/lib/density";
 import {
   MAIN_DENSITY_COMFORTABLE,
@@ -160,12 +161,15 @@ export function StatusBar({ statusText }: StatusBarProps) {
 
   return (
     <footer className="shrink-0 border-t border-hairline bg-titlebar">
-      {/* «height 30px, padding 0 16px, gap 14px, font 11.5px, colour #6b6358» */}
+      {/* «height 30px, padding 0 16px, gap 14px, font 11.5px, colour #6b6358».
+          Room at 1280: first the size goes, then the key on "Decide one by one", then the
+          files. The grouping button, the number to delete and the three switches never do. */}
       <div
         data-testid={MAIN_STATUS_STRIP}
-        className="flex h-[30px] items-center gap-[14px] px-4 text-[11.5px] text-ink-muted"
+        className="flex h-[30px] items-center gap-[14px] px-4 text-[11.5px] text-ink-muted max-[960px]:gap-1.5"
       >
-        <p data-testid={MAIN_STATUS_BAR} className="min-w-[5rem] truncate">
+        {showTotals && <GroupingButton className={`${SWITCH_BTN} bg-panel hover:bg-panel-hover`} />}
+        <p data-testid={MAIN_STATUS_BAR} className="min-w-[5rem] truncate max-[1400px]:min-w-0">
           {statusText}
         </p>
         {showTotals && (
@@ -185,7 +189,7 @@ export function StatusBar({ statusText }: StatusBarProps) {
             </span>
             <span
               data-testid={MAIN_STATUS_RECLAIM}
-              className="whitespace-nowrap max-[1000px]:hidden"
+              className="whitespace-nowrap max-[1500px]:hidden"
             >
               {t("web.status.reclaims", "↺ reclaims {size}", {
                 size: formatBytes(deleteBytes),
@@ -243,10 +247,10 @@ export function StatusBar({ statusText }: StatusBarProps) {
         />
         {/* «Right-aligned, because it is a view preference and belongs
             furthest from the data.» */}
-        <span className="whitespace-nowrap text-ink-hairline max-[1100px]:hidden">
+        <span className="whitespace-nowrap text-ink-hairline max-[1580px]:hidden">
           {t("web.density.label", "Density")}
         </span>
-        <div className="contents max-[860px]:hidden">
+        <div className="contents max-[1240px]:hidden">
           <DensityToggle />
         </div>
       </div>

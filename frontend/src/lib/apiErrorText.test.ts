@@ -38,6 +38,12 @@ describe("describeApiError", () => {
     expect(detail).toBe("database is locked");
   });
 
+  it("says of a change of the grouping whether it was made, or that nobody knows", () => {
+    const messageOf = (said: string) => describeApiError(`Grouping ${said}: HTTP 500: busy`, en).message;
+    expect(messageOf("not saved")).toBe("The grouping could not be changed.");
+    expect(messageOf("not known")).toBe("It is not known whether the grouping was changed.");
+  });
+
   it("names an Undo that was not saved, with the reason as the detail", () => {
     expect(describeApiError("Undo not saved: 409 Conflict: locked_paths", en)).toEqual({
       message: "Undo could not be saved.",

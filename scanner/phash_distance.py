@@ -8,25 +8,21 @@ Scanner-side near-duplicate classification still uses its own inline
 """
 from __future__ import annotations
 
-try:
-    import imagehash
-    _IMAGEHASH_AVAILABLE = True
-except ImportError:
-    _IMAGEHASH_AVAILABLE = False
-
 
 def hamming_distance(phash_a: str | None, phash_b: str | None) -> int | None:
     """Return pHash Hamming distance between two hex strings.
 
-    Returns ``None`` when either input is missing/empty, when imagehash
-    is not installed (CI without optional deps), or when a hex string is
-    malformed. ``None`` signals "fall back to whatever the caller stored
-    elsewhere" rather than raising — the renderer must never crash on a
-    bad row.
+    Returns ``None`` when either input is missing/empty, when a hex string
+    is malformed, or when the two are not of one size. ``None`` signals "fall
+    back to whatever the caller stored elsewhere" rather than raising — the
+    renderer must never crash on a bad row.
+
+    The bits are counted here and not by imagehash: two arrays per call were a
+    sixth of the time in which a list of 25,000 files opens.
     """
-    if not phash_a or not phash_b or not _IMAGEHASH_AVAILABLE:
+    if not phash_a or not phash_b or len(phash_a) != len(phash_b):
         return None
     try:
-        return imagehash.hex_to_hash(phash_a) - imagehash.hex_to_hash(phash_b)
-    except (ValueError, TypeError):
+        return (int(phash_a, 16) ^ int(phash_b, 16)).bit_count()
+    except ValueError:
         return None

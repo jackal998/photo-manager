@@ -13,6 +13,8 @@ Every operation in the OpenAPI document, sorted by path then method. Generated a
 | PATCH | /api/decision | Patch Decision |
 | POST | /api/execute | Post Execute |
 | GET | /api/fs/browse | Fs Browse |
+| GET | /api/grouping | Get Grouping |
+| POST | /api/grouping | Post Grouping |
 | GET | /api/health | Health |
 | GET | /api/i18n/{locale} | Get I18N |
 | GET | /api/image | Get Image |

@@ -1,16 +1,24 @@
-"""GET /api/manifest, PATCH /api/decision, PATCH /api/lock."""
+"""GET /api/manifest, GET and POST /api/grouping, PATCH /api/decision, PATCH /api/lock."""
 
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
 
-from app.web.models import DecisionUpdate, LockUpdate
+from app.web.models import DecisionUpdate, GroupingUpdate, LockUpdate
 from app.web.routes._path_guard import list_key
 from core.app_service.lock_gate import LockFlagsConflictError
-from core.app_service.review_service import load_review, set_decisions, set_locks
+from core.app_service.review_service import (
+    group_by,
+    grouped_in,
+    load_review,
+    set_decisions,
+    set_locks,
+)
 
 router = APIRouter()
 
@@ -92,6 +100,36 @@ def _merge_roots(request: Request, roots: list[str]) -> None:
                 allowed.append(p)
                 existing.add(str(p))
         request.app.state.allowed_roots = allowed
+
+
+@router.get("/api/grouping")
+def get_grouping(path: str, grouping: str) -> JSONResponse:
+    """What another way of grouping changes in the list; the list stays as it is.
+
+    Returns:
+        200 the answer of review_service.grouped_in
+        404 if path does not exist on disk
+        422 if no way has this name, or on db error
+    """
+    return _regrouped(grouped_in, path, grouping)
+
+
+@router.post("/api/grouping")
+def post_grouping(body: GroupingUpdate) -> JSONResponse:
+    """Read the list in another way of grouping from now on; no mark, lock or answer
+    changes. Same answer and same errors as the GET."""
+    return _regrouped(group_by, body.manifest_path, body.grouping)
+
+
+def _regrouped(call: Callable[[str, str], dict], path: str, way: str) -> JSONResponse:
+    """The user waits for this one, so the megabytes of rows go out as they are:
+    returned as a dict, FastAPI would copy each value first."""
+    try:
+        return JSONResponse(call(path, way))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=f"Manifest not found: {exc}") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Failed to group the list: {exc}") from exc
 
 
 @router.patch("/api/decision")

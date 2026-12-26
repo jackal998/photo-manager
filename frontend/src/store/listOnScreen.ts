@@ -17,6 +17,7 @@
 import { ApiConflictError, getManifest } from "../api/client";
 import type { Group, ManifestResponse } from "../api/types";
 import { frozenAsOne } from "../lib/frozenAsOne";
+import { isListed } from "../lib/listed";
 import {
   changedHere,
   keepSameGroups,
@@ -24,7 +25,7 @@ import {
   withoutDeletes,
   type Change,
 } from "../lib/patchGroups";
-import type { AppStore, ImmerSetFn } from "./types";
+import type { AppStore, ImmerSetFn, ManifestState } from "./types";
 import { inOrder, tasksStarted, writesOnTheirWay } from "./writeQueue";
 
 type StoreChange = (state: AppStore) => void;
@@ -34,6 +35,8 @@ export interface ListWrite<T> {
   list: string;
   /** What the window shows until the answer is here. Without it: no change yet. */
   change?: Change;
+  /** What the server has said already about the groups that `change` makes. */
+  said?: Group[];
   /** Store changes that belong to the press. */
   pressed?: StoreChange;
   /** What it sends depends on the list: when a write before it got no answer, read first. */
@@ -53,6 +56,8 @@ export interface ListWrite<T> {
   saved: (answer: T) => Group[] | Change | null;
   /** Store changes that belong to the answer; not called when another list is open. */
   done?: (state: AppStore, answer: T) => void;
+  /** Takes `pressed` back, together with the list; not called when another list is open. */
+  takenBack?: StoreChange;
 }
 
 /** Waits for the next read of a list. */
@@ -65,7 +70,10 @@ export interface Look {
 }
 
 /** `besideWrites`: nothing to go back to. */
-type BesideWrites<T> = Omit<ListWrite<T>, "change" | "pressed" | "send" | "saved"> & {
+type BesideWrites<T> = Omit<
+  ListWrite<T>,
+  "change" | "pressed" | "takenBack" | "send" | "saved"
+> & {
   send: (groups: Group[]) => Promise<T>;
   /** The whole list in the answer. */
   saved: (answer: T) => Group[];
@@ -114,6 +122,7 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
   interface Waiting {
     list: string;
     change: Change;
+    said?: Group[];
   }
   let waiting: readonly Waiting[] = [];
   /** What the server last said about the open list, while a write is waiting. */
@@ -127,7 +136,10 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
   const isOpen = (list: string) => get().manifest.path === list;
   const waitingFor = (list: string) => waiting.filter((write) => write.list === list);
   const withWaiting = (list: string, groups: Group[]) =>
-    waitingFor(list).reduce((shown, write) => changedHere(shown, write.change), groups);
+    waitingFor(list).reduce(
+      (shown, { change, said }) => changedHere(shown, change, said),
+      groups
+    );
 
   function serverHas(list: string): Group[] {
     return waitingFor(list).length > 0 ? confirmed : get().manifest.groups;
@@ -138,7 +150,7 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
     if (!isNew && also === undefined) return;
     frozenAsOne(groups);
     set((state) => {
-      if (isNew) state.manifest.groups = groups;
+      if (isNew) Object.assign(state.manifest, { groups, ...totalsOf(groups) });
       also?.(state);
     });
   }
@@ -174,11 +186,9 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
     }
   }
 
-  async function groupsAgain(list: string): Promise<Group[]> {
+  async function groupsAgain(list: string): Promise<ManifestResponse> {
     try {
-      const { groups, grouping } = await getManifest(list);
-      if (isOpen(list)) set((state) => void (state.manifest.grouping = grouping));
-      return groups;
+      return await getManifest(list);
     } catch {
       throw new Error(NOT_LOADED);
     }
@@ -201,11 +211,12 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
 
   /** Read the list after a write that got no answer. */
   async function readAgain(list: string): Promise<Group[]> {
-    const { groups, grouping } = await readList(list);
+    const data = await readList(list);
+    const { groups } = data;
     const also = wasRead(list, groups);
     if (isOpen(list)) {
       learn(list, groups, (state) => {
-        state.manifest.grouping = grouping;
+        headOf(data)(state);
         also?.(state);
       });
     }
@@ -219,10 +230,10 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
   async function write<T>(args: ListWrite<T>): Promise<T> {
     const { list, change = (groups) => groups, mustKnow = false, send, saved, done } = args;
     const shown = get().manifest.groups;
-    const entry: Waiting = { list, change };
+    const entry: Waiting = { list, change, said: args.said };
     confirmed = serverHas(list);
     waiting = [...waiting, entry];
-    show(changedHere(shown, change), args.pressed);
+    show(changedHere(shown, change, args.said), args.pressed);
     return inOrder(list, async () => {
       try {
         // Of a list that was closed meanwhile nobody has kept what the server said.
@@ -230,14 +241,16 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
         const isKnown = isRead || (isOpen(list) && !inDoubt.has(list));
         const known = isRead ? await readAgain(list) : isOpen(list) ? serverHas(list) : shown;
         const answer = await send(known, isKnown ? known : withoutDeletes(known), isKnown);
-        const groups = isOpen(list)
-          ? (listAfter(list, saved(answer)) ?? (await groupsAgain(list)))
-          : undefined;
-        settle(entry, groups, (state) => done?.(state, answer));
+        const after = isOpen(list) ? listAfter(list, saved(answer)) : undefined;
+        const again = after === null ? await groupsAgain(list) : null;
+        settle(entry, again?.groups ?? after ?? undefined, (state) => {
+          if (again !== null) headOf(again)(state);
+          done?.(state, answer);
+        });
         if (inDoubt.has(list)) void reread(list);
         return answer;
       } catch (error) {
-        settle(entry, withLocksOf(error, serverHas(list)));
+        settle(entry, withLocksOf(error, serverHas(list)), args.takenBack);
         if (inDoubt.has(list)) void reread(list);
         if (!(error instanceof ApiConflictError)) inDoubt.add(list);
         throw error;
@@ -338,6 +351,22 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
 
   return { isOpen, shown, write, load, reread, onceRead, besideWrites, report };
 }
+
+/** Counted here and not taken from an answer, so no write can leave an old number. */
+function totalsOf(groups: readonly Group[]): Pick<ManifestState, "totalGroups" | "totalFiles"> {
+  const listed = groups.filter(isListed);
+  return {
+    totalGroups: listed.length,
+    totalFiles: listed.reduce((count, group) => count + group.items.length, 0),
+  };
+}
+
+/** What a read says about the list as a whole. */
+export const headOf =
+  ({ grouping }: ManifestResponse): StoreChange =>
+  ({ manifest }) => {
+    manifest.grouping = grouping;
+  };
 
 /** Questions, messages and Undo are about the list that was open until now. */
 function leaveList(state: AppStore): void {

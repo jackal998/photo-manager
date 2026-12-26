@@ -254,14 +254,14 @@ describe("an Undo brings back no mark that the user has changed since", () => {
     await answerAll();
     expect(await undo).toEqual({ ok: true, undo: { restored: 0, left: 1, isReopened: true } });
     expect(marks("/dup1")).toEqual(["ignore"]);
-    expect(list().handled.has("1")).toBe(false);
+    expect(list().isHandled("1")).toBe(false);
     expect(store().toast).toMatchObject({ kind: "undone", groupNumber: 1, leftCount: 1 });
   });
 
   it("a decision about a group that was handled already, which the window had not read", async () => {
-    list().handled.add("1");
+    list().setHandled("1");
     await slowly(keepAll, () => store().undoGroupDecision());
-    expect(list().handled.has("1")).toBe(false);
+    expect(list().isHandled("1")).toBe(false);
     expect(store().manifest.groups[0].handled).toBe(false);
   });
 
@@ -439,7 +439,7 @@ describe("an Undo leaves alone what the user has pressed something on since", ()
     await answerAll();
     expect(await undo).toEqual({ ok: true, undo: { restored: 0, left: 1, isReopened: true } });
     expect(marks("/dup1")).toEqual([""]);
-    expect(list().handled.has("1")).toBe(false);
+    expect(list().isHandled("1")).toBe(false);
   });
 
   it("the same decision pressed twice keeps its Undo", async () => {
@@ -507,7 +507,7 @@ describe("an Undo pressed before the decision it takes back is answered", () => 
 
     expect(await undo).toMatchObject({ ok: true });
     expect(marks("/dup1")).toEqual([""]);
-    expect(list().handled.has("1")).toBe(false);
+    expect(list().isHandled("1")).toBe(false);
     expect([error(), store().groupDecision]).toEqual([null, null]);
   });
 

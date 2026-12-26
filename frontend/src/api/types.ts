@@ -115,6 +115,17 @@ export interface ManifestResponse {
   confirm_below?: ConfirmBelow;
 }
 
+/** What another way of grouping changes in the list (GET and POST /api/grouping). */
+export interface RegroupedResponse {
+  grouping: string;
+  /** The groups that are not the same in every way, with their number in the whole list. */
+  groups: Group[];
+  /** The files of the groups that they take the place of. */
+  replaced: string[];
+  total_groups: number;
+  total_files: number;
+}
+
 export type DecisionValue = "" | "delete" | "ignore";
 
 // ---------------------------------------------------------------------------

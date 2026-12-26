@@ -30,6 +30,7 @@ Decision flow:
 
 from __future__ import annotations
 
+import itertools
 import os
 import sqlite3
 import threading
@@ -57,6 +58,8 @@ from infrastructure.decision_log import (
 )
 from infrastructure.decision_log import read as read_decision_log
 from infrastructure.list_settings import (
+    GROUPING_WAYS,
+    LOOK_ALIKES,
     ensure_list_settings,
     group_key,
     read_grouping,
@@ -83,6 +86,13 @@ def _connect(path: str) -> sqlite3.Connection:
 
 _REVIEW_STATE_SQL = """
 SELECT source_path, group_id, {key}, user_decision, is_locked, group_handled
+FROM   migration_manifest
+WHERE  outcome = '' AND group_id <> ''
+"""
+
+# Which groups are there, in every way of grouping, without what is in them.
+_GROUP_KEYS_SQL = """
+SELECT source_path, group_id, {key}, user_decision, {parts}
 FROM   migration_manifest
 WHERE  outcome = '' AND group_id <> ''
 """
@@ -140,7 +150,7 @@ SELECT id, source_path, source_label, group_id, hamming_distance, reason,
        -- The row's group in the way in use; taken off before the row is read.
        {key}
 FROM   migration_manifest
-WHERE  outcome = '' AND group_id IS NOT NULL
+WHERE  outcome = '' AND group_id IS NOT NULL {only}
 ORDER  BY
     group_id,
     -- "Ref tier" first (KEEP / UNDATED / unset all render as "Ref"
@@ -593,6 +603,42 @@ def _shown_groups(rows: Iterable[_Row]) -> Iterator[tuple[bool, list[tuple]]]:
                     yield False, part
             elif len(part) > 1:
                 yield True, part
+
+
+class Regrouped(NamedTuple):
+    """What another way of grouping changes in the list."""
+
+    records: list[PhotoRecord]  # the groups that are new, numbered as in the whole list
+    replaced: list[str]  # the files of every group that is not the same in all ways
+    total_groups: int
+    total_files: int
+
+
+def _records(
+    all_rows: Iterable[tuple],
+    skipped_photos: set[tuple[str, str, str]],
+    numbers: Iterator[int] | None = None,
+) -> Iterator[PhotoRecord]:
+    """The records of the rows of _LOAD_ALL_SQL, with the number of their group.
+
+    ``numbers`` gives the number of each listed group when these are not all rows.
+    """
+    in_groups = (_Row(row[3], row[-1], row[8], row[:-1]) for row in all_rows if row[3])
+    numbers = numbers or itertools.count(1)
+    for is_listed, db_rows in _shown_groups(in_groups):
+        number = next(numbers) if is_listed else 0
+        for row in db_rows:
+            try:
+                # A row's own id: it stays the same when another group goes.
+                record = _photo_record(row, number if is_listed else -db_rows[0][0])
+                if skipped_photos and is_video(record.file_path):
+                    # In the widest way, whatever the one in use: a clip must not
+                    # lose the photo that keeps it.
+                    photo = (row[3], record.folder_path, record.content_identifier)
+                    record.photo_skipped = photo in skipped_photos
+                yield record
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                logger.warning("Skipping {}: {}", row[1], exc)
 
 
 def _photo_record(row: tuple, group_number: int) -> PhotoRecord:
@@ -1341,29 +1387,56 @@ class ManifestRepository:
         conn = _connect(manifest_path)
         try:
             key = group_key(grouping or read_grouping(conn))
-            all_rows = conn.execute(_LOAD_ALL_SQL.format(key=key)).fetchall()
+            all_rows = conn.execute(_LOAD_ALL_SQL.format(key=key, only="")).fetchall()
             skipped_photos = _live_photos(conn.execute(_SKIPPED_LIVE_SQL))
         finally:
             conn.close()
 
         # WHERE outcome='' already excludes ignored/deleted rows. The orphan-skip
         # must remain in Python (post-grouping survivor count).
-        in_groups = (_Row(row[3], row[-1], row[8], row[:-1]) for row in all_rows if row[3])
-        group_number = 0
-        for is_listed, db_rows in _shown_groups(in_groups):
-            group_number += is_listed
-            for row in db_rows:
-                try:
-                    # A row's own id: it stays the same when another group goes.
-                    record = _photo_record(row, group_number if is_listed else -db_rows[0][0])
-                    if skipped_photos and is_video(record.file_path):
-                        # In the widest way, whatever the one in use: a clip must not
-                        # lose the photo that keeps it.
-                        photo = (row[3], record.folder_path, record.content_identifier)
-                        record.photo_skipped = photo in skipped_photos
-                    yield record
-                except Exception as exc:  # pylint: disable=broad-exception-caught
-                    logger.warning("Skipping {}: {}", row[1], exc)
+        yield from _records(all_rows, skipped_photos)
+
+    def regrouped(self, manifest_path: str, way: str) -> Regrouped:
+        """What of :meth:`load` is different in another way of grouping.
+
+        Few groups are (739 of 7,440 in one real library), so a window that shows the
+        list needs only these, and has them in a fraction of the time.
+
+        Raises ValueError when no way has this name.
+        """
+        if way not in GROUPING_WAYS:
+            raise ValueError(f"Unknown way of grouping {way!r}. Known: {GROUPING_WAYS}")
+        conn = _connect(manifest_path)
+        try:
+            sql = _GROUP_KEYS_SQL.format(key=group_key(way), parts=group_key(LOOK_ALIKES))
+            rows = conn.execute(sql).fetchall()
+            parts: dict[str, set[str]] = defaultdict(set)
+            for _, wide, _, _, part in rows:
+                parts[wide].add(part)
+            split = {wide for wide, names in parts.items() if len(names) > 1}
+            numbers: list[int] = []
+            total_groups = total_files = 0
+            keys = (_Row(row[1], row[2], row[3], row) for row in rows)
+            for is_listed, group in _shown_groups(keys):
+                if not is_listed:
+                    continue
+                total_groups += 1
+                total_files += len(group)
+                if group[0][1] in split:
+                    numbers.append(total_groups)
+            full: list[tuple] = []
+            names = sorted(split)
+            for start in range(0, len(names), _PATH_CHUNK):
+                some = names[start : start + _PATH_CHUNK]
+                only = f"AND group_id IN ({', '.join('?' * len(some))})"
+                sql = _LOAD_ALL_SQL.format(key=group_key(way), only=only)
+                full += conn.execute(sql, some).fetchall()
+            skipped_photos = _live_photos(conn.execute(_SKIPPED_LIVE_SQL))
+        finally:
+            conn.close()
+        records = list(_records(full, skipped_photos, iter(numbers)))
+        replaced = [row[0] for row in rows if row[1] in split]
+        return Regrouped(records, replaced, total_groups, total_files)
 
     def batch_update_lock_state(
         self, manifest_path: str, lock_states: dict[str, bool], *, verb: str

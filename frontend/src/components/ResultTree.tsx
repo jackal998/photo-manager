@@ -23,6 +23,7 @@ import { ColumnHeaderRow } from "./result/ColumnHeaderRow";
 import { useListPlace } from "./result/useListPlace";
 import { useOpenDecideView } from "./result/useOpenDecideView";
 import { useResortAnimation } from "./result/useResortAnimation";
+import { useAcrossWays, useHeldRow, type ActiveRow } from "./result/useWayPlace";
 import { isDecisionSortStale } from "@/lib/decisionSort";
 import {
   clampResizeWidth,
@@ -93,15 +94,6 @@ type VRow = GroupHeaderVRow | FileVRow;
 // ---------------------------------------------------------------------------
 // Roving keyboard cursor (#709)
 // ---------------------------------------------------------------------------
-
-/** The row the keyboard cursor sits on, held by IDENTITY rather than by index:
- *  a decision write rebuilds `manifest.groups` (new array, new row objects) and
- *  a sort/collapse renumbers `vrows`, so an index would silently point at a
- *  different row afterwards. Qt s26 step 1/3 pins the desktop equivalent
- *  ("selected row preserved across model rebuilds"). */
-type ActiveRow =
-  | { kind: "group"; groupNumber: number }
-  | { kind: "file"; filePath: string };
 
 /** Stable DOM id for a virtual row — the target of `aria-activedescendant`.
  *  Keyed on the row's identity (group number, index within the group's ordered
@@ -181,6 +173,11 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
   // store state: it is a view concern, and the store already carries what the
   // cursor WRITES (selection / preview).
   const [activeRow, setActiveRow] = useState<ActiveRow | null>(null);
+  const wayChange = useAcrossWays(
+    manifest,
+    { allGroups, groups },
+    { setCollapsed, activeRow, setActiveRow }
+  );
 
   const toggleGroup = useCallback((groupNumber: number) => {
     setCollapsed((prev) => {
@@ -525,6 +522,22 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
       );
     });
   }, [activeRow, vrows, orderedItemsByGroup]);
+
+  useHeldRow({
+    change: wayChange,
+    scrollRef,
+    virtualizer,
+    nameOf: (index) => {
+      const vrow = vrows[index];
+      if (vrow === undefined) return null;
+      if (vrow.kind === "group-header") return { header: vrow.groupNumber };
+      const file = orderedItemsByGroup.get(vrow.groupNumber)?.[vrow.fileIndex]?.file_path;
+      return file === undefined ? null : { file };
+    },
+    count: vrows.length,
+    activeRow,
+    activeIndex,
+  });
 
   // Put the cursor on a GROUP header — from an arrow press or from a click on
   // the header, which must behave identically. The group becomes the preview

@@ -13,6 +13,7 @@ import type {
   I18nResponse,
   LockedPathsError,
   ManifestResponse,
+  RegroupedResponse,
   PruneCandidatesRequest,
   PruneCandidatesResult,
   PruneRequest,
@@ -132,6 +133,17 @@ export async function getManifest(path: string): Promise<ManifestResponse> {
   return getJson<ManifestResponse>(
     `/api/manifest?path=${encodeURIComponent(path)}`
   );
+}
+
+/** The list in another way of grouping, without going over to it. */
+export async function getGrouping(path: string, way: string): Promise<RegroupedResponse> {
+  const query = `path=${encodeURIComponent(path)}&grouping=${encodeURIComponent(way)}`;
+  return getJson<RegroupedResponse>(`/api/grouping?${query}`);
+}
+
+/** Read the list in this way of grouping from now on. */
+export async function postGrouping(path: string, way: string): Promise<RegroupedResponse> {
+  return postJson<RegroupedResponse>("/api/grouping", { manifest_path: path, grouping: way });
 }
 
 // ---------------------------------------------------------------------------

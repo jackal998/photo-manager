@@ -2,18 +2,27 @@
 that Execute would delete can go missing from what the window counts and names."""
 from __future__ import annotations
 
+import random
 import sqlite3
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
+from app.web.main import create_app
 from core.app_service import action_service
 from core.app_service.action_service import bulk_decide
 from core.app_service.execute_service import execute_decisions
 from core.app_service.group_decision import decide_group
-from core.app_service.review_service import load_review, saved_list_state, set_decisions
+from core.app_service.review_service import (
+    group_by,
+    grouped_in,
+    load_review,
+    saved_list_state,
+    set_decisions,
+)
 from infrastructure.list_settings import LOOK_ALIKES, LOOK_ALIKES_AND_BURSTS
 from infrastructure.manifest_repository import ManifestRepository, migrate_manifest_schema
 from scanner.dedup import ManifestRow
@@ -219,6 +228,62 @@ def test_a_clip_keeps_its_skipped_photo_in_every_way(tmp_path):
     lib.group_by(LOOK_ALIKES)
     clip = next(row for group in lib.groups() for row in group["items"] if row["file_path"].endswith("p3.mov"))
     assert clip["photo_skipped"] is True
+
+
+# --------------------------------------------------------- the short answer of a change
+
+
+def _merged(shown: list[dict], new: dict) -> list[dict]:
+    """What the window makes of it (frontend/src/lib/regroup.ts)."""
+    gone = set(new["replaced"])
+    rest = iter([group for group in shown if group["group_number"] >= 0
+                 and not any(row["file_path"] in gone for row in group["items"])])
+    listed = {group["group_number"]: group for group in new["groups"] if group["group_number"] >= 0}
+    groups = [listed.get(n) or {**next(rest), "group_number": n} for n in range(1, new["total_groups"] + 1)]
+    assert next(rest, None) is None
+    return groups + [group for group in new["groups"] if group["group_number"] < 0]
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_the_short_answer_gives_the_same_list_as_a_new_read(tmp_path, seed):
+    """Catches: a group that is missing, doubled, in another place or under another number
+    after a change of the way, against what the file holds."""
+    chance = random.Random(seed)
+    lib = _List(tmp_path)
+    rows = []
+    for i in range(60):
+        group, picture = chance.randrange(12), chance.randrange(4)
+        name = f"{i}.{chance.choice(['heic', 'mov', 'jpg'])}"
+        rows.append(ManifestRow(
+            source_path=str(tmp_path / name), source_label="s", source_hash=name, phash=None,
+            action=chance.choice(["", "REVIEW_DUPLICATE"]), hamming_distance=None, duplicate_of=None, reason="",
+            group_id=f"g{group}", content_group_id=f"g{group}-{picture}" if group % 3 else None,
+            content_identifier=chance.choice([None, None, f"live{i % 7}"]), file_size_bytes=i,
+        ))
+    write_manifest(rows, Path(lib.path))
+    set_decisions(lib.path, {
+        row.source_path: chance.choice(["delete", "ignore"]) for row in rows if chance.random() < 0.4
+    })
+    for way in (LOOK_ALIKES, LOOK_ALIKES_AND_BURSTS):
+        shown = load_review(lib.path)
+        before = grouped_in(lib.path, way)
+        assert load_review(lib.path) == shown  # only asked
+        assert group_by(lib.path, way) == before
+        now = load_review(lib.path)
+        assert _merged(shown["groups"], before) == now["groups"]
+        assert (before["total_groups"], before["total_files"]) == (now["total_groups"], now["total_files"])
+
+
+def test_the_way_through_the_api(lib):
+    with TestClient(create_app()) as client:
+        asked = client.get("/api/grouping", params={"path": lib.path, "grouping": LOOK_ALIKES})
+        assert (asked.status_code, asked.json()["total_groups"]) == (200, 3)
+        assert client.get("/api/manifest", params={"path": lib.path}).json()["grouping"] == LOOK_ALIKES_AND_BURSTS
+        body = {"manifest_path": lib.path, "grouping": LOOK_ALIKES}
+        assert client.post("/api/grouping", json=body).json() == asked.json()
+        assert client.get("/api/manifest", params={"path": lib.path}).json()["grouping"] == LOOK_ALIKES
+        assert client.post("/api/grouping", json={**body, "grouping": "by colour"}).status_code == 422
+        assert client.post("/api/grouping", json={**body, "manifest_path": lib.path + "x"}).status_code == 404
 
 
 # ------------------------------------------- a Live Photo that a burst has joined
