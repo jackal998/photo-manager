@@ -285,7 +285,9 @@ describe("any order of presses, answers and failures", () => {
     },
   };
 
-  it.each(Array.from({ length: 300 }, (_, seed) => seed))("seed %i", async (seed) => {
+  // The last ones went wrong once, and few others do in the same way.
+  const seeds = [...Array.from({ length: 300 }, (_, seed) => seed), 410, 517, 3936, 11902];
+  it.each(seeds)("seed %i", async (seed) => {
     let state = (seed + 1) * 2654435761;
     const pick = (n: number) => {
       state = (Math.imul(state, 1664525) + 1013904223) >>> 0;

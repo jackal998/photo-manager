@@ -10,7 +10,7 @@ import { isGroupToast } from "./groupDecision";
 import { textOf, type ListOnScreen } from "./listOnScreen";
 import { readAhead, readyWay } from "./otherWays";
 import type { AppActions, AppStore, ImmerSetFn, UndoToast } from "./types";
-import { tasksStarted } from "./writeQueue";
+import { tasksStarted, writesOnTheirWay } from "./writeQueue";
 
 export function createGroupingActions(
   set: ImmerSetFn,
@@ -21,10 +21,15 @@ export function createGroupingActions(
   const manifest = () => get().manifest;
   let changes = 0;
 
-  function message(before: GroupingWay, groups: readonly Group[], isUndo: boolean): UndoToast {
+  function message(
+    id: number,
+    before: GroupingWay,
+    groups: readonly Group[],
+    isUndo: boolean
+  ): UndoToast {
     const { count, notInList } = deleteTotals(groups);
     return {
-      id: nextToastId(),
+      id,
       kind: isUndo ? "regrouped-back" : "regrouped",
       wayBefore: before,
       notInListCount: notInList,
@@ -61,7 +66,7 @@ export function createGroupingActions(
       const offerUndo = (state: AppStore, groups: readonly Group[]) => {
         keepNewerDecision(state, pressId, groups);
         if (state.toast === null || state.toast.id < pressId) {
-          state.toast = message(before, groups, isUndo);
+          state.toast = message(pressId, before, groups, isUndo);
         }
       };
       const show =
@@ -72,6 +77,13 @@ export function createGroupingActions(
           state.manifest.error = null;
           offerUndo(state, groups);
         };
+      // A mark made while the old way was still on the screen can be on a file that the
+      // server did not name, because it was not marked yet. A read that waits already can
+      // be in front of that mark, so this one comes after both.
+      const readAfterMarks = async () => {
+        await writesOnTheirWay(list);
+        await listOnScreen.reread(list);
+      };
       // Together with the list: the window finds the cursor again by both.
       const takenBack = (state: AppStore) => {
         state.manifest.grouping = before;
@@ -110,6 +122,7 @@ export function createGroupingActions(
         if (turn !== changes) return; // a later change has said how the list stands
         if (!isRefused && isRead && manifest().grouping === way) {
           set((state) => offerUndo(state, state.manifest.groups));
+          if (writesOnTheirWay(list) !== null) await readAfterMarks();
           return;
         }
         const said = isRead ? "not saved" : "not known";
@@ -118,9 +131,7 @@ export function createGroupingActions(
       }
       if (!listOnScreen.isOpen(list)) return;
       if (ready === null && tasksStarted() !== startedBefore + 1) {
-        // A mark made while the old way was still on the screen can be on a file that the
-        // answer did not name, because it was not marked yet.
-        await listOnScreen.reread(list);
+        await readAfterMarks();
       }
       // So that the way back is as quick. It is known already when the server gave what the
       // window had, and nothing was pressed since.
