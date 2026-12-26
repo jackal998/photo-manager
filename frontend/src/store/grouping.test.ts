@@ -34,7 +34,11 @@ const read = (groups: readonly Group[]) =>
         .map((r) => `${r.file_path.slice(1)}${r.is_locked ? "L" : ""}${r.user_decision && "!"}${r.suggestion?.[0] ?? "?"}`)
         .join(" ")
   );
-const shown = () => read(store().manifest.groups);
+// A file in no group whose mark was cleared here counts nowhere (lib/listState.ts).
+const shown = () =>
+  read(
+    store().manifest.groups.filter((g) => g.group_number > 0 || g.items[0].user_decision !== "")
+  );
 const settle = () => new Promise<void>((resolve) => globalThis.setImmediate(resolve));
 async function step(trouble: Trouble = null) {
   server.travelling[0].step(trouble);
@@ -198,6 +202,48 @@ describe("another way of grouping", () => {
     expectSaved();
   });
 
+  it("has the number of its group again when the change before it fails", async () => {
+    await readAhead();
+    void store().changeGrouping(STRICT);
+    void store().keepBest(4, { askAboutLocks: false });
+    await settle();
+    await step("refused");
+    await answerAll();
+    expect(list.way).toBe(WIDE);
+    expect(store().groupDecision).toMatchObject({ groupNumber: 3 });
+    expect(store().toast).toMatchObject({ kind: "keep-best", groupNumber: 3 });
+    expectSaved();
+  });
+
+  it("shows a mark from a menu that was opened before the file left the list", async () => {
+    void store().changeGrouping(STRICT);
+    await answerAll();
+    expect(shown().join()).not.toContain("alone1");
+    void store().setDecisions(["/alone1"], "delete");
+    await answerAll();
+    expect(shown().at(-1)).toMatch(/^-1: alone1!/);
+    expectSaved();
+  });
+
+  it("does not go back to a file that was skipped in another window", async () => {
+    await readAhead();
+    list.rows.find(({ path }) => path === "/alone1")!.outcome = "ignored";
+    void store().changeGrouping(STRICT);
+    await answerAll();
+    void store().changeGrouping(WIDE, true);
+    expect(shown().join()).not.toContain("alone1");
+    await answerAll();
+    expectSaved();
+  });
+
+  it("keeps the error of a later press", async () => {
+    void store().changeGrouping(STRICT);
+    await settle();
+    useAppStore.setState((s) => void (s.manifest.error = "Group 1 not saved"));
+    await answerAll();
+    expect(store().manifest.error).toBe("Group 1 not saved");
+  });
+
   it("does not go back to a list that another window has changed", async () => {
     await readAhead();
     list.rows.find(({ path }) => path === "/c2")!.decision = "delete";
@@ -274,10 +320,14 @@ describe("any order of presses, answers and failures", () => {
     strict: () => store().changeGrouping(STRICT),
     wide: () => store().changeGrouping(WIDE),
     mark: (pick) => {
-      const { file_path } = store().manifest.groups.flatMap((g) => g.items)[pick(8)] ?? {};
-      return file_path && store().setDecisions([file_path], pick(2) === 0 ? "delete" : "");
+      // Also one that has left the screen: a menu can still be open.
+      const { path } = list.rows[pick(list.rows.length)];
+      return store().setDecisions([path], pick(2) === 0 ? "delete" : "");
     },
-    "keep best": (pick) => store().keepBest(1 + pick(3), { askAboutLocks: false }),
+    lock: (pick) => store().setLocks([list.rows[pick(list.rows.length)].path], pick(2) === 0),
+    skip: (pick) => pick(4) === 0 && store().removeFromList([list.rows[pick(list.rows.length)].path]),
+    "undo the last": () => store().undoBulk(),
+    "keep best": (pick) => store().keepBest(1 + pick(4), { askAboutLocks: false }),
     "undo a decision": () => store().undoGroupDecision(),
     "undo the grouping": () => {
       const { toast } = store();
@@ -311,15 +361,23 @@ describe("any order of presses, answers and failures", () => {
       }
     }
     await answerAll();
-    expect({ did, shown: shown(), way: store().manifest.grouping }).toEqual({
+    const listed = list.view().filter((g) => g.group_number > 0);
+    const { grouping, totalGroups, totalFiles } = store().manifest;
+    expect({ did, shown: shown(), grouping, totalGroups, totalFiles }).toEqual({
       did,
       shown: read(list.view()),
-      way: list.way,
+      grouping: list.way,
+      totalGroups: listed.length,
+      totalFiles: listed.flatMap((g) => g.items).length,
     });
     const { groupDecision, toast } = store();
     const decided = store().manifest.groups.find((g) => g.group_number === groupDecision?.groupNumber);
     const about = groupDecision?.after.map((r) => r.file_path);
-    if (about !== undefined) expect(decided?.items.map((r) => r.file_path), did.join()).toEqual(about);
+    // A Skip of a whole group counts the numbers again, and the message keeps the old one.
+    if (about !== undefined && !did.includes("skip")) {
+      expect(decided?.items.map((r) => r.file_path), did.join()).toEqual(about);
+      if (toast?.groupNumber != null) expect(toast.groupNumber).toBe(groupDecision?.groupNumber);
+    }
     if (toast?.kind === "regrouped") expect(toast.wayBefore, did.join()).not.toBe(list.way);
   });
 });
