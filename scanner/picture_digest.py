@@ -117,7 +117,7 @@ _TIFF_SIZES = {
 # Tags that hold file positions: the data there counts, not the position.
 _TIFF_IMAGES = {273: 279, 324: 325, 513: 514}
 _TIFF_POSITIONS = {3: "H", 4: "I", 13: "I"}
-_INTEROP = 40965
+_INTEROP, _INTEROP_INDEX = 40965, 1
 _TIFF_DIRECTORIES = (330, _TIFF_EXIF, _INTEROP, _TIFF_GPS)
 # Apple's maker note is a directory of its own, with positions counted from its
 # start. A tool that rewrites the file may store the same fields in another order.
@@ -125,6 +125,14 @@ _MAKER_NOTE = 37500
 # EXIF ColorSpace, and the mark of a plain sRGB file beside the one of Adobe RGB.
 _COLOUR_SPACE, _SRGB, _SRGB_FILE = 0xA001, 1, "R98"
 _APPLE_NOTE = b"Apple iOS\0\0\x01MM"
+# What is read of a picture's EXIF block, by the directory it stands in; 0 is the first.
+_ORIENTATION = 0x0112
+_LOOKED_UP = {
+    0: EXIF_DATES | {_ORIENTATION, _TIFF_EXIF, _TIFF_GPS},
+    _TIFF_EXIF: EXIF_DATES | {_MAKER_NOTE, _COLOUR_SPACE, _INTEROP},
+    _TIFF_GPS: EXIF_PLACE,
+    _INTEROP: frozenset({_INTEROP_INDEX}),
+}
 # Apple writes this between the header and the first directory; a tool drops it.
 _APPLE_SIGNATURE = b"APPLEDNG\0\0"
 
@@ -160,27 +168,35 @@ def picture_digest(data: bytes, opened: Image.Image | None = None) -> Fingerprin
 
 
 def _exif_facts(data: bytes, opened: Image.Image | None) -> Iterator[Part]:
-    """The date and place in the EXIF block. One that is there but cannot be read
-    raises: what is lost with it is then not known. Pillow answers a second
-    ``getexif()`` of a damaged block with an empty one, so it is read anew here.
-
-    So does an unreadable maker note or colour space: :func:`_shown_as` would take it
-    for one that is not there. Pillow drops every field after the first damaged one. A
-    RAW has its fields read one by one."""
-    looked_up = EXIF_DATES
+    """The date and place in the EXIF block. Pillow answers a second ``getexif()`` of
+    a damaged block with an empty one, so it is read anew here."""
     if data[:4] in (b"II*\0", b"MM\0*"):
-        block = data
+        exif = raw_exif(data)  # the other fields of a RAW are read one by one
+        _check_all_read(data, exif, {_TIFF_EXIF: EXIF_DATES, _TIFF_GPS: EXIF_PLACE})
     elif opened is not None and opened.info.get("exif"):
         block = opened.info["exif"].removeprefix(b"Exif\0\0")
-        looked_up = EXIF_DATES | {_MAKER_NOTE, _COLOUR_SPACE, _INTEROP}
+        exif = raw_exif(block)
+        _check_all_read(block, exif, _LOOKED_UP)
     else:
         return
-    exif = raw_exif(block)
-    for directory, tags in ((0x8769, looked_up), (_TIFF_GPS, EXIF_PLACE)):
-        if directory in exif and _listed(block, exif[directory]) & tags - set(exif.get_ifd(directory)):
-            raise ValueError("EXIF cannot be read")
     for fact in exif_facts(exif):
         yield _FACT, fact
+
+
+def _check_all_read(block: bytes, exif: Image.Exif, looked_up: dict[int, frozenset[int]]) -> None:
+    """Raise when a directory lists a field that is looked up and Pillow did not read it:
+    what is lost with the file is then not known. Pillow drops every field after the first
+    damaged one, so a date, a colour space or a whole directory would seem not to be there.
+    The key 0 is the first directory, any other one the field that points to it."""
+    for directory, tags in looked_up.items():
+        if directory == 0:
+            order = "<" if block[:2] == b"II" else ">"
+            at, found = struct.unpack_from(order + "I", block, 4)[0], set(exif)
+        else:
+            at = (exif.get_ifd(_TIFF_EXIF) if directory == _INTEROP else exif).get(directory)
+            found = set(exif.get_ifd(directory)) if at is not None else set()
+        if at is not None and _listed(block, at) & tags - found:
+            raise ValueError("EXIF cannot be read")
 
 
 def _listed(block: bytes, at: int) -> set[int]:
@@ -201,9 +217,9 @@ def _shown_as(opened: Image.Image | None) -> Iterator[Part]:
         return
     exif = opened.getexif()
     details = exif.get_ifd(0x8769)
-    adobe_rgb = exif.get_ifd(_INTEROP).get(1) if _INTEROP in details else None
+    adobe_rgb = exif.get_ifd(_INTEROP).get(_INTEROP_INDEX) if _INTEROP in details else None
     colours = (details.get(_COLOUR_SPACE) or _SRGB, None if adobe_rgb == _SRGB_FILE else adobe_rgb)
-    yield "shown as", repr((exif.get(0x0112, 1), opened.info.get("original_orientation"), *colours)).encode()
+    yield "shown as", repr((exif.get(_ORIENTATION, 1), opened.info.get("original_orientation"), *colours)).encode()
     note = details.get(_MAKER_NOTE, b"")
     if note.startswith(_APPLE_NOTE):
         # One piece: the fields together say how the HDR layer is applied.
