@@ -6,7 +6,12 @@ photos, for the groups that still ask the user. Read-only.
 One picture is laid over the other (size, angle, place). What a lens correction or a
 straightened wall can explain is taken out as one smooth bend of the whole picture. If
 parts of the picture are still elsewhere, something moved between two shots. Areas where
-a colour is blown out or black are left out, because an edit moves their edges.
+a colour is blown out or black are left out, because an edit moves their edges. A part
+counts as moved only when it is found elsewhere as sharp as it was: a camera that blurs
+the background of a portrait moves the edges there too, but it was one press.
+
+Second look, found on the real list by the session on the owner's computer: when half of
+the detailed blocks are the same in place, nothing moved, whatever the first look says.
 
 The answer is "two shots" or "not shown". The second is no proof of a copy: two shots of
 something far away, or from a tripod, differ in nothing this can see.
@@ -21,13 +26,18 @@ SQLite may still put its two small helper files beside it. Nothing else is writt
 RESULT, which holds real paths and must stay on this computer: a place inside a checkout
 is refused. What is printed holds counts and shares only. No network.
 
-The limits below were fixed on self-made pictures and are not to be changed after a run.
+The first version missed its pass line on real photos (2 of 60 edits and about 3 of 100
+open pairs were wrong, most of them portraits with a blurred background), and could not
+open HEIC. So pairs that it judged are no proof for this version. ``--seen RESULT`` names
+its result file; the pairs that have a verdict there are counted apart.
 
-Pass line, fixed before the first run on real photos:
+The limits below are not to be changed after a run.
+
+Pass line, the same as for the first version:
   1. known smaller copies called "two shots": none
   2. edits made here called "two shots": at most 1 in 100
   3. open pairs called "two shots" that the eye sees as one shot: at most 1 in 100, and
-     none when there are fewer than 100
+     none when there are fewer than 100; only pairs that were not seen before count
   4. worth building only when at least 40 groups are settled by it
 How many of the known two shots are found is told, but is no condition: a pair that is not
 found is asked about as before.
@@ -54,7 +64,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 import numpy as np  # noqa: E402
 from loguru import logger  # noqa: E402
 from numpy.lib.stride_tricks import sliding_window_view  # noqa: E402
-from PIL import Image, ImageEnhance  # noqa: E402
+from PIL import Image, ImageEnhance, ImageFilter  # noqa: E402
 from scipy.ndimage import affine_transform, gaussian_filter, maximum_filter, uniform_filter  # noqa: E402
 
 from core.app_service.review_view import _live_captures, _suggestions  # noqa: E402
@@ -62,6 +72,7 @@ from core.services.auto_select import SMALLER_COPY_REASON, _is_raw_path  # noqa:
 from core.services.group_question import is_settled_by, open_files  # noqa: E402
 from infrastructure.list_settings import LOOK_ALIKES  # noqa: E402
 from infrastructure.manifest_repository import _SKIPPED_LIVE_SQL, _live_photos, _load_sql, _records  # noqa: E402
+import scanner.hasher  # noqa: E402, F401  (makes Pillow able to open HEIC, in every worker)
 from scanner.media import is_video  # noqa: E402
 from scanner.other_shot import differ_below_a_second  # noqa: E402
 from scanner.thumbnail import turn_upright  # noqa: E402
@@ -73,6 +84,9 @@ Image.MAX_IMAGE_PIXELS = 120_000_000
 TWO_SHOTS_FIELDS = 0.08  # share of the 6 x 6 fields of the picture that lie elsewhere
 TWO_SHOTS_POINTS = 0.05  # share of the points that lie elsewhere
 OFF = 0.5  # pixels of the compared picture (long side at most 1024)
+FIT_MIN = 0.97  # correlation of a part with the place where it is found
+SHARPNESS_MAX = 1.2  # how many times sharper one side of it may be
+STILL_MAX = 0.5  # share of the detailed blocks that are the same in place
 # --------------------------------------------------------------------------------------
 STAYING_MAX = 6  # so many files that stay are compared with one open file
 SAMPLE = 60  # pairs of each known kind
@@ -148,8 +162,8 @@ def _box_sum(values: np.ndarray, side: int) -> np.ndarray:
     return total[:, side:, side:] - total[:, :-side, side:] - total[:, side:, :-side] + total[:, :-side, :-side]
 
 
-def _moves(a: Picture, b: Picture, matrix: np.ndarray) -> tuple[np.ndarray, np.ndarray, int]:
-    """``(points of a, how far each lies elsewhere in b, how many were looked for)``."""
+def _moves(a: Picture, b: Picture, matrix: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """``(points of a, how far each lies elsewhere in b, which are found there as sharp)``."""
     high, wide = a.height, a.width
     flipped = matrix[:, [1, 0, 2]][::-1]
     linear, offset = flipped[:, :2], flipped[:, 2]
@@ -195,7 +209,43 @@ def _moves(a: Picture, b: Picture, matrix: np.ndarray) -> tuple[np.ndarray, np.n
 
     move_x = column - _REACH + between(fits[index, row, column - 1], fits[index, row, column + 1])
     move_y = row - _REACH + between(fits[index, row - 1, column], fits[index, row + 1, column])
-    return at[good], np.stack([move_x, move_y], 1), len(at)
+    at, moves = at[good], np.stack([move_x, move_y], 1)
+    return at, moves, _found_as_sharp(ground, over, at, np.stack([column - _REACH, row - _REACH], 1))
+
+
+def _found_as_sharp(ground: np.ndarray, over: np.ndarray, at: np.ndarray, moves: np.ndarray) -> np.ndarray:
+    side = 2 * _HALF + 1
+
+    def parts(values: np.ndarray, where: np.ndarray) -> np.ndarray:
+        found = sliding_window_view(values, (side, side))[where[:, 1] - _HALF, where[:, 0] - _HALF]
+        return found - found.mean((1, 2), keepdims=True)
+
+    def sharpness(values: np.ndarray, where: np.ndarray, whole: np.ndarray) -> np.ndarray:
+        # The fine part against all of it, so that more contrast is not taken for sharper.
+        return parts(values - gaussian_filter(values, 1.5), where).std((1, 2)) / np.maximum(whole.std((1, 2)), 1e-3)
+
+    there = at + moves
+    one, other = parts(ground, at), parts(over, there)
+    fit = (one * other).sum((1, 2)) / np.sqrt(np.maximum((one**2).sum((1, 2)) * (other**2).sum((1, 2)), 1e-6))
+    ratio = np.maximum(sharpness(ground, at, one), 1e-6) / np.maximum(sharpness(over, there, other), 1e-6)
+    return (fit >= FIT_MIN) & (np.maximum(ratio, 1 / ratio) <= SHARPNESS_MAX)
+
+
+def still_share(one: Image.Image, other: Image.Image) -> float:
+    """Share of the detailed 16 x 16 blocks that are the same in both, laid over each other
+    as they are, at 512 pixels."""
+    scale = 512 / max(one.size)
+    size = max(16, round(one.width * scale)), max(16, round(one.height * scale))
+
+    def blocks(image: Image.Image) -> np.ndarray:
+        values = np.asarray(image.convert("L").resize(size, Image.Resampling.LANCZOS), "f4")
+        rows, columns = size[1] // 16, size[0] // 16
+        values = values[: rows * 16, : columns * 16].reshape(rows, 16, columns, 16)
+        return values.swapaxes(1, 2).reshape(rows * columns, -1)
+
+    a, b = blocks(one), blocks(other)
+    detail = a.std(1) > 6
+    return float(((a - b).std(1)[detail] < 0.25 * a.std(1)[detail]).mean()) if detail.any() else 1.0
 
 
 def _left_over(known: np.ndarray, moves: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -225,15 +275,16 @@ def shot_measure(a: Picture, b: Picture) -> dict[str, float]:
     for level in (4, 2, 1):
         near = matrix.copy()
         near[:, 2] /= level
-        points, moves, wanted = _moves(a.scaled(1 / level), b.scaled(1 / level), near)
+        points, moves, sharp = _moves(a.scaled(1 / level), b.scaled(1 / level), near)
         if len(points) < 12:
             raise NotJudged("does not lie over each other in detail")
         if level > 1:
             rule = _left_over(np.c_[points, np.ones(len(points))], moves)[1]
             matrix[:, 2] += near[:, :2] @ rule[2] * level
             matrix[:, :2] += matrix[:, :2] @ rule[:2].T
+    points, moves = points[sharp], moves[sharp]
     if len(points) < 40:
-        raise NotJudged("too few points")
+        raise NotJudged("too few points that are as sharp in both")
     x, y = points[:, 0] / a.width * 2 - 1, points[:, 1] / a.height * 2 - 1
     bend = np.stack([x**i * y**j for i in range(4) for j in range(4 - i)], 1)
     far = _left_over(bend, moves)[0]
@@ -243,7 +294,7 @@ def shot_measure(a: Picture, b: Picture) -> dict[str, float]:
         "fields": float(np.mean(np.array(middles) > 0.4)) if middles else 0.0,
         "points": float((far > OFF).mean()),
         "far90": float(np.quantile(far, 0.9)),
-        "lost": 1 - len(points) / wanted,
+        "evidence": len(points),
         "scale": scale,
     }
 
@@ -261,8 +312,11 @@ def _upright(content: bytes) -> Image.Image:
 def judge(one: bytes, other: bytes) -> dict:
     started = time.perf_counter()
     try:
-        said = shot_measure(Picture.of(_upright(one)), Picture.of(_upright(other)))
-        two = said["fields"] >= TWO_SHOTS_FIELDS and said["points"] >= TWO_SHOTS_POINTS
+        pictures = _upright(one), _upright(other)
+        said = shot_measure(*map(Picture.of, pictures)) | {"still": still_share(*pictures)}
+        moved = said["fields"] >= TWO_SHOTS_FIELDS and said["points"] >= TWO_SHOTS_POINTS
+        two = moved and said["still"] < STILL_MAX
+        said["held back"] = moved and not two
         said["verdict"] = "two shots" if two else "not shown"
     except NotJudged as reason:
         said = {"verdict": "not judged", "why": str(reason)}
@@ -288,6 +342,17 @@ def _jpeg(image: Image.Image, quality: int) -> bytes:
     return out.getvalue()
 
 
+def _portrait(image: Image.Image, dice: random.Random) -> Image.Image:
+    """The background blurred, as a camera does it for a portrait: an oval stays sharp."""
+    wide, high = image.size
+    down, right = np.mgrid[0:256, 0:256] / 256
+    away = np.hypot((right - dice.uniform(0.35, 0.65)) / dice.uniform(0.13, 0.28),
+                    (down - dice.uniform(0.45, 0.65)) / dice.uniform(0.25, 0.42))
+    mask = Image.fromarray((np.clip((1.05 - away) * 10, 0, 1) * 255).astype("u1")).resize((wide, high))
+    blurred = image.filter(ImageFilter.GaussianBlur(dice.uniform(1.5, 14) * max(wide, high) / 1600))
+    return Image.composite(image, blurred, mask)
+
+
 def _edits(image: Image.Image, dice: random.Random) -> dict[str, bytes]:
     wide, high = image.size
     left, top = int(dice.uniform(0.02, 0.18) * wide), int(dice.uniform(0.02, 0.18) * high)
@@ -302,6 +367,8 @@ def _edits(image: Image.Image, dice: random.Random) -> dict[str, bytes]:
         "edit cropped": _jpeg(cut, 88),
         "edit straightened": _jpeg(turned, 88),
         "edit cropped brighter small": _jpeg(ImageEnhance.Brightness(small_cut).enhance(1.3), 75),
+        "edit portrait": _jpeg(_portrait(image, dice), 90),
+        "edit portrait cropped": _jpeg(_portrait(cut, dice), 88),
     }
 
 
@@ -378,6 +445,11 @@ def open_of(records: list) -> list[Open] | None:
     ]
 
 
+def read_judged(path: Path) -> set[tuple[str, str]]:
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    return {(row["one"], row["other"]) for row in rows if row["verdict"] != "not judged"}
+
+
 def known_pairs(groups: list[list], dice: random.Random) -> list[tuple[str, str, str]]:
     shots, small = [], []
     for records in groups:
@@ -410,7 +482,9 @@ def report(found: list[dict], outcome: Counter, open_groups: int, seconds: float
         print(f"\n[{kind}] {len(rows)} pairs: {dict(said)}")
         if said["not judged"]:
             print(f"  not judged because: {dict(Counter(row['why'] for row in rows if 'why' in row))}")
-        for value in ("fields", "points", "far90"):
+        held = sum(row.get("held back", False) for row in rows)
+        print(f"  moved by the first look, held back by the second: {held}")
+        for value in ("fields", "points", "far90", "still", "evidence"):
             print(f"  {value}: {_spread([row[value] for row in rows if value in row])}")
     print(f"\n[groups] {open_groups} looked at")
     for name, count in sorted(outcome.items()):
@@ -437,13 +511,14 @@ def main() -> None:
     parser.add_argument("result", type=Path)
     parser.add_argument("--groups", type=int, help="look at so many of the open groups only, drawn at random")
     parser.add_argument("--known", type=float, default=1.0, help="share of the pairs with a known answer (0 to 1)")
+    parser.add_argument("--seen", type=Path, help="result file of an earlier run: its pairs are counted apart")
     parser.add_argument("--workers", type=int, default=3)
     options = parser.parse_args()
     if any((folder / ".git").exists() for folder in options.result.resolve().parents):
         sys.exit("The result holds real paths: write it to a place outside any checkout.")
     if options.result.exists():
         sys.exit("The result file exists already.")
-    started, dice = time.monotonic(), random.Random(20261227)
+    started, dice = time.monotonic(), random.Random(20261228)
     groups = read_groups(options.list)
     asking = [files for files in map(open_of, groups) if files is not None]
     print(f"{len(groups)} groups, {len(asking)} ask and have no full suggestion")
@@ -451,6 +526,7 @@ def main() -> None:
     dice.shuffle(asking)
     asking = asking[: options.groups]
 
+    judged_before = read_judged(options.seen) if options.seen else set()
     jobs, seen, beside = [], set(), 0
     for files in asking:
         for file in files:
@@ -460,7 +536,7 @@ def main() -> None:
             for pair in file.pairs[:STAYING_MAX]:
                 if pair not in seen:
                     seen.add(pair)
-                    jobs.append((file.kind, *pair))
+                    jobs.append((file.kind + (" (seen before)" if pair in judged_before else ""), *pair))
     known = known_pairs(groups, dice)
     cameras = [r.file_path for records in groups for r in records if _still(r) and r.shot_date and r.shot_subsec]
     edited = dice.sample(sorted(cameras), min(EDITED, len(cameras)))
