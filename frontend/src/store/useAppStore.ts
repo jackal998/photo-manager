@@ -63,6 +63,7 @@ import { chosenFiles, clipMarkOf, clipsOnSkip } from "../lib/clipsInList";
 import { rowState } from "../lib/groupState";
 import { lockFiles, markWithClips, setRows, withoutFiles } from "../lib/patchGroups";
 import { createGroupDecisionActions } from "./groupDecision";
+import { createPageDecision } from "./pageDecision";
 import { createGroupingActions } from "./grouping";
 import { createListOnScreen, headOf, textOf } from "./listOnScreen";
 import { aboutFiles, createPresses, isLockRefusal, stoppedByLock } from "./presses";
@@ -1545,6 +1546,7 @@ export const useAppStore = create<AppStore>()(
       presses,
       () => (_toastSeq += 1)
     ),
+    ...createPageDecision(get, listOnScreen, presses, () => (_toastSeq += 1)),
 
     async applyBulkDecision(decision: DecisionValue) {
       const manifestPath = get().manifest.path;

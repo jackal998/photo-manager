@@ -18,6 +18,7 @@ import { firstLeft, goNext, goPrevious, nextLeft } from "@/lib/decide/navigation
 import { buildRequest, lockedThatWouldChange, withoutLocked } from "@/lib/decide/request";
 import {
   afterAllText,
+  canTakeBack,
   CLOSED,
   choiceIn,
   closed,
@@ -400,7 +401,7 @@ export const useDecideView = create<DecideView>()((set, get) => {
     undo(opts) {
       if (wider.undo()) return;
       const { groupDecision, undoGroupDecision } = useAppStore.getState();
-      if (groupDecision === null || groupDecision.undoing) return;
+      if (!canTakeBack(groupDecision)) return;
       const { id, manifestPath } = groupDecision;
       const { excludePaths = [] } = opts ?? {};
       const filePaths = groupDecision.after.map((row) => row.file_path);

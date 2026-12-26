@@ -1,3 +1,4 @@
+import { canTakeBack } from "@/lib/decide/session";
 import { canGoBack } from "@/store/decideGoOn";
 import { useDecideView } from "@/store/decideView";
 import { useAppStore } from "@/store/useAppStore";
@@ -7,6 +8,6 @@ import { useAppStore } from "@/store/useAppStore";
 export function useCanUndo(): boolean {
   const cameFrom = useDecideView((s) => s.cameFrom);
   return useAppStore(
-    (s) => canGoBack(cameFrom, s) || (s.groupDecision !== null && !s.groupDecision.undoing)
+    (s) => canGoBack(cameFrom, s) || canTakeBack(s.groupDecision)
   );
 }

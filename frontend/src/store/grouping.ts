@@ -6,9 +6,9 @@ import type { Group } from "../api/types";
 import { deleteTotals } from "../lib/deleteTotals";
 import { findGroup } from "../lib/groupState";
 import { inOtherWay, isKnownWay, wayBack, type GroupingWay } from "../lib/regroup";
-import { isGroupToast } from "./groupDecision";
 import { textOf, type ListOnScreen } from "./listOnScreen";
 import { readAhead, readyWay } from "./otherWays";
+import { isGroupToast } from "./sendDecision";
 import type { AppActions, AppStore, ImmerSetFn, UndoToast } from "./types";
 
 export function createGroupingActions(
@@ -141,7 +141,8 @@ function keepNewerDecision(state: AppStore, pressId: number, groups: readonly Gr
 /** Gives the last decision the number of its group in `groups`. False: it is not there. */
 function renumberDecision(state: AppStore, groups: readonly Group[]): boolean {
   const decision = state.groupDecision;
-  if (decision === null) return false;
+  // The groups of a page can be other ones in the new way.
+  if (decision === null || decision.groupNumber === null) return false;
   const paths = decision.after.map((row) => row.file_path);
   const group = findGroup(groups, decision.groupNumber, paths);
   if (group?.items.length !== paths.length) return false;

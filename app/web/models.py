@@ -319,7 +319,7 @@ class DecideGroupsRequest(BaseModel):
     """Body for POST /api/action/decide-groups: one page of groups, all or nothing."""
 
     manifest_path: str
-    # A page shows 12 at most (frontend/src/lib/accept/layout.ts).
+    # A page shows 12 at most (frontend/src/lib/decideMany/layout.ts).
     groups: list[GroupChoiceModel] = Field(min_length=1, max_length=50)
 
 

@@ -327,8 +327,17 @@ export interface UndoOpts {
 // Decisions about a whole group
 // ---------------------------------------------------------------------------
 
-/** "view" is the full-window view, which shows its own message, not the toast. */
-export type GroupDecisionSource = "keep-best" | "keep-all" | "as-marked" | "view";
+/** "view" is the full-window view, which shows its own message, not the toast. So does
+ *  "page": many groups decided at once. */
+export type GroupDecisionSource = "keep-best" | "keep-all" | "as-marked" | "view" | "page";
+
+/** What the user wants for one group of a page. */
+export interface GroupChoice {
+  filePaths: readonly string[];
+  /** The complete wanted state: every row not named here is kept. */
+  deletePaths: readonly string[];
+  lockPaths: readonly string[];
+}
 
 /** What Set Action was asked to do, and in which list. */
 export interface BulkDecideQuestion {
@@ -391,11 +400,14 @@ export interface GroupUndo {
   isReopened: boolean;
 }
 
-/** The last decision about a group: what its Undo restores. */
+/** The last decision about a group, or about a page of groups: what its Undo restores. */
 export interface GroupDecision {
   id: number;
   manifestPath: string;
-  groupNumber: number;
+  /** Null: it is about a page. */
+  groupNumber: number | null;
+  /** The files of each group of a page. Absent: all of `after` are one group. */
+  groups?: readonly (readonly string[])[];
   source: GroupDecisionSource;
   before: RowState[];
   after: RowState[];
@@ -1016,6 +1028,15 @@ export interface AppActions {
    * how it was and `manifest.error` says so.
    */
   decideGroup(args: DecideGroupArgs): Promise<GroupDecisionResult>;
+
+  /**
+   * The same for several groups in one step: all of them are saved, or none. Their Undo
+   * is one step too. It never asks about locks; when one is in the way, nothing is saved.
+   */
+  decidePage(
+    manifestPath: string,
+    choices: readonly GroupChoice[]
+  ): Promise<GroupDecisionResult>;
 
   /**
    * "Keep best · delete rest" on one group: what `FileRow.suggestion` says.

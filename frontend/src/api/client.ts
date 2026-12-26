@@ -6,6 +6,8 @@ import type {
   BulkDecideResult,
   DecideGroupRequest,
   DecideGroupResult,
+  DecideGroupsRequest,
+  DecideGroupsResult,
   DecisionValue,
   ExecuteRequest,
   ExecuteResult,
@@ -376,6 +378,12 @@ export async function bulkDecide(req: BulkDecideRequest): Promise<BulkDecideResu
 
 export async function decideGroup(req: DecideGroupRequest): Promise<DecideGroupResult> {
   return postJsonOrConflict<DecideGroupResult>("/api/action/decide-group", req);
+}
+
+// POST /api/action/decide-groups
+
+export async function decideGroups(req: DecideGroupsRequest): Promise<DecideGroupsResult> {
+  return postJsonOrConflict<DecideGroupsResult>("/api/action/decide-groups", req);
 }
 
 // ---------------------------------------------------------------------------
