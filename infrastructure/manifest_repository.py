@@ -58,6 +58,7 @@ from infrastructure.decision_log import (
 )
 from infrastructure.decision_log import read as read_decision_log
 from infrastructure.list_settings import (
+    GROUPING_WAYS,
     LOOK_ALIKES,
     ensure_list_settings,
     group_key,
@@ -1399,7 +1400,11 @@ class ManifestRepository:
 
         Few groups are (739 of 7,440 in one real library), so a window that shows the
         list needs only these, and has them in a fraction of the time.
+
+        Raises ValueError when no way has this name.
         """
+        if way not in GROUPING_WAYS:
+            raise ValueError(f"Unknown way of grouping {way!r}. Known: {GROUPING_WAYS}")
         conn = _connect(manifest_path)
         try:
             sql = _GROUP_KEYS_SQL.format(key=group_key(way), parts=group_key(LOOK_ALIKES))
