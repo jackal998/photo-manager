@@ -11,9 +11,10 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Collection, Mapping
 from itertools import combinations
-from typing import Any
+from typing import Any, NamedTuple
 
 from core.services.auto_select import row_confidence_level
+from scanner.other_shot import differ_below_a_second
 
 _ASKED = ("low", "medium")
 
@@ -22,36 +23,46 @@ _ZONE_STEP_S = 15 * 60
 _ZONE_MAX_S = 26 * 60 * 60
 
 
-def _second(record: Any) -> int | None:
-    """The second in which the photo was taken, as a number, or None when unknown.
+class _Moment(NamedTuple):
+    """When a photo was taken. A burst of 200 compares each photo with each other one:
+    a number for the second keeps that quick."""
 
-    A burst of 200 compares each photo with each other one: numbers keep that quick."""
+    second: int
+    below: str | None  # the digits below a second
+
+
+def _moment(record: Any) -> _Moment | None:
+    """None when the file does not say when it was taken."""
     taken = record.shot_date
     if taken is None:
         return None
-    return taken.toordinal() * 86400 + taken.hour * 3600 + taken.minute * 60 + taken.second
+    second = taken.toordinal() * 86400 + taken.hour * 3600 + taken.minute * 60 + taken.second
+    return _Moment(second, record.shot_subsec)
 
 
-def _is_other_moment(first: int | None, second: int | None) -> bool:
-    """True when both files say when they were taken and it is not the same second.
+def _is_other_moment(first: _Moment | None, second: _Moment | None) -> bool:
+    """True when both files say when they were taken and it is not the same moment.
 
     A tool that moves a date to another time zone makes one photo look like two, so a
-    difference that a time zone can explain says nothing."""
+    difference that a time zone can explain says nothing. It leaves the part below a
+    second as it is, so that part still tells two shots apart."""
     if first is None or second is None:
         return False
-    gap = abs(first - second)
-    return gap > _ZONE_MAX_S or gap % _ZONE_STEP_S != 0
+    gap = abs(first.second - second.second)
+    if gap > _ZONE_MAX_S or gap % _ZONE_STEP_S != 0:
+        return True
+    return differ_below_a_second(first.below, second.below)
 
 
-def _is_open(record: Any, deletes: Collection[str], beside: Mapping[str, int | None]) -> bool:
+def _is_open(record: Any, deletes: Collection[str], beside: Mapping[str, _Moment | None]) -> bool:
     """True when the user has something to decide about this unsure file.
 
     ``beside``: the files that stay and look the same or nearly the same, with the
-    second of each."""
+    moment of each."""
     path = record.file_path
     if record.action == "EXACT" or path in deletes:
         return True  # it may be a copy, whatever its date says
-    own = _second(record)
+    own = _moment(record)
     others = [taken for other, taken in beside.items() if other != path]
     return not others or not all(_is_other_moment(own, taken) for taken in others)
 
@@ -83,10 +94,10 @@ def open_question(
     if not asked:
         return None
     # Pictures that only a burst or a moved camera brought together look different.
-    beside: dict[str | None, dict[str, int | None]] = defaultdict(dict)
+    beside: dict[str | None, dict[str, _Moment | None]] = defaultdict(dict)
     for record in records:
         if record.file_path not in deletes and record.file_path not in live_clips:
-            beside[record.content_group_id][record.file_path] = _second(record)
+            beside[record.content_group_id][record.file_path] = _moment(record)
     open_levels = {
         level for level, record in asked if _is_open(record, deletes, beside[record.content_group_id])
     }
@@ -97,11 +108,11 @@ def has_other_moments(
     records: Collection[Any], deletes: Collection[str], live_clips: Collection[str] = ()
 ) -> bool:
     """True when at least two files that stay were taken at different moments."""
-    seconds = {
-        _second(record)
+    moments = {
+        _moment(record)
         for record in records
         if record.shot_date is not None
         and record.file_path not in deletes
         and record.file_path not in live_clips
     }
-    return any(_is_other_moment(one, two) for one, two in combinations(seconds, 2))
+    return any(_is_other_moment(one, two) for one, two in combinations(moments, 2))

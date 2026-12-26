@@ -147,6 +147,8 @@ SELECT id, source_path, source_label, group_id, hamming_distance, reason,
        source_hash,
        -- Which files are the still and the video of one Live Photo.
        content_identifier,
+       -- The part of shot_date below a second: tells two shots of one second apart.
+       subsec_time_original,
        -- 1 = the user decided this row's whole group.
        group_handled,
        -- The row's group in the way in use; taken off before the row is read.
@@ -666,7 +668,7 @@ def _photo_record(row: tuple, group_number: int) -> PhotoRecord:
     The file-existence check has been removed; missing files are handled at
     execute time instead (ExecuteActionDialog._delete_file).
     """
-    # Taken apart by place, in the order of _LOAD_ALL_SQL: looking up 27
+    # Taken apart by place, in the order of _LOAD_ALL_SQL: looking up 28
     # names in each of 25,000 rows took a fifth of the whole load.
     (
         _id, source_path, _label, _gid, hamming_distance, reason,
@@ -675,7 +677,7 @@ def _photo_record(row: tuple, group_number: int) -> PhotoRecord:
         pixel_width, pixel_height, phash, score,
         exif_tag_count, gps_present, xmp_derived,
         match_confidence, similarity, content_group_id, source_hash,
-        content_identifier, group_handled,
+        content_identifier, shot_subsec, group_handled,
     ) = row
     # A row that carries any scan metadata was already scanned;
     # NULL shot_date then means "no EXIF date found". Only old
@@ -730,6 +732,7 @@ def _photo_record(row: tuple, group_number: int) -> PhotoRecord:
         file_size_bytes=size,
         creation_date=creation,
         shot_date=shot,
+        shot_subsec=shot_subsec,
         action=action,
         user_decision=user_decision or "",
         hamming_distance=hamming_distance,

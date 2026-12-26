@@ -189,6 +189,18 @@ def _burst(lib):
     return next(group for group in lib.groups() if group["member_count"] == 5)
 
 
+def test_two_shots_of_one_second_ask_nothing_once_the_list_file_tells_them_apart(lib):
+    """q1 and q2 are of the same second. Catches: the digits below it stay in the file."""
+    def pair():
+        return next(g for g in lib.groups() if g["items"][0]["file_path"] in lib.files("q1 q2"))
+
+    assert (pair()["question"], pair()["other_moments"]) == ("low", False)
+    with closing(sqlite3.connect(lib.path)) as conn, conn:
+        conn.execute("UPDATE migration_manifest SET subsec_time_original = '120' WHERE source_path LIKE '%q1.jpg'")
+        conn.execute("UPDATE migration_manifest SET subsec_time_original = '480' WHERE source_path LIKE '%q2.jpg'")
+    assert (pair()["question"], pair()["other_moments"]) == (None, True)
+
+
 def test_what_was_answered_in_a_part_is_not_asked_again_in_the_whole(lib):
     assert _burst(lib)["question"] == "low"
     lib.group_by(LOOK_ALIKES)
