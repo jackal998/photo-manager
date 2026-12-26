@@ -93,7 +93,8 @@ WHERE  outcome = '' AND group_id <> ''
 
 # Which groups are there, in every way of grouping, without what is in them.
 _GROUP_KEYS_SQL = """
-SELECT source_path, group_id, {key}, user_decision, {parts}
+SELECT source_path, group_id, {key}, user_decision, {parts},
+       look_alike_similarity IS NOT NULL
 FROM   migration_manifest
 WHERE  outcome = '' AND group_id <> ''
 """
@@ -1422,9 +1423,12 @@ class ManifestRepository:
             sql = _GROUP_KEYS_SQL.format(key=group_key(way), parts=group_key(LOOK_ALIKES))
             rows = conn.execute(sql).fetchall()
             parts: dict[str, set[str]] = defaultdict(set)
-            for _, wide, _, _, part in rows:
+            # One part can be all that is left of a group, and still have its own numbers.
+            split: set[str] = set()
+            for _, wide, _, _, part, has_own_number in rows:
                 parts[wide].add(part)
-            split = {wide for wide, names in parts.items() if len(names) > 1}
+                if has_own_number or len(parts[wide]) > 1:
+                    split.add(wide)
             numbers: list[int] = []
             total_groups = total_files = 0
             keys = (_Row(row[1], row[2], row[3], row) for row in rows)

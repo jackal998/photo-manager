@@ -9,6 +9,7 @@ was never measured.
 from __future__ import annotations
 
 import sqlite3
+import weakref
 from contextlib import closing
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from core.app_service.similarity_pass import apply_similarity_to_rows
 from infrastructure.list_settings import LOOK_ALIKES, LOOK_ALIKES_AND_BURSTS
 from scanner.dedup import HashResult, ManifestRow
 from scanner.manifest import write_manifest
+from scanner.similarity import Signature
 from scanner.thumb_store import ThumbBytes
 from scanner.thumbnail import thumbnail_from_image
 from scanner.walker import FileRecord
@@ -238,6 +240,49 @@ class TestBothWaysOfGrouping:
         strict = self._shown(manifest, LOOK_ALIKES)
         assert strict["b_dark.jpg"] == {"kind": "none", "percent": None}
         assert strict["a_dark.jpg"]["kind"] == "percent"
+
+    def test_a_part_that_is_alone_in_its_group_by_now_keeps_its_numbers(self, tmp_path):
+        """The short answer once left it out, as a group that is the same in both ways, and
+        the window went on to show the dash of the wide way."""
+        rows, hashes = self._burst()
+        apply_similarity_to_rows(rows, hashes)
+        manifest = tmp_path / "list.sqlite"
+        write_manifest(rows, manifest)
+        load_review(str(manifest))  # brings the file to the current schema
+        with closing(sqlite3.connect(manifest)) as db:
+            db.execute(
+                "UPDATE migration_manifest SET outcome = 'deleted' WHERE content_group_id = '/p/a.jpg'"
+            )
+            db.commit()
+
+        assert self._shown(manifest, LOOK_ALIKES)["b_dark.jpg"]["kind"] == "percent"
+        # Its Ref is another one than the numbers of the wide way are against.
+        assert self._shown(manifest, LOOK_ALIKES_AND_BURSTS)["b_dark.jpg"]["percent"] is None
+
+    def test_a_long_burst_needs_no_more_memory_than_a_short_one(self, monkeypatch):
+        """Every signature of a group was once kept: 2 MB for each photo of a burst."""
+        alive: weakref.WeakSet[Signature] = weakref.WeakSet()
+        most = 0
+        original = Signature.from_image.__func__
+
+        def counted(cls, image):
+            nonlocal most
+            signature = original(cls, image)
+            alive.add(signature)
+            most = max(most, len(alive))
+            return signature
+
+        monkeypatch.setattr(Signature, "from_image", classmethod(counted))
+        rows, hashes = [], []
+        for number in range(12):
+            path = f"/p/{number}.jpg"
+            row = _row(path, "", str(number), score=1 - number / 100)
+            row.content_group_id = f"part {number // 4}"
+            rows.append(row)
+            hashes.append(_hashed(path, str(number), _thumb(_scene(number))))
+        assert apply_similarity_to_rows(rows, hashes) == 11
+        # The Ref of the burst, the Ref of the part, the file itself, and one going away.
+        assert most <= 4
 
     def test_a_part_whose_ref_was_not_measured_shows_a_dash(self, tmp_path):
         """The other files of the part have a number against the Ref of the whole

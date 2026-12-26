@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import io
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator
-from functools import cache
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 
 from PIL import Image
 
@@ -32,6 +32,14 @@ def _signature(hashed: HashResult | None) -> Signature | None:
             return Signature.from_image(thumbnail)
     except (OSError, ValueError, IndexError, RuntimeError):
         return None
+
+
+@dataclass(frozen=True)
+class _Ref:
+    """What the numbers of a group are against. Without a signature there are none."""
+
+    row: ManifestRow
+    signature: Signature | None
 
 
 def apply_similarity_to_rows(
@@ -70,37 +78,52 @@ def apply_similarity_to_rows(
             break
         progress(done, total)
         done += len(members)
-        # Kept for the parts, so that no thumbnail is read twice.
-        signature_of = cache(lambda path: _signature(hashed_by_path.get(path)))
-        whole = [row for row, _ in members]
-        ref = pick_ref_winner(whole)
-        for row, number in _against(ref, whole, signature_of):
-            row.similarity = number
-            measured += row is not ref
         parts: dict[str, list[ManifestRow]] = defaultdict(list)
         for row, part in members:
             parts[part].append(row)
+        ref = _ref_of([row for row, _ in members], hashed_by_path)
         for files in parts.values():
-            part_ref = pick_ref_winner(files)
-            if len(files) == 1 or part_ref is ref:
-                continue
-            for row, number in _against(part_ref, files, signature_of):
-                row.look_alike_similarity = number
+            part_ref = None
+            if len(files) > 1 and (ref is None or not any(row is ref.row for row in files)):
+                part_ref = _ref_of(files, hashed_by_path)
+            for row in files:
+                numbers = _numbers(row, (ref, part_ref), hashed_by_path)
+                if numbers[0] is not None:
+                    row.similarity = numbers[0]
+                    measured += ref is not None and row is not ref.row
+                if numbers[1] is not None:
+                    row.look_alike_similarity = numbers[1]
     progress(done, total)
     return measured
 
 
-def _against(
-    ref: ManifestRow | None,
-    rows: list[ManifestRow],
-    signature_of: Callable[[str], Signature | None],
-) -> Iterator[tuple[ManifestRow, int]]:
-    """Each of ``rows`` that can be measured against ``ref``, with its number."""
-    ref_signature = signature_of(ref.source_path) if ref is not None else None
-    if ref_signature is None:
-        return
-    for row in rows:
-        if row is ref or row.source_hash == ref.source_hash:
-            yield row, percent(1.0, identical=True)
-        elif (signature := signature_of(row.source_path)) is not None:
-            yield row, percent(similarity(ref_signature, signature), identical=False)
+def _ref_of(rows: list[ManifestRow], hashed_by_path: dict[str, HashResult]) -> _Ref | None:
+    row = pick_ref_winner(rows)
+    return None if row is None else _Ref(row, _signature(hashed_by_path.get(row.source_path)))
+
+
+def _numbers(
+    row: ManifestRow, refs: tuple[_Ref | None, ...], hashed_by_path: dict[str, HashResult]
+) -> list[int | None]:
+    """The number of ``row`` against each of ``refs``, or None where there is none.
+
+    A signature takes about 2 MB, so only those of the Refs are kept: a burst can have
+    hundreds of files. The thumbnail of ``row`` is read once, and only when it is needed.
+    """
+    numbers: list[int | None] = []
+    own: Signature | None = None
+    is_read = False
+    for ref in refs:
+        if ref is None or ref.signature is None:
+            numbers.append(None)
+        elif row is ref.row or row.source_hash == ref.row.source_hash:
+            numbers.append(percent(1.0, identical=True))
+        else:
+            if not is_read:
+                kept = next((other for other in refs if other is not None and other.row is row), None)
+                own = _signature(hashed_by_path.get(row.source_path)) if kept is None else kept.signature
+                is_read = True
+            numbers.append(
+                None if own is None else percent(similarity(ref.signature, own), identical=False)
+            )
+    return numbers

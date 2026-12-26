@@ -7,7 +7,8 @@ real list of 40,241.
 
 The scan now also measures the files of such a part against the part's own Ref and stores that
 in `look_alike_similarity`. A part that has the Ref of the whole burst needs no number of its
-own. The signatures are read once for both, so the step reads no thumbnail twice.
+own. The signatures are read once for both, so the step reads no thumbnail twice. Only those of
+the two Refs are kept, so a long burst needs no more memory than a short one.
 
 Measured on a real test set of 574 files with bursts, scanned with this change:
 
