@@ -30,6 +30,12 @@ const SIGNS = {
     </>
   ),
   flag: <path d="M3 13V1.5M3 2h8l-2 2.8L11 7.6H3" strokeWidth="1.5" />,
+  clock: (
+    <>
+      <circle cx="7" cy="7" r="5.6" strokeWidth="1.5" />
+      <path d="M7 3.8V7l2.2 1.6" strokeWidth="1.5" />
+    </>
+  ),
   back: <path d="M8.5 3 4.5 7l4 4" strokeWidth="1.6" />,
   lock: (
     <>

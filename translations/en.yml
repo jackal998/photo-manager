@@ -526,6 +526,9 @@ web:
     needs_look_tip: "Show only the groups you still have to look at: confidence below your confirm threshold (Advanced settings), not handled yet. Click again to show all."
     handled: "✓ Handled · {count}"
     handled_tip: "Show only the groups you have decided. Click again to show all."
+    similar: "◷ Similar photos · {count}"
+    similar_tip: "Show only the groups of photos taken at different moments. The app suggests to keep them all. Click again to show all."
+    similar_note: "Photos taken at different moments. The app suggests to keep them all. Nothing to do here, unless you want to choose yourself."
   # The single-slot undo toast (#878 slice G). Open questions Q5 put this in
   # place of a confirm dialog on "Keep best · delete rest", so this copy is the
   # only account the user gets of what a bulk write just did — and the locked
@@ -536,6 +539,8 @@ web:
     # "Keep all" and "Done, as marked" in the group header.
     group_decided: "Group {g}: {k} {fileWord} kept, {d} marked for delete."
     group_all_kept: "Group {g}: all {m} {fileWord} kept, none marked."
+    group_unmarked_singular: "Group {g}: all {m} {fileWord} kept, 1 mark taken back."
+    group_unmarked_plural: "Group {g}: all {m} {fileWord} kept, {u} marks taken back."
     group_none_kept: "Group {g}: no file kept, {d} marked for delete."
     # Slice TB reuses the same single slot for the toolbar's bulk verbs. Their
     # selection can span groups, so the sentence names the VERB instead of a
@@ -1187,12 +1192,18 @@ web:
     # Second button, only on a group that needs a look; its words follow the marks.
     keep_all: "Keep all"
     done_as_marked: "Done, as marked"
+    # Only on a group of similar photos that holds a mark.
+    keep_all_unmark: "Keep all, unmark {n}"
     done_filtered: "Clear the filter to use this button"
     # Chip on a group the user has decided.
     handled: "✓ Handled"
-    # The list with one of the two status-strip switches on and nothing to show.
+    # Chip on a group of photos taken at different moments, and when they were taken.
+    similar: "◷ Similar photos"
+    moments: "{a} to {b}"
+    # The list with one of the status-strip switches on and nothing to show.
     none_left: "No group is left to look at."
     none_handled: "No group is handled yet."
+    none_similar: "No similar photos in this list."
   # DeleteConfirmDialog's two remaining hardcoded branches (web audit fix 6 —
   # the patternSummary branch above was already translated).
   delete_confirm:
@@ -1253,6 +1264,7 @@ web:
       keys: "Keys"
     message:
       nothing_yet: "Nothing is marked until you press Enter."
+      similar: "Taken at different moments. Nothing has to be done here."
       split: "Group {g}: {kept} kept, {marked} marked for delete."
       all_kept: "Group {g}: all {kept} kept, none marked."
       none_kept: "Group {g}: no file kept, {marked} marked for delete."
@@ -1285,6 +1297,7 @@ web:
       clips_plural: "{n} clips"
       clips_tip: "The clip of a Live Photo follows its photo: it is kept with it, or marked for delete with it. A locked clip is not changed."
       left: "{n} left to look at"
+      similar: "Similar photos: {n} left"
       handled: "{n} handled"
     band:
       unsaved_keep: "Will be kept"
@@ -1303,6 +1316,7 @@ web:
       move: "Move"
     summary:
       title: "No group is left to look at"
+      title_similar: "No group of similar photos is left"
       groups: "Groups you handled"
       kept: "Files kept in these groups"
       marked: "Files marked for delete in these groups"

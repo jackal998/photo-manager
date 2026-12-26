@@ -173,9 +173,11 @@ export interface ResultViewState {
    * filterText. Optional so the ResultTree test literals still typecheck.
    */
   needsLookOnly?: boolean;
-  /** The "Handled" switch: only groups the user has decided. The two switches
+  /** The "Handled" switch: only groups the user has decided. The three switches
    *  exclude each other. */
   handledOnly?: boolean;
+  /** The "Similar photos" switch: only groups with nothing to do. */
+  similarOnly?: boolean;
   /**
    * #923 — the decisions the Action sort ordered by (lib/decisionSort.ts),
    * captured when that sort was applied or last re-sorted; null whenever
@@ -263,6 +265,8 @@ export interface UndoToast {
     | "skip-now"
     /** What an Undo did when it left files alone. It has no Undo itself. */
     | "undone";
+  /** Delete marks that "Keep all, unmark n" took back. */
+  unmarkedCount?: number;
   /** The group a group decision is about; null for a toolbar verb. */
   groupNumber: number | null;
   /**
@@ -773,8 +777,11 @@ export interface AppActions {
   /** PR-3 — toggle the "Needs your look" group filter. View state only. */
   setNeedsLookOnly(on: boolean): void;
 
-  /** Toggle the "Handled" group filter; switching one on switches the other off. */
+  /** Toggle the "Handled" group filter; switching one on switches the others off. */
   setHandledOnly(on: boolean): void;
+
+  /** Toggle the "Similar photos" group filter. */
+  setSimilarOnly(on: boolean): void;
 
   /** GET /api/settings and populate settings.values. */
   loadSettings(): Promise<void>;
@@ -1012,6 +1019,9 @@ export interface AppActions {
 
   /** "Keep all" / "Done, as marked": the marks stay as they are, the group is handled. */
   keepAsMarked(groupNumber: number): Promise<void>;
+
+  /** "Keep all, unmark n": the delete marks are taken back, the group is handled. */
+  keepAllUnmarked(groupNumber: number): Promise<void>;
 
   /**
    * Take back the last group decision: marks, locks and "handled" go back to just

@@ -427,6 +427,9 @@ web:
     needs_look_tip: "只顯示你還要看的群組：信心低於確認門檻（進階設定），而且尚未處理。再按一次顯示全部。"
     handled: "✓ 已處理 · {count}"
     handled_tip: "只顯示你已決定的群組。再按一次顯示全部。"
+    similar: "◷ 相似照片 · {count}"
+    similar_tip: "只顯示在不同時刻拍的照片，建議全部保留。再按一次顯示全部。"
+    similar_note: "在不同時刻拍的照片，建議全部保留。這裡不用處理，除非你想自己挑選。"
   # 單一插槽的復原提示（#878 slice G / Q5）。「保留最佳 · 其餘刪除」不再有確認
   # 對話框，這段文字就是使用者唯一得到的說明；鎖定那一行是按鈕的承諾：永遠不會
   # 覆蓋鎖定，而且跳過時一定要說出來。中文沒有單複數變化，兩個鍵刻意相同。
@@ -435,6 +438,8 @@ web:
     # 群組標頭的「全部保留」與「依目前標記完成」。
     group_decided: "群組 {g}：保留 {k} 個{fileWord}，{d} 個已標記為刪除。"
     group_all_kept: "群組 {g}：{m} 個{fileWord}全部保留，沒有標記。"
+    group_unmarked_singular: "群組 {g}：{m} 個{fileWord}全部保留，取消了 1 個標記。"
+    group_unmarked_plural: "群組 {g}：{m} 個{fileWord}全部保留，取消了 {u} 個標記。"
     group_none_kept: "群組 {g}：沒有保留檔案，{d} 個已標記為刪除。"
     # slice TB 的工具列批次動作共用同一個插槽。選取範圍可能跨群組，所以句子改
     # 為說出「動作」；{verb} 由 web.decision.* 帶入，與列控制項、右鍵選單同一套
@@ -977,12 +982,18 @@ web:
     # 第二個按鈕只出現在需要看的群組；文字依標記而定。
     keep_all: "全部保留"
     done_as_marked: "依目前標記完成"
+    # 只出現在有標記的相似照片群組。
+    keep_all_unmark: "全部保留，取消 {n} 個標記"
     done_filtered: "清除篩選後才能使用這個按鈕"
     # 已決定的群組在標頭顯示的標籤。
     handled: "✓ 已處理"
+    # 照片拍於不同時刻的群組標籤，以及拍攝時間。
+    similar: "◷ 相似照片"
+    moments: "{a} 至 {b}"
     # 狀態列的切換鈕開啟、但沒有群組可顯示時。
     none_left: "沒有要看的群組了。"
     none_handled: "還沒有已處理的群組。"
+    none_similar: "這份清單沒有相似照片。"
   delete_confirm:
     title_groups: "整個群組將被刪除"
     title_all: "刪除所有檔案？"
@@ -1037,6 +1048,7 @@ web:
       keys: "按鍵說明"
     message:
       nothing_yet: "按下 Enter 之前，不會標記任何檔案。"
+      similar: "在不同時刻拍的照片。這裡不用處理。"
       split: "群組 {g}：保留 {kept}，{marked}已標記為刪除。"
       all_kept: "群組 {g}：{kept}全部保留，沒有標記。"
       none_kept: "群組 {g}：沒有保留檔案，{marked}已標記為刪除。"
@@ -1069,6 +1081,7 @@ web:
       clips_plural: "{n} 段原況影片"
       clips_tip: "原況照片的影片會跟著照片：照片保留，影片就保留；照片標記為刪除，影片也一起標記。鎖定的影片不會變更。"
       left: "還有 {n} 組要看"
+      similar: "相似照片 {n} 組"
       handled: "已處理 {n} 組"
     band:
       unsaved_keep: "會保留"
@@ -1087,6 +1100,7 @@ web:
       move: "移動"
     summary:
       title: "沒有要看的群組了"
+      title_similar: "沒有相似照片的群組了"
       groups: "你處理過的群組"
       kept: "這些群組中保留的檔案"
       marked: "這些群組中標記為刪除的檔案"

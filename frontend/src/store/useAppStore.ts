@@ -162,6 +162,7 @@ const initialResultView: ResultViewState = {
   // PR-3 — the "Needs your look" toggle. Off on every launch and every load.
   needsLookOnly: false,
   handledOnly: false,
+  similarOnly: false,
   // #923 — the Action sort's decision snapshot and its explicit re-sort count.
   // Never hydrated: the Action sort does not persist (F3).
   decisionSortSnapshot: null,
@@ -346,6 +347,7 @@ export const useAppStore = create<AppStore>()(
           // PR-3 — a freshly loaded manifest starts with the toggle off.
           state.resultView.needsLookOnly = false;
           state.resultView.handledOnly = false;
+          state.resultView.similarOnly = false;
           state.manifest.loading = false;
           // #923 — an Action sort survives the load (one sort state, like
           // name/size), but its snapshot described the OLD rows. Left alone,
@@ -692,16 +694,25 @@ export const useAppStore = create<AppStore>()(
     setNeedsLookOnly(on: boolean) {
       set((state) => {
         state.resultView.needsLookOnly = on;
-        if (on) state.resultView.handledOnly = false;
+        if (on) state.resultView.handledOnly = state.resultView.similarOnly = false;
       });
       get().refreshDecisionSort();
     },
 
-    /** The "Handled" group filter. The two switches exclude each other. */
+    /** The "Handled" group filter. The three switches exclude each other. */
     setHandledOnly(on: boolean) {
       set((state) => {
         state.resultView.handledOnly = on;
-        if (on) state.resultView.needsLookOnly = false;
+        if (on) state.resultView.needsLookOnly = state.resultView.similarOnly = false;
+      });
+      get().refreshDecisionSort();
+    },
+
+    /** The "Similar photos" group filter: nothing has to be done in them. */
+    setSimilarOnly(on: boolean) {
+      set((state) => {
+        state.resultView.similarOnly = on;
+        if (on) state.resultView.needsLookOnly = state.resultView.handledOnly = false;
       });
       get().refreshDecisionSort();
     },

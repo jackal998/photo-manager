@@ -3,7 +3,7 @@
 import { useMemo, type ReactNode } from "react";
 
 import { summarize, summaryValueText } from "@/lib/decide/counts";
-import { toDecideGroup, type ListIndex } from "@/lib/decide/listIndex";
+import { toDecideGroup, type ListIndex, type Round } from "@/lib/decide/listIndex";
 import { deleteTotals } from "@/lib/deleteTotals";
 import { formatBytes } from "@/lib/format";
 import { useAppStore } from "@/store/useAppStore";
@@ -27,10 +27,11 @@ const BUTTON =
 
 interface SummaryProps {
   index: ListIndex;
+  round: Round;
   onSeeHandled: () => void;
 }
 
-export function Summary({ index, onSeeHandled }: SummaryProps) {
+export function Summary({ index, round, onSeeHandled }: SummaryProps) {
   const { say, render } = useDecideText();
   const close = useDecideView((s) => s.close);
   const groups = useAppStore((s) => s.manifest.groups);
@@ -53,7 +54,9 @@ export function Summary({ index, onSeeHandled }: SummaryProps) {
       className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-4"
     >
       <div className="flex w-[620px] max-w-full flex-col gap-5">
-        <h1 className="text-[28px] font-bold leading-9">{say("summary.title")}</h1>
+        <h1 className="text-[28px] font-bold leading-9">
+          {say(round === "similar" ? "summary.title_similar" : "summary.title")}
+        </h1>
         <dl className="flex flex-col border-t border-group-line text-[15px] leading-5">
           <SummaryRow label={say("summary.groups")} value={String(sum.groups)} />
           <SummaryRow

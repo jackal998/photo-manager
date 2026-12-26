@@ -22,7 +22,7 @@ function groupAtCursor(): number | null {
  * the last switch be cut off. So first the key goes, then the button; Enter in
  * the list opens the view at any width.
  *
- * @param disabled No group of the list needs a look, handled or not.
+ * @param disabled The round it would start has no group.
  */
 export function OpenButton({ disabled }: { disabled: boolean }) {
   const { say } = useDecideText();
@@ -34,7 +34,10 @@ export function OpenButton({ disabled }: { disabled: boolean }) {
       type="button"
       data-testid={MAIN_STATUS_DECIDE}
       disabled={disabled || isLoading}
-      onClick={() => open(groupAtCursor())}
+      onClick={() => {
+        const { similarOnly } = useAppStore.getState().resultView;
+        open(groupAtCursor(), similarOnly ? "similar" : "left");
+      }}
       className={
         "inline-flex h-[24px] flex-shrink-0 items-center gap-2 whitespace-nowrap rounded-[8px] " +
         "border border-warm bg-panel pl-[10px] pr-[5px] text-[12px] font-semibold leading-none " +

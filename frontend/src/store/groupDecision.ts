@@ -59,7 +59,7 @@ import type {
 
 type GroupDecisionActions = Pick<
   AppActions,
-  "decideGroup" | "keepBest" | "readSuggestions" | "keepAsMarked" | "undoGroupDecision"
+  "decideGroup" | "keepBest" | "readSuggestions" | "keepAsMarked" | "keepAllUnmarked" | "undoGroupDecision"
 >;
 
 /** lib/apiErrorText.ts turns these into words. */
@@ -78,6 +78,7 @@ let lastSent: { id: number; saved: GroupDecision | null; lost: unknown } | null 
 
 function decisionToast(decision: GroupDecision, id: number): UndoToast {
   const deletes = decision.after.filter((row) => row.decision === "delete").length;
+  const deletesBefore = decision.before.filter((row) => row.decision === "delete").length;
   return {
     id,
     kind: decision.source === "keep-best" ? "keep-best" : "group-done",
@@ -88,6 +89,7 @@ function decisionToast(decision: GroupDecision, id: number): UndoToast {
     keptCount: decision.after.length - deletes,
     totalCount: decision.after.length,
     lockedCount: decision.lockedLeft,
+    unmarkedCount: deletes === 0 ? deletesBefore : 0,
     snapshot: [],
     undoing: false,
   };
@@ -363,6 +365,10 @@ export function createGroupDecisionActions(
         groupNumber,
         source: marks.deletePaths.length > 0 ? "as-marked" : "keep-all",
       });
+    },
+
+    async keepAllUnmarked(groupNumber) {
+      await decideGroup({ deletePaths: [], lockPaths: [], groupNumber, source: "keep-all" });
     },
 
     async undoGroupDecision(opts = {}) {

@@ -131,7 +131,7 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
   // `filterGroups` returns the store's array by identity when the box is empty,
   // so the unfiltered render keeps every memo below it.
   const filterText = useAppStore((s) => s.resultView.filterText);
-  // The "Needs your look" and "Handled" switches narrow the same list (whole groups).
+  // The three switches of the status strip narrow the same list (whole groups).
   const look = useAppStore(lookFilter);
   const confirmBelow = useAppStore((s) => s.manifest.confirmBelow ?? "high");
   const groups = useMemo(
@@ -147,6 +147,7 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
   const setLock = useAppStore((s) => s.setLock);
   const keepBest = useAppStore((s) => s.keepBest);
   const keepAsMarked = useAppStore((s) => s.keepAsMarked);
+  const keepAllUnmarked = useAppStore((s) => s.keepAllUnmarked);
   const setSelectedFile = useAppStore((s) => s.setSelectedFile);
   const setSelectedGroup = useAppStore((s) => s.setSelectedGroup);
   const openFullRes = useAppStore((s) => s.openFullRes);
@@ -834,7 +835,9 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
         >
           {look.show === "left"
             ? t("web.tree.none_left", "No group is left to look at.")
-            : t("web.tree.none_handled", "No group is handled yet.")}
+            : look.show === "handled"
+              ? t("web.tree.none_handled", "No group is handled yet.")
+              : t("web.tree.none_similar", "No similar photos in this list.")}
         </p>
       )}
       {/* Total height spacer for the virtualizer */}
@@ -899,6 +902,7 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
                   memberCount={vrow.memberCount}
                   items={orderedItemsByGroup.get(vrow.groupNumber) ?? EMPTY_ITEMS}
                   isHandled={lookByGroup.get(vrow.groupNumber) === "handled"}
+                  isSimilar={lookByGroup.get(vrow.groupNumber) === "similar"}
                   isFiltered={filterText.trim() !== ""}
                   // Q5: «it must never override a lock», and no dialog in the
                   // way. The right-click item asks instead.
@@ -910,6 +914,7 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
                       ? undefined
                       : () => void keepAsMarked(vrow.groupNumber)
                   }
+                  onUnmark={() => void keepAllUnmarked(vrow.groupNumber)}
                   expanded={!collapsed.has(vrow.groupNumber)}
                   onToggle={() => {
                     toggleGroup(vrow.groupNumber);

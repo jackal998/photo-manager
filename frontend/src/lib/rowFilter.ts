@@ -25,22 +25,23 @@
 // PR-3 — the "Needs your look" toggle is a second, group-level filter applied
 // BEFORE the text filter. It keeps the whole groups that need a look and are not
 // handled yet (lib/needsLook.ts); its counterpart "Handled" keeps the handled
-// ones. Both are view-only too, and the same visible set feeds the bulk verbs
+// ones, and "Similar photos" those with nothing to do. All are view-only too, and
+// the same visible set feeds the bulk verbs
 // (visibleSelectedPaths), so a verb never reaches a group that has left the list.
 
 import type { ConfirmBelow, Group } from "@/api/types";
 import { groupLook } from "@/lib/needsLook";
 
-/** Which of the two switches is on; null: neither. */
+/** Which of the three switches is on; null: none. */
 export interface LookFilter {
-  show: "left" | "handled";
+  show: "left" | "handled" | "similar";
   below: ConfirmBelow;
 }
 
-/** The parts of the store the two switches live in. */
+/** The parts of the store the switches live in. */
 interface LookState {
   manifest: { confirmBelow?: ConfirmBelow };
-  resultView: { needsLookOnly?: boolean; handledOnly?: boolean };
+  resultView: { needsLookOnly?: boolean; handledOnly?: boolean; similarOnly?: boolean };
 }
 
 let lastLook: LookFilter | null = null;
@@ -51,7 +52,9 @@ export function lookFilter({ manifest, resultView }: LookState): LookFilter | nu
     ? "left"
     : resultView.handledOnly
       ? "handled"
-      : null;
+      : resultView.similarOnly
+        ? "similar"
+        : null;
   if (show === null) return null;
   const below = manifest.confirmBelow ?? "high";
   if (lastLook?.show !== show || lastLook.below !== below) lastLook = { show, below };
@@ -78,8 +81,7 @@ function rowMatches(basename: string, folder: string, needle: string): boolean {
  * the group header's "5 files" and its derived size total describe what is on
  * screen rather than what is behind the filter.
  *
- * `look` first keeps only the whole groups that are left, or handled (the two
- * switches). Groups kept by it are not re-counted.
+ * `look` first keeps only the whole groups under the switch that is on. Groups kept by it are not re-counted.
  */
 export function filterGroups(
   groups: readonly Group[],
@@ -139,7 +141,12 @@ export function visibleSelectedPaths(
 /** The parts of the store that decide which selected rows are on screen. */
 export interface VisibleSelectionState {
   manifest: { groups: readonly Group[]; confirmBelow?: ConfirmBelow };
-  resultView: { filterText: string; needsLookOnly?: boolean; handledOnly?: boolean };
+  resultView: {
+    filterText: string;
+    needsLookOnly?: boolean;
+    handledOnly?: boolean;
+    similarOnly?: boolean;
+  };
   selection: { selectedPaths: readonly string[] };
 }
 

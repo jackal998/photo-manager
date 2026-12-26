@@ -15,4 +15,4 @@ Each table is regenerated from the code by `python scripts/gen_reference.py`. CI
 | [Scan SSE events](sse-events.md) | `app/web/routes/scan.py` (literal event names) | 8 |
 | [Review decision values](review-decisions.md) | `core/app_service/review_service.py` (`VALID_DECISIONS`) | 3 |
 | [i18n catalogue key counts](i18n-keys.md) | `translations/*.yml` | 2 |
-| [QA web scenarios](qa-scenarios.md) | `qa/web/scenario_map.yml` | 84 |
+| [QA web scenarios](qa-scenarios.md) | `qa/web/scenario_map.yml` | 85 |

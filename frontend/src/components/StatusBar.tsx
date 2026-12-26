@@ -36,6 +36,7 @@ import {
   MAIN_STATUS_ERROR,
   MAIN_STATUS_DELETE_COUNT,
   MAIN_STATUS_HANDLED,
+  MAIN_STATUS_SIMILAR,
   MAIN_STATUS_NEEDS_LOOK,
   MAIN_STATUS_RECLAIM,
   MAIN_STATUS_STRIP,
@@ -138,12 +139,14 @@ export function StatusBar({ statusText }: StatusBarProps) {
   const executeError = useAppStore((s) => s.execute.executeError);
   const executeOpen = useAppStore((s) => s.execute.executeOpen);
   const { count: deleteCount, bytes: deleteBytes } = deleteTotals(manifest.groups);
-  // PR-3 — both switches count groups over the whole manifest, like the delete
+  // PR-3 — the switches count groups over the whole manifest, like the delete
   // counter, so they read the same with a filter on or off.
   const needsLookOnly = useAppStore((s) => s.resultView.needsLookOnly ?? false);
   const setNeedsLookOnly = useAppStore((s) => s.setNeedsLookOnly);
   const handledOnly = useAppStore((s) => s.resultView.handledOnly ?? false);
   const setHandledOnly = useAppStore((s) => s.setHandledOnly);
+  const similarOnly = useAppStore((s) => s.resultView.similarOnly ?? false);
+  const setSimilarOnly = useAppStore((s) => s.setSimilarOnly);
   const { groups, confirmBelow } = manifest;
   const look = useMemo(
     () => countLook(groups, confirmBelow ?? "high"),
@@ -213,7 +216,23 @@ export function StatusBar({ statusText }: StatusBarProps) {
         >
           {t("web.status.handled", "✓ Handled · {count}", { count: look.handled })}
         </button>
-        <OpenButton disabled={look.left + look.handled === 0} />
+        <button
+          type="button"
+          aria-pressed={similarOnly}
+          data-testid={MAIN_STATUS_SIMILAR}
+          title={t(
+            "web.status.similar_tip",
+            "Show only the groups of photos taken at different moments. The app suggests to keep them all. Click again to show all."
+          )}
+          disabled={!showTotals && !similarOnly}
+          onClick={() => setSimilarOnly(!similarOnly)}
+          className={`${SWITCH_BTN} ${switchTone(similarOnly)}`}
+        >
+          {t("web.status.similar", "◷ Similar photos · {count}", { count: look.similar })}
+        </button>
+        <OpenButton
+          disabled={similarOnly ? look.similar === 0 : look.left + look.handled === 0}
+        />
         {/* «Right-aligned, because it is a view preference and belongs
             furthest from the data.» */}
         <span className="whitespace-nowrap text-ink-hairline">
