@@ -482,7 +482,7 @@ evolved into a two-tier architecture:
 |-----------|---------------:|--------|
 | Resolution | 0.25 | Within-group normalised pixel count |
 | EXIF completeness | 0.20 | Census tag count vs format baseline (image=16, video=9) |
-| Date provenance | 0.15 | DateTimeOriginal vs `shot_date == mtime` (suspicious) |
+| Date provenance | 0.15 | Binary: the file says when the photo was taken |
 | Filename | 0.12 | Penalise `copy`, `(N)`, `edited`, `thumb`, `screenshot` |
 | GPS | 0.08 | Binary — `GPSLatitude` present |
 | Path | 0.08 | Penalise `Downloads/`, `WhatsApp/`, `temp/` segments |

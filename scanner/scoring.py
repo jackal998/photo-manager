@@ -27,7 +27,7 @@ This implementation is a two-tier architecture:
   Tier 2 — Eight weighted continuous signals (configurable weights)
     resolution       w=0.25   within-group normalised pixel count
     exif_complete    w=0.20   census tag count vs. format baseline
-    date_provenance  w=0.15   DateTimeOriginal vs. mtime-derived
+    date_provenance  w=0.15   the file says when it was taken
     gps_present      w=0.08   binary
     filename         w=0.12   penalise copy / (N) / edited / thumb …
     path             w=0.08   penalise Downloads/, WhatsApp/, temp/ …
@@ -45,7 +45,6 @@ PR 6's action layer skips None-score rows when applying decisions.
 from __future__ import annotations
 
 import re
-from datetime import datetime
 from pathlib import Path
 from typing import Iterable, Optional, TYPE_CHECKING
 
@@ -301,50 +300,13 @@ def _score_exif_completeness(row: "ManifestRow") -> float:
 
 
 def _score_date_provenance(row: "ManifestRow") -> float:
-    """1.0 if shot_date is real EXIF; 0.3 if shot_date looks mtime-derived;
-    0.0 if no shot_date at all.
+    """1.0 if the file says when the photo was taken, else 0.0.
 
-    The 2-second tolerance catches the common pattern where a file copy
-    inherits the filesystem timestamp and the scanner stores that as
-    shot_date because no real EXIF DateTimeOriginal exists. Without
-    storing the source tag separately in the DB, this comparison is the
-    best heuristic available.
-
-    Tz-mismatch pragmatic fallback (#467): ``shot_date`` is camera-local
-    with tz info stripped (scanner/exif.py), while ``mtime`` is
-    scanner-local (scanner/dedup.py uses ``fromtimestamp``). When
-    camera and scanner are in different zones, a real EXIF date can be
-    off from mtime by a whole-hour multiple. The 2s gate doesn't trip
-    on the resulting large diff (the score happens to be 1.0 already),
-    but the explicit hour-multiple check makes the invariant
-    load-bearing — if the gate ever widened, the tz-mismatch case
-    would otherwise be wrongly demoted. Strict tz-aware handling via
-    OffsetTimeOriginal is deferred until scanner/exif.py is unlocked
-    by #460's PR merge.
-    """
-    if row.shot_date is None:
-        return 0.0
-    if row.mtime is not None:
-        try:
-            shot = datetime.fromisoformat(row.shot_date)
-            mt = datetime.fromisoformat(row.mtime)
-            diff = abs((shot - mt).total_seconds())
-            # Same-tz mtime-derived: very small diff. Check FIRST because
-            # the tz-mismatch test below would also match diff < 2.0
-            # (remainder == diff in that range), which would wrongly
-            # promote a suspicious row.
-            if diff < 2.0:
-                return 0.3   # suspicious: shot_date == mtime, likely derived
-            # Cross-tz tz-strip artefact: diff is close to a whole-hour
-            # multiple — likely a real EXIF date that just looks far
-            # from mtime because of the camera↔scanner tz delta.
-            remainder = diff % 3600.0
-            if remainder < 2.0 or remainder > 3598.0:
-                return 1.0
-        except (ValueError, TypeError):
-            # Malformed date string — fall through to the default below.
-            pass
-    return 1.0
+    ``shot_date`` is only ever read from the file's own metadata. A shot date equal to
+    the file time is no sign of a guess: a camera writes its file at that very moment.
+    Counting it as suspicious ranked a copy that an online album had saved again, with
+    its date in UTC, above the camera's original."""
+    return 1.0 if row.shot_date else 0.0
 
 
 def _score_gps(row: "ManifestRow") -> float:
