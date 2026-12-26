@@ -1545,7 +1545,7 @@ def decide_and_write(
                 row.action = "KEEP"
         bus.log(
             f"Auto-select: marked {len(stamped):,} keeper(s);"
-            f" {len(look_groups):,} group(s) need your look"
+            f" {len(look_groups):,} group(s) got none, because a file is not surely a copy"
             f" (confirm below {confirm_below})."
         )
         if config.auto_select_aggressive_delete:
