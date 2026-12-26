@@ -38,9 +38,9 @@ from scanner.facts import (
     xmp_facts,
 )
 
-# A piece of the picture, or under the name ``_FACT`` a date or place beside it.
+# A piece of the picture, or under the name ``FACT`` a date or place beside it.
 Part = tuple[str, "memoryview | bytes | Fact"]
-_FACT = "a fact"
+FACT = "a fact"
 
 # --- What may differ -------------------------------------------------------
 
@@ -135,7 +135,7 @@ def picture_digest(data: bytes, opened: Image.Image | None = None) -> Fingerprin
         # The date and place come last: Pillow copies each field of a RAW, so the
         # pieces must be known not to overlap.
         for name, part in chain(_shown_as(opened), _parts(data), _exif_facts(data, opened)):
-            if name == _FACT:
+            if name == FACT:
                 facts.add(part)
                 if len(facts) > FACTS_MAX:
                     raise ValueError("too many dates and places")
@@ -150,6 +150,14 @@ def picture_digest(data: bytes, opened: Image.Image | None = None) -> Fingerprin
         # Deliberately broad, as for the thumbnail. The fingerprint is an extra: a
         # damaged file keeps its hashes, and without one it stays for the user.
         return None
+
+
+def jpeg_pieces(data: bytes, opened: Image.Image) -> Iterator[Part]:
+    """What :func:`picture_digest` reads of a JPEG, piece by piece. Raises when that is
+    not certain; a date or place has the name :data:`FACT`."""
+    if data[:2] != b"\xff\xd8":
+        raise ValueError("no JPEG")
+    return chain(_shown_as(opened), _parts(data), _exif_facts(data, opened))
 
 
 def _exif_facts(data: bytes, opened: Image.Image | None) -> Iterator[Part]:
@@ -167,7 +175,7 @@ def _exif_facts(data: bytes, opened: Image.Image | None) -> Iterator[Part]:
         if directory in exif and _listed(block, exif[directory]) & tags - set(exif.get_ifd(directory)):
             raise ValueError("EXIF cannot be read")
     for fact in exif_facts(exif):
-        yield _FACT, fact
+        yield FACT, fact
 
 
 def _listed(block: bytes, at: int) -> set[int]:
@@ -226,7 +234,7 @@ def _xmp_part(packet: bytes) -> Iterator[Part]:
     for path, value in _xmp_properties(packet):
         if path and path[0].partition("}")[0][1:] in _XMP_METADATA:
             for fact in xmp_facts(path, value):
-                yield _FACT, fact
+                yield FACT, fact
         else:
             kept.append((path, value))
     kept.sort()
@@ -270,7 +278,7 @@ def _photoshop_parts(block: bytes) -> Iterator[Part]:
         number = int.from_bytes(block[at + 4:at + 6], "big")
         if number == _IPTC:
             for fact in iptc_facts(block[body:body + size]):
-                yield _FACT, fact
+                yield FACT, fact
         elif number not in _PHOTOSHOP_METADATA:
             yield "photoshop", block[at:body + size]
         at = body + size + size % 2
@@ -304,7 +312,7 @@ def _jpeg_parts(data: bytes, view: memoryview) -> Iterator[Part]:
             yield "picture", view[at:end]
             # Zeros at the very end are padding.
             if more := view[end:len(data.rstrip(b"\0"))]:
-                yield _FACT, ("text", "after the picture: " + hashlib.sha256(more).hexdigest())
+                yield FACT, ("text", "after the picture: " + hashlib.sha256(more).hexdigest())
             return
         after = at + 2 + int.from_bytes(data[at + 2:at + 4], "big")
         kind = next(
@@ -355,7 +363,7 @@ def _png_parts(data: bytes, view: memoryview) -> Iterator[Part]:
             elif keyword == _PNG_DATE:
                 # Only the plain spelling is read; another one must then be equal.
                 for fact in date_facts(rest) if kind == b"tEXt" else [("text", body.hex())]:
-                    yield _FACT, fact
+                    yield FACT, fact
             elif keyword not in _PNG_KEYWORDS:
                 yield kind.hex(), body
         elif kind == b"eXIf" and not exif_read:  # Pillow reads one
@@ -473,10 +481,10 @@ def _tiff_parts(data: bytes, view: memoryview) -> Iterator[Part]:
                 yield from _photoshop_parts(data[start:start + size])
             elif tag in EXIF_DATES:
                 for fact in date_facts(data[start:start + size]):
-                    yield _FACT, fact
+                    yield FACT, fact
             elif tag == _TIFF_IPTC and counts:
                 for fact in iptc_facts(data[start:start + size]):
-                    yield _FACT, fact
+                    yield FACT, fact
             elif tag == _MAKER_NOTE and data.startswith(_APPLE_NOTE, start):
                 yield from _apple_note_parts(data[start:start + size])
             elif tag not in (_TIFF_METADATA if counts else _TIFF_GPS_FIELDS):
