@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from core.app_service import action_service
 from core.app_service.action_service import bulk_decide
 from core.app_service.execute_service import execute_decisions
 from core.app_service.group_decision import decide_group
@@ -16,6 +17,7 @@ from core.app_service.review_service import load_review, saved_list_state, set_d
 from infrastructure.list_settings import LOOK_ALIKES, LOOK_ALIKES_AND_BURSTS
 from infrastructure.manifest_repository import ManifestRepository
 from scanner.dedup import ManifestRow
+from scanner.look_alikes import look_alike_groups
 from scanner.manifest import write_manifest
 
 # One burst of three shots: two copies of the first, two of the second, one alone.
@@ -217,3 +219,96 @@ def test_a_clip_keeps_its_skipped_photo_in_every_way(tmp_path):
     lib.group_by(LOOK_ALIKES)
     clip = next(row for group in lib.groups() for row in group["items"] if row["file_path"].endswith("p3.mov"))
     assert clip["photo_skipped"] is True
+
+
+# ------------------------------------------- a Live Photo that a burst has joined
+
+# As the scan stores a burst of Live Photos: a photo without a copy and its clip have
+# each their own content group. The first photo has a copy, with a clip of its own.
+LIVE = {
+    "s1.heic": ("s1.heic", "one"), "s1.mov": ("s1.mov", "one"),
+    "s1b.heic": ("s1.heic", "one"), "s1b.mov": ("s1.mov", "one"),
+    "s2.heic": ("s2.heic", "two"), "s2.mov": ("s2.mov", "two"),
+    "s3.heic": ("s3.heic", "three"), "s3.mov": ("s3.mov", "three"),
+}
+
+
+def _live_list(folder: Path) -> _List:
+    lib = _List(folder)
+    write_manifest([
+        ManifestRow(
+            source_path=str(folder / name), source_label="s", source_hash=name, phash=None, action="",
+            hamming_distance=None, duplicate_of=None, reason="", group_id="burst",
+            content_group_id=picture, content_identifier=capture, file_size_bytes=1,
+        )
+        for name, (picture, capture) in LIVE.items()
+    ], Path(lib.path))
+    return lib
+
+
+def _shown(lib: _List) -> list[tuple[bool, list[str], bool]]:
+    """Of each group: is it listed, its files, and does every file know its Live Photo."""
+    return [
+        (group["group_number"] >= 0, sorted(Path(row["file_path"]).name for row in group["items"]),
+         all(row["live_capture"] for row in group["items"]))
+        for group in lib.groups()
+    ]
+
+
+FIRST = ["s1.heic", "s1.mov", "s1b.heic", "s1b.mov"]
+
+
+def test_a_photo_and_its_clip_are_never_apart(tmp_path):
+    """Catches: the photo and its clip in two groups. Then no rule links them, and a clip
+    stays marked for delete when its photo is kept, skipped or left because of its lock."""
+    lib = _live_list(tmp_path)
+    set_decisions(lib.path, {str(tmp_path / name): "delete" for name in ("s2.heic", "s2.mov", "s3.mov")})
+    lib.group_by(LOOK_ALIKES)
+    # Of the third only the clip is marked. Its photo comes along: Keep has to find both.
+    listed, *others = _shown(lib)
+    assert listed == (True, FIRST, True)
+    assert sorted(others) == [(False, ["s2.heic", "s2.mov"], True), (False, ["s3.heic", "s3.mov"], True)]
+
+
+def test_one_live_photo_is_no_group(tmp_path):
+    lib = _live_list(tmp_path)
+    lib.group_by(LOOK_ALIKES)
+    assert _shown(lib) == [(True, FIRST, True)]
+
+
+def test_a_list_of_an_older_version_learns_which_files_are_one_live_photo(tmp_path):
+    lib = _live_list(tmp_path)
+    set_decisions(lib.path, {str(tmp_path / "s2.mov"): "delete"})
+    lib.group_by(LOOK_ALIKES)
+    with closing(sqlite3.connect(lib.path)) as conn, conn:
+        conn.execute("ALTER TABLE migration_manifest DROP COLUMN look_alike_group_id")
+    assert _shown(lib) == [(True, FIRST, True), (False, ["s2.heic", "s2.mov"], True)]
+
+
+def test_one_capture_brings_its_two_pictures_together():
+    """An original and its edited version, with the same clip beside each of them."""
+    assert look_alike_groups([
+        ("o.heic", "g", "o", "live"), ("e.heic", "g", "e", "live"),
+        ("o.mov", "g", "clip", "live"), ("e.mov", "g", "clip", "live"),
+        ("x.jpg", "g", "x", None),
+        # The same photo once more, in another burst: that stays another group.
+        ("far.heic", "h", "far", "live"), ("far2.jpg", "h", "far2", None),
+    ]) == {"o.heic": "clip", "e.heic": "clip"}
+
+
+@pytest.mark.parametrize("action", ["__lock__", "__unlock__", "delete"])
+def test_nothing_is_written_when_the_way_changes_during_a_press(lib, monkeypatch, action):
+    """Catches: "the best 1 of each group" of the burst, locked or marked after another
+    window has split it."""
+    read = action_service._load_vm
+
+    def and_then_another_window(path, way):
+        vm = read(path, way)
+        lib.group_by(LOOK_ALIKES)
+        return vm
+
+    monkeypatch.setattr(action_service, "_load_vm", and_then_another_window)
+    before = lib.stored()
+    with pytest.raises(ValueError, match="list_changed"):
+        bulk_decide(lib.path, "Score", "__top_n__:1:desc", action)
+    assert lib.stored() == before

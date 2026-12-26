@@ -1,8 +1,8 @@
 // Which groups the list shows.
 //
 // A stricter way of grouping can leave a marked file alone that a wider one shows in a
-// group. Execute deletes it, so it stays in `manifest.groups`, as a group of one with a
-// number below zero (core/models.py, PhotoGroup.is_listed). Everything that counts,
+// group. Execute deletes it, so it stays in `manifest.groups`, as a group with a number
+// below zero (core/models.py, PhotoGroup.is_listed): one file, or a Live Photo and its clip. Everything that counts,
 // names or sends files reads `manifest.groups`; only what draws or counts GROUPS leaves
 // it out. So a place that forgets this shows one file too many, and never one too few.
 import type { Group } from "@/api/types";
