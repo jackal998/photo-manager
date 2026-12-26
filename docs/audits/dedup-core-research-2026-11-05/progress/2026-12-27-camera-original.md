@@ -10,12 +10,13 @@ in UTC no longer equalled the file time, so the album's copy kept its full point
 above the camera's file.
 
 A date equal to the file time now counts in full when another copy of the picture confirms it:
-the same moment, in any time zone, and no copy that is older. Else it counts 0.3 as before. An
-app that saves an edit may write the moment of saving into the date, and that edit must not
-rank above the original.
+the same moment, in any time zone, and no copy that is older. A copy that is dated at its own
+saving confirms nothing; it may be the same edit, stored twice. Else the date counts 0.3 as
+before. An app that saves an edit may write the moment of saving into the date, and that edit
+must not rank above the original.
 
-Two earlier versions of this change were too generous, and an independent review found it: they
-let such an edit win over a dated original, and then over an undated one. Keep best would have
+Earlier versions of this change were too generous, and an independent review found it: they let
+such an edit win over a dated original, and then over an undated one. Keep best would have
 marked the original.
 
 Measured on the real list of 40,241 files, replayed from the scan's stored facts:
@@ -28,7 +29,7 @@ Measured on the real list of 40,241 files, replayed from the scan's stored facts
 | groups to look at, stricter way | 618 | 618 |
 | groups to look at, wider way | 589 | 589 |
 
-Another file ranks first in 119 of 8,828 pictures. In 86 of them both files are JPEGs with
+Another file ranks first in 98 of 8,828 pictures. In 78 of them both files are JPEGs with
 other bytes; their headers were read, and the file that moved up is never the coarser one.
 
 Of 66 pairs of one picture saved at two JPEG qualities, the coarser file ranked first in 31

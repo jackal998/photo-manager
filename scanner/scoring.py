@@ -322,6 +322,12 @@ def _is_same_moment(one: datetime, other: datetime) -> bool:
     return gap <= _ZONE_MAX + _SAME_TIME and (gap + _SAME_TIME) % _ZONE_STEP <= 2 * _SAME_TIME
 
 
+def _is_dated_at_saving(row: "ManifestRow") -> bool:
+    """True when the shot date is the moment the file was written."""
+    shot, saved = _moment(row.shot_date), _moment(row.mtime)
+    return shot is not None and saved is not None and abs(shot - saved) < _SAME_TIME
+
+
 def _score_date_provenance(row: "ManifestRow", picture_rows: Iterable["ManifestRow"]) -> float:
     """1.0 for a date in the file, 0.3 for one that a later save may have written, 0.0
     for none.
@@ -330,18 +336,19 @@ def _score_date_provenance(row: "ManifestRow", picture_rows: Iterable["ManifestR
     very moment, and so does an app that saves an edit and dates it now. The other copies
     of the picture tell them apart. One of the same moment confirms the date; an online
     album that saves a photo again may write it in UTC. One that is older speaks against
-    it. Without either the doubt stays, so that an edit never beats an undated original."""
+    it. Without either the doubt stays, so that an edit never beats an undated original.
+    A copy in the same doubt confirms nothing: it may be the same edit, stored twice."""
     if not row.shot_date:
         return 0.0
-    shot, saved = _moment(row.shot_date), _moment(row.mtime)
-    if shot is None or saved is None or abs(shot - saved) > _SAME_TIME:
+    if not _is_dated_at_saving(row):
         return 1.0
-    confirmed = False
-    for other in (_moment(copy.shot_date) for copy in picture_rows if copy is not row):
+    shot, confirmed = _moment(row.shot_date), False
+    for copy in picture_rows:
+        other = _moment(copy.shot_date)
         if other is None:
             continue
         if _is_same_moment(shot, other):
-            confirmed = True
+            confirmed = confirmed or not _is_dated_at_saving(copy)
         elif shot - other > _SOON:
             return 0.3
     return 1.0 if confirmed else 0.3

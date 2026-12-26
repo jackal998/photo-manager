@@ -198,7 +198,7 @@ class TestExifCompletenessScore:
 
 class TestDateProvenanceScore:
     def test_a_date_that_differs_from_the_file_time_counts_in_full(self):
-        for mtime in ("2024-06-15T10:30:05", "2025-01-01T12:00:00", "not a date", None):
+        for mtime in ("2024-06-15T10:30:02", "2025-01-01T12:00:00", "not a date", None):
             row = _row("/x/a.jpg", shot_date="2024-06-15T10:30:00", mtime=mtime)
             assert _score_date_provenance(row, [row]) == 1.0, mtime
 
@@ -227,6 +227,23 @@ class TestDateProvenanceScore:
         row = _row("/x/a.jpg", shot_date="2024-06-15T10:30:00", mtime="2024-06-15T10:30:01")
         copies = [_row(f"/x/{i}.jpg", shot_date=date, mtime="2025-03-03T03:03:03") for i, date in enumerate(others)]
         assert _score_date_provenance(row, [*copies, row]) == expected
+
+    def test_an_edit_stored_twice_does_not_confirm_itself(self):
+        twice = [_row(f"/{i}/edit.jpg", shot_date="2024-06-15T10:30:00", mtime="2024-06-15T10:30:00") for i in range(2)]
+        assert [_score_date_provenance(row, twice) for row in twice] == [0.3, 0.3]
+
+    def test_the_cameras_file_ranks_above_the_one_an_online_album_saved_again(self):
+        """The album wrote the photo again: fewer bytes, its date in UTC, and one tag more."""
+        original = _row(
+            "/pictures/IMG_0001.jpg", shot_date="2024-06-15T18:30:00", mtime="2024-06-15T18:30:00",
+            pixel_width=4000, pixel_height=3000, file_size_bytes=3_000_000, exif_tag_count=10,
+        )
+        saved_again = _row(
+            "/album/IMG_0001.jpg", shot_date="2024-06-15T10:30:00", mtime="2024-06-15T18:30:00",
+            pixel_width=4000, pixel_height=3000, file_size_bytes=2_000_000, exif_tag_count=11,
+        )
+        scores = score_group([original, saved_again])
+        assert scores[original.source_path] > scores[saved_again.source_path]
 
     @pytest.mark.parametrize("original_date", ["2019-05-04T09:12:33", None], ids=["dated", "undated"])
     def test_an_edit_dated_when_it_was_saved_does_not_rank_above_the_original(self, original_date):
