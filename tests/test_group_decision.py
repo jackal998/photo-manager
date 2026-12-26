@@ -69,11 +69,11 @@ class _Library:
             "lock_paths": self.paths(lock), "confirmed_locked": self.paths(confirmed),
         })
 
-    def undo(self, before, handled_before, **more):
+    def undo(self, before, opened, **more):
         return self.client.patch("/api/decision", json={
             "manifest_path": self.manifest,
             "decisions": before,
-            "handled": {"file_paths": self.paths("a1 a2 a3"), "value": handled_before},
+            "handled": {"file_paths": opened, "value": False},
             **more,
         })
 
@@ -119,6 +119,8 @@ def test_the_answer_says_how_the_files_were_and_are(lib):
         "before": [state("a3", "", False), state("a1", "delete", False), state("a2", "", False)],
         "after": [state("a3", "", False), state("a1", "", True), state("a2", "delete", False)],
         "handled_before": False,
+        # a4 too, which has left the review: back in it, it must not be half decided.
+        "opened_by_undo": lib.paths("a1 a2 a3 a4"),
     }
 
 
@@ -229,20 +231,20 @@ def test_undo_brings_back_exactly_what_was(lib, handled_before):
     answer = lib.decide(delete="a3", lock="a1 a2", confirmed="a3").json()
     assert lib.stored() != before
     locked_now = [row["file_path"] for row in answer["after"] if row["locked"]]
-    assert lib.undo(answer["before"], answer["handled_before"], confirmed_locked=locked_now).status_code == 200
+    assert lib.undo(answer["before"], answer["opened_by_undo"], confirmed_locked=locked_now).status_code == 200
     assert lib.stored() == before
 
 
 def test_undo_of_keeping_all_only_takes_the_mark_off(lib):
-    lib.decide()
-    assert lib.undo([], False).json() == {"updated": 0}
+    opened = lib.decide().json()["opened_by_undo"]
+    assert lib.undo([], opened).json() == {"updated": 0}
     assert {state[2] for state in lib.stored().values()} == {0}
 
 
 def test_a_refused_undo_leaves_the_group_handled(lib):
     answer = lib.decide(delete="a2", lock="a1").json()
     after = lib.stored()
-    assert lib.undo(answer["before"], False).status_code == 409  # a1 is locked now and not named
+    assert lib.undo(answer["before"], answer["opened_by_undo"]).status_code == 409  # a1 is locked now and not named
     assert lib.stored() == after
 
 

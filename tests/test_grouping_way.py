@@ -1,0 +1,219 @@
+"""The way of grouping is a value in the list file: changing it moves no mark, and no file
+that Execute would delete can go missing from what the window counts and names."""
+from __future__ import annotations
+
+import sqlite3
+from contextlib import closing
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from core.app_service.action_service import bulk_decide
+from core.app_service.execute_service import execute_decisions
+from core.app_service.group_decision import decide_group
+from core.app_service.review_service import load_review, saved_list_state, set_decisions
+from infrastructure.list_settings import LOOK_ALIKES, LOOK_ALIKES_AND_BURSTS
+from infrastructure.manifest_repository import ManifestRepository
+from scanner.dedup import ManifestRow
+from scanner.manifest import write_manifest
+
+# One burst of three shots: two copies of the first, two of the second, one alone.
+# And a pair that no burst has joined.
+FILES = {
+    "p1.jpg": ("burst", "p1", 1), "p1b.jpg": ("burst", "p1", 1),
+    "p2.jpg": ("burst", "p2", 2), "p2b.jpg": ("burst", "p2", 2),
+    "p3.jpg": ("burst", "p3", 3),
+    "q1.jpg": ("pair", None, 9), "q2.jpg": ("pair", None, 9),
+}
+COPIES = {"p1b.jpg", "p2b.jpg", "q2.jpg"}
+
+
+class _List:
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self.path = str(folder / "m.sqlite")
+        rows = [
+            ManifestRow(
+                source_path=str(folder / name), source_label="s", source_hash=name, phash=None,
+                action="REVIEW_DUPLICATE" if name in COPIES else "", hamming_distance=None,
+                duplicate_of=None, reason="", group_id=group, content_group_id=picture,
+                score=0.4 if name in COPIES else 0.9, file_size_bytes=1, match_confidence="low" if name in COPIES else None,
+                shot_date=datetime(2024, 5, 1, 12, 0, second),
+            )
+            for name, (group, picture, second) in FILES.items()
+        ]
+        for name in FILES:
+            (folder / name).write_bytes(b"x")
+        write_manifest(rows, Path(self.path))
+        load_review(self.path)  # brings the file to the current schema
+
+    def files(self, names: str) -> list[str]:
+        return [str(self.folder / f"{name}.jpg") for name in names.split()]
+
+    def group_by(self, way: str) -> None:
+        ManifestRepository().set_grouping(self.path, way)
+
+    def mark(self, names: str, decision: str = "delete") -> None:
+        set_decisions(self.path, dict.fromkeys(self.files(names), decision))
+
+    def groups(self) -> list[dict]:
+        return load_review(self.path)["groups"]
+
+    def names(self, *, listed: bool = True) -> list[str]:
+        """The files of each group, in one text per group."""
+        return [
+            " ".join(sorted(Path(row["file_path"]).stem for row in group["items"]))
+            for group in self.groups()
+            if (group["group_number"] >= 0) is listed
+        ]
+
+    def stored(self) -> list[tuple]:
+        with closing(sqlite3.connect(self.path)) as conn:
+            return conn.execute("SELECT * FROM migration_manifest ORDER BY id").fetchall()
+
+    def marks(self) -> set[str]:
+        with closing(sqlite3.connect(self.path)) as conn:
+            sql = "SELECT source_path FROM migration_manifest WHERE user_decision = 'delete'"
+            return {Path(path).stem for (path,) in conn.execute(sql)}
+
+
+@pytest.fixture()
+def lib(tmp_path):
+    return _List(tmp_path)
+
+
+def test_a_stricter_way_splits_the_burst_and_the_wider_one_brings_it_back(lib):
+    lib.mark("p1b")
+    before, rows = load_review(lib.path), lib.stored()
+    assert lib.names() == ["p1 p1b p2 p2b p3", "q1 q2"]
+    lib.group_by(LOOK_ALIKES)
+    strict = load_review(lib.path)
+    assert lib.names() == ["p1 p1b", "p2 p2b", "q1 q2"]
+    assert (strict["grouping"], strict["total_groups"], strict["total_files"]) == (LOOK_ALIKES, 3, 6)
+    lib.group_by(LOOK_ALIKES_AND_BURSTS)
+    assert load_review(lib.path) == before
+    assert lib.stored() == rows
+
+
+@pytest.mark.parametrize("change", [
+    "DROP TABLE list_settings",
+    "INSERT INTO list_settings VALUES ('grouping', 'one that a later version knows')",
+], ids=["an old list", "a list of a newer version"])
+def test_a_list_without_a_way_that_is_known_shows_as_before(lib, change):
+    with closing(sqlite3.connect(lib.path)) as conn, conn:
+        conn.execute(change)
+    assert load_review(lib.path)["grouping"] == LOOK_ALIKES_AND_BURSTS
+    assert len(lib.names()) == 2
+
+
+# ------------------------------------------- a marked file that is in no group now
+
+
+@pytest.mark.parametrize("decision", ["delete", "ignore"])
+def test_a_marked_file_that_is_left_alone_is_still_counted(lib, decision):
+    """Catches: Execute deletes a file that no number, no list and no question has named."""
+    lib.mark("p3", decision)
+    lib.group_by(LOOK_ALIKES)
+    assert lib.names(listed=False) == ["p3"]
+    assert load_review(lib.path)["total_files"] == 6
+
+
+def test_a_file_without_a_mark_that_is_left_alone_is_not_there(lib):
+    lib.group_by(LOOK_ALIKES)
+    assert lib.names(listed=False) == []
+
+
+def test_a_mark_that_nobody_saw_stops_execute(lib):
+    """The window grouped strictly. Then another one marks the file it does not show."""
+    lib.group_by(LOOK_ALIKES)
+    agreed = saved_list_state(lib.path)
+    lib.mark("p3")
+    with pytest.raises(ValueError, match="list_changed"):
+        execute_decisions(lib.path, allowed_roots=[str(lib.folder)], shown_state=agreed)
+    assert all((lib.folder / name).exists() for name in FILES)
+
+
+def test_a_pattern_does_not_choose_what_the_list_does_not_show(lib):
+    lib.mark("p3")
+    lib.group_by(LOOK_ALIKES)
+    assert bulk_decide(lib.path, "File Name", "p3", "")["matched"] == 0
+    assert lib.marks() == {"p3"}
+
+
+def test_the_file_that_was_the_last_of_its_group_does_not_come_back(lib):
+    """Alone in the wide way too: Execute leaves such a mark alone, so nothing names it."""
+    lib.mark("q2")
+    with closing(sqlite3.connect(lib.path)) as conn, conn:
+        conn.execute("UPDATE migration_manifest SET outcome = 'deleted' WHERE source_path LIKE '%q1.jpg'")
+    lib.group_by(LOOK_ALIKES)
+    assert lib.names(listed=False) == []
+
+
+# -------------------------------------------------- a press made for the other way
+
+
+def test_the_best_of_each_group_is_refused_when_the_groups_are_others_now(lib):
+    """Catches: "all but the best 1" of the burst, run on its parts, or the other way round."""
+    lib.group_by(LOOK_ALIKES)
+    before = lib.stored()
+    with pytest.raises(ValueError, match="list_changed"):
+        bulk_decide(lib.path, "Score", "__top_n__:1:desc", "delete", grouping=LOOK_ALIKES_AND_BURSTS)
+    assert lib.stored() == before
+    bulk_decide(lib.path, "Score", "__top_n__:1:asc", "delete", grouping=LOOK_ALIKES)
+    assert lib.marks() == {"p1b", "p2b", "q2"}
+
+
+def test_a_decision_about_the_whole_burst_is_refused_when_it_is_split(lib):
+    lib.group_by(LOOK_ALIKES)
+    with pytest.raises(ValueError, match="group_changed"):
+        decide_group(lib.path, lib.files("p1 p1b p2 p2b p3"), delete_paths=lib.files("p1b"))
+    assert lib.marks() == set()
+
+
+# --------------------------------------------------------------- what was answered
+
+
+def _burst(lib):
+    return next(group for group in lib.groups() if group["member_count"] == 5)
+
+
+def test_what_was_answered_in_a_part_is_not_asked_again_in_the_whole(lib):
+    assert _burst(lib)["question"] == "low"
+    lib.group_by(LOOK_ALIKES)
+    decide_group(lib.path, lib.files("p1 p1b"))
+    assert [group["handled"] for group in lib.groups()] == [True, False, False]
+    lib.group_by(LOOK_ALIKES_AND_BURSTS)
+    # The other part is still open: the burst must not count as handled.
+    assert (_burst(lib)["handled"], _burst(lib)["question"]) == (False, "low")
+    lib.group_by(LOOK_ALIKES)
+    decide_group(lib.path, lib.files("p2 p2b"))
+    lib.group_by(LOOK_ALIKES_AND_BURSTS)
+    burst = _burst(lib)
+    assert (burst["handled"], burst["question"], burst["other_moments"]) == (False, None, True)
+
+
+def test_undo_of_the_whole_leaves_the_answer_about_a_part(lib):
+    lib.group_by(LOOK_ALIKES)
+    decide_group(lib.path, lib.files("p1 p1b"))
+    lib.group_by(LOOK_ALIKES_AND_BURSTS)
+    answer = decide_group(lib.path, lib.files("p1 p1b p2 p2b p3"))
+    assert answer["handled_before"] is False
+    set_decisions(lib.path, {}, handled=(answer["opened_by_undo"], False))
+    lib.group_by(LOOK_ALIKES)
+    assert [group["handled"] for group in lib.groups()] == [True, False, False]
+
+
+def test_a_clip_keeps_its_skipped_photo_in_every_way(tmp_path):
+    """The photo was skipped and stays on the disk. Catches: in the stricter way its clip
+    is suggested for delete as one more copy of the other clips."""
+    lib = _List(tmp_path)
+    with closing(sqlite3.connect(lib.path)) as conn, conn:
+        # A photo that got its own picture number, beside its clip among the clips.
+        conn.execute("UPDATE migration_manifest SET content_identifier = 'live', outcome = 'ignored' "
+                     "WHERE source_path LIKE '%p3.jpg'")
+        conn.execute("UPDATE migration_manifest SET content_identifier = 'live', source_path = ? "
+                     "WHERE source_path LIKE '%p2b.jpg'", (str(tmp_path / "p3.mov"),))
+    lib.group_by(LOOK_ALIKES)
+    clip = next(row for group in lib.groups() for row in group["items"] if row["file_path"].endswith("p3.mov"))
+    assert clip["photo_skipped"] is True

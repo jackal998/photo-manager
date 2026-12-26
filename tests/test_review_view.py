@@ -20,6 +20,7 @@ from dataclasses import dataclass
 import pytest
 
 import core.app_service.review_view as rv
+from core.models import PhotoGroup
 from scanner.dedup import BURST_PREFIX
 
 
@@ -55,6 +56,7 @@ class _FakeRecord:
     # GROUPING 20 — which picture of a burst-joined group this is.
     content_group_id: str | None = None
     source_hash: str | None = None
+    group_handled: bool = False
 
 
 # Phashes for deterministic hamming-distance tests
@@ -79,12 +81,7 @@ class TestPickRefWinner:
 
         # serialize_groups for an all-EXACT group must mark every row
         # is_ref_winner=False (there is no Ref winner to label).
-        class _Group:
-            group_number = 1
-            items = []  # filled below
-        g = _Group()
-        g.items = items
-        serialized = rv.serialize_groups([g])
+        serialized = rv.serialize_groups([PhotoGroup(1, items)])
         for row in serialized[0]["items"]:
             assert row["is_ref_winner"] is False, (
                 f"Expected is_ref_winner=False for all-EXACT group, got True on {row['file_path']!r}"
@@ -207,11 +204,7 @@ class TestComputeSimilarity:
 class TestSerializeGroups:
     def _make_group(self, items):
         """Build a minimal group-like object."""
-        class _Group:
-            def __init__(self, n, its):
-                self.group_number = n
-                self.items = its
-        return _Group(1, items)
+        return PhotoGroup(1, items)
 
     def test_basic_shape(self):
         items = [
@@ -320,11 +313,7 @@ class TestScoringSignalSerialisation:
     """
 
     def _row(self, record):
-        class _Group:
-            def __init__(self, its):
-                self.group_number = 1
-                self.items = its
-        return rv.serialize_groups([_Group([record])])[0]["items"][0]
+        return rv.serialize_groups([PhotoGroup(1, [record])])[0]["items"][0]
 
     def test_signals_serialised_from_record(self):
         row = self._row(_FakeRecord(
@@ -375,11 +364,7 @@ class TestReasonAndConfidenceSerialisation:
     parses an English string to decide the keep-whole chip."""
 
     def _row(self, record):
-        class _Group:
-            def __init__(self, its):
-                self.group_number = 1
-                self.items = its
-        return rv.serialize_groups([_Group([record])])[0]["items"][0]
+        return rv.serialize_groups([PhotoGroup(1, [record])])[0]["items"][0]
 
     def test_reason_and_confidence_serialised_from_record(self):
         row = self._row(_FakeRecord(
@@ -427,14 +412,12 @@ class TestReasonAndConfidenceSerialisation:
         def rec(name, picture, score):
             return _FakeRecord(f"/photos/{name}", score=score, content_group_id=picture)
 
-        class _Group:
-            group_number = 1
-            items = [
-                rec("001.jpg", "p1", 0.9), rec("002.jpg", "p1", 0.5), rec("003.jpg", "p2", 0.8),
-                rec("004.jpg", "p2", 0.4), rec("005.jpg", "p3", 0.7), rec("001.mov", "p4", None),
-            ]
+        items = [
+            rec("001.jpg", "p1", 0.9), rec("002.jpg", "p1", 0.5), rec("003.jpg", "p2", 0.8),
+            rec("004.jpg", "p2", 0.4), rec("005.jpg", "p3", 0.7), rec("001.mov", "p4", None),
+        ]
 
-        rows = rv.serialize_groups([_Group()])[0]["items"]
+        rows = rv.serialize_groups([PhotoGroup(1, items)])[0]["items"]
         assert [r["basename"] for r in rows if r["is_ref_winner"]] == ["001.jpg"]
         assert [r["basename"] for r in rows if r["burst_joined"]] == ["003.jpg", "004.jpg", "005.jpg"]
 
@@ -449,43 +432,37 @@ class TestReasonAndConfidenceSerialisation:
                 similarity=similarity if measured else None,
             )
 
-        class _Group:
-            group_number = 1
-            items = [
-                rec("001.jpg", "p1", 0.9, 100), rec("002.jpg", "p1", 0.5, 96, "EXACT"),
-                rec("003.jpg", "p2", 0.8, 35), rec("004.jpg", "p2", 0.4, 35, "EXACT"),
-            ]
+        items = [
+            rec("001.jpg", "p1", 0.9, 100), rec("002.jpg", "p1", 0.5, 96, "EXACT"),
+            rec("003.jpg", "p2", 0.8, 35), rec("004.jpg", "p2", 0.4, 35, "EXACT"),
+        ]
 
-        rows = rv.serialize_groups([_Group()])[0]["items"]
+        rows = rv.serialize_groups([PhotoGroup(1, items)])[0]["items"]
         assert [r["similarity"]["kind"] for r in rows] == ["ref", "percent", "passenger", "passenger"]
         assert rows[3]["action"] == "EXACT"  # the verdict itself is untouched
 
     def test_a_live_clip_of_another_burst_picture_is_not_a_copy_of_the_ref(self):
         """Without stored numbers an EXACT row reads 100%, and the delete
         confirmation would say "Exact duplicate of 001.jpg"."""
-        class _Group:
-            group_number = 1
-            items = [
-                _FakeRecord("/photos/001.jpg", action="", score=0.9, content_group_id="p1"),
-                _FakeRecord("/photos/002.jpg", action="", score=0.8, content_group_id="p2"),
-                _FakeRecord("/photos/002.mov", action="EXACT", score=0.1, content_group_id="p2"),
-            ]
+        items = [
+            _FakeRecord("/photos/001.jpg", action="", score=0.9, content_group_id="p1"),
+            _FakeRecord("/photos/002.jpg", action="", score=0.8, content_group_id="p2"),
+            _FakeRecord("/photos/002.mov", action="EXACT", score=0.1, content_group_id="p2"),
+        ]
 
-        clip = rv.serialize_groups([_Group()])[0]["items"][2]
+        clip = rv.serialize_groups([PhotoGroup(1, items)])[0]["items"][2]
         assert clip["similarity"]["kind"] != "percent"
         assert clip["burst_joined"] is False
 
     def test_no_row_is_marked_once_the_ref_is_gone(self):
         """The Ref and the burst picture were deleted; two copies of the Ref are
         left. "A burst brought this in" would be false for both."""
-        class _Group:
-            group_number = 1
-            items = [
-                _FakeRecord(f"/photos/{n}", action="EXACT", score=0.5, content_group_id="p1")
-                for n in ("a1.jpg", "a2.jpg")
-            ]
+        items = [
+            _FakeRecord(f"/photos/{n}", action="EXACT", score=0.5, content_group_id="p1")
+            for n in ("a1.jpg", "a2.jpg")
+        ]
 
-        rows = rv.serialize_groups([_Group()])[0]["items"]
+        rows = rv.serialize_groups([PhotoGroup(1, items)])[0]["items"]
         assert [r["burst_joined"] for r in rows] == [False, False]
 
     def test_group_without_a_burst_marks_no_row(self):
@@ -503,11 +480,7 @@ class TestReasonAndConfidenceSerialisation:
 # ---------------------------------------------------------------------------
 
 def _serialize_one(items):
-    class _Group:
-        group_number = 1
-
-    _Group.items = items
-    return rv.serialize_groups([_Group])[0]["items"]
+    return rv.serialize_groups([PhotoGroup(1, items)])[0]["items"]
 
 
 class TestMeasuredGroupSimilarity:

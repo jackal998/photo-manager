@@ -711,12 +711,6 @@ class ManifestTxn:
             self._way = read_grouping(self._conn)
         return self._way
 
-    def set_grouping(self, way: str) -> None:
-        """Group the list in another way from now on. No mark, lock or handled group
-        changes, so the decision log says nothing about it."""
-        write_grouping(self._conn, way)
-        self._way = way
-
     def _query_locked(self, outcome: str | None) -> set[str]:
         sql = "SELECT source_path FROM migration_manifest WHERE is_locked = 1"
         args: tuple[str, ...] = ()
@@ -837,6 +831,14 @@ class ManifestTxn:
         self._conn.execute(
             _SET_GROUP_HANDLED_SQL.format(key=group_key(self.grouping)), (group_id,)
         )
+
+    def files_not_handled(self, group_id: str) -> list[str]:
+        """The files of this group that are not marked handled, whatever their outcome."""
+        sql = (
+            "SELECT source_path FROM migration_manifest "
+            f"WHERE {group_key(self.grouping)} = ? AND group_handled = 0"
+        )
+        return [path for (path,) in self._conn.execute(sql, (group_id,))]
 
     def set_files_handled(self, paths: Iterable[str], value: bool) -> None:
         """Remember (or forget) that the user decided the groups of these files.
@@ -1236,6 +1238,17 @@ class ManifestRepository:
         conn = _connect(manifest_path)
         try:
             return read_grouping(conn)
+        finally:
+            conn.close()
+
+    def set_grouping(self, manifest_path: str, way: str) -> None:
+        """Group the list in another way from now on. No row changes: no mark, no lock,
+        no handled group. So it is no decision, and the decision log does not have it."""
+        _guard_no_open_txn(manifest_path)
+        conn = _connect(manifest_path)
+        try:
+            with conn:
+                write_grouping(conn, way)
         finally:
             conn.close()
 
