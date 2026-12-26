@@ -94,6 +94,7 @@ def _segment(marker: int, body: bytes) -> bytes:
 class TestJpeg:
     PLAIN = _saved(_photo(), "JPEG", quality=90)
     CAMERA = _segment(0xE1, _exif())
+    SRGB_FILE = _segment(0xE1, _exif(adobe_rgb=True).replace(b"R03", b"R98"))
 
     def _with(self, *segments: bytes) -> bytes:
         """The same compressed picture with more segments in front. Pillow cannot
@@ -132,9 +133,12 @@ class TestJpeg:
         [CAMERA, _segment(0xE1, _exif(place=(25, 121)))],
     ], ids=["orientation", "colour space", "profile", "extended xmp", "unknown", "lightroom edit", "motion photo",
             "clipping path", "adobe rgb", "maker note", "a second exif block"])
-    def test_what_is_not_plain_metadata_counts(self, scanned, segments):
-        plain = scanned(self._with(self.CAMERA), "jpeg")
-        assert scanned(self._with(*segments), "jpeg") not in (None, plain)
+    def test_what_is_not_plain_metadata_counts(self, scanned, segments, request):
+        """It counts both ways, not only as something the kept file must hold; the maker
+        note is the exception."""
+        plain, other = scanned(self._with(self.CAMERA), "jpeg"), scanned(self._with(*segments), "jpeg")
+        assert other not in (None, plain)
+        assert (other.content == plain.content) == ("maker note" in request.node.name)
 
     @pytest.mark.parametrize("segment", [
         _segment(0xE1, _exif(date="2020:05:01 10:00:00")),
@@ -225,6 +229,94 @@ class TestJpeg:
         assert plain.content == full.content == other.content
         assert held_by(full.facts, plain.facts)
         assert not held_by(plain.facts, full.facts) and not held_by(other.facts, full.facts)
+
+    @pytest.mark.parametrize("pieces", [
+        [_segment(0xE1, _exif(note=value)) for value in (b"", b"a camera's note", b"another note")],
+        [b"", _segment(0xE2, b"MPF\0 a list"), _segment(0xE2, b"MPF\0 another list")],
+        [b"", _segment(0xE2, b"urn:iso:std:iso:ts:21496:-1\0 a"), _segment(0xE2, b"urn:iso:std:iso:ts:21496:-1\0 b")],
+    ], ids=["maker note", "list of further pictures", "values for the HDR layer"])
+    def test_what_hangs_on_the_picture_must_be_in_the_kept_file(self, scanned, pieces):
+        """An app hands out a photo without these. Catches: that copy never goes for the
+        full file; or, worse, the full file goes for the copy."""
+        bare, full, other = (scanned(self._with(piece), "jpeg") for piece in pieces)
+        assert bare.content == full.content == other.content
+        assert held_by(full.facts, bare.facts)
+        assert not held_by(bare.facts, full.facts) and not held_by(other.facts, full.facts)
+
+    def test_a_file_that_names_no_colour_space_is_srgb(self, scanned):
+        """An app that drops the EXIF block drops the field too. Any other colour space
+        is another picture (``test_what_is_not_plain_metadata_counts``)."""
+        plain = scanned(self.PLAIN, "jpeg")
+        assert scanned(self._with(self.CAMERA), "jpeg") == plain
+        assert scanned(self._with(self.SRGB_FILE), "jpeg") == plain
+
+    @pytest.mark.parametrize("damaged, fields", [
+        (0x010E, {}),
+        (0x0112, None),
+        (0x0131, {}),
+        (0x9003, {}),
+        (0x8825, {}),
+        (0x9286, {0xA001: 65535}),
+        (0x927C, {}),
+        (0xA001, {0xA001: 65535}),
+        (0xA002, {0xA002: 400, 0xA005: {1: "R03"}}),
+        (0x0001, {0xA005: {1: "R03"}}),
+        (0xA005, {0xA005: {1: "R03"}}),
+    ], ids=["the first field", "the orientation", "before the other directories", "the date beside them", "where the place is", "before the colour space", "the maker note", "the colour space",
+            "before the mark of Adobe RGB", "the mark of Adobe RGB", "where that mark is"])
+    def test_a_look_that_cannot_be_read_leaves_no_fingerprint(self, scanned, damaged, fields):
+        """Pillow stops at the first damaged field, so an Adobe RGB file looked like one that
+        names no colour space, and could go for an sRGB one."""
+        exif = Image.Exif()
+        exif[0x010E], exif[0x0112], exif[0x0131] = "a title", 6, "camera"
+        if damaged == 0x9003:
+            exif[damaged] = "2020:05:01 10:00:00"
+        if damaged == 0x8825:
+            exif.get_ifd(damaged).update({1: "N", 2: (25, 0, 0)})
+        if fields is not None:
+            exif.get_ifd(0x8769).update({0x9286: b"a comment of a user", 0x927C: b"a camera's note", **fields})
+        block = exif.tobytes()
+        order = "<" if block[6:8] == b"II" else ">"
+        kinds = [kind for kind in (2, 3, 4, 7, 1) if struct.pack(order + "HH", damaged, kind) in block]
+        at = block.rindex(struct.pack(order + "HH", damaged, kinds[0]))
+        assert scanned(self._with(_segment(0xE1, block)), "jpeg") is not None
+        beyond_the_end = struct.pack(order + "HHII", damaged, 7, 100, 50_000)
+        broken = block[:at] + beyond_the_end + block[at + 12:]
+        assert scanned(self._with(_segment(0xE1, broken)), "jpeg") is None
+        doubled = b"Exif\0\0" + broken + bytes(30_000)
+        assert scanned(self._with(_segment(0xE1, doubled)), "jpeg") is None
+
+    @pytest.mark.parametrize("first, second", [
+        ([(0x0131, 7, 1, 0)], [(0x8769, 4, 1, 62)]),
+        ([(0x8769, 4, 1, 62), (0x8769, 4, 1, 62)], []),
+    ], ids=["it stands in the directory of the thumbnail", "it is listed twice"])
+    def test_a_date_that_pillow_does_not_reach_leaves_no_fingerprint(self, scanned, first, second):
+        def directory(fields: list[tuple[int, ...]], after: int = 0) -> bytes:
+            return struct.pack(">H", len(fields)) + b"".join(struct.pack(">HHII", *field) for field in fields) + struct.pack(">I", after)
+
+        block = b"MM\0*" + struct.pack(">I", 8) + directory(first, 8 + 6 + 12 * len(first) if second else 0)
+        block = (block + directory(second)).ljust(62, b"\0") + directory([(0x9286, 7, 1, 0)])
+        assert scanned(self._with(_segment(0xE1, b"Exif\0\0" + block)), "jpeg") is None
+
+    def test_an_apple_note_in_another_order_is_the_same(self, scanned):
+        def noted(first: bytes, second: bytes, *, swapped: bool = False) -> Fingerprint | None:
+            at = len(NOTE_HEAD) + 2 + 24 + 4
+            places = (at + len(second), at) if swapped else (at, at + len(first))
+            body = struct.pack(">HHHIIHHIII", 2, 1, 7, len(first), places[0], 2, 7, len(second), places[1], 0)
+            values = second + first if swapped else first + second
+            return scanned(self._with(_segment(0xE1, _exif(note=NOTE_HEAD + body + values))), "jpeg")
+
+        plain = noted(b"the first field", b"the second")
+        assert plain is not None
+        assert noted(b"the first field", b"the second", swapped=True) == plain
+        assert noted(b"the first field", b"the third!") != plain
+
+    def test_an_apple_note_that_names_the_same_bytes_again_and_again_is_refused(self, scanned):
+        """Catches: a small damaged file takes gigabytes, because each field is copied."""
+        many, size = 400, 8_000
+        fields = b"".join(struct.pack(">HHII", tag, 7, size, 14 + 2 + 12 * many + 4) for tag in range(1, many + 1))
+        note = b"Apple iOS\0\0\x01MM" + struct.pack(">H", many) + fields + bytes(4) + b"x" * size
+        assert scanned(self._with(_segment(0xE1, _exif(note=note))), "jpeg") is None
 
     def test_a_picture_in_several_scans_ends_after_the_last(self):
         """Catches: the picture ends at a table between two scans, so the rest of it counts

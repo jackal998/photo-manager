@@ -6,8 +6,11 @@ to decide that a file may go (``core.services.auto_select``), so the rule here i
 the safe way round: a short list names the metadata that MAY differ, and every
 other byte of the file counts. Colour profiles, bit depth, RAW rendering tags, a
 second picture, the HDR layer and bytes this reader does not know are all in it,
-without being named. What a phone or an editor put after a JPEG picture (a motion
-clip, a depth map) counts one way: the file without it may go for the one that has it.
+without being named. What only hangs on a picture counts one way: the file without it
+may go for the one that has it, never the other way round. That is the maker note (in a
+TIFF or RAW it counts both ways), and in a JPEG what a phone or an editor put after the picture (the HDR layer, a motion clip,
+a depth map) with the segments that point to it. An app that hands out a photo often
+passes the compressed picture on as it is and drops these.
 
 It is taken in the hash pass from bytes already in memory. Nothing is decoded and
 no file is read twice. ``None`` (a damaged file, an unknown format) matches
@@ -83,6 +86,8 @@ _JPEG_MARKER = re.compile(rb"\xff([^\x00\x01\xd0-\xd7\xff])", re.DOTALL)
 _JPEG_EXIF = (0xE1, b"Exif\0\0")
 _JPEG_XMP = (0xE1, b"http://ns.adobe.com/xap/1.0/\0")
 _JPEG_PHOTOSHOP = (0xED, b"Photoshop 3.0\0")
+# The list of the pictures behind the first one, and the values for the HDR layer there.
+_JPEG_ATTACHED = ((0xE2, b"MPF\0"), (0xE2, b"urn:iso:std:iso:ts:21496"))
 _PNG_TEXTS = (b"tEXt", b"zTXt", b"iTXt")
 # The keywords of the PNG standard. A program may keep a whole document under its own.
 _PNG_KEYWORDS = frozenset({
@@ -112,12 +117,23 @@ _TIFF_SIZES = {
 # Tags that hold file positions: the data there counts, not the position.
 _TIFF_IMAGES = {273: 279, 324: 325, 513: 514}
 _TIFF_POSITIONS = {3: "H", 4: "I", 13: "I"}
-_INTEROP = 40965
+_INTEROP, _INTEROP_INDEX = 40965, 1
 _TIFF_DIRECTORIES = (330, _TIFF_EXIF, _INTEROP, _TIFF_GPS)
 # Apple's maker note is a directory of its own, with positions counted from its
 # start. A tool that rewrites the file may store the same fields in another order.
 _MAKER_NOTE = 37500
+# EXIF ColorSpace, and the mark of a plain sRGB file beside the one of Adobe RGB.
+_COLOUR_SPACE, _SRGB, _SRGB_FILE = 0xA001, 1, "R98"
 _APPLE_NOTE = b"Apple iOS\0\0\x01MM"
+# What is read of a picture's EXIF block, by the directory it stands in; 0 is the first.
+_ORIENTATION = 0x0112
+_LOOKED_UP = {
+    0: EXIF_DATES | {_ORIENTATION, _TIFF_EXIF, _TIFF_GPS},
+    _TIFF_EXIF: EXIF_DATES | {_MAKER_NOTE, _COLOUR_SPACE, _INTEROP},
+    _TIFF_GPS: EXIF_PLACE,
+    _INTEROP: frozenset({_INTEROP_INDEX}),
+}
+_THUMBNAIL_NEVER = EXIF_DATES | {_TIFF_EXIF, _TIFF_GPS}
 # Apple writes this between the header and the first directory; a tool drops it.
 _APPLE_SIGNATURE = b"APPLEDNG\0\0"
 
@@ -153,48 +169,84 @@ def picture_digest(data: bytes, opened: Image.Image | None = None) -> Fingerprin
 
 
 def _exif_facts(data: bytes, opened: Image.Image | None) -> Iterator[Part]:
-    """The date and place in the EXIF block. One that is there but cannot be read
-    raises: what is lost with it is then not known. Pillow answers a second
-    ``getexif()`` of a damaged block with an empty one, so it is read anew here."""
+    """The date and place in the EXIF block. Pillow answers a second ``getexif()`` of
+    a damaged block with an empty one, so it is read anew here."""
     if data[:4] in (b"II*\0", b"MM\0*"):
-        block = data
+        exif = raw_exif(data)  # the other fields of a RAW are read one by one
+        _check_all_read(data, exif, {_TIFF_EXIF: EXIF_DATES, _TIFF_GPS: EXIF_PLACE})
     elif opened is not None and opened.info.get("exif"):
-        block = opened.info["exif"].removeprefix(b"Exif\0\0")
+        block = opened.info["exif"]
+        while block.startswith(b"Exif\0\0"):  # Pillow takes off each one too
+            block = block[6:]
+        exif = raw_exif(block)
+        _check_all_read(block, exif, _LOOKED_UP)
     else:
         return
-    exif = raw_exif(block)
-    for directory, tags in ((0x8769, EXIF_DATES), (_TIFF_GPS, EXIF_PLACE)):
-        if directory in exif and _listed(block, exif[directory]) & tags - set(exif.get_ifd(directory)):
-            raise ValueError("EXIF cannot be read")
     for fact in exif_facts(exif):
         yield _FACT, fact
 
 
-def _listed(block: bytes, at: int) -> set[int]:
+def _check_all_read(block: bytes, exif: Image.Exif, looked_up: dict[int, frozenset[int]]) -> None:
+    """Raise when a directory lists a field that is looked up and Pillow did not read it,
+    or lists it twice: what is lost with the file is then not known. Pillow drops every
+    field after the first damaged one, so a date, a colour space or a whole directory would
+    seem not to be there. The key 0 is the first directory, any other one the field that
+    points to it."""
+    order = "<" if block[:2] == b"II" else ">"
+    for directory, tags in looked_up.items():
+        if directory == 0:
+            at, found = struct.unpack_from(order + "I", block, 4)[0], set(exif)
+            # The next one describes the thumbnail. Pillow does not read it.
+            after = at + 2 + 12 * len(_listed(block, at))
+            thumbnail = int.from_bytes(block[after:after + 4], "little" if order == "<" else "big")
+            if thumbnail and not _THUMBNAIL_NEVER.isdisjoint(_listed(block, thumbnail)):
+                raise ValueError("a second EXIF block")
+        else:
+            at = (exif.get_ifd(_TIFF_EXIF) if directory == _INTEROP else exif).get(directory)
+            found = set(exif.get_ifd(directory)) if at is not None else set()
+        listed = [tag for tag in _listed(block, at) if tag in tags] if at is not None else []
+        if len(listed) > len(found.intersection(listed)):
+            raise ValueError("EXIF cannot be read")
+
+
+def _listed(block: bytes, at: int) -> list[int]:
     """The tags the EXIF directory at ``at`` says it holds. Pillow leaves out what it
     cannot read, without a word; a phone with its location off writes an empty one."""
     order = "<" if block[:2] == b"II" else ">"
     number = struct.unpack_from(order + "H", block, at)[0]
-    return {struct.unpack_from(order + "H", block, at + 2 + 12 * n)[0] for n in range(number)}
+    return [struct.unpack_from(order + "H", block, at + 2 + 12 * n)[0] for n in range(number)]
 
 
 def _shown_as(opened: Image.Image | None) -> Iterator[Part]:
     """The EXIF orientation, colour space (with the Adobe RGB marker) and maker
     note: metadata by place, look by effect. An iPhone keeps in its maker note how
-    the HDR layer is applied. Read before the picture is turned upright, which
-    clears the orientation."""
+    the HDR layer is applied. A file that names no colour space is shown as sRGB, so
+    it is the same as one that names that. Read before the picture is turned upright,
+    which clears the orientation."""
     if opened is None:
         return
     exif = opened.getexif()
     details = exif.get_ifd(0x8769)
-    adobe_rgb = exif.get_ifd(_INTEROP).get(1) if _INTEROP in details else None
-    look = (exif.get(0x0112, 1), opened.info.get("original_orientation"), details.get(0xA001), adobe_rgb)
-    yield "shown as", repr(look).encode()
+    adobe_rgb = exif.get_ifd(_INTEROP).get(_INTEROP_INDEX) if _INTEROP in details else None
+    colours = (details.get(_COLOUR_SPACE) or _SRGB, None if adobe_rgb == _SRGB_FILE else adobe_rgb)
+    yield "shown as", repr((exif.get(_ORIENTATION, 1), opened.info.get("original_orientation"), *colours)).encode()
     note = details.get(_MAKER_NOTE, b"")
     if note.startswith(_APPLE_NOTE):
-        yield from _apple_note_parts(note)
-    else:
-        yield "note", note
+        # One piece: the fields together say how the HDR layer is applied.
+        fields, room = [], 2 * len(note)
+        for name, part in _apple_note_parts(note):
+            room -= len(part)
+            if room < 0:  # copying them could take gigabytes
+                raise ValueError("pieces overlap")
+            fields.append((name, bytes(part)))
+        note = repr(fields).encode()
+    if note:
+        yield _attached("note", note)
+
+
+def _attached(what: str, data: bytes | memoryview) -> Part:
+    """Something beside the picture that the file that stays must hold too."""
+    return _FACT, ("text", f"{what}: {hashlib.sha256(data).hexdigest()}")
 
 
 def _xmp_properties(packet: bytes) -> Iterator[tuple[tuple[str, ...], str]]:
@@ -304,7 +356,7 @@ def _jpeg_parts(data: bytes, view: memoryview) -> Iterator[Part]:
             yield "picture", view[at:end]
             # Zeros at the very end are padding.
             if more := view[end:len(data.rstrip(b"\0"))]:
-                yield _FACT, ("text", "after the picture: " + hashlib.sha256(more).hexdigest())
+                yield _attached("after the picture", more)
             return
         after = at + 2 + int.from_bytes(data[at + 2:at + 4], "big")
         kind = next(
@@ -317,6 +369,8 @@ def _jpeg_parts(data: bytes, view: memoryview) -> Iterator[Part]:
             yield from _photoshop_parts(data[at + 4 + len(kind[1]):after])
         elif kind == _JPEG_EXIF and not exif_read:
             exif_read = True
+        elif any(marker == known[0] and data.startswith(known[1], at + 4) for known in _JPEG_ATTACHED):
+            yield _attached("segment", view[at:after])
         elif marker != _JPEG_COMMENT:  # a second EXIF block too: only the first is read
             yield f"segment {marker:x}", view[at:after]
         at = after
