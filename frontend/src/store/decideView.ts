@@ -324,6 +324,7 @@ export const useDecideView = create<DecideView>()((set, get) => {
             ...now,
             isOpen: true,
             round,
+            history: now.round === round ? now.history : null,
             listPath: manifest.path,
             message: isLast || isUntold ? now.message : null,
           },

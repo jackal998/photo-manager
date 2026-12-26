@@ -24,6 +24,10 @@ Two parts of the first draft were changed after a look at the list:
 Why the 648 still ask: a photo without a date 289, two photos of the same second 175, an
 unproven copy 121, the rest other reasons.
 
+Some files have no capture date of their own, only the date they were written. In the 410
+groups that left the review that is so for 10 files in 5 groups: pictures that the camera
+put together some 20 to 40 seconds after a burst. They stay like all others.
+
 The browser also gets the saved confirm threshold now. It was worked out but not sent, so
 the review always used "high".
 

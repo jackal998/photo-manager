@@ -2,7 +2,6 @@
 
 import { Undo2 } from "lucide-react";
 
-import type { Round } from "@/lib/decide/listIndex";
 import { isNotKnown, type Message } from "@/lib/decide/session";
 import { cn } from "@/lib/utils";
 import { useDecideView } from "@/store/decideView";
@@ -58,12 +57,13 @@ const ICONS = {
 interface MessageLineProps {
   /** Null: nothing happened yet. */
   message: Message | null;
-  round: Round;
+  /** The open group holds photos of different moments, and nothing else is open in it. */
+  isSimilar: boolean;
   /** There is no room for them otherwise. */
   withPictures: boolean;
 }
 
-export function MessageLine({ message, round, withPictures }: MessageLineProps) {
+export function MessageLine({ message, isSimilar, withPictures }: MessageLineProps) {
   const { say, render } = useDecideText();
   const undo = useDecideView((s) => s.undo);
   const canUndo = useCanUndo();
@@ -94,7 +94,7 @@ export function MessageLine({ message, round, withPictures }: MessageLineProps) 
       )}
       <span className={cn(!isQuiet && "font-semibold")}>
         {message === null
-          ? say(round === "similar" ? "message.similar" : "message.nothing_yet")
+          ? say(isSimilar ? "message.similar" : "message.nothing_yet")
           : message.texts.map(render).join(" ")}
       </span>
       {isAboutLast && canUndo ? (

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Collection, Mapping
+from itertools import combinations
 from typing import Any
 
 from core.services.auto_select import row_confidence_level
@@ -87,11 +88,11 @@ def has_other_moments(
     records: Collection[Any], deletes: Collection[str], live_clips: Collection[str] = ()
 ) -> bool:
     """True when at least two files that stay were taken at different moments."""
-    dated = [
+    seconds = {
         _second(record)
         for record in records
         if record.shot_date is not None
         and record.file_path not in deletes
         and record.file_path not in live_clips
-    ]
-    return any(_is_other_moment(dated[0], other) for other in dated[1:])
+    }
+    return any(_is_other_moment(one, two) for one, two in combinations(seconds, 2))

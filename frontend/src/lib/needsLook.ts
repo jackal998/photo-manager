@@ -38,6 +38,16 @@ export function groupNeedsLook(group: Group, below: ConfirmBelow): boolean {
   return group.items.some((row) => rowNeedsLook(row, below));
 }
 
+/** A copy that Keep best would mark and that nobody has marked yet. */
+export function hasCopyToMark(rows: readonly FileRow[]): boolean {
+  return rows.some((row) => row.suggestion === "delete" && row.user_decision !== "delete");
+}
+
+/** True when the group holds photos of different moments, and nothing is left to do. */
+export function hasNothingToDo(group: Group): boolean {
+  return group.question == null && group.other_moments === true && !hasCopyToMark(group.items);
+}
+
 /** What a group is to the user: still to look at, decided, photos of different moments
  *  with nothing to do, or never in question. "Handled" on the last says nothing. */
 export type Look = "left" | "handled" | "similar" | "none";
@@ -45,7 +55,8 @@ export type Look = "left" | "handled" | "similar" | "none";
 export function groupLook(group: Group, below: ConfirmBelow): Look {
   const open = groupNeedsLook(group, below)
     ? "left"
-    : group.other_moments
+    : // A question that the user leaves to the app is still none that the photos answer.
+      group.other_moments && group.question == null
       ? "similar"
       : "none";
   return open !== "none" && group.handled ? "handled" : open;
