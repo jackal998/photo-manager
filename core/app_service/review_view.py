@@ -19,6 +19,7 @@ from datetime import datetime
 from typing import Any
 
 from core.services.auto_select import best_copy_plan, row_confidence_level
+from core.services.group_question import has_other_moments, open_question
 from scanner.dedup import BURST_PREFIX
 from scanner.media import is_video as _is_video
 from scanner.phash_distance import hamming_distance as _phash_hamming
@@ -344,6 +345,12 @@ def serialize_groups(groups: list[Any]) -> list[dict[str, Any]]:
         measured = any(getattr(r, "similarity", None) is not None for r in items_list)
         ref_gone = _measured_ref_gone(ref)
         live_captures = _live_captures(items_list)
+        deletes = {path for path, what in suggestions.items() if what == "delete"}
+        live_clips = {
+            record.file_path
+            for record in (items_list if live_captures else ())
+            if record.content_identifier in live_captures and _is_video(record.file_path)
+        }
 
         file_rows = [
             _build_file_row(
@@ -360,6 +367,8 @@ def serialize_groups(groups: list[Any]) -> list[dict[str, Any]]:
             "group_number": group_number,
             "member_count": len(items_list),
             "handled": any(getattr(record, "group_handled", False) for record in items_list),
+            "question": open_question(items_list, deletes, live_clips),
+            "other_moments": has_other_moments(items_list, deletes, live_clips),
             "items": file_rows,
         })
 

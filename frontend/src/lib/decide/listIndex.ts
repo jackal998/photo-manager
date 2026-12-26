@@ -5,18 +5,21 @@
 
 import type { ConfirmBelow, Group } from "@/api/types";
 import { onePerFile } from "@/lib/groupState";
-import { groupLook } from "@/lib/needsLook";
+import { groupLook, type Look } from "@/lib/needsLook";
 import type { DecideGroup } from "./types";
 
-export type Look = ReturnType<typeof groupLook>;
+/** What the view goes through: the groups that need a look, or the similar photos. */
+export type Round = "left" | "similar";
 
 export interface ListIndex {
   /** The group numbers in the order of the list. */
   order: readonly number[];
+  /** How many groups of this round are left. */
   left: number;
   handled: number;
   find(groupNumber: number): Group | undefined;
   lookOf(groupNumber: number): Look;
+  /** It is one of this round. */
   isLeft(groupNumber: number): boolean;
 }
 
@@ -33,9 +36,9 @@ function lookAt(group: Group, below: ConfirmBelow): Look {
   return look;
 }
 
-function build(groups: readonly Group[], below: ConfirmBelow): ListIndex {
+function build(groups: readonly Group[], below: ConfirmBelow, round: Round): ListIndex {
   const byNumber = new Map<number, Group>();
-  const count = { left: 0, handled: 0, none: 0 };
+  const count = { left: 0, handled: 0, similar: 0, none: 0 };
   for (const group of groups) {
     byNumber.set(group.group_number, group);
     count[lookAt(group, below)] += 1;
@@ -46,20 +49,33 @@ function build(groups: readonly Group[], below: ConfirmBelow): ListIndex {
   };
   return {
     order: [...byNumber.keys()],
-    left: count.left,
+    left: count[round],
     handled: count.handled,
     find: (groupNumber) => byNumber.get(groupNumber),
     lookOf,
-    isLeft: (groupNumber) => lookOf(groupNumber) === "left",
+    isLeft: (groupNumber) => lookOf(groupNumber) === round,
   };
 }
 
-let last: { groups: readonly Group[]; below: ConfirmBelow; index: ListIndex } | null =
-  null;
+let last: {
+  groups: readonly Group[];
+  below: ConfirmBelow;
+  round: Round;
+  index: ListIndex;
+} | null = null;
 
-export function listIndex(groups: readonly Group[], below: ConfirmBelow): ListIndex {
-  if (last === null || last.groups !== groups || last.below !== below) {
-    last = { groups, below, index: build(groups, below) };
+export function listIndex(
+  groups: readonly Group[],
+  below: ConfirmBelow,
+  round: Round = "left"
+): ListIndex {
+  if (
+    last === null ||
+    last.groups !== groups ||
+    last.below !== below ||
+    last.round !== round
+  ) {
+    last = { groups, below, round, index: build(groups, below, round) };
   }
   return last.index;
 }

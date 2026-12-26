@@ -5,7 +5,7 @@
 import type { GroupUndo } from "@/store/types";
 import type { Point } from "./closeUp";
 import { initialChoice, opensAsSaved, orderFiles } from "./choice";
-import type { ListIndex } from "./listIndex";
+import type { ListIndex, Round } from "./listIndex";
 import { toDecideGroup } from "./listIndex";
 import type { SeenHistory } from "./navigation";
 import { startHistory, visit } from "./navigation";
@@ -30,6 +30,7 @@ interface Remembered {
 
 export interface Session {
   isOpen: boolean;
+  round: Round;
   /** The list all of this is about. */
   listPath: string | null;
   /** The open group; null: no group is left, the summary is shown. */
@@ -50,6 +51,7 @@ export interface Session {
 
 export const CLOSED: Session = {
   isOpen: false,
+  round: "left",
   listPath: null,
   group: null,
   opening: 0,

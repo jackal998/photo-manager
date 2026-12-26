@@ -22,6 +22,7 @@ import { useT } from "./i18n/useT";
 import { ScanDialog } from "./components/ScanDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { ResultTree } from "./components/ResultTree";
+import { SimilarNote } from "./components/result/SimilarNote";
 import type { ContextMenuTarget, GroupContextMenuTarget } from "./components/ResultTree";
 import { findGroup, onePerFile } from "./lib/groupState";
 import type { PressedGroup } from "./store/types";
@@ -480,10 +481,15 @@ export default function App() {
               </div>
             </div>
           ) : (
-            <ResultTree
-              onContextMenu={handleContextMenu}
-              onGroupContextMenu={handleGroupContextMenu}
-            />
+            <div className="flex h-full flex-col">
+              <SimilarNote />
+              <div className="min-h-0 flex-1">
+                <ResultTree
+                  onContextMenu={handleContextMenu}
+                  onGroupContextMenu={handleGroupContextMenu}
+                />
+              </div>
+            </div>
           )}
         </div>
         {/* Drag handle — resizable tree/preview boundary (#739, was fixed w-72).

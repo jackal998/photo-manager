@@ -201,6 +201,13 @@ MAIN_STATUS_HANDLED = "main-status-handled"
 """'✓ Handled · N' toggle next to it: the groups the user has decided. The two
 toggles exclude each other."""
 
+MAIN_STATUS_SIMILAR = "main-status-similar"
+"""'◷ Similar photos · N' toggle after them: groups with nothing to do. Only one
+of the three toggles can be on."""
+
+MAIN_SIMILAR_NOTE = "main-similar-note"
+"""The line above the list while that toggle is on."""
+
 MAIN_STATUS_DECIDE = "main-status-decide"
 """'Decide one by one' in the status strip: opens the full-window view."""
 
@@ -1017,6 +1024,16 @@ def group_done_testid(group_id: str) -> str:
 def group_handled_testid(group_id: str) -> str:
     """``data-testid`` of the "✓ Handled" chip in a group header."""
     return f"group-handled-{group_id}"
+
+
+def group_similar_testid(group_id: str) -> str:
+    """The chip on a group that holds only photos of different moments."""
+    return f"group-similar-{group_id}"
+
+
+def group_unmark_testid(group_id: str) -> str:
+    """'Keep all, unmark n' on such a group when it holds a delete mark."""
+    return f"group-unmark-{group_id}"
 
 
 def decide_picture_testid(number: int) -> str:

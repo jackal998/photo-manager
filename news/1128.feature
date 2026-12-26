@@ -1,0 +1,1 @@
+Photos taken at different moments no longer ask for a look: they have a list of their own, **Similar photos**, where nothing has to be done. The review now also follows the saved confirm threshold; before, it always used "high" (#1128).

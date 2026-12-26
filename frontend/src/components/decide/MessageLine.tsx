@@ -57,11 +57,13 @@ const ICONS = {
 interface MessageLineProps {
   /** Null: nothing happened yet. */
   message: Message | null;
+  /** The open group holds photos of different moments, and nothing else is open in it. */
+  isSimilar: boolean;
   /** There is no room for them otherwise. */
   withPictures: boolean;
 }
 
-export function MessageLine({ message, withPictures }: MessageLineProps) {
+export function MessageLine({ message, isSimilar, withPictures }: MessageLineProps) {
   const { say, render } = useDecideText();
   const undo = useDecideView((s) => s.undo);
   const canUndo = useCanUndo();
@@ -92,7 +94,7 @@ export function MessageLine({ message, withPictures }: MessageLineProps) {
       )}
       <span className={cn(!isQuiet && "font-semibold")}>
         {message === null
-          ? say("message.nothing_yet")
+          ? say(isSimilar ? "message.similar" : "message.nothing_yet")
           : message.texts.map(render).join(" ")}
       </span>
       {isAboutLast && canUndo ? (

@@ -26,27 +26,48 @@ export function rowNeedsLook(
   return LEVEL_RANK[level as "low" | "medium" | "high"] < LEVEL_RANK[below];
 }
 
-/** True when any row of the group needs a look under `below`. */
+/**
+ * True when something in the group is open under `below` (R-REVIEW-10). The server says
+ * so in `question`; the rows count too, because the window may have taken the file it
+ * was about out of the group since.
+ */
 export function groupNeedsLook(group: Group, below: ConfirmBelow): boolean {
+  const { question } = group;
+  if (question === null) return false;
+  if (question !== undefined && LEVEL_RANK[question] >= LEVEL_RANK[below]) return false;
   return group.items.some((row) => rowNeedsLook(row, below));
 }
 
-/** What a group is to the user: still to look at, decided, or never in question.
- *  "Handled" on a group that needs no look says nothing. */
-export function groupLook(
-  group: Group,
-  below: ConfirmBelow
-): "left" | "handled" | "none" {
-  if (!groupNeedsLook(group, below)) return "none";
-  return group.handled ? "handled" : "left";
+/** A copy that Keep best would mark and that nobody has marked yet. */
+export function hasCopyToMark(rows: readonly FileRow[]): boolean {
+  return rows.some((row) => row.suggestion === "delete" && row.user_decision !== "delete");
 }
 
-/** The number of GROUPS (not rows) that are left, and that are handled. */
+/** True when the group holds photos of different moments, and nothing is left to do. */
+export function hasNothingToDo(group: Group): boolean {
+  return group.question == null && group.other_moments === true && !hasCopyToMark(group.items);
+}
+
+/** What a group is to the user: still to look at, decided, photos of different moments
+ *  with nothing to do, or never in question. "Handled" on the last says nothing. */
+export type Look = "left" | "handled" | "similar" | "none";
+
+export function groupLook(group: Group, below: ConfirmBelow): Look {
+  const open = groupNeedsLook(group, below)
+    ? "left"
+    : // A question that the user leaves to the app is still none that the photos answer.
+      group.other_moments && group.question == null
+      ? "similar"
+      : "none";
+  return open !== "none" && group.handled ? "handled" : open;
+}
+
+/** The number of GROUPS (not rows) under each of the three switches. */
 export function countLook(
   groups: readonly Group[],
   below: ConfirmBelow
-): { left: number; handled: number } {
-  const count = { left: 0, handled: 0, none: 0 };
+): Record<Look, number> {
+  const count = { left: 0, handled: 0, similar: 0, none: 0 };
   for (const group of groups) count[groupLook(group, below)] += 1;
-  return { left: count.left, handled: count.handled };
+  return count;
 }

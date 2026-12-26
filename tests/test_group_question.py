@@ -1,0 +1,118 @@
+"""What is open in a group, and when it holds only photos of different moments (R-REVIEW-10).
+
+A wrong "nothing to do" hides a real question from the user, so most cases here are
+groups that must go on asking.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import datetime, timedelta
+
+import pytest
+
+from core.app_service.review_view import serialize_groups
+from core.models import PhotoGroup, PhotoRecord
+from core.services.auto_select import SMALLER_COPY_REASON
+from core.services.group_question import has_other_moments, open_question
+
+NOON = datetime(2026, 4, 1, 12, 0, 0)
+LATER = NOON + timedelta(seconds=7)
+
+
+def _file(name: str, taken: datetime | None = NOON, action: str = "", **over) -> PhotoRecord:
+    values = {
+        "group_number": 1, "is_mark": False, "is_locked": False, "folder_path": "/p",
+        "file_path": f"/p/{name}", "capture_date": None, "modified_date": None,
+        "file_size_bytes": 10, "score": 0.5, "shot_date": taken, "action": action,
+        "match_confidence": "medium" if action else None,
+    }
+    return PhotoRecord(**{**values, **over})
+
+
+def _similar(name: str, taken: datetime | None, **over) -> PhotoRecord:
+    return _file(name, taken, "REVIEW_DUPLICATE", **over)
+
+
+def _said(*records: PhotoRecord) -> tuple[str | None, bool]:
+    [group] = serialize_groups([PhotoGroup(group_number=1, items=list(records))])
+    return group["question"], group["other_moments"]
+
+
+BEST = _file("a.jpg", score=0.9)
+
+
+def test_similar_photos_of_different_moments_ask_nothing():
+    assert _said(BEST, _similar("b.jpg", LATER), _similar("c.jpg", NOON + timedelta(days=400))) == (None, True)
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        pytest.param(None, id="no date"),
+        pytest.param(NOON, id="the same second"),
+        pytest.param(NOON.replace(microsecond=480_000), id="the same second, with a fraction"),
+        pytest.param(NOON + timedelta(hours=8), id="moved to another time zone"),
+        pytest.param(NOON - timedelta(hours=5, minutes=45), id="a zone of 45 minutes"),
+        pytest.param(NOON + timedelta(days=1), id="a whole day"),
+    ],
+)
+def test_a_date_that_does_not_name_another_moment_keeps_the_question(other):
+    assert _said(BEST, _similar("b.jpg", other)) == ("medium", False)
+
+
+def test_one_undated_file_keeps_the_question_of_the_whole_group():
+    assert _said(BEST, _similar("b.jpg", LATER), _similar("c.jpg", None)) == ("medium", True)
+
+
+def test_an_unproven_copy_is_a_question_whatever_its_date_says():
+    copy = _file("b.jpg", LATER, "EXACT", match_confidence="low")
+    assert _said(BEST, copy) == ("low", True)
+
+
+def test_a_copy_that_keep_best_would_mark_is_a_question():
+    small = _similar("b.jpg", None, reason=SMALLER_COPY_REASON)
+    assert _said(BEST, _similar("c.jpg", LATER), small)[0] == "medium"
+
+
+def test_a_proven_copy_is_no_question_and_no_other_moment():
+    copy = _file("b.jpg", LATER, "EXACT", match_confidence="high")
+    assert _said(BEST, copy) == (None, False)
+
+
+def test_a_picture_that_only_a_burst_brought_in_raises_no_question():
+    """The two pictures look different; only the time of the shot joined them."""
+    best = replace(BEST, content_group_id="a", shot_date=None)
+    near = _similar("b.jpg", LATER, content_group_id="b")
+    first = _file("c.jpg", NOON, content_group_id="b")
+    assert open_question([best, near, first], set()) is None
+    # Beside its own near twin without a date it is one again.
+    assert open_question([best, near, replace(first, shot_date=None)], set()) == "medium"
+
+
+def test_the_clip_of_a_live_photo_is_no_second_moment():
+    """Its clock runs in another time zone than the one of its photo."""
+    still = replace(BEST, content_identifier="L1")
+    clip = _file("a.mov", NOON - timedelta(hours=8, seconds=2), content_identifier="L1")
+    assert _said(still, clip) == (None, False)
+
+
+@pytest.mark.parametrize("marked", ["a.jpg", "b.jpg", "c.jpg"])
+def test_a_mark_never_moves_the_group(marked):
+    files = [BEST, _similar("b.jpg", LATER), _similar("c.jpg", None)]
+    with_mark = [replace(f, user_decision="delete") if f.file_path.endswith(marked) else f for f in files]
+    assert _said(*with_mark) == _said(*files)
+
+
+def test_the_least_sure_file_names_the_level():
+    low = _similar("c.jpg", None, match_confidence="low")
+    assert open_question([BEST, _similar("b.jpg", None), low], set()) == "low"
+
+
+def test_every_pair_counts_not_only_the_first_file():
+    files = [_file("a.jpg"), _file("b.jpg", NOON + timedelta(hours=26)), _file("c.jpg", NOON - timedelta(hours=2))]
+    assert has_other_moments(files, set()) is True
+
+
+def test_photos_that_leave_do_not_count_as_moments():
+    assert has_other_moments([BEST, _similar("b.jpg", LATER)], {"/p/b.jpg"}) is False
