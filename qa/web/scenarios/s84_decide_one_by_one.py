@@ -6,7 +6,8 @@ pictures and the list file agree: the marks are read from the SQLite file after 
 decision, not from the page.
 
 Fixture: a list file with six groups, written here. It is not scanned, because the
-files of a Live Photo are joined by an identifier that only a camera writes.
+files of a Live Photo are joined by an identifier that only a camera writes. The others are
+smaller copies, as only a copy is suggested for delete (R-REVIEW-9).
 
   1. The arrow keys and Enter open the view from the list. The keys panel is there, the
      first time; Enter closes it and saves nothing.
@@ -32,6 +33,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 from playwright.sync_api import expect
 
+from core.services.auto_select import SMALLER_COPY_REASON
 from qa.web._invariants import open_manifest_via_picker
 from qa.web._pw import PWContext
 from qa.web.testid_constants import (
@@ -99,7 +101,7 @@ def _make_list(folder: Path, db_path: str) -> None:
                     phash=None,
                     hamming_distance=None if place == 0 else 2,
                     duplicate_of=None,
-                    reason="",
+                    reason=SMALLER_COPY_REASON,
                     file_size_bytes=path.stat().st_size,
                     shot_date=f"2026-03-0{group}T10:00:00",
                     mtime=f"2026-03-0{group}T10:00:00",
