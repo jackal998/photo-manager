@@ -40,16 +40,16 @@ class MainVM:
             grouping: A way of grouping other than the one the list uses.
         """
         self._manifest_path = path
-        items: list[PhotoRecord] = list(
-            repo.load(path) if grouping is None else repo.load(path, grouping)
+        self.load_records(
+            list(repo.load(path) if grouping is None else repo.load(path, grouping))
         )
-        self._group_records(items)
         # Reset removed-from-list bookkeeping on every load — carrying
         # the previous session's removals into a freshly-loaded manifest
         # would silently filter rows the user hasn't seen yet.
         self.removed_from_list_paths = []
 
-    def _group_records(self, items: list[PhotoRecord]) -> None:
+    def load_records(self, items: list[PhotoRecord]) -> None:
+        """Take these records as the list, grouped by their number and sorted."""
         grouped: dict[int, list[PhotoRecord]] = defaultdict(list)
         for item in items:
             grouped[item.group_number].append(item)

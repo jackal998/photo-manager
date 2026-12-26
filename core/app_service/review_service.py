@@ -121,6 +121,40 @@ def load_review(
     }
 
 
+@no_garbage_collection()
+def regroup(manifest_path: str, way: str) -> dict[str, Any]:
+    """Group the list in another way from now on. No mark, lock or answer changes.
+
+    Returns:
+        {
+            "grouping": the way now in use,
+            "groups": the groups that are not the same in every way of grouping, as
+                load_review gives them and numbered as in the whole list,
+            "replaced": the files of all such groups, also of those that this way does
+                not show; the window drops every group that holds one of them,
+            "total_groups": int,
+            "total_files": int,
+        }
+
+    Raises:
+        FileNotFoundError: If manifest_path does not exist on disk.
+        ValueError: If no way has this name.
+    """
+    _require_manifest(manifest_path)
+    repo = ManifestRepository()
+    repo.set_grouping(manifest_path, way)
+    new = repo.regrouped(manifest_path, way)
+    vm = MainVM(default_sort=load_settings().get("sorting.defaults", []))
+    vm.load_records(new.records)
+    return {
+        "grouping": way,
+        "groups": serialize_groups(vm.groups),
+        "replaced": new.replaced,
+        "total_groups": new.total_groups,
+        "total_files": new.total_files,
+    }
+
+
 def set_decisions(
     manifest_path: str,
     decisions: dict[str, str],
