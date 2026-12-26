@@ -77,7 +77,9 @@ export function createGroupingActions(
       const takenBack = (state: AppStore) => {
         state.manifest.grouping = before;
         if (state.toast?.kind.startsWith("regrouped")) state.toast = null;
-        keepNewerDecision(state, pressId, state.manifest.groups);
+        // It stays also when its group is not there: the change can have been saved, and if
+        // not, the server refuses the decision and that takes it away.
+        renumberDecision(state, state.manifest.groups);
       };
 
       try {
@@ -128,22 +130,24 @@ export function createGroupingActions(
 const isSameList = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((path, i) => path === b[i]);
 
-/**
- * Drops the last decision about a group when it is older than `pressId`. A newer one stays,
- * with the number that its group has among `groups`.
- */
+/** Drops the last decision about a group when it is older than `pressId` or has no group. */
 function keepNewerDecision(state: AppStore, pressId: number, groups: readonly Group[]): void {
+  if (state.groupDecision === null) return;
+  if (state.groupDecision.id > pressId && renumberDecision(state, groups)) return;
+  state.groupDecision = null;
+  if (isGroupToast(state.toast)) state.toast = null;
+}
+
+/** Gives the last decision the number of its group in `groups`. False: it is not there. */
+function renumberDecision(state: AppStore, groups: readonly Group[]): boolean {
   const decision = state.groupDecision;
-  if (decision === null) return;
+  if (decision === null) return false;
   const paths = decision.after.map((row) => row.file_path);
   const group = findGroup(groups, decision.groupNumber, paths);
-  if (decision.id < pressId || group?.items.length !== paths.length) {
-    state.groupDecision = null;
-    if (isGroupToast(state.toast)) state.toast = null;
-    return;
-  }
+  if (group?.items.length !== paths.length) return false;
   decision.groupNumber = group.group_number;
   if (state.toast !== null && isGroupToast(state.toast)) {
     state.toast.groupNumber = group.group_number;
   }
+  return true;
 }

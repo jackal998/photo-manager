@@ -215,6 +215,23 @@ describe("another way of grouping", () => {
     expectSaved();
   });
 
+  it.each<[Trouble, object | null]>([
+    ["answer-lost", { groupNumber: 2 }],
+    ["refused", null],
+  ])("offers the Undo of a decision about a part when that was saved: %s", async (trouble, undo) => {
+    await readAhead();
+    void store().changeGrouping(STRICT);
+    void store().keepBest(2, { askAboutLocks: false });
+    await settle();
+    await step(trouble);
+    await answerAll();
+    if (undo === null) expect(store().groupDecision).toBeNull();
+    else expect(store().groupDecision).toMatchObject(undo);
+    expect(store().toast?.kind).toBe(undo === null ? undefined : "keep-best");
+    expect(list.rows.some(({ decision }) => decision === "delete")).toBe(undo !== null);
+    expectSaved();
+  });
+
   it("shows a mark from a menu that was opened before the file left the list", async () => {
     void store().changeGrouping(STRICT);
     await answerAll();
@@ -326,6 +343,10 @@ describe("any order of presses, answers and failures", () => {
     },
     lock: (pick) => store().setLocks([list.rows[pick(list.rows.length)].path], pick(2) === 0),
     skip: (pick) => pick(4) === 0 && store().removeFromList([list.rows[pick(list.rows.length)].path]),
+    toolbar: (pick) => {
+      store().setSelection([list.rows[pick(list.rows.length)].path]);
+      return store().applyBulkDecision(pick(2) === 0 ? "delete" : "");
+    },
     "undo the last": () => store().undoBulk(),
     "keep best": (pick) => store().keepBest(1 + pick(4), { askAboutLocks: false }),
     "undo a decision": () => store().undoGroupDecision(),
