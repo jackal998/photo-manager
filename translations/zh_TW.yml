@@ -685,6 +685,7 @@ web:
     stage_walk: "正在掃描來源"
     stage_hash: "正在計算雜湊"
     stage_exiftool: "正在讀取 EXIF 與評分訊號"
+    stage_video: "正在比對影片"
     stage_classify: "正在分類重複項"
     stage_score: "正在評分候選"
     stage_similarity: "正在比對照片"

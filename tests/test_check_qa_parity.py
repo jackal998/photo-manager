@@ -44,14 +44,15 @@ def test_phase4_target_matches_todays_real_registry() -> None:
     80 -> 81 by GROUPING 20, which added s82_burst_grouping;
     81 -> 82 by the group decisions, which added s83_decide_groups;
     82 -> 83 by "Decide one by one", which added s84_decide_one_by_one;
-    83 -> 84 by the clips that go with their photo, which added s85_clip_follows_photo.
+    83 -> 84 by the clips that go with their photo, which added s85_clip_follows_photo;
+    84 -> 85 by GROUPING 24, which added s86_same_video.
 
     Not a tautology — this would fail if the formula stopped deriving from
     the live registry count.
     """
     all_scenarios = parity._load_all_scenarios()
-    assert len(all_scenarios) == 84
-    assert parity._phase4_target(len(all_scenarios)) == 84
+    assert len(all_scenarios) == 85
+    assert parity._phase4_target(len(all_scenarios)) == 85
 
 
 def test_new_todo_scenario_fails_phase4_gate(monkeypatch) -> None:

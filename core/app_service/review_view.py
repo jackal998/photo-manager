@@ -80,7 +80,8 @@ def compute_similarity(
       "percent"    — EXACT (100%) or REVIEW_DUPLICATE (computed %)
       "ref"        — this row is the Ref winner
       "passenger"  — Ref-tier non-winner with a computable pHash distance (starred)
-      "near_dup"   — REVIEW_DUPLICATE with no usable pHash
+      "near_dup"   — REVIEW_DUPLICATE with no usable pHash; also a video that shows
+                     the recording of the Ref in another file (``_build_file_row``)
       "none"       — Ref-tier non-winner with no usable pHash (bare "—")
     """
     if action == "EXACT":
@@ -180,6 +181,7 @@ def _build_file_row(
     suggestion: str | None = None,
     live_capture: str | None = None,
     photo_skipped: bool = False,
+    ref_is_video: bool = False,
 ) -> dict[str, Any]:
     """Build a FileRow dict for one PhotoRecord."""
     action = record.action or ""
@@ -193,6 +195,15 @@ def _build_file_row(
     # copy of its own picture. Its relation to the Ref is only the group, so it must
     # not read as a copy of it (badge, delete confirmation).
     ref_action = "" if other_picture else action
+    similarity = (
+        measured_similarity(ref_action, record, is_ref_winner, ref_gone)
+        if measured
+        else compute_similarity(ref_action, record, is_ref_winner, ref_phash)
+    )
+    if video and other_picture and ref_is_video:
+        # Only the look of the recording joins two videos (GROUPING 24). No number says
+        # how alike they are.
+        similarity = {"kind": "near_dup", "percent": None}
 
     return {
         "file_path": file_path,
@@ -202,11 +213,7 @@ def _build_file_row(
         "user_decision": _normalize_decision(raw_decision),
         "is_locked": record.is_locked,
         "is_ref_winner": is_ref_winner,
-        "similarity": (
-            measured_similarity(ref_action, record, is_ref_winner, ref_gone)
-            if measured
-            else compute_similarity(ref_action, record, is_ref_winner, ref_phash)
-        ),
+        "similarity": similarity,
         "score": record.score,
         # #680 — the per-dimension signals the composite ``score`` is built
         # from, so the web QA harness can assert extraction→scoring→storage
@@ -263,7 +270,7 @@ def _same_file(record: Any, ref: Any | None) -> bool:
 
 def _other_picture(record: Any, ref: Any | None) -> bool:
     """True for a row that is another picture than the Ref, in a group that a
-    burst or a moved camera joined (GROUPING 20 to 22). ``content_group_id`` is set only in such a group, and
+    burst, a moved camera or one recording joined (GROUPING 20 to 22 and 24). ``content_group_id`` is set only in such a group, and
     copies of one picture share it. Without a Ref there is nothing to differ
     from, so no row is marked."""
     picture = getattr(record, "content_group_id", None)
@@ -352,6 +359,7 @@ def serialize_groups(groups: list[Any]) -> list[dict[str, Any]]:
                 suggestions.get(record.file_path),
                 record.content_identifier if live_captures and record.content_identifier in live_captures else None,
                 getattr(record, "photo_skipped", False),
+                ref is not None and _is_video(ref.file_path),
             )
             for record in items_list
         ]

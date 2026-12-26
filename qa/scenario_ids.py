@@ -368,6 +368,9 @@ ALL_SCENARIOS = [
     # WEB-ONLY — in the list, the clip of a Live Photo is marked, freed and undone with
     # its photo, a locked clip is asked about, and Execute leaves no clip behind.
     "s85_clip_follows_photo",
+    # WEB-ONLY — two files of one recording: the "near" badge without a number, and
+    # Keep best marks the byte copy alone.
+    "s86_same_video",
 ]
 
 # Scenario ids that exist ONLY as qa/web/ Playwright drivers — the removed
@@ -394,4 +397,5 @@ WEB_ONLY_SCENARIOS: frozenset[str] = frozenset({
     "s83_decide_groups",
     "s84_decide_one_by_one",
     "s85_clip_follows_photo",
+    "s86_same_video",
 })

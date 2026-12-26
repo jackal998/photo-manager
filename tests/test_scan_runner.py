@@ -928,3 +928,66 @@ class TestExiftoolMissingDateBackfill:
         rows, _bus = self._run(tmp_path, monkeypatch)
 
         assert [Path(r["source_path"]).name for r in rows] == ["cut.jpg"]
+
+
+class TestVideosOfOneRecording:
+    """The step between reading the files and grouping them. The rule is in
+    tests/test_video_look.py, the real ffmpeg in tests/integration."""
+
+    def _scan(self, tmp_path, monkeypatch, find, cancel_token=None):
+        from core.app_service.cancel_token import _CancelToken
+        from core.app_service.dtos import ScanConfig
+        from core.app_service.scan_runner import run_pipeline
+        from infrastructure.video_reader import VideoReader
+
+        src = tmp_path / "src"
+        src.mkdir()
+        for name in ("a.mp4", "b.mp4", "c.mp4"):
+            (src / name).write_bytes(name.encode() * 999)
+        monkeypatch.setattr(VideoReader, "find", find)
+        bus, out = _SpyBus(), tmp_path / "list.sqlite"
+        run_pipeline(
+            ScanConfig(sources={"src": src}, output_path=out, recursive_map={"src": False},
+                       workers=1, exif_workers=1, hash_pool="thread"),
+            cancel_token or _CancelToken(), bus,
+        )
+        if not out.exists():
+            return bus, None
+        with contextlib.closing(sqlite3.connect(out)) as db:
+            groups = db.execute("SELECT source_path, group_id FROM migration_manifest").fetchall()
+        return bus, {Path(path).name: group for path, group in groups}
+
+    def test_a_scan_puts_them_in_one_group(self, tmp_path, monkeypatch):
+        from scanner.video_look import VideoLook
+        from tests.test_video_look import _saved_again, _views
+
+        views = _views(1, 1)
+        looks = {"a.mp4": views, "b.mp4": _views(1, 2), "c.mp4": _saved_again(views, 3)}
+
+        class Reader:
+            def read(self, path):
+                return VideoLook(9.0, looks[path.name])
+
+        bus, groups = self._scan(tmp_path, monkeypatch, lambda cancelled: Reader())
+        assert groups["a.mp4"] == groups["c.mp4"] is not None
+        assert groups["b.mp4"] is None
+        names = [s[0] for s in bus.stages]
+        assert names.index("HASH") < names.index("VIDEO") < names.index("CLASSIFY")
+
+    def test_without_ffmpeg_the_scan_says_so_and_goes_on(self, tmp_path, monkeypatch):
+        bus, groups = self._scan(tmp_path, monkeypatch, lambda cancelled: None)
+        assert groups == {"a.mp4": None, "b.mp4": None, "c.mp4": None}
+        assert any("ffmpeg" in line for line in bus.logs)
+
+    def test_a_cancel_while_videos_are_read_writes_no_list(self, tmp_path, monkeypatch):
+        from core.app_service.cancel_token import _CancelToken
+
+        token = _CancelToken()
+
+        class Reader:
+            def read(self, path):
+                token.request()
+
+        bus, groups = self._scan(tmp_path, monkeypatch, lambda cancelled: Reader(), token)
+        assert groups is None
+        assert bus.failed_msgs == ["Scan cancelled."]

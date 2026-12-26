@@ -819,6 +819,7 @@ web:
     stage_walk: "Walking sources"
     stage_hash: "Hashing files"
     stage_exiftool: "Reading EXIF + scoring signals"
+    stage_video: "Comparing videos"
     stage_classify: "Classifying duplicates"
     stage_score: "Scoring keepers"
     stage_similarity: "Comparing pictures"

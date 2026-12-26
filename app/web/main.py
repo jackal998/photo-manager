@@ -33,6 +33,7 @@ from app.web.routes.review import router as review_router
 from app.web.routes.scan import router as scan_router
 from app.web.routes.settings import router as settings_router
 from infrastructure.housekeeping import clean_up, trim_logs
+from infrastructure.video_look_cache import VideoLookCache
 from infrastructure.logging import get_delete_log_directory, get_log_directory
 from infrastructure.settings import load_settings
 
@@ -75,12 +76,15 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.image_service = image_service
     transcode_service = _transcode_svc_mod.TranscodeService(settings)
     app.state.transcode_service = transcode_service
+    video_look_cache = VideoLookCache()
+    app.state.video_look_cache = video_look_cache
     # On its own thread: the window must not wait for it.
     threading.Thread(
         target=clean_up,
         args=(
             image_service.trim_disk_cache,
             transcode_service.trim_disk_cache,
+            video_look_cache.trim_disk_cache,
             lambda: trim_logs(Path(get_log_directory()), Path(get_delete_log_directory())),
         ),
         name="clean-up",

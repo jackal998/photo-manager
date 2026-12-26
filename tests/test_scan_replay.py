@@ -171,11 +171,11 @@ def test_every_fact_comes_back(tmp_path):
                            gps_present=False, extracted_by={"pil", "hasher"})
     config = ScanConfig(sources={}, output_path=tmp_path / "x", source_priority={"src": 3},
                         auto_select_rules=replace(DEFAULT_RULES, b4=False))
-    tool.write_facts(tmp_path / "facts", config, [full, bare], {photo: extract})
+    tool.write_facts(tmp_path / "facts", config, [full, bare], {photo: extract}, [("one.mp4", "two.mp4")])
 
     greys = GreySigStore()
     try:
-        settings, _, (first, second), extracts = tool.read_facts(tmp_path / "facts", greys)
+        settings, _, (first, second), extracts, same_videos = tool.read_facts(tmp_path / "facts", greys)
         assert first.grey128.bytes() == full.grey128.bytes()
     finally:
         greys.close_and_delete()

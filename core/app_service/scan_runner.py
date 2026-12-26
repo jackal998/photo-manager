@@ -23,6 +23,7 @@ from core.app_service.cancel_token import _CancelToken, _SharedCancelFlag
 from core.app_service.dtos import ScanConfig
 from core.app_service.events import ScanProgressBus
 from core.app_service.thumbnail_handover import KeepThumbnail, hand_over_thumbnails
+from core.app_service.video_pass import LookCache, SameVideos, find_same_videos, videos_to_compare
 from scanner.grey_store import GreyBytes, GreySigStore, StoredGreySig
 from scanner.thumb_store import ThumbBytes, ThumbStore
 
@@ -30,7 +31,7 @@ if TYPE_CHECKING:
     from scanner.dedup import HashResult
     from scanner.media_extract import MediaExtract
 
-KeepFacts = Callable[["list[HashResult]", "dict[Path, MediaExtract]"], None]
+KeepFacts = Callable[["list[HashResult]", "dict[Path, MediaExtract]", SameVideos], None]
 
 # ---------------------------------------------------------------------------
 # Stage name constants (mirrored from scan_worker.py — kept in sync manually;
@@ -39,6 +40,7 @@ KeepFacts = Callable[["list[HashResult]", "dict[Path, MediaExtract]"], None]
 STAGE_WALK = "WALK"
 STAGE_HASH = "HASH"
 STAGE_EXIFTOOL = "EXIFTOOL"
+STAGE_VIDEO = "VIDEO"
 STAGE_CLASSIFY = "CLASSIFY"
 STAGE_SCORE = "SCORE"
 STAGE_SIMILARITY = "SIMILARITY"
@@ -545,6 +547,7 @@ def run_pipeline(
     bus: ScanProgressBus,
     keep_thumbnail: KeepThumbnail | None = None,
     keep_facts: KeepFacts | None = None,
+    look_cache: LookCache | None = None,
 ) -> None:
     """Run the full scan pipeline — Qt-free.
 
@@ -563,13 +566,18 @@ def run_pipeline(
     ``keep_facts`` receives what the scan learned about every file, before anything
     is decided. Only ``scripts/scan_replay.py`` passes it.
 
+    ``look_cache`` keeps what the videos look like for the next scan; without it, every
+    scan reads them again.
+
     GROUPING 11: this wrapper owns the scan-local grey signature store and
     the thumbnail store, and deletes their temporary files on every exit path.
     """
     grey_store = _new_grey_store()
     thumb_store = _new_thumb_store()
     try:
-        _run_pipeline(config, cancel_token, bus, grey_store, thumb_store, keep_thumbnail, keep_facts)
+        _run_pipeline(
+            config, cancel_token, bus, grey_store, thumb_store, keep_thumbnail, keep_facts, look_cache
+        )
     finally:
         grey_store.close_and_delete()
         thumb_store.close_and_delete()
@@ -583,6 +591,7 @@ def _run_pipeline(
     thumb_store: ThumbStore,
     keep_thumbnail: KeepThumbnail | None = None,
     keep_facts: KeepFacts | None = None,
+    look_cache: LookCache | None = None,
 ) -> None:
     """The pipeline body; ``run_pipeline`` owns the lifetime of ``grey_store``
     and ``thumb_store``."""
@@ -1408,12 +1417,49 @@ def _run_pipeline(
     _backfill_content_identifier(et_records, extracts)
     _backfill_camera(et_records, extracts)
 
+    same_videos = compare_videos(hash_results, cancel_token, bus, look_cache)
+    if cancel_token():
+        logger.warning("Scan cancelled by user while comparing videos")
+        bus.failed("Scan cancelled.")
+        return
     if keep_facts is not None:
-        keep_facts(hash_results, extracts)
+        keep_facts(hash_results, extracts, same_videos)
     decide_and_write(
         config, cancel_token, bus, hash_results, extracts, grey_store, thumb_store,
-        keep_thumbnail, skipped=len(skipped),
+        keep_thumbnail, skipped=len(skipped), same_videos=same_videos,
     )
+
+
+def compare_videos(
+    hash_results: list[HashResult],
+    cancel_token: _CancelToken,
+    bus: ScanProgressBus,
+    look_cache: LookCache | None = None,
+) -> SameVideos:
+    """The pairs of videos that show one recording. Needs the content identifiers."""
+    from infrastructure.video_reader import VideoReader
+
+    videos = videos_to_compare(hash_results)
+    if not videos:
+        return []
+    reader = VideoReader.find(cancel_token)
+    if reader is None:
+        bus.log(
+            "WARNING: ffmpeg and ffprobe not found next to the app or on PATH — videos are"
+            " grouped only when their files are equal."
+        )
+        return []
+    bus.log(f"Comparing {len(videos):,} videos…")
+    tracker = _StageTracker(STAGE_VIDEO)
+    _emit_stage(bus, tracker, 0, len(videos), force=True)
+    pairs, unread = find_same_videos(
+        videos, reader, look_cache, cancel_token,
+        lambda done, total: _emit_stage(bus, tracker, done, total),
+    )
+    bus.log(f"  {len(pairs):,} pair(s) show the same recording.")
+    if unread and not cancel_token():
+        bus.log(f"  {unread:,} video(s) could not be compared (very short or damaged).")
+    return pairs
 
 
 def decide_and_write(
@@ -1428,6 +1474,7 @@ def decide_and_write(
     *,
     skipped: int = 0,
     read_photos: bool = True,
+    same_videos: SameVideos | None = None,
 ) -> None:
     """Group the files, mark them and write the list.
 
@@ -1470,6 +1517,7 @@ def decide_and_write(
         group_bursts=config.burst_grouping == "camera_run",
         cancelled=cancel_token,
         progress=lambda done, total: _emit_stage(bus, classify_tracker, done, total),
+        same_videos=same_videos or (),
     )
     _emit_stage(bus, classify_tracker, 1, 1, force=True)
     _report_grey_failures(

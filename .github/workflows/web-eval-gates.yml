@@ -68,7 +68,7 @@ jobs:
           while IFS= read -r f; do
             [ -z "$f" ] && continue
             case "$f" in
-              frontend/*|app/web/*|qa/web/*|tests/test_web_dom_probes.py|tests/conftest.py|scripts/check_qa_parity.py|scripts/bench_web_port.py|scripts/bench_thumbnail_latency.py|scripts/make_qa_large_source.py|core/app_service/*|infrastructure/image_service.py|.github/workflows/web-eval-gates.yml)
+              frontend/*|app/web/*|qa/web/*|tests/test_web_dom_probes.py|tests/conftest.py|scripts/check_qa_parity.py|scripts/bench_web_port.py|scripts/bench_thumbnail_latency.py|scripts/make_qa_large_source.py|core/app_service/*|infrastructure/image_service.py|infrastructure/video_reader.py|scanner/video_look.py|tests/integration/test_video_reader_integration.py|.github/workflows/web-eval-gates.yml)
                 WEB="true" ;;
             esac
           done <<< "$CHANGED"
@@ -326,11 +326,13 @@ jobs:
 
       # V2 transcode: verify a real HEVC→H.264 transcode produces valid output.
       # Blocking since the Phase 4 cutover (2026-07-24) — runs after sandbox build.
-      - name: Run transcode integration test
+      # The same ffmpeg reads the videos that a scan compares (GROUPING 24).
+      - name: Run the video integration tests
         if: needs.detect-web-changes.outputs.web == 'true'
         run: >
           python -m pytest
           tests/integration/test_transcode_integration.py
+          tests/integration/test_video_reader_integration.py
           -m integration -v --no-cov
 
       # Build the qa/sandbox/ fixture tree (idempotent) — the bench sources.

@@ -29,7 +29,7 @@ LOG_DAYS = 10
 # The cache folders can be moved by a setting, possibly onto a folder with
 # other files in it, so only names this app generates are ever touched.
 _VERSION_FOLDER = re.compile(r"v\d+")
-_CACHE_FILE = re.compile(r"[0-9a-f]{40}\.(jpg|mp4)")
+_CACHE_FILE = re.compile(r"[0-9a-f]{40}\.(jpg|mp4|look)")
 _UNFINISHED_FILE = re.compile(r"[0-9a-f]{40}(\.[0-9a-f]{32}\.tmp|_tmp\.mp4)")
 
 # Before the delete CSVs existed (#505), a deletion was recorded only by this

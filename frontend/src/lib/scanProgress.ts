@@ -9,7 +9,7 @@
  * Raw `stage_name` values the backend actually emits on the SSE "stage"
  * event (`app/web/routes/scan.py` `SseScanBus.stage` → the
  * `core/app_service/scan_runner.py` `STAGE_WALK`/`STAGE_HASH`/
- * `STAGE_EXIFTOOL`/`STAGE_CLASSIFY`/`STAGE_SCORE`/`STAGE_SIMILARITY`/`STAGE_WRITE` constants,
+ * `STAGE_EXIFTOOL`/`STAGE_VIDEO`/`STAGE_CLASSIFY`/`STAGE_SCORE`/`STAGE_SIMILARITY`/`STAGE_WRITE` constants,
  * which are the literal strings below — verified by reading scan_runner.py,
  * not guessed). Each maps to its `web.scan.*` i18n key plus an English
  * fallback that matches the desktop's `scan_dialog.stage_*` wording
@@ -22,6 +22,7 @@ const STAGE_LABELS: Record<string, { key: string; fallback: string }> = {
     key: "web.scan.stage_exiftool",
     fallback: "Reading EXIF + scoring signals",
   },
+  VIDEO: { key: "web.scan.stage_video", fallback: "Comparing videos" },
   CLASSIFY: { key: "web.scan.stage_classify", fallback: "Classifying duplicates" },
   SCORE: { key: "web.scan.stage_score", fallback: "Scoring keepers" },
   SIMILARITY: { key: "web.scan.stage_similarity", fallback: "Comparing pictures" },

@@ -470,13 +470,20 @@ def score_group(
     (``content_group_id``), so another frame of the burst never changes which
     copy is the better one. A Live clip still finds its still group-wide.
 
+    GROUPING 24: files of one recording (a video and its smaller copy) are such
+    "pictures" too, and there the larger file is the better one. So these videos are
+    compared with each other. Copies of one file have one size and stay equal.
+
     Pure function — sample fixtures and weights, get deterministic scores.
     """
     pictures: dict[str | None, list] = {}
     for r in group_rows:
-        pictures.setdefault(r.content_group_id, []).append(r)
+        # A clip of a Live Photo is never joined by what it shows.
+        joined_video = r.content_group_id and is_video(r.source_path) and not r.content_identifier
+        pictures.setdefault("" if joined_video else r.content_group_id, []).append(r)
+    picture_of = {r.source_path: rows for rows in pictures.values() for r in rows}
     return {
-        r.source_path: compute_score(r, group_rows, weights, pictures[r.content_group_id])
+        r.source_path: compute_score(r, group_rows, weights, picture_of[r.source_path])
         for r in group_rows
     }
 
