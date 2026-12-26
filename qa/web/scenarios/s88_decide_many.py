@@ -36,6 +36,7 @@ from qa.web._invariants import open_manifest_via_picker
 from qa.web._pw import PWContext
 from qa.web.testid_constants import (
     DECIDE_MESSAGE,
+    DECIDE_MESSAGE_UNDO,
     DECIDE_VIEW,
     MAIN_MANY_NOTE,
     MAIN_MANY_OPEN,
@@ -46,6 +47,8 @@ from qa.web.testid_constants import (
     MANY_SUMMARY_GO_ON,
     MANY_TAKEN_OUT,
     MANY_VIEW,
+    MENU_VIEW,
+    MENU_VIEW_DECIDE_MANY,
     many_group_testid,
 )
 from scanner.dedup import ManifestRow
@@ -254,6 +257,14 @@ def _to_the_end(page, db_path: str) -> None:
     by_hand = {_LESS_ALIKE, _BY_HAND}
     assert {name for name, state in stored.items() if state[0] == _OPEN} == by_hand, stored
     print(f"probe_status: s88 accepted {accepted} groups, left {sorted(by_hand)}")
+
+    # Back in the list, the menu still leads to the Undo of the last page.
+    page.keyboard.press("Escape")
+    expect(page.get_by_test_id(MANY_VIEW)).to_have_count(0)
+    page.get_by_test_id(MENU_VIEW).click()
+    page.get_by_test_id(MENU_VIEW_DECIDE_MANY).click()
+    expect(summary).to_be_visible()
+    expect(page.get_by_test_id(DECIDE_MESSAGE_UNDO)).to_be_enabled()
 
     page.get_by_test_id(MANY_SUMMARY_GO_ON).click()
     expect(page.get_by_test_id(DECIDE_VIEW)).to_contain_text(f"{_LESS_ALIKE}_1.jpg")

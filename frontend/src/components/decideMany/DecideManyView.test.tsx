@@ -507,6 +507,21 @@ describe("the last page", () => {
     expect(openGroup()).toBe("1");
   });
 
+  it("closed after the last page, it opens again at its summary, and U takes the page back", async () => {
+    await showMany(many(2));
+    press("Enter");
+    await wait();
+    press("Escape");
+    await wait();
+    expect(openPage()).toBeUndefined();
+    act(() => useDecideMany.getState().open());
+    expect(screen.getByTestId(MANY_SUMMARY)).toHaveTextContent("Groups you accepted here2");
+    press("u");
+    await wait();
+    expect(marksOf(1, 2)).toBe("? ?");
+    expect(onPage()).toEqual([1, 2]);
+  });
+
   it("offers no more to decide when nothing is left", async () => {
     await showMany(many(2));
     press("Enter");

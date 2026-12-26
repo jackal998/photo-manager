@@ -7,7 +7,7 @@ import { Sign } from "@/components/decide/parts";
 import { useDecideText } from "@/components/decide/useDecideText";
 import { FEWEST_GROUPS } from "@/lib/decideMany/candidates";
 import { listIndex } from "@/lib/decide/listIndex";
-import { candidatesIn, useDecideMany } from "@/store/decideMany";
+import { candidatesIn, canUndoPage, useDecideMany } from "@/store/decideMany";
 import { useDecideView } from "@/store/decideView";
 import { useAppStore } from "@/store/useAppStore";
 import { MAIN_MANY_NOTE, MAIN_MANY_OPEN } from "@/testids";
@@ -26,6 +26,15 @@ export function useManyOffer(): number {
     const count = keys.filter((key) => !retired.has(key)).length;
     return count < FEWEST_GROUPS ? 0 : count;
   }, [groups, below, isLoading, remembered, retired]);
+}
+
+/** The View menu also leads back to the last accepted page, as long as U can undo it. */
+export function useCanOpenMany(): boolean {
+  const isWorthIt = useManyOffer() > 0;
+  const isLoading = useAppStore((s) => s.manifest.loading);
+  const decision = useAppStore((s) => s.groupDecision);
+  const canUndo = useDecideMany((s) => canUndoPage(s.session, decision));
+  return isWorthIt || (canUndo && !isLoading);
 }
 
 export function ManyNote() {

@@ -215,11 +215,13 @@ export const useDecideMany = create<DecideMany>()((set, get) => {
     open() {
       const { manifest, groupDecision } = useAppStore.getState();
       const { path } = manifest;
-      if (path === null || manifest.loading || candidatesNow().size === 0) return;
+      const canUndo = canUndoPage(session(), groupDecision);
+      if (path === null || manifest.loading) return;
+      if (candidatesNow().size === 0 && !canUndo) return;
       step((now) => {
-        const isTold = now.message?.kind === "failed" || canUndoPage(now, groupDecision);
+        const isTold = now.message?.kind === "failed" || canUndo;
         return {
-          ...opened(now, candidatesNow(), { listPath: path, window: windowNow() }),
+          ...opened(now, candidatesNow(), { listPath: path, window: windowNow(), canUndo }),
           message: isTold ? now.message : null,
           // What was seen counts for one stay on the screen only.
           opening: now.opening + 1,

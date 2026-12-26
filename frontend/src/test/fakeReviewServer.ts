@@ -6,6 +6,7 @@
 import type {
   BulkDecideRequest,
   DecideGroupRequest,
+  DecideGroupsRequest,
   DecisionValue,
   ExecuteRequest,
   FileRow,
@@ -274,6 +275,12 @@ export class SavedList {
         return this.patchDecisions(body as DecisionPatch);
       case "/api/action/decide-group":
         return this.decideGroup(body as DecideGroupRequest);
+      case "/api/action/decide-groups":
+        return {
+          groups: (body as DecideGroupsRequest).groups.map((group) =>
+            this.decideGroup({ ...group, manifest_path: "", confirmed_locked: [] })
+          ),
+        };
       case "/api/action/bulk-decide":
         return this.bulkDecide(body as BulkDecideRequest);
       case "/api/remove":

@@ -8,7 +8,7 @@ import { findGroup } from "../lib/groupState";
 import { inOtherWay, isKnownWay, wayBack, type GroupingWay } from "../lib/regroup";
 import { textOf, type ListOnScreen } from "./listOnScreen";
 import { readAhead, readyWay } from "./otherWays";
-import { isGroupToast } from "./sendDecision";
+import { groupsOf, isGroupToast } from "./sendDecision";
 import type { AppActions, AppStore, ImmerSetFn, UndoToast } from "./types";
 
 export function createGroupingActions(
@@ -138,14 +138,18 @@ function keepNewerDecision(state: AppStore, pressId: number, groups: readonly Gr
   if (isGroupToast(state.toast)) state.toast = null;
 }
 
-/** Gives the last decision the number of its group in `groups`. False: it is not there. */
+/** Gives the last decision the number of its group in `groups`. False: that, or one of its page, is not there. */
 function renumberDecision(state: AppStore, groups: readonly Group[]): boolean {
   const decision = state.groupDecision;
-  // The groups of a page can be other ones in the new way.
-  if (decision === null || decision.groupNumber === null) return false;
-  const paths = decision.after.map((row) => row.file_path);
-  const group = findGroup(groups, decision.groupNumber, paths);
-  if (group?.items.length !== paths.length) return false;
+  if (decision === null) return false;
+  const now = groupsOf(decision).map((paths) => {
+    const group = findGroup(groups, decision.groupNumber ?? 0, paths);
+    return group?.items.length === paths.length ? group : undefined;
+  });
+  const group = now[0];
+  if (group === undefined || now.includes(undefined)) return false;
+  // A page has no number of its own, and its message is on its own screen.
+  if (decision.groupNumber === null) return true;
   decision.groupNumber = group.group_number;
   if (state.toast !== null && isGroupToast(state.toast)) {
     state.toast.groupNumber = group.group_number;

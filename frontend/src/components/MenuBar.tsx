@@ -21,7 +21,7 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { useMemo } from "react";
 
 import { useT } from "@/i18n/useT";
-import { useManyOffer } from "@/components/decideMany/ManyNote";
+import { useCanOpenMany } from "@/components/decideMany/ManyNote";
 import { useDecideMany } from "@/store/decideMany";
 import { useAppStore } from "@/store/useAppStore";
 import { dateLocaleFor } from "@/lib/format";
@@ -117,7 +117,7 @@ export function MenuBar({
   const setDecisionSort = useAppStore((s) => s.setDecisionSort);
   const decisionSortDirection = sortColumn === "action" ? sortDirection : null;
 
-  const manyOffer = useManyOffer();
+  const canOpenMany = useCanOpenMany();
   const openMany = useDecideMany((s) => s.open);
 
   return (
@@ -241,7 +241,7 @@ export function MenuBar({
             <DropdownMenu.Item
               data-testid={MENU_VIEW_DECIDE_MANY}
               className={ITEM_CLASS}
-              disabled={manyOffer === 0}
+              disabled={!canOpenMany}
               onSelect={openMany}
             >
               {t("web.decide.many.title", "Decide many at once")}
