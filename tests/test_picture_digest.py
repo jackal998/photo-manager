@@ -255,13 +255,14 @@ class TestJpeg:
         (0x0112, None),
         (0x0131, {}),
         (0x9003, {}),
+        (0x8825, {}),
         (0x9286, {0xA001: 65535}),
         (0x927C, {}),
         (0xA001, {0xA001: 65535}),
         (0xA002, {0xA002: 400, 0xA005: {1: "R03"}}),
         (0x0001, {0xA005: {1: "R03"}}),
         (0xA005, {0xA005: {1: "R03"}}),
-    ], ids=["the first field", "the orientation", "before the other directories", "the date beside them", "before the colour space", "the maker note", "the colour space",
+    ], ids=["the first field", "the orientation", "before the other directories", "the date beside them", "where the place is", "before the colour space", "the maker note", "the colour space",
             "before the mark of Adobe RGB", "the mark of Adobe RGB", "where that mark is"])
     def test_a_look_that_cannot_be_read_leaves_no_fingerprint(self, scanned, damaged, fields):
         """Pillow stops at the first damaged field, so an Adobe RGB file looked like one that
@@ -270,6 +271,8 @@ class TestJpeg:
         exif[0x010E], exif[0x0112], exif[0x0131] = "a title", 6, "camera"
         if damaged == 0x9003:
             exif[damaged] = "2020:05:01 10:00:00"
+        if damaged == 0x8825:
+            exif.get_ifd(damaged).update({1: "N", 2: (25, 0, 0)})
         if fields is not None:
             exif.get_ifd(0x8769).update({0x9286: b"a comment of a user", 0x927C: b"a camera's note", **fields})
         block = exif.tobytes()
@@ -277,9 +280,23 @@ class TestJpeg:
         kinds = [kind for kind in (2, 3, 4, 7, 1) if struct.pack(order + "HH", damaged, kind) in block]
         at = block.rindex(struct.pack(order + "HH", damaged, kinds[0]))
         assert scanned(self._with(_segment(0xE1, block)), "jpeg") is not None
-        beyond_the_end = struct.pack(order + "HHII", damaged, 7, 100, 9_999)
+        beyond_the_end = struct.pack(order + "HHII", damaged, 7, 100, 50_000)
         broken = block[:at] + beyond_the_end + block[at + 12:]
         assert scanned(self._with(_segment(0xE1, broken)), "jpeg") is None
+        doubled = b"Exif\0\0" + broken + bytes(30_000)
+        assert scanned(self._with(_segment(0xE1, doubled)), "jpeg") is None
+
+    @pytest.mark.parametrize("first, second", [
+        ([(0x0131, 7, 1, 0)], [(0x8769, 4, 1, 62)]),
+        ([(0x8769, 4, 1, 62), (0x8769, 4, 1, 62)], []),
+    ], ids=["it stands in the directory of the thumbnail", "it is listed twice"])
+    def test_a_date_that_pillow_does_not_reach_leaves_no_fingerprint(self, scanned, first, second):
+        def directory(fields: list[tuple[int, ...]], after: int = 0) -> bytes:
+            return struct.pack(">H", len(fields)) + b"".join(struct.pack(">HHII", *field) for field in fields) + struct.pack(">I", after)
+
+        block = b"MM\0*" + struct.pack(">I", 8) + directory(first, 8 + 6 + 12 * len(first) if second else 0)
+        block = (block + directory(second)).ljust(62, b"\0") + directory([(0x9286, 7, 1, 0)])
+        assert scanned(self._with(_segment(0xE1, b"Exif\0\0" + block)), "jpeg") is None
 
     def test_an_apple_note_in_another_order_is_the_same(self, scanned):
         def noted(first: bytes, second: bytes, *, swapped: bool = False) -> Fingerprint | None:

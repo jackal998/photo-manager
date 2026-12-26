@@ -133,6 +133,7 @@ _LOOKED_UP = {
     _TIFF_GPS: EXIF_PLACE,
     _INTEROP: frozenset({_INTEROP_INDEX}),
 }
+_THUMBNAIL_NEVER = EXIF_DATES | {_TIFF_EXIF, _TIFF_GPS}
 # Apple writes this between the header and the first directory; a tool drops it.
 _APPLE_SIGNATURE = b"APPLEDNG\0\0"
 
@@ -174,7 +175,9 @@ def _exif_facts(data: bytes, opened: Image.Image | None) -> Iterator[Part]:
         exif = raw_exif(data)  # the other fields of a RAW are read one by one
         _check_all_read(data, exif, {_TIFF_EXIF: EXIF_DATES, _TIFF_GPS: EXIF_PLACE})
     elif opened is not None and opened.info.get("exif"):
-        block = opened.info["exif"].removeprefix(b"Exif\0\0")
+        block = opened.info["exif"]
+        while block.startswith(b"Exif\0\0"):  # Pillow takes off each one too
+            block = block[6:]
         exif = raw_exif(block)
         _check_all_read(block, exif, _LOOKED_UP)
     else:
@@ -184,27 +187,34 @@ def _exif_facts(data: bytes, opened: Image.Image | None) -> Iterator[Part]:
 
 
 def _check_all_read(block: bytes, exif: Image.Exif, looked_up: dict[int, frozenset[int]]) -> None:
-    """Raise when a directory lists a field that is looked up and Pillow did not read it:
-    what is lost with the file is then not known. Pillow drops every field after the first
-    damaged one, so a date, a colour space or a whole directory would seem not to be there.
-    The key 0 is the first directory, any other one the field that points to it."""
+    """Raise when a directory lists a field that is looked up and Pillow did not read it,
+    or lists it twice: what is lost with the file is then not known. Pillow drops every
+    field after the first damaged one, so a date, a colour space or a whole directory would
+    seem not to be there. The key 0 is the first directory, any other one the field that
+    points to it."""
+    order = "<" if block[:2] == b"II" else ">"
     for directory, tags in looked_up.items():
         if directory == 0:
-            order = "<" if block[:2] == b"II" else ">"
             at, found = struct.unpack_from(order + "I", block, 4)[0], set(exif)
+            # The next one describes the thumbnail. Pillow does not read it.
+            after = at + 2 + 12 * len(_listed(block, at))
+            thumbnail = int.from_bytes(block[after:after + 4], "little" if order == "<" else "big")
+            if thumbnail and not _THUMBNAIL_NEVER.isdisjoint(_listed(block, thumbnail)):
+                raise ValueError("a second EXIF block")
         else:
             at = (exif.get_ifd(_TIFF_EXIF) if directory == _INTEROP else exif).get(directory)
             found = set(exif.get_ifd(directory)) if at is not None else set()
-        if at is not None and _listed(block, at) & tags - found:
+        listed = [tag for tag in _listed(block, at) if tag in tags] if at is not None else []
+        if len(listed) > len(found.intersection(listed)):
             raise ValueError("EXIF cannot be read")
 
 
-def _listed(block: bytes, at: int) -> set[int]:
+def _listed(block: bytes, at: int) -> list[int]:
     """The tags the EXIF directory at ``at`` says it holds. Pillow leaves out what it
     cannot read, without a word; a phone with its location off writes an empty one."""
     order = "<" if block[:2] == b"II" else ">"
     number = struct.unpack_from(order + "H", block, at)[0]
-    return {struct.unpack_from(order + "H", block, at + 2 + 12 * n)[0] for n in range(number)}
+    return [struct.unpack_from(order + "H", block, at + 2 + 12 * n)[0] for n in range(number)]
 
 
 def _shown_as(opened: Image.Image | None) -> Iterator[Part]:
