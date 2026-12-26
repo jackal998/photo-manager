@@ -39,8 +39,12 @@
 - **Crop note fixed in the script:** it reads the note from the index and tries the whole
   picture and the named part, because some converters ignore the note. On 24 generated
   clips with a note: copies that obey it 0 to 24 of 24, copies that ignore it 24 of 24,
-  other pairs 0 of 4,488. The table above is unchanged. **The second run on real videos is
-  still to come.**
+  other pairs 0 of 4,488. The table above is unchanged.
+- **Second run on real videos, limits unchanged:** still no two different videos called the
+  same. The first 20 copies: 18 found, below the 19 asked for; the two left are the ones
+  where almost nothing moves. 40 copies of videos not used before: 40 found, 38 asked for;
+  none of these 40 was nearly motionless, so that kind stays a known miss. The size read
+  from the crop note equals ffprobe's for every clip that has one.
 - Clips under about 2.5 s sometimes end before the fifth place and are then not compared.
 - If it is built: group as similar only and never mark, because a copy with less picture or
   no sound is not the same file. It changes the grouping version, and the facts of videos
