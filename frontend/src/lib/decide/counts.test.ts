@@ -7,6 +7,7 @@ import {
   enterText,
   filesInGroupText,
   keepAllText,
+  markedTexts,
   summarize,
   summaryValueText,
 } from "./counts";
@@ -190,6 +191,28 @@ describe("a locked clip in the texts", () => {
       "Group 52: 2 files kept, 0 + 1 clip marked for delete. " +
         "1 locked file not changed."
     );
+  });
+});
+
+describe("the buttons of a group of similar photos that holds marks", () => {
+  const marked = { user_decision: "delete" as const };
+  const unmarks = (items: DecideRow[]) =>
+    markedTexts(group(items), keepAll(items))?.keepAll?.params?.n ?? null;
+
+  it("counts only the marks that Keep all takes off", () => {
+    expect(unmarks([photo("a.jpg"), photo("b.jpg", marked)])).toBe(1);
+    expect(unmarks([photo("a.jpg"), live("x", marked), clip("x", marked)])).toBe(2);
+    // The clip is locked and its photo stays: its mark stays too.
+    expect(
+      unmarks([photo("a.jpg", marked), live("x"), clip("x", { ...marked, is_locked: true })])
+    ).toBe(1);
+    expect(unmarks([live("x"), clip("x", { ...marked, is_locked: true })])).toBeNull();
+  });
+
+  it("does not say Done when every file is marked", () => {
+    const items = [photo("a.jpg", marked), photo("b.jpg", marked)];
+    const asSaved = choose({ "a.jpg": "delete", "b.jpg": "delete" });
+    expect(markedTexts(group(items), asSaved)?.enter).toBeNull();
   });
 });
 

@@ -42,7 +42,9 @@ import {
   type Session,
 } from "@/lib/decide/session";
 import { markOf, type Choice, type DecideGroup } from "@/lib/decide/types";
+import type { GroupingWay } from "@/lib/regroup";
 import { isKeysPanelClosed } from "./decideKeysPanel";
+import { createGoOn, type From } from "./decideGoOn";
 import { createLooked, type Seen } from "./decideLooked";
 import { decidedAgain, undoNow } from "./groupDecision";
 import type { GroupDecisionResult, UndoOpts } from "./types";
@@ -85,10 +87,14 @@ export interface DecideView {
   session: Session;
   /** The list goes to this group when the view has closed. */
   returnTo: number | null;
+  /** Where "Go on with ..." was pressed. Null: not in this session of the view. */
+  cameFrom: From | null;
 
   /** Open at this group if it is one of the round or handled, or else at the first one
    *  left. Not while a list is loading: another one may be on its way. */
   open(groupNumber: number | null, round?: Round): void;
+  /** No group is left: group the list in this wider way, and open the first group of it. */
+  goOnWith(way: GroupingWay): Promise<void>;
   close(): void;
   listReturned(): void;
   /** The group whose large pictures can all be seen; null when one is missing. */
@@ -125,6 +131,12 @@ const groupOfFiles = (filePaths: readonly string[]): DecideGroup | null => {
 const goOn = (session: Session, from: number): Session => {
   const list = currentIndex();
   return openOrSummary(session, list, nextLeft(list.order, list.isLeft, from));
+};
+
+/** The first group left, or the summary. */
+const openFirstLeft = (session: Session): Session => {
+  const list = currentIndex();
+  return openOrSummary(session, list, firstLeft(list.order, list.isLeft));
 };
 
 const decideArgs = (pressed: Pressed, group: DecideGroup, options: SaveOptions = {}) => {
@@ -196,6 +208,7 @@ export const useDecideView = create<DecideView>()((set, get) => {
   function save(pressed: Pressed, group: DecideGroup, options: SaveOptions = {}): void {
     const { wanted, shown } = pressed;
     const groupNumber = group.group_number;
+    set({ cameFrom: null }); // From here on Undo is about decisions.
     const saved = options.unlockedOnly ? withoutLocked(group.items, wanted) : wanted;
     const idBefore = useAppStore.getState().groupDecision?.id;
     const answer = useAppStore.getState().decideGroup(decideArgs(pressed, group, options));
@@ -284,9 +297,20 @@ export const useDecideView = create<DecideView>()((set, get) => {
   function leaveList(): void {
     asked = null;
     undoable = null;
-    set({ returnTo: null });
+    set({ returnTo: null, cameFrom: null });
     step((now) => ({ ...CLOSED, opening: now.opening + 1 }));
   }
+
+  const wider = createGoOn({
+    session,
+    step,
+    open: (groupNumber, round) => get().open(groupNumber, round),
+    close: () => get().close(),
+    index: currentIndex,
+    openFirstLeft,
+    cameFrom: () => get().cameFrom,
+    setCameFrom: (cameFrom) => set({ cameFrom }),
+  });
 
   // Before anything is drawn: the numbers here are always those of the list shown.
   useAppStore.subscribe(({ manifest: now }, { manifest: before }) => {
@@ -308,6 +332,7 @@ export const useDecideView = create<DecideView>()((set, get) => {
   return {
     session: CLOSED,
     returnTo: null,
+    cameFrom: null,
 
     open(groupNumber, round = "left") {
       const { manifest, groupDecision } = useAppStore.getState();
@@ -337,8 +362,10 @@ export const useDecideView = create<DecideView>()((set, get) => {
       });
     },
 
+    goOnWith: wider.goOnWith,
+
     close() {
-      set({ returnTo: lastShown(session()) });
+      set({ returnTo: lastShown(session()), cameFrom: null });
       step(closed);
     },
 
@@ -360,6 +387,7 @@ export const useDecideView = create<DecideView>()((set, get) => {
       const wanted = key === "enter" ? shown : keepAll(group.items);
       if (isUnchanged(group, wanted)) {
         const files = group.items.map((row) => row.file_path);
+        set({ cameFrom: null });
         decidedAgain(useAppStore.getState(), group.group_number, files);
         step((now) => goOn(forget(now, group.group_number), group.group_number));
       } else if (key === "enter" && needsSecondEnter(group, wanted) && !session().isArmed) {
@@ -370,6 +398,7 @@ export const useDecideView = create<DecideView>()((set, get) => {
     },
 
     undo(opts) {
+      if (wider.undo()) return;
       const { groupDecision, undoGroupDecision } = useAppStore.getState();
       if (groupDecision === null || groupDecision.undoing) return;
       const { id, manifestPath } = groupDecision;

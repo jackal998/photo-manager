@@ -4,7 +4,7 @@
 // and only in the part they belong to: "Keep 1 file + 1 clip, mark 1 for
 // delete". Pictures plus clips is always the number of rows in the list.
 
-import { isUnchanged, savedChoice } from "./choice";
+import { isAsSaved, isUnchanged, keepAll, noneKept, savedChoice } from "./choice";
 import { clipMarks, lockedClipsLeftAlone, splitClips } from "./clips";
 import { text, type Text } from "./text";
 import type { Choice, DecideGroup, DecideRow, Mark } from "./types";
@@ -70,6 +70,41 @@ export function enterText(
 export function keepAllText(items: readonly DecideRow[]): Text {
   const all: Choice = new Map();
   return text("keep_all", { count: count(tally(items, all).kept) });
+}
+
+/** How many marks "Keep all" takes off. A locked clip keeps its own, unless its marked
+ *  photo brings up the question about locked files. */
+function marksTakenOff(items: readonly DecideRow[]): number {
+  const split = splitClips(items);
+  const marked = new Set(
+    items.filter((row) => row.user_decision === "delete").map((row) => row.file_path)
+  );
+  const follows = new Set(
+    split.clips
+      .filter(({ photoPaths }) => photoPaths.some((path) => marked.has(path)))
+      .map(({ row }) => row.file_path)
+  );
+  const clips = clipMarks(split, keepAll(items), (row) => row.is_locked && !follows.has(row.file_path));
+  return [...marked].filter((path) => (clips.get(path) ?? "keep") === "keep").length;
+}
+
+/**
+ * The two buttons of a group of similar photos that holds marks, in the words of the
+ * list. Null: it holds none, and the buttons say what they always say.
+ */
+export function markedTexts(
+  group: DecideGroup,
+  choice: Choice
+): { enter: Text | null; keepAll: Text | null } | null {
+  if (group.handled || group.items.every((row) => row.user_decision !== "delete")) return null;
+  const n = marksTakenOff(group.items);
+  return {
+    enter:
+      isAsSaved(group, choice) && !noneKept(choice)
+        ? { key: "web.tree.done_as_marked", params: {} }
+        : null,
+    keepAll: n === 0 ? null : { key: "web.tree.keep_all_unmark", params: { n } },
+  };
 }
 
 /**

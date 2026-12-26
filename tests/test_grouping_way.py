@@ -204,6 +204,29 @@ def test_what_was_answered_in_a_part_is_not_asked_again_in_the_whole(lib):
     assert (burst["handled"], burst["question"], burst["other_moments"]) == (False, None, True)
 
 
+def test_a_copy_that_was_kept_in_a_part_is_not_offered_for_delete_in_the_whole(lib):
+    """The user pressed Keep all on two proven copies. Catches: the burst offers one of
+    them for delete again, and Enter there marks it."""
+    with closing(sqlite3.connect(lib.path)) as conn, conn:
+        conn.execute("UPDATE migration_manifest SET action = 'EXACT', match_confidence = 'high' "
+                     "WHERE source_path LIKE '%b.jpg'")
+
+    def offered():
+        rows = [row for group in lib.groups() for row in group["items"]]
+        return [Path(row["file_path"]).name for row in rows if row["suggestion"] == "delete"]
+
+    before = offered()
+    lib.group_by(LOOK_ALIKES)
+    decide_group(lib.path, lib.files("p1 p1b"))
+    lib.group_by(LOOK_ALIKES_AND_BURSTS)
+    kept = Path(lib.files("p1b")[0]).name
+    assert kept in before
+    assert offered() == [name for name in before if name != kept]
+    # Once the whole is decided, Keep best can be asked for again.
+    decide_group(lib.path, lib.files("p1 p1b p2 p2b p3"))
+    assert offered() == before
+
+
 def test_undo_of_the_whole_leaves_the_answer_about_a_part(lib):
     lib.group_by(LOOK_ALIKES)
     decide_group(lib.path, lib.files("p1 p1b"))

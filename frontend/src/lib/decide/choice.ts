@@ -92,8 +92,11 @@ export function sameAsSuggestion(
  * "Leave as it is": a handled group in which saving would change no mark. A
  * clip that does not match its photo is a change, even when no key was pressed.
  */
-export function isUnchanged(group: DecideGroup, choice: Choice): boolean {
-  if (!group.handled) return false;
+export const isUnchanged = (group: DecideGroup, choice: Choice): boolean =>
+  group.handled && isAsSaved(group, choice);
+
+/** Saving would change no mark. */
+export function isAsSaved(group: DecideGroup, choice: Choice): boolean {
   const split = splitClips(group.items);
   const clips = clipMarks(split, choice);
   return (

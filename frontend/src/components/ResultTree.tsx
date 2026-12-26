@@ -14,12 +14,15 @@ import {
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "@/lib/utils";
+import { useDecideView } from "@/store/decideView";
 import { useAppStore } from "@/store/useAppStore";
 import { MAIN_LIST_EMPTY, MAIN_RESULT_TREE } from "@/testids";
 import { useT } from "@/i18n/useT";
+import { NoneLeft, NoneSimilar } from "./grouping/GoOn";
 import { GroupRow } from "./result/GroupRow";
 import { FileRow } from "./result/FileRow";
 import { ColumnHeaderRow } from "./result/ColumnHeaderRow";
+import { useGroupBy } from "./result/useGroupBy";
 import { useListPlace } from "./result/useListPlace";
 import { useOpenDecideView } from "./result/useOpenDecideView";
 import { useResortAnimation } from "./result/useResortAnimation";
@@ -606,6 +609,7 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
     [vrows, activateIndex, setSelection, setSelectedGroup]
   );
   useListPlace({ scrollRef, allGroups, groups, goToGroup });
+  const groupBy = useGroupBy(scrollRef, vrows[0]?.groupNumber ?? null, goToGroup);
 
   const openDecideView = useOpenDecideView(
     scrollRef,
@@ -843,16 +847,21 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
         onResize={handleColumnResize}
       />
       {vrows.length === 0 && look !== null && filterText.trim() === "" && (
-        <p
+        <div
           data-testid={MAIN_LIST_EMPTY}
-          className="py-16 text-center text-sm text-ink-muted"
+          className="flex flex-col items-center gap-[10px] px-4 py-16 text-center text-sm text-ink-muted"
         >
-          {look.show === "left"
-            ? t("web.tree.none_left", "No group is left to look at.")
-            : look.show === "handled"
-              ? t("web.tree.none_handled", "No group is handled yet.")
-              : t("web.tree.none_similar", "No similar photos in this list.")}
-        </p>
+          {look.show === "left" ? (
+            <NoneLeft
+              onPick={groupBy}
+              onCompare={(way) => void useDecideView.getState().goOnWith(way)}
+            />
+          ) : look.show === "handled" ? (
+            <p>{t("web.tree.none_handled", "No group is handled yet.")}</p>
+          ) : (
+            <NoneSimilar onPick={groupBy} />
+          )}
+        </div>
       )}
       {/* Total height spacer for the virtualizer */}
       <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>

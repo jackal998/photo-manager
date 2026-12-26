@@ -1,6 +1,6 @@
 // What can be done with this group. Each button does the same as its key.
 
-import { enterText, keepAllText } from "@/lib/decide/counts";
+import { enterText, keepAllText, markedTexts } from "@/lib/decide/counts";
 import type { Choice, DecideGroup } from "@/lib/decide/types";
 import { useDecideKeysPanel } from "@/store/decideKeysPanel";
 import { useDecideView } from "@/store/decideView";
@@ -20,17 +20,20 @@ import { useDecideText } from "./useDecideText";
 interface BottomBarProps {
   group: DecideGroup;
   choice: Choice;
+  /** Photos of different moments, and nothing else is open in the group. */
+  isSimilar: boolean;
   /** Null: every file of the group is a video, and those have no close-up. */
   onCloseUp: (() => void) | null;
 }
 
-export function BottomBar({ group, choice, onCloseUp }: BottomBarProps) {
+export function BottomBar({ group, choice, isSimilar, onCloseUp }: BottomBarProps) {
   const { say, render } = useDecideText();
   const isArmed = useDecideView((s) => s.session.isArmed);
   const isCloseUp = useDecideView((s) => s.session.closeUp !== null);
   const { decide, undo, next, previous } = useDecideView.getState();
   const showKeys = useDecideKeysPanel((s) => s.show);
   const canUndo = useCanUndo();
+  const marked = isSimilar ? markedTexts(group, choice) : null;
   return (
     <div className="flex h-[60px] flex-shrink-0 items-center gap-2 border-t border-group-line bg-toolbar px-3">
       <KeyButton
@@ -39,7 +42,7 @@ export function BottomBar({ group, choice, onCloseUp }: BottomBarProps) {
         data-testid={DECIDE_ENTER}
         onClick={() => decide("enter")}
       >
-        {render(enterText(group, choice, isArmed))}
+        {render(marked?.enter ?? enterText(group, choice, isArmed))}
       </KeyButton>
       <KeyButton
         cap="A"
@@ -47,7 +50,7 @@ export function BottomBar({ group, choice, onCloseUp }: BottomBarProps) {
         data-testid={DECIDE_KEEP_ALL}
         onClick={() => decide("keep-all")}
       >
-        {render(keepAllText(group.items))}
+        {render(marked?.keepAll ?? keepAllText(group.items))}
       </KeyButton>
       <span className="min-w-0 flex-1" />
       <KeyButton cap="U" disabled={!canUndo} data-testid={DECIDE_UNDO} onClick={() => undo()}>

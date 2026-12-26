@@ -257,9 +257,17 @@ DECIDE_KEYS_START = "decide-keys-start"
 DECIDE_SUMMARY = "decide-summary"
 DECIDE_SUMMARY_BACK = "decide-summary-back"
 DECIDE_SUMMARY_HANDLED = "decide-summary-handled"
+DECIDE_SUMMARY_GO_ON = "decide-summary-go-on"
+"""On the summary: go on in a wider way of grouping, when that has groups to look at."""
+DECIDE_SIMILAR_NOT_COUNTED = "decide-similar-not-counted"
 
 MAIN_LIST_EMPTY = "main-list-empty"
 """The sentence in the list when one of the two toggles leaves nothing to show."""
+MAIN_GO_ON = "main-go-on"
+"""There, with "Needs your look" on: the same button as DECIDE_SUMMARY_GO_ON."""
+MAIN_GROUP_WIDER = "main-group-wider"
+"""There, with "Similar photos" on: group in a wider way that has such groups."""
+MAIN_SIMILAR_NOT_COUNTED = "main-similar-not-counted"
 
 MAIN_DENSITY_TOGGLE = "main-density-toggle"
 """The segmented Comfortable/Compact control at the right end of the status

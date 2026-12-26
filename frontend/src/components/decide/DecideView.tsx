@@ -23,6 +23,7 @@ import { largePaths, largePicture } from "@/lib/decide/pictures";
 import { choiceIn, type Session } from "@/lib/decide/session";
 import type { DecideGroup } from "@/lib/decide/types";
 import { hasNothingToDo } from "@/lib/needsLook";
+import type { GroupingWay } from "@/lib/regroup";
 import { useDecideKeysPanel } from "@/store/decideKeysPanel";
 import { useDecideView } from "@/store/decideView";
 import { useAppStore } from "@/store/useAppStore";
@@ -94,10 +95,11 @@ interface GroupViewProps {
   open: NonNullable<ReturnType<typeof useOpenGroup>>;
   session: Session;
   index: ListIndex;
+  isSimilar: boolean;
   root: RefObject<HTMLDivElement | null>;
 }
 
-function GroupView({ open, session, index, root }: GroupViewProps) {
+function GroupView({ open, session, index, isSimilar, root }: GroupViewProps) {
   const { group, choice, pictures, bands, large, closeUpPaths } = open;
   const { cursor, opening, listPath } = session;
   const { change, goTo, setCloseUp, picturesVisible } = useDecideView.getState();
@@ -212,7 +214,12 @@ function GroupView({ open, session, index, root }: GroupViewProps) {
           }}
         />
       )}
-      <BottomBar group={group} choice={choice} onCloseUp={canCloseUp ? toggleCloseUp : null} />
+      <BottomBar
+        group={group}
+        choice={choice}
+        isSimilar={isSimilar}
+        onCloseUp={canCloseUp ? toggleCloseUp : null}
+      />
     </div>
   );
 }
@@ -251,8 +258,14 @@ function OpenView() {
     useAppStore.getState().setHandledOnly(true);
     close();
   };
+  const goOn = (way: GroupingWay) => {
+    void useDecideView.getState().goOnWith(way);
+    // The button goes away, and the keys of the group are read here.
+    root.current?.focus();
+  };
   const group: DecideGroup | null = open?.group ?? null;
   const inList = group === null ? undefined : index.find(group.group_number);
+  const isSimilar = inList !== undefined && hasNothingToDo(inList);
   return (
     <div
       ref={root}
@@ -274,17 +287,17 @@ function OpenView() {
         message={session.note ?? session.message}
         left={index.left}
         round={session.round}
-        isSimilar={inList !== undefined && hasNothingToDo(inList)}
+        isSimilar={isSimilar}
         handled={index.handled}
         onSeeHandled={seeHandled}
       />
       {open === null ? (
         <>
-          <Summary index={index} round={session.round} onSeeHandled={seeHandled} />
+          <Summary index={index} round={session.round} onSeeHandled={seeHandled} onGoOn={goOn} />
           <SummaryKeys root={root} />
         </>
       ) : (
-        <GroupView open={open} session={session} index={index} root={root} />
+        <GroupView open={open} session={session} index={index} isSimilar={isSimilar} root={root} />
       )}
       <KeysPanel />
     </div>

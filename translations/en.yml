@@ -546,6 +546,21 @@ web:
     look_alikes_and_bursts: "Look-alikes and bursts"
     look_alikes_and_bursts_in_text: "look-alikes and bursts"
     look_alikes_and_bursts_help: "Also photos that look different but were taken together: in a burst, or after the camera moved a little."
+    # When no group is left in one way of grouping: the button to a wider one. {w} is a way.
+    go_on_singular: "Go on with {w}: 1 more group to look at"
+    go_on_plural: "Go on with {w}: {n} more groups to look at"
+    not_counted_singular: "1 group of similar photos is not counted here. Nothing has to be done in it."
+    not_counted_plural: "{n} groups of similar photos are not counted here. Nothing has to be done in them."
+    # The same places, when the wider way asks nothing: the user is done and may go on.
+    may_go_on: "You can stop here. If you like, go on: more photos that were taken together then share a group, so you can compare them and choose yourself."
+    # After it, unless one of those groups holds a copy that nobody has marked.
+    may_go_on_all_kept: "The app suggests to keep them all."
+    compare_singular: "Go on with {w}: 1 new group of similar photos"
+    compare_plural: "Go on with {w}: {n} new groups of similar photos"
+    # After web.tree.none_similar, with the button below it.
+    wider_similar_singular: "With {w} there is 1 group."
+    wider_similar_plural: "With {w} there are {n} groups."
+    group_by: "Group {w}"
   # The single-slot undo toast (#878 slice G). Open questions Q5 put this in
   # place of a confirm dialog on "Keep best · delete rest", so this copy is the
   # only account the user gets of what a bulk write just did — and the locked
@@ -1228,7 +1243,7 @@ web:
     # The list with one of the status-strip switches on and nothing to show.
     none_left: "No group is left to look at."
     none_handled: "No group is handled yet."
-    none_similar: "No similar photos in this list."
+    none_similar: "No similar photos in this grouping."
   # DeleteConfirmDialog's two remaining hardcoded branches (web audit fix 6 —
   # the patternSummary branch above was already translated).
   delete_confirm:
@@ -1292,6 +1307,8 @@ web:
     message:
       nothing_yet: "Nothing is marked until you press Enter."
       similar: "Taken at different moments. Nothing has to be done here."
+      # On the first group after web.grouping.compare_plural.
+      regrouped_similar: "Now grouping {w}. No mark changed. Nothing to do here."
       split: "Group {g}: {kept} kept, {marked} marked for delete."
       all_kept: "Group {g}: all {kept} kept, none marked."
       none_kept: "Group {g}: no file kept, {marked} marked for delete."

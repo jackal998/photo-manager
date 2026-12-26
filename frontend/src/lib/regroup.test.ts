@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Group, RegroupedResponse } from "../api/types";
-import { closedAfter, fileAfter, inOtherWay } from "./regroup";
+import { closedAfter, fileAfter, inOtherWay, newSimilar } from "./regroup";
 
 const group = (group_number: number, ...names: string[]) =>
   ({
@@ -50,6 +50,21 @@ describe("the list in the other way", () => {
     ["two groups have one number", WIDE, { ...toStrict, groups: [group(2, "c", "d"), group(2, "e", "f")] }],
   ])("does not guess when %s", (_, groups, answer) => {
     expect(inOtherWay(groups, answer)).toBeNull();
+  });
+});
+
+describe("the groups that only the wider way brings together", () => {
+  const similar = (number: number, ...names: string[]) =>
+    ({ ...group(number, ...names), question: null, other_moments: true }) as Group;
+  const numbers = (now: readonly Group[], wider: readonly Group[]) =>
+    newSimilar(now, wider, "high").map((g) => g.group_number);
+
+  it("are those with files of two groups, or with a file that had none", () => {
+    const now = [group(1, "a", "b"), group(2, "c", "d"), group(3, "e", "f")];
+    const wider = [similar(1, "a", "b", "c", "d"), similar(2, "e", "f"), similar(3, "x", "y")];
+    expect(numbers(now, wider)).toEqual([1, 3]);
+    expect(numbers(now, [similar(1, "e", "f", "x")])).toEqual([1]);
+    expect(numbers(now, [similar(1, "x", "e", "f")])).toEqual([1]);
   });
 });
 

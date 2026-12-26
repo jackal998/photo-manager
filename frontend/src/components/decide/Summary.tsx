@@ -2,13 +2,21 @@
 
 import { useMemo, type ReactNode } from "react";
 
+import { GoOnToCompare, GoOnToLook, SimilarNotCounted } from "@/components/grouping/GoOn";
 import { summarize, summaryValueText } from "@/lib/decide/counts";
 import { toDecideGroup, type ListIndex, type Round } from "@/lib/decide/listIndex";
 import { deleteTotals } from "@/lib/deleteTotals";
 import { formatBytes } from "@/lib/format";
+import type { GroupingWay } from "@/lib/regroup";
 import { useAppStore } from "@/store/useAppStore";
 import { useDecideView } from "@/store/decideView";
-import { DECIDE_SUMMARY, DECIDE_SUMMARY_BACK, DECIDE_SUMMARY_HANDLED } from "@/testids";
+import {
+  DECIDE_SIMILAR_NOT_COUNTED,
+  DECIDE_SUMMARY,
+  DECIDE_SUMMARY_BACK,
+  DECIDE_SUMMARY_GO_ON,
+  DECIDE_SUMMARY_HANDLED,
+} from "@/testids";
 import { Keycap, MarkSign } from "./parts";
 import { useDecideText } from "./useDecideText";
 
@@ -29,9 +37,10 @@ interface SummaryProps {
   index: ListIndex;
   round: Round;
   onSeeHandled: () => void;
+  onGoOn: (way: GroupingWay) => void;
 }
 
-export function Summary({ index, round, onSeeHandled }: SummaryProps) {
+export function Summary({ index, round, onSeeHandled, onGoOn }: SummaryProps) {
   const { say, render } = useDecideText();
   const close = useDecideView((s) => s.close);
   const groups = useAppStore((s) => s.manifest.groups);
@@ -81,7 +90,13 @@ export function Summary({ index, round, onSeeHandled }: SummaryProps) {
         {toDelete > 0 && (
           <p className="text-[14px] leading-[22px]">{say("summary.note", { n: toDelete })}</p>
         )}
-        <div className="flex gap-2">
+        {round === "left" && (
+          <SimilarNotCounted
+            testid={DECIDE_SIMILAR_NOT_COUNTED}
+            className="text-[14px] leading-[22px]"
+          />
+        )}
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
             data-testid={DECIDE_SUMMARY_BACK}
@@ -91,6 +106,9 @@ export function Summary({ index, round, onSeeHandled }: SummaryProps) {
             {say("summary.back")}
             <Keycap>Esc</Keycap>
           </button>
+          {round === "left" && (
+            <GoOnToLook testid={DECIDE_SUMMARY_GO_ON} onPick={onGoOn} />
+          )}
           <button
             type="button"
             data-testid={DECIDE_SUMMARY_HANDLED}
@@ -100,6 +118,13 @@ export function Summary({ index, round, onSeeHandled }: SummaryProps) {
             {say("summary.see_handled")}
           </button>
         </div>
+        {round === "left" && (
+          <GoOnToCompare
+            testid={DECIDE_SUMMARY_GO_ON}
+            onPick={onGoOn}
+            className="items-start"
+          />
+        )}
       </div>
     </div>
   );
