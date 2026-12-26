@@ -13,8 +13,10 @@ from scanner.look_alikes import look_alike_groups
 # Owned here since A5: the only user is the fresh temp DB write in
 # write_manifest, where nothing can be locked yet. Every other decision write
 # goes through ManifestTxn.write_decisions (infrastructure/manifest_repository.py).
-_UPDATE_DECISION_SQL = """
-UPDATE migration_manifest SET user_decision = ? WHERE source_path = ?
+# It runs after decision_log.snapshot_paths, as ROWS_OF_PATH needs: by source_path alone
+# each of 20,000 marks read all 40,000 rows, 200 s in a scan of that size.
+_UPDATE_DECISION_SQL = f"""
+UPDATE migration_manifest SET user_decision = :decision WHERE {decision_log.ROWS_OF_PATH}
 """
 
 _DDL = """
@@ -216,7 +218,7 @@ def write_manifest(
             if decisions:
                 conn.executemany(
                     _UPDATE_DECISION_SQL,
-                    [(v, k) for k, v in decisions.items()],
+                    [{"decision": v, "path": k} for k, v in decisions.items()],
                 )
             if lock_states:
                 conn.executemany(
