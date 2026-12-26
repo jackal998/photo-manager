@@ -39,8 +39,10 @@ const DECISIONS: readonly DecisionValue[] = ["", "ignore", "delete"];
  * One row per file. Some lists hold a file in two rows; a mark or a lock on
  * either holds for the file, as on the server.
  */
-export function onePerFile(items: readonly FileRow[]): FileRow[] {
-  const byPath = new Map<string, FileRow>();
+export function onePerFile<Row extends Pick<FileRow, "file_path" | "user_decision" | "is_locked">>(
+  items: readonly Row[]
+): Row[] {
+  const byPath = new Map<string, Row>();
   for (const row of items) {
     const other = byPath.get(row.file_path);
     const isStronger =

@@ -73,6 +73,9 @@ export interface FileRow {
   /** The same value on a still and a clip of one Live Photo capture, only when
    *  the group holds both. */
   live_capture?: string | null;
+  /** A clip: a photo of it in its folder was skipped. It is in no list any more, but it
+   *  stays on the disk. */
+  photo_skipped?: boolean;
 }
 
 /** PR-3 — the auto-select confirm threshold: a group with a row below it needs
@@ -92,6 +95,9 @@ export interface Group {
   items: FileRow[];
   /** The user has decided this group (Keep best, Keep all, Done as marked). */
   handled?: boolean;
+  /** Not from the server: the window has changed which files are in the group, so what
+   *  "Keep best" would do is not known until the list is read (lib/patchGroups.ts). */
+  isSuggestionOld?: boolean;
 }
 
 export interface ManifestResponse {
@@ -305,6 +311,8 @@ export interface RemoveRequest {
   manifest_path: string;
   file_paths: string[];
   confirmed_locked?: string[];
+  /** They stay in the review without their delete mark: the clips of skipped photos. */
+  unmark?: string[];
 }
 
 export interface RemoveResult {
@@ -320,6 +328,12 @@ export interface RestoreRequest {
   confirmed_locked?: string[];
   /** Rows that were locked before the skip: they come back locked (#1007). */
   relock?: string[];
+  /** Rows that come back without their delete mark: clips of photos that stay by now. One
+   *  that is still in the review loses its mark, and is not in `file_paths`. */
+  unmark?: string[];
+  /** Clips that the skip had freed: they get their delete mark back. One that is still in
+   *  the review is not in `file_paths`. */
+  mark?: string[];
 }
 
 export interface RestoreResult {
@@ -427,6 +441,8 @@ export interface BulkDecideRequest {
 export interface BulkDecideResult {
   matched: number;
   affected_paths: string[];
+  /** Clips that lost their delete mark, because their photo is kept or skipped. */
+  freed_clips?: string[];
   /** "decision" | "lock" | "unlock" — the action that was applied (or would be applied in preview mode). */
   action_applied: string;
   /** The whole list after the write; empty when `changed` is given. */

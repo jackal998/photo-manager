@@ -9,6 +9,7 @@ import { useAppStore } from "@/store/useAppStore";
 import { DECIDE_GROUP, DECIDE_MESSAGE, LOCK_CONFIRM_BTN_UNLOCK_APPLY } from "@/testids";
 import {
   broken,
+  changeServer,
   group,
   leaveServer,
   letThrough,
@@ -158,6 +159,64 @@ describe("a group before the open one has left the list", () => {
     act(() => useDecideView.getState().open(null));
     press("p");
     expect(openGroup()).toBe("4");
+  });
+});
+
+describe("the suggestion was for other files", () => {
+  const left = () => [
+    group(1, [row("1-2.jpg", { suggestion: "keep" }), row("1-3.jpg")]),
+    group(2),
+  ];
+  /** The window took the best copy out itself, and has not read the list since. */
+  const notRead = () => {
+    const [first, second] = left();
+    const items = first.items.map((one) => ({ ...one, suggestion: null }));
+    return [{ ...first, items, isSuggestionOld: true }, second];
+  };
+
+  it("Enter marks nothing and says so, and works when the list has been read", async () => {
+    await show(notRead(), 1);
+    changeServer(left());
+    press("Enter");
+    expect(message()).toContain("its best copy is being worked out again. Nothing was marked.");
+    await wait();
+    expect([openGroup(), shownMarks(2), savedMarks(1)]).toEqual(["1", "kd", "?"]);
+    // The pictures show another choice now: Enter waits for a look at it.
+    press("Enter");
+    await wait();
+    expect(savedMarks(1)).toBe("?");
+    await look();
+    press("Enter");
+    await wait();
+    expect(savedMarks(1)).toBe("kd");
+  });
+
+  it("while the list cannot be read, Enter saves what the user chose himself", async () => {
+    await show(notRead(), 1);
+    server.isUnreadable = true;
+    changeServer(left());
+    press("Enter");
+    await wait();
+    expect(savedMarks(1)).toBe("?");
+    press("1");
+    press("Enter");
+    await wait();
+    expect(savedMarks(1)).toBe("dk");
+  });
+
+  it("Undo does not bring back the choice made with a file that has gone", async () => {
+    await show([group(1, 3), group(2)], 1);
+    press("@", { code: "Digit2", shiftKey: true }); // keep only the second
+    expect(shownMarks(3)).toBe("dkd");
+    press("Enter");
+    await look();
+    const others = [row("1-1.jpg", { suggestion: "keep" }), row("1-3.jpg")];
+    const marked = others.map((one) => ({ ...one, user_decision: "delete" as const }));
+    changeServer([group(1, marked, true), group(2)]);
+    await act(() => useAppStore.getState().readSuggestions());
+    press("u");
+    await look();
+    expect([openGroup(), shownFiles(), shownMarks(2)]).toEqual(["1", "1-1 1-3", "kd"]);
   });
 });
 

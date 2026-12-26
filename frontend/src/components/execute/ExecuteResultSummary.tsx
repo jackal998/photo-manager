@@ -18,9 +18,28 @@ export interface ExecuteResultSummaryProps {
   /**
    * Each element is a [path, reason] pair. `reason` is the decoded winerror
    * reason (infrastructure/winerror_reasons.py) when the OS error carried a
-   * known code, else the raw exception message.
+   * known code, else the raw exception message; or one of the
+   * keys that `reasonText` knows.
    */
   failed: [string, string][];
+}
+
+/** The words for why a clip was left (core/app_service/live_clips.py); others as they are. */
+function reasonText(reason: string, t: ReturnType<typeof useT>): string {
+  switch (reason) {
+    case "clip_photo_not_deleted":
+      return t(
+        "web.execute_dialog.reason.clip_photo_not_deleted",
+        "A photo of this Live Photo stays, so its clip was kept too."
+      );
+    case "clip_photo_not_recorded":
+      return t(
+        "web.execute_dialog.reason.clip_photo_not_recorded",
+        "The photo of this Live Photo was deleted, but the list could not be updated. The next Execute will delete the clip."
+      );
+    default:
+      return reason;
+  }
 }
 
 export function ExecuteResultSummary({
@@ -70,7 +89,7 @@ export function ExecuteResultSummary({
           <ul className="mt-1 list-disc pl-5 text-danger-warm">
             {failed.map(([path, reason]) => (
               <li key={path} className="break-all">
-                {path} — {reason}
+                {path} — {reasonText(reason, t)}
               </li>
             ))}
           </ul>

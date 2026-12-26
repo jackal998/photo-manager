@@ -202,7 +202,15 @@ export function Toast() {
           { count: toast.lockedCount }
         )
       : null;
-  const note = leftCount > 0 ? changedNote : lockedNote;
+  // The clips of skipped photos are still in the list, so they are not in the sentence.
+  const freedCount = toast.freedCount ?? 0;
+  const freedNote =
+    freedCount === 1
+      ? t("web.toast.clips_freed_singular", "1 clip no longer marked for delete")
+      : t("web.toast.clips_freed_plural", "{count} clips no longer marked for delete", {
+          count: freedCount,
+        });
+  const note = leftCount > 0 ? changedNote : freedCount > 0 ? freedNote : lockedNote;
 
   return (
     // Bottom-centre, ABOVE the 30px status strip rather than over it — the

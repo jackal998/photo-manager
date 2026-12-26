@@ -177,6 +177,22 @@ describe("locked files", () => {
     expect(message()).toContain("1 locked file not changed.");
   });
 
+  it("Unlocked only marks nothing when the kept file is locked and marked for delete", async () => {
+    const [best, ...others] = withLock()[0].items;
+    const marked = { ...best, is_locked: true, user_decision: "delete" as const };
+    const free = others.map((one) => ({ ...one, is_locked: false }));
+    await show([group(1, [marked, ...free]), group(2)]);
+    press("!", { code: "Digit1", shiftKey: true }); // keep only the first
+    expect(shownMarks(3)).toBe("kdd");
+    press("Enter");
+    await wait();
+    await click(LOCK_CONFIRM_BTN_UNLOCKED_ONLY);
+    await wait();
+    expect(server.decided).toEqual([]);
+    expect(savedMarks(1)).toBe("?");
+    expect(message()).toContain("Group 1 could not be saved: a file in it is locked.");
+  });
+
   it("Unlock & Apply marks it", async () => {
     await show(withLock());
     press("Enter");

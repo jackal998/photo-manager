@@ -1101,6 +1101,55 @@ class TestPostRestore:
         assert _read_is_locked(manifest, str(f1)) is True
         assert _read_is_locked(manifest, str(f2)) is False
 
+    def test_undo_of_a_skip_unmarks_the_row_it_names(self, client_with_roots, tmp_path):
+        """R-REVIEW-7 through HTTP: only the named row loses its delete mark."""
+        client, root = client_with_roots
+        manifest, (f1, f2) = self._locked_skipped_manifest(tmp_path)
+        paths = [str(f1), str(f2)]
+        body = {"manifest_path": str(manifest), "file_paths": paths}
+        client.post("/api/restore", json={**body, "confirmed_locked": paths})
+        marks = [{"file_path": path, "decision": "delete"} for path in paths]
+        client.patch(
+            "/api/decision", json={"manifest_path": str(manifest), "decisions": marks}
+        )
+        client.post("/api/remove", json=body)
+
+        resp = client.post("/api/restore", json={**body, "unmark": [str(f1)]})
+
+        assert resp.status_code == 200, resp.text
+        [group] = resp.json()["groups"]
+        back = {item["file_path"]: item["user_decision"] for item in group["items"]}
+        assert back == {str(f1): "", str(f2): "delete"}
+
+    def test_skip_frees_the_named_clip_and_its_undo_marks_it_again(self, client_with_roots, tmp_path):
+        """R-REVIEW-7 through HTTP: ``unmark`` on the skip, ``mark`` on its undo. The
+        clip stays in the review all the time; a path outside the roots is refused."""
+        client, root = client_with_roots
+        manifest, (photo, clip) = self._locked_skipped_manifest(tmp_path)
+        both = [str(photo), str(clip)]
+        named = {"manifest_path": str(manifest)}
+        client.post("/api/restore", json={**named, "file_paths": both, "confirmed_locked": both})
+        marks = [{"file_path": path, "decision": "delete"} for path in both]
+        client.patch("/api/decision", json={**named, "decisions": marks})
+
+        def saved_mark() -> str:
+            with sqlite3.connect(str(manifest)) as conn:
+                return conn.execute(
+                    "SELECT user_decision FROM migration_manifest WHERE source_path = ?", (str(clip),)
+                ).fetchone()[0]
+
+        body = {**named, "file_paths": [str(photo)]}
+        outside = str(tmp_path.parent / "elsewhere.mov")
+        assert client.post("/api/remove", json={**body, "unmark": [outside]}).status_code == 403
+        skipped = client.post("/api/remove", json={**body, "unmark": [str(clip)]})
+        assert (skipped.status_code, skipped.json()["removed"]) == (200, 1)
+        assert (saved_mark(), _read_outcome(manifest, str(clip))) == ("", "")
+
+        assert client.post("/api/restore", json={**body, "mark": [outside]}).status_code == 403
+        undone = client.post("/api/restore", json={**body, "mark": [str(clip)]})
+        assert undone.status_code == 200, undone.text
+        assert saved_mark() == "delete"
+
     def test_missing_manifest_returns_404(self, client_with_roots, tmp_path):
         client, root = client_with_roots
         resp = client.post("/api/restore", json={

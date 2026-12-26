@@ -179,6 +179,7 @@ def _build_file_row(
     same_file: bool = False,
     suggestion: str | None = None,
     live_capture: str | None = None,
+    photo_skipped: bool = False,
 ) -> dict[str, Any]:
     """Build a FileRow dict for one PhotoRecord."""
     action = record.action or ""
@@ -244,6 +245,7 @@ def _build_file_row(
         "same_file_as_ref": same_file,
         "suggestion": suggestion,
         "live_capture": live_capture,
+        "photo_skipped": photo_skipped,
     }
 
 
@@ -276,7 +278,12 @@ def _suggestions(items: list[Any]) -> dict[str, str]:
     """What "Keep best" would do to this group: path to "keep" or "delete". A file it
     leaves alone is absent."""
     keepers, deletes = best_copy_plan(items)
-    return {**dict.fromkeys(deletes, "delete"), **dict.fromkeys(keepers, "keep")}
+    plan = {**dict.fromkeys(deletes, "delete"), **dict.fromkeys(keepers, "keep")}
+    for record in items:
+        # Its photo stays on the disk, and must not lose its clip (R-REVIEW-7).
+        if getattr(record, "photo_skipped", False) and plan.get(record.file_path) == "delete":
+            del plan[record.file_path]
+    return plan
 
 
 def _live_captures(items: list[Any]) -> set[str]:
@@ -344,6 +351,7 @@ def serialize_groups(groups: list[Any]) -> list[dict[str, Any]]:
                 _other_picture(record, ref), _same_file(record, ref),
                 suggestions.get(record.file_path),
                 record.content_identifier if live_captures and record.content_identifier in live_captures else None,
+                getattr(record, "photo_skipped", False),
             )
             for record in items_list
         ]

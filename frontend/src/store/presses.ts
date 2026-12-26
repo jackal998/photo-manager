@@ -15,6 +15,7 @@
 import { ApiConflictError } from "../api/client";
 import type { Group } from "../api/types";
 import { filesNotSaved } from "../lib/apiErrorText";
+import { clipsLeftWith } from "../lib/clipsInList";
 import { accumulateConfirmed } from "../lib/confirmedLocks";
 import { NOT_LOADED, textOf, type ListOnScreen, type ListWrite } from "./listOnScreen";
 import { areIn, foundIn, type Found } from "./pressInList";
@@ -65,6 +66,10 @@ export interface Presses {
   /** Count a press that is not sent here. */
   next(): number;
   last(): number;
+  /** A decision for a group that cannot be made now: nothing is sent, and it is told. */
+  cannot(press: { list: string; files: readonly string[]; name: string; error: unknown }): void;
+  /** All is as this press wants it: nothing is sent, and older messages go. */
+  alreadySo(list: string): void;
   /** Ask the user, about this or (null) in a dialog of its own. */
   ask(question: LockConflict | null, also?: (state: AppStore) => void): true;
 }
@@ -117,6 +122,38 @@ export const aboutFiles = (
   notSaved: stoppedByLock(filesNotSaved(files.length)),
 });
 
+/**
+ * What an answer to Execute's question sends. A photo that is left out for its lock
+ * stays, so a clip that was marked with it is left out too.
+ */
+export function answeredExecute(
+  { paths: locked, originalPaths, agreed }: LockConflict,
+  isUnlocking: boolean,
+  groups: readonly Group[]
+) {
+  const scope = originalPaths ?? [];
+  if (isUnlocking) return { scopePaths: scope, confirmedLocked: locked, agreed };
+  const lockedOnes = new Set(locked);
+  const left = new Set([...locked, ...clipsLeftWith(groups, lockedOnes)]);
+  return { scopePaths: scope.filter((path) => !left.has(path)), agreed };
+}
+
+/**
+ * What an answer to the question about marks, about a Skip or about its Undo sends
+ * (`setDecisions`, `removeFromList`, `restoreToReview`): the files that the user has
+ * chosen. Their clips go along again by themselves, except the locked ones when only the
+ * unlocked files are to change.
+ */
+export function answeredMarks(question: LockConflict, isUnlocking: boolean) {
+  const { paths: locked, originalPaths, clipPaths = [], pendingDecision = "" } = question;
+  const left = new Set(isUnlocking ? clipPaths : [...clipPaths, ...locked]);
+  return {
+    paths: (originalPaths ?? []).filter((path) => !left.has(path)),
+    decision: pendingDecision,
+    opts: isUnlocking ? { confirmedLocked: [...locked] } : { leftForLock: [...locked] },
+  };
+}
+
 /** Nobody has answered it: what it was about is not saved. The caller tells that. */
 function closeQuestion({ execute }: AppStore): void {
   execute.lockConflict = null;
@@ -152,6 +189,11 @@ export function createPresses(set: ImmerSetFn, listOnScreen: ListOnScreen): Pres
   const messages = createPressMessages();
 
   const next = () => (last += 1);
+  /** An error of an earlier press must not stand next to this one (#718). */
+  function startAgain(state: AppStore, list: string): void {
+    messages.startAgain(state, list, state.execute.lockConflict);
+    closeQuestion(state);
+  }
   const hasSome = ({ sets }: Sent, files: readonly string[]) =>
     files.length > 0 && files.some((file) => sets().has(file));
 
@@ -202,7 +244,7 @@ export function createPresses(set: ImmerSetFn, listOnScreen: ListOnScreen): Pres
     const sent = unsaved.filter((other) => other.sentTo !== undefined);
     const sure = own.left.filter((file) => !isSetBy(sent, file));
     const left = sure.length > 0 ? sure : own.left;
-    const inList = foundIn(groups, args, left, own.sentTo);
+    const inList = foundIn(groups, args, left, own.sentTo, own.left);
     const neverLeft: Found = inList === "here" ? "no need" : "not here";
     return { found: own.sentTo !== undefined ? inList : neverLeft, left };
   }
@@ -263,6 +305,10 @@ export function createPresses(set: ImmerSetFn, listOnScreen: ListOnScreen): Pres
   /** Only the list can say what became of a press without an answer. */
   async function lookAgain<T>(args: Press<T>, own: Sent, error: unknown): Promise<Outcome> {
     const { list, undoId, isUndo, change, failed, tell } = args;
+    // The list could not be read before it, so it never went out. The screen is without it
+    // already, and older marks can be back there: do not wait for one more read.
+    const isUnsent = own.sentTo === undefined;
+    if (isUnsent && tell?.(error, "not known") !== true) say(args, own, "not known", error);
     let wasRead = () => {};
     const read = new Promise<void>((resolve) => (wasRead = resolve));
     const stop = listOnScreen.onceRead({
@@ -330,7 +376,11 @@ export function createPresses(set: ImmerSetFn, listOnScreen: ListOnScreen): Pres
   async function send<T>(args: Press<T>): Promise<Outcome> {
     const mine = next();
     const { list, files, sets = () => [], ask, failed, pressed, isTail = false } = args;
-    if (!isTail && args.isUndo !== true && files.length > 0) touch(list, files, args);
+    if (!isTail && args.isUndo !== true && files.length > 0) {
+      const { undoId, isDecision } = args;
+      const action = undoId === undefined ? undefined : { undoId, shown: listOnScreen.shown() };
+      touch(list, files, { action, isDecision });
+    }
     let mySets: ReadonlySet<string> | undefined;
     const own: Sent = {
       at: mine,
@@ -355,11 +405,7 @@ export function createPresses(set: ImmerSetFn, listOnScreen: ListOnScreen): Pres
           return args.send(groups, ...undo);
         },
         pressed: (state) => {
-          // An error of an earlier press must not stand next to this one (#718).
-          if (!isTail) {
-            messages.startAgain(state, list, state.execute.lockConflict);
-            closeQuestion(state);
-          }
+          if (!isTail) startAgain(state, list);
           pressed?.(state);
         },
       });
@@ -385,6 +431,15 @@ export function createPresses(set: ImmerSetFn, listOnScreen: ListOnScreen): Pres
     send,
     next,
     last: () => last,
+    cannot({ list, files, name, error }) {
+      next();
+      touch(list, files, { isDecision: true });
+      set((state) => {
+        startAgain(state, list);
+        messages.say(state, { about: {}, list, said: "not saved", name, error });
+      });
+    },
+    alreadySo: (list) => set((state) => startAgain(state, list)),
     ask(question, also) {
       next();
       // Asked before anything was sent. The other questions are about a press that was.

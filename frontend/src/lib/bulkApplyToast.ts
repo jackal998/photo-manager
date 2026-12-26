@@ -51,7 +51,8 @@ export function bulkApplyToast(
   confirmed: readonly string[],
   lockedCount: number
 ): Omit<UndoToast, "id"> | null {
-  const written = new Set(result.affected_paths);
+  const freed = new Set(result.freed_clips);
+  const written = new Set([...result.affected_paths, ...freed]);
   const named = new Set(confirmed);
   let snapshot: KeepBestSnapshotRow[] = [];
   for (const group of before) {
@@ -61,6 +62,7 @@ export function bulkApplyToast(
         file_path: row.file_path,
         decision: row.user_decision,
         locked: row.is_locked || named.has(row.file_path),
+        ...(freed.has(row.file_path) ? { made: "" } : {}),
       });
     }
   }

@@ -23,6 +23,7 @@ from typing import Any
 
 from core.app_service.action_resolve import resolve_matched_paths
 from core.app_service.gc_pause import no_garbage_collection
+from core.app_service.live_clips import clips_left_with_photos, clips_to_free
 from core.app_service.lock_gate import apply_gated_writes, verdict_from_named
 from core.app_service.path_safety import files_under_roots
 from core.app_service.review_view import file_state, list_state, serialize_groups
@@ -193,7 +194,11 @@ def bulk_decide(
     -------
     dict with keys:
         - ``matched``: int — number of paths in the affected set.
-        - ``affected_paths``: list[str] — the path strings.
+        - ``affected_paths``: list[str] — the path strings. Without the clips of Live
+          Photos that stay with a photo the pattern found as well (R-REVIEW-7); a
+          preview has them all.
+        - ``freed_clips``: list[str] — clips that lost their delete mark, because the
+          action keeps or skips their photo (R-REVIEW-7); absent on preview.
         - ``action_applied``: ``"decision"`` | ``"lock"`` | ``"unlock"``.
         - ``changed``: ``{file_path, decision, locked}`` of every file the write
           changed, when nothing else differs from what the caller shows; else None.
@@ -271,17 +276,32 @@ def bulk_decide(
     # VM was loaded. The three modes: a non-empty confirmed_locked unlocks the
     # named rows, skip_locked narrows to the unlocked subset, and neither
     # refuses with 409 (the primitive counts matched_total = len(safe)).
+    # The clip of a photo that this keeps or skips is written in the same transaction,
+    # and a locked one is gated like the files the pattern found.
     repo = ManifestRepository()
+    freed: list[str] = []
     if kind in ("lock", "unlock"):
         repo.batch_update_lock_state(manifest_path, {p: lock_value for p in safe}, verb="bulk_lock")
     else:
-        writes = [DecisionWrite(path=p, decision=decision_value) for p in safe]
         with repo.write_txn(manifest_path, verb="bulk_decide") as tx:
-            safe = apply_gated_writes(tx, writes, verdict, named=named)
+            left = tx.locked_paths() if skip_locked else set()
+            if decision_value == "delete":
+                staying = clips_left_with_photos(groups_objs, set(safe), left)
+                safe = [p for p in safe if p not in staying]
+            else:
+                freed = clips_to_free(groups_objs, {p for p in safe if p not in left})
+                if allowed_roots:
+                    freed = files_under_roots(freed, allowed_roots)
+            writes = [DecisionWrite(path=p, decision=decision_value) for p in safe]
+            writes += [DecisionWrite(path=p, decision="") for p in freed]
+            written = set(apply_gated_writes(tx, writes, verdict, named=named))
+        safe = [p for p in safe if p in written]
+        freed = [p for p in freed if p in written]
 
     return {
         "matched": len(safe),
         "affected_paths": safe,
+        "freed_clips": freed,
         "action_applied": action_applied,
         **_answer(vm, manifest_path, shown_state),
     }
