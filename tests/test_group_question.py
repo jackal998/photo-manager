@@ -14,7 +14,7 @@ import pytest
 from core.app_service.review_view import serialize_groups
 from core.models import PhotoGroup, PhotoRecord
 from core.services.auto_select import SMALLER_COPY_REASON
-from core.services.group_question import has_other_moments, open_question
+from core.services.group_question import has_other_moments, is_settled_by, least_sure, open_files
 
 NOON = datetime(2026, 4, 1, 12, 0, 0)
 LATER = NOON + timedelta(seconds=7)
@@ -99,9 +99,9 @@ def test_a_picture_that_only_a_burst_brought_in_raises_no_question():
     best = replace(BEST, content_group_id="a", shot_date=None)
     near = _similar("b.jpg", LATER, content_group_id="b")
     first = _file("c.jpg", NOON, content_group_id="b")
-    assert open_question([best, near, first], set()) is None
+    assert open_files([best, near, first], set()) == {}
     # Beside its own near twin without a date it is one again.
-    assert open_question([best, near, replace(first, shot_date=None)], set()) == "medium"
+    assert least_sure(open_files([best, near, replace(first, shot_date=None)], set())) == "medium"
 
 
 def test_the_clip_of_a_live_photo_is_no_second_moment():
@@ -120,7 +120,7 @@ def test_a_mark_never_moves_the_group(marked):
 
 def test_the_least_sure_file_names_the_level():
     low = _similar("c.jpg", None, match_confidence="low")
-    assert open_question([BEST, _similar("b.jpg", None), low], set()) == "low"
+    assert least_sure(open_files([BEST, _similar("b.jpg", None), low], set())) == "low"
 
 
 def test_every_pair_counts_not_only_the_first_file():
@@ -130,3 +130,29 @@ def test_every_pair_counts_not_only_the_first_file():
 
 def test_photos_that_leave_do_not_count_as_moments():
     assert has_other_moments([BEST, _similar("b.jpg", LATER)], {"/p/b.jpg"}) is False
+
+
+# ------------------------------------------- does taking the suggestion settle it?
+
+SMALL = _similar("small.jpg", None, reason=SMALLER_COPY_REASON, score=0.1)
+
+
+def _settles(*records: PhotoRecord) -> bool:
+    [group] = serialize_groups([PhotoGroup(group_number=1, items=list(records))])
+    return group["suggestion_settles"]
+
+
+def test_a_group_whose_only_open_file_goes_is_settled_by_the_suggestion():
+    assert _settles(BEST, SMALL) is True
+    assert _settles(BEST, _similar("later.jpg", LATER), SMALL) is True
+
+
+@pytest.mark.parametrize("taken", [None, NOON], ids=["no date", "the same moment"])
+def test_a_file_that_stays_with_its_question_is_never_taken_unseen(taken):
+    """A decided group asks no more, so the question about this file would be lost."""
+    assert _settles(BEST, _similar("other.jpg", taken), SMALL) is False
+
+
+def test_a_group_without_a_question_has_nothing_to_settle():
+    assert _settles(BEST, _file("b.jpg", LATER, "EXACT", match_confidence="high")) is False
+    assert _settles(BEST, _similar("b.jpg", LATER)) is False

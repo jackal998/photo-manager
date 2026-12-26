@@ -67,11 +67,11 @@ def _is_open(record: Any, deletes: Collection[str], beside: Mapping[str, _Moment
     return not others or not all(_is_other_moment(own, taken) for taken in others)
 
 
-def open_question(
+def open_files(
     records: Collection[Any], deletes: Collection[str], live_clips: Collection[str] = ()
-) -> str | None:
-    """How unsure the app is about the least sure file it asks about: ``"low"``,
-    ``"medium"``, or None when nothing is open.
+) -> dict[str, str]:
+    """The files that the user has something to decide about, with how unsure the app is
+    about each: ``"low"`` or ``"medium"``. Empty when nothing is open.
 
     Marks are not read: one mark must not move the group to another list.
 
@@ -92,16 +92,31 @@ def open_question(
     ]
     asked = [(level, record) for level, record in asked if level in _ASKED]
     if not asked:
-        return None
+        return {}
     # Pictures that only a burst or a moved camera brought together look different.
     beside: dict[str | None, dict[str, _Moment | None]] = defaultdict(dict)
     for record in records:
         if record.file_path not in deletes and record.file_path not in live_clips:
             beside[record.content_group_id][record.file_path] = _moment(record)
-    open_levels = {
-        level for level, record in asked if _is_open(record, deletes, beside[record.content_group_id])
+    return {
+        record.file_path: level
+        for level, record in asked
+        if _is_open(record, deletes, beside[record.content_group_id])
     }
-    return next((level for level in _ASKED if level in open_levels), None)
+
+
+def least_sure(open_levels: Mapping[str, str]) -> str | None:
+    """The level of the least sure one of these ``open_files``, None when there is none."""
+    return next((level for level in _ASKED if level in open_levels.values()), None)
+
+
+def is_settled_by(deletes: Collection[str], open_levels: Mapping[str, str]) -> bool:
+    """True when something is open, and nothing is once the user takes the suggestion:
+    every one of these ``open_files`` is a copy that "Keep best" marks (R-REVIEW-12).
+
+    Another open file would stay on the disk with its question, and a group that is
+    decided does not ask any more. So that one is not to be taken unseen."""
+    return bool(open_levels) and all(path in deletes for path in open_levels)
 
 
 def has_other_moments(

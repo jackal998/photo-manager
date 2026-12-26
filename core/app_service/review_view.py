@@ -19,7 +19,7 @@ from datetime import datetime
 from typing import Any
 
 from core.services.auto_select import best_copy_plan, row_confidence_level
-from core.services.group_question import has_other_moments, open_question
+from core.services.group_question import has_other_moments, is_settled_by, least_sure, open_files
 from scanner.dedup import BURST_PREFIX
 from scanner.media import is_video as _is_video
 from scanner.phash_distance import hamming_distance as _phash_hamming
@@ -375,11 +375,13 @@ def serialize_groups(groups: list[Any]) -> list[dict[str, Any]]:
             for record in items_list
         ]
 
+        open_levels = open_files(items_list, deletes, live_clips)
         result.append({
             "group_number": group_number,
             "member_count": len(items_list),
             "handled": group.is_handled,
-            "question": open_question(items_list, deletes, live_clips),
+            "question": least_sure(open_levels),
+            "suggestion_settles": is_settled_by(deletes, open_levels),
             "other_moments": has_other_moments(items_list, deletes, live_clips),
             "items": file_rows,
         })
