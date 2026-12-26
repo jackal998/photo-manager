@@ -26,12 +26,22 @@
 - **Cost for one video, one core at 2.3 GHz:** full HD H.264 0.4 s, full HD HEVC 1.4 s, a
   noisy 4K 60 fps 10-bit HEVC 12 s; 5 to 33 MB read again. Skipping the pictures no other
   picture needs takes about 40% off HEVC, and lost 6 of the 848 pairs (one dark 15 fps
-  copy, look 0.79). Only videos that have another one of the same length need it.
+  copy, look 0.79). The length alone rules out almost nothing in a large library, so every
+  video that is not part of a Live Photo has to be read.
 - **Decoder:** the app has none that is enough. pillow-heif brings HEVC only, many copies
   are H.264. PyAV 18.1.1 reads both; its Windows wheel is 29 MB. It would be a new runtime
   dependency, so the owner decides.
-- **Not checked on real videos.** Real noise, HDR to SDR, variable frame rate and slow
-  motion are open; the limits above come from made-up videos and must hold there unchanged.
+- **First run on real videos, limits unchanged:** no two different videos were called the
+  same. Of 20 copies made from real videos 16 were found, 19 were asked for. Two misses are
+  screens or skies where almost nothing moves; they stay "not shown to be the same". Two
+  come from the crop note (`clap`) that phones write into Live Photo clips: a player and
+  ffmpeg cut the edges off, PyAV does not say so.
+- **Crop note fixed in the script:** it reads the note from the index and tries the whole
+  picture and the named part, because some converters ignore the note. On 24 generated
+  clips with a note: copies that obey it 0 to 24 of 24, copies that ignore it 24 of 24,
+  other pairs 0 of 4,488. The table above is unchanged. **The second run on real videos is
+  still to come.**
+- Clips under about 2.5 s sometimes end before the fifth place and are then not compared.
 - If it is built: group as similar only and never mark, because a copy with less picture or
   no sound is not the same file. It changes the grouping version, and the facts of videos
   have to be read again once.
