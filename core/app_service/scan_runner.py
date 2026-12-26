@@ -1452,9 +1452,11 @@ def decide_and_write(
         bus.failed("Scan cancelled.")
         return
     from core.services.auto_select_rules import describe_rules
+    from core.services.burst_grouping import start_way
 
     bus.log(describe_rules(config.auto_select_rules))
-    bus.log(f"Burst grouping: {config.burst_grouping}.")
+    grouping = start_way(config.burst_grouping)
+    bus.log(f"The new list opens grouped by {grouping.replace('_', ' ')}.")
     bus.log("Classifying…")
     classify_tracker = _StageTracker(STAGE_CLASSIFY)
     _emit_stage(bus, classify_tracker, 0, 0, force=True)
@@ -1467,7 +1469,6 @@ def decide_and_write(
         # PR-4a — B5 (burst) and B7 (screenshot) act at classify, in every mode.
         burst_stacks=config.auto_select_rules.b5,
         screenshot_demotion=config.auto_select_rules.b7,
-        group_bursts=config.burst_grouping == "camera_run",
         cancelled=cancel_token,
         progress=lambda done, total: _emit_stage(bus, classify_tracker, done, total),
     )
@@ -1619,6 +1620,7 @@ def decide_and_write(
         config.output_path,
         keepers=keepers if (keepers or non_keepers) else None,
         non_keepers_for_delete=non_keepers,
+        grouping=grouping,
     )
     _emit_stage(bus, write_tracker, 1, 1, force=True)
     if keepers or non_keepers:

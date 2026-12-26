@@ -395,9 +395,9 @@ def classify(
     yes, that step ends and the caller must throw the rows away. ``progress`` hears how
     many of its pictures that step has dealt with.
 
-    ``group_bursts`` (GROUPING 20) is the user's burst grouping mode: on, a run of
-    shots from one camera with gaps of at most ``BURST_MAX_GAP_S`` is one group;
-    off, content alone groups.
+    ``group_bursts`` (GROUPING 20): a run of shots from one camera with gaps of at most
+    ``BURST_MAX_GAP_S`` is one group. A scan always does this and keeps the groups
+    inside it (``content_group_id``); off is for a comparison without bursts.
 
     Args:
         records: All hashed file records to classify.

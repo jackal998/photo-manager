@@ -1,4 +1,4 @@
-"""Web scenario s82 — the burst grouping setting and the "Another shot" chip.
+"""Web scenario s82 — how new lists are grouped, and the "Another shot" chip.
 
 WEB-ONLY. There is no Qt driver: the desktop client was removed in #646, before
 the setting existed. Which shots join, and what stays protected from delete, is
@@ -13,13 +13,16 @@ Fixtures, made here because no sandbox file carries a camera tag:
     still has a group to show.
 
 Phase 1 — the default:
-  1. "Whole burst in one group" is selected.
+  1. "Look-alikes and bursts" is selected.
   2. The three shots share one group. Its Ref carries no chip; the two others
      carry the "Another shot" chip, undecided.
 
-Phase 2 — "Only photos that look alike":
+Phase 2 — "Look-alikes":
   3. After a page reload the choice is still selected: it was saved at once.
-  4. A new scan leaves the three shots out of every group; the copies stay.
+  4. A new scan opens a list that leaves the three shots out of every group; the copies
+     stay.
+  5. The button in the status strip names this way, and brings the burst back without
+     another scan.
 
 Cleanup restores the default and removes the temp folder.
 """
@@ -47,6 +50,8 @@ from qa.web._invariants import (
 )
 from qa.web._pw import PWContext
 from qa.web.testid_constants import (
+    MAIN_GROUPING_BUTTON,
+    MAIN_GROUPING_LOOK_ALIKES_AND_BURSTS,
     SCAN_ADVANCED,
     SCAN_BURST_GROUPING_CAMERA_RUN,
     SCAN_BURST_GROUPING_CONTENT,
@@ -95,6 +100,11 @@ def _scan(page, base_url: str, folder: str, db_path: str) -> dict[str, dict]:
     if page.get_by_test_id(SCAN_RESCAN_CONFIRM_DIALOG).is_visible():
         page.get_by_test_id(SCAN_RESCAN_CONFIRM_DISCARD).click()
     wait_manifest_loaded(page, timeout=120_000)
+    return _grouped(base_url, db_path)
+
+
+def _grouped(base_url: str, db_path: str) -> dict[str, dict]:
+    """The rows that are in a group, by file name, as the server gives them."""
     url = f"{base_url.rstrip('/')}/api/manifest?path={urllib.parse.quote(db_path, safe='')}"
     with urllib.request.urlopen(url, timeout=15) as resp:  # noqa: S310
         manifest = json.loads(resp.read())
@@ -150,6 +160,18 @@ def run(*, base_url: str) -> None:
             expect(page.get_by_test_id(SCAN_BURST_GROUPING_CONTENT)).to_be_checked()
             rows = _scan(page, base_url, folder, os.path.join(tmpdir, "alike.db"))
             assert set(rows) == set(_COPIES), f"only the copies look alike: {sorted(rows)}"
+
+            button = page.get_by_test_id(MAIN_GROUPING_BUTTON)
+            expect(button).to_have_text("Grouping: look-alikes ▴")
+            button.click()
+            with page.expect_response(
+                lambda r: "/api/grouping" in r.url and r.request.method == "POST"
+            ):
+                page.get_by_test_id(MAIN_GROUPING_LOOK_ALIKES_AND_BURSTS).click()
+            for name in _SHOTS:
+                expect(_row(page, name)).to_have_count(1)
+            rows = _grouped(base_url, os.path.join(tmpdir, "alike.db"))
+            assert len({rows[n]["group"] for n in _SHOTS}) == 1, "the burst must come back"
     finally:
         try:
             _patch_settings(base_url, {"scan.burst_grouping": "camera_run"})
