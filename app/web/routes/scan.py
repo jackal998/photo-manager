@@ -18,6 +18,7 @@ from core.app_service.cancel_token import _CancelToken
 from core.app_service.dtos import ScanConfig
 from core.app_service.scan_runner import run_pipeline
 from core.app_service.thumbnail_handover import KeepThumbnail
+from core.app_service.video_pass import LookCache
 from infrastructure.settings import load_settings
 
 router = APIRouter()
@@ -193,6 +194,7 @@ def _run_scan(
     cancel_token: _CancelToken,
     bus: SseScanBus,
     keep_thumbnail: KeepThumbnail | None = None,
+    look_cache: LookCache | None = None,
 ) -> None:
     """Scan-thread body: run the pipeline; an escaping exception becomes a
     ``failed`` event instead of a silently dead thread.
@@ -202,7 +204,7 @@ def _run_scan(
     desktop ScanWorker.run did the same).
     """
     try:
-        run_pipeline(config, cancel_token, bus, keep_thumbnail)
+        run_pipeline(config, cancel_token, bus, keep_thumbnail, look_cache=look_cache)
     except Exception as exc:  # pylint: disable=broad-exception-caught
         logger.exception("Scan pipeline failed: {}", exc)
         bus.failed(str(exc))
@@ -258,10 +260,11 @@ async def start_scan(req: WebScanRequest, request: Request) -> JSONResponse:
     # The scan's thumbnails go into the cache /api/image reads.
     image_service = getattr(request.app.state, "image_service", None)
     keep_thumbnail = image_service.keep_thumbnail if image_service is not None else None
+    look_cache = getattr(request.app.state, "video_look_cache", None)
 
     thread = threading.Thread(
         target=_run_scan,
-        args=(config, cancel_token, bus, keep_thumbnail),
+        args=(config, cancel_token, bus, keep_thumbnail, look_cache),
         name=f"scan-{task_id[:8]}",
         daemon=True,
     )

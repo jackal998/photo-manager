@@ -55,6 +55,7 @@ class _FakeRecord:
     # GROUPING 20 — which picture of a burst-joined group this is.
     content_group_id: str | None = None
     source_hash: str | None = None
+    content_identifier: str | None = None
 
 
 # Phashes for deterministic hamming-distance tests
@@ -437,6 +438,41 @@ class TestReasonAndConfidenceSerialisation:
         rows = rv.serialize_groups([_Group()])[0]["items"]
         assert [r["basename"] for r in rows if r["is_ref_winner"]] == ["001.jpg"]
         assert [r["basename"] for r in rows if r["burst_joined"]] == ["003.jpg", "004.jpg", "005.jpg"]
+
+    def test_another_file_of_the_refs_recording_is_near_and_not_a_copy(self):
+        """b2 is a byte copy of b, not of the Ref a (GROUPING 24). A photo in the group
+        of a video says nothing about how they look."""
+        def rec(name, content, score, action=""):
+            return _FakeRecord(f"/v/{name}", action=action, score=score, content_group_id=content)
+
+        class _Group:
+            group_number = 1
+            items = [
+                rec("a.mov", "a", 0.9), rec("a2.mov", "a", 0.5, "EXACT"),
+                rec("b.mp4", "b", 0.8), rec("b2.mp4", "b", 0.4, "EXACT"), rec("p.jpg", "p", 0.1),
+            ]
+
+        rows = {r["basename"]: r["similarity"] for r in rv.serialize_groups([_Group()])[0]["items"]}
+        assert rows == {
+            "a.mov": {"kind": "ref", "percent": None},
+            "a2.mov": {"kind": "percent", "percent": 100},
+            "b.mp4": {"kind": "near_dup", "percent": None},
+            "b2.mp4": {"kind": "near_dup", "percent": None},
+            "p.jpg": {"kind": "none", "percent": None},
+        }
+
+    def test_clips_of_two_photos_of_one_burst_are_not_near(self):
+        """Their photos are gone from the group. The burst put the clips together, not
+        what they show."""
+        class _Group:
+            group_number = 1
+            items = [
+                _FakeRecord(f"/v/{n}.mov", score=0.5, content_group_id=n, content_identifier=n)
+                for n in ("1", "2")
+            ]
+
+        rows = rv.serialize_groups([_Group()])[0]["items"]
+        assert [r["similarity"]["kind"] for r in rows] == ["ref", "none"]
 
     @pytest.mark.parametrize("measured", [True, False])
     def test_a_copy_of_a_burst_picture_is_not_shown_as_a_copy_of_the_ref(self, measured):

@@ -386,6 +386,7 @@ def classify(
     group_bursts: bool = True,
     cancelled: Callable[[], bool] = lambda: False,
     progress: Callable[[int, int], None] = lambda done, total: None,
+    same_videos: Iterable[tuple[str, str]] = (),
 ) -> list[ManifestRow]:
     """Assign an action to every record and return ManifestRows.
 
@@ -398,6 +399,9 @@ def classify(
     ``group_bursts`` (GROUPING 20) is the user's burst grouping mode: on, a run of
     shots from one camera with gaps of at most ``BURST_MAX_GAP_S`` is one group;
     off, content alone groups.
+
+    ``same_videos`` (GROUPING 24) are the pairs of paths that show one recording
+    (``core.app_service.video_pass``).
 
     Args:
         records: All hashed file records to classify.
@@ -510,6 +514,9 @@ def classify(
     )
     if moved_edges:
         skipped_pairs = _join_shots(rows, pair_edges, moved_edges, MOVED_JOIN_REASON)
+    video_edges: list[Edge] = [(a, b, "high") for a, b in same_videos]
+    if video_edges:
+        skipped_pairs = _join_shots(rows, pair_edges, video_edges, VIDEO_JOIN_REASON)
     _note_other_shots(records, rows)
     for path in skipped_pairs:
         rows[path].reason += _PAIR_SKIPPED_SUFFIX
@@ -1271,7 +1278,9 @@ def _mean_color_passes(a: HashResult, b: HashResult, threshold: int) -> bool:
 # time zone, wrong date or moment of saving changes. Groups and delete marks stay as they were.
 # Measured on 64 EXACT pairs with other times: 3 were other shots, 61 were copies with a
 # rewritten date, and this told all of them apart.
-GROUPING_STRATEGY_VERSION = "23"
+# "24": two videos of one recording are one group although their files differ, a converted
+# or smaller copy for example (scanner/video_look.py). Like "21", it never makes a verdict.
+GROUPING_STRATEGY_VERSION = "24"
 
 
 def _classify_near_duplicates(
@@ -1448,6 +1457,8 @@ BURST_JOIN_REASON = (
 _NO_DATE_REASON = "no EXIF DateTimeOriginal"
 # The same as the burst reason, for two shots of one scene with the camera moved a little.
 MOVED_JOIN_REASON = "same scene, the camera moved a little"
+# GROUPING 24: for two videos of one recording, one of them converted or made smaller.
+VIDEO_JOIN_REASON = "same recording, saved in another way"
 # GROUPING 10 (G7) — appended to an unjoined pair member whose cluster would
 # have bridged two groups that content kept apart.
 _PAIR_SKIPPED_SUFFIX = "; pair link skipped: its stills are in different groups"
@@ -1618,8 +1629,8 @@ def _join_shots(
     shot_edges: list[Edge],
     reason: str,
 ) -> list[str]:
-    """GROUPING 20 to 22: merge the groups that ``shot_edges`` link (a burst, or a
-    camera that moved a little).
+    """GROUPING 20 to 22 and 24: merge the groups that ``shot_edges`` link (a burst, a
+    camera that moved a little, or two videos of one recording).
 
     ``rows`` already carry their groups. Each one goes in whole (every member linked
     to its group's first path), so this can merge groups but never split one.
