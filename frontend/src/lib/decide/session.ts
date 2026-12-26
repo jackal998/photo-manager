@@ -3,7 +3,7 @@
 // the next; store/decideView.ts adds saving and the outside world.
 
 import type { GroupingWay } from "@/lib/regroup";
-import type { GroupUndo } from "@/store/types";
+import type { GroupDecision, GroupUndo } from "@/store/types";
 import type { Point } from "./closeUp";
 import { initialChoice, opensAsSaved, orderFiles } from "./choice";
 import type { ListIndex, Round } from "./listIndex";
@@ -65,6 +65,10 @@ export const CLOSED: Session = {
   message: null,
   note: null,
 };
+
+/** A page of groups is taken back where it was decided: the view shows one group. */
+export const canTakeBack = (last: GroupDecision | null): last is GroupDecision =>
+  last !== null && !last.undoing && last.source !== "page";
 
 export const messageOf = (
   kind: Message["kind"],

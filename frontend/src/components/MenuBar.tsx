@@ -21,6 +21,8 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { useMemo } from "react";
 
 import { useT } from "@/i18n/useT";
+import { useCanOpenMany } from "@/components/decideMany/ManyNote";
+import { useDecideMany } from "@/store/decideMany";
 import { useAppStore } from "@/store/useAppStore";
 import { dateLocaleFor } from "@/lib/format";
 import { scanSourceName } from "@/lib/scanSummary";
@@ -39,6 +41,7 @@ import {
   MENU_VIEW,
   MENU_VIEW_LANG_EN,
   MENU_VIEW_LANG_ZH,
+  MENU_VIEW_DECIDE_MANY,
   MENU_VIEW_SORT_CLEAR,
   MENU_VIEW_SORT_DELETE_FIRST,
   MENU_VIEW_SORT_KEEP_FIRST,
@@ -113,6 +116,9 @@ export function MenuBar({
   const sortDirection = useAppStore((s) => s.resultView.sortDirection);
   const setDecisionSort = useAppStore((s) => s.setDecisionSort);
   const decisionSortDirection = sortColumn === "action" ? sortDirection : null;
+
+  const canOpenMany = useCanOpenMany();
+  const openMany = useDecideMany((s) => s.open);
 
   return (
     <nav
@@ -230,6 +236,15 @@ export function MenuBar({
             >
               <span>{t("web.menu.lang_zh", "中文 (繁體)")}</span>
               {locale === "zh_TW" && <span aria-hidden="true">✓</span>}
+            </DropdownMenu.Item>
+            <DropdownMenu.Separator className="my-1 h-px bg-hairline" />
+            <DropdownMenu.Item
+              data-testid={MENU_VIEW_DECIDE_MANY}
+              className={ITEM_CLASS}
+              disabled={!canOpenMany}
+              onSelect={openMany}
+            >
+              {t("web.decide.many.title", "Decide many at once")}
             </DropdownMenu.Item>
             {/* #923 — the MIRROR of the Action-header sort (owner ruling Q1:
                 here, not in the toolbar, whose strip has no width left at

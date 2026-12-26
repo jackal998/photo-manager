@@ -20,7 +20,7 @@ import {
 import { Keycap, MarkSign } from "./parts";
 import { useDecideText } from "./useDecideText";
 
-function SummaryRow({ label, value }: { label: ReactNode; value: string }) {
+export function SummaryRow({ label, value }: { label: ReactNode; value: string }) {
   return (
     <div className="flex justify-between border-b border-group-line py-3">
       <dt className="flex items-center gap-2">{label}</dt>
@@ -29,7 +29,7 @@ function SummaryRow({ label, value }: { label: ReactNode; value: string }) {
   );
 }
 
-const BUTTON =
+export const SUMMARY_BUTTON =
   "inline-flex h-11 items-center gap-2 rounded-[8px] border focus:outline-none " +
   "focus-visible:ring-2 focus-visible:ring-warm focus-visible:ring-offset-2";
 
@@ -101,7 +101,7 @@ export function Summary({ index, round, onSeeHandled, onGoOn }: SummaryProps) {
             type="button"
             data-testid={DECIDE_SUMMARY_BACK}
             onClick={close}
-            className={`${BUTTON} border-warm bg-warm pl-4 pr-3 text-[14px] font-semibold text-white hover:bg-warm-hover`}
+            className={`${SUMMARY_BUTTON} border-warm bg-warm pl-4 pr-3 text-[14px] font-semibold text-white hover:bg-warm-hover`}
           >
             {say("summary.back")}
             <Keycap>Esc</Keycap>
@@ -113,7 +113,7 @@ export function Summary({ index, round, onSeeHandled, onGoOn }: SummaryProps) {
             type="button"
             data-testid={DECIDE_SUMMARY_HANDLED}
             onClick={onSeeHandled}
-            className={`${BUTTON} border-[#d8c9ae] bg-white px-3 text-[14px] hover:bg-panel-hover`}
+            className={`${SUMMARY_BUTTON} border-[#d8c9ae] bg-white px-3 text-[14px] hover:bg-panel-hover`}
           >
             {say("summary.see_handled")}
           </button>

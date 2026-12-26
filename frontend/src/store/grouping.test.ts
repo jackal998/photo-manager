@@ -202,6 +202,30 @@ describe("another way of grouping", () => {
     expectSaved();
   });
 
+  const decidePage = (...groups: [string, string][]) =>
+    store().decidePage(
+      LIST,
+      groups.map(([kept, goes]) => ({
+        filePaths: [kept, goes],
+        deletePaths: [goes],
+        lockPaths: [kept],
+      }))
+    );
+
+  it("keeps the Undo of a page accepted while it waits, when its groups stay the same", async () => {
+    void store().changeGrouping(STRICT);
+    void decidePage(["/a1", "/a2"], ["/z1", "/z2"]);
+    await answerAll();
+    const marked = () =>
+      list.rows.filter(({ decision }) => decision === "delete").map(({ path }) => path);
+    expect(marked()).toEqual(["/a2", "/z2"]);
+    void store().undoGroupDecision();
+    await answerAll();
+    expect(marked()).toEqual([]);
+    expect(list.rows.some(({ locked }) => locked)).toBe(false);
+    expectSaved();
+  });
+
   it("has the number of its group again when the change before it fails", async () => {
     await readAhead();
     void store().changeGrouping(STRICT);

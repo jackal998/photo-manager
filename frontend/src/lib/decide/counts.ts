@@ -4,6 +4,7 @@
 // and only in the part they belong to: "Keep 1 file + 1 clip, mark 1 for
 // delete". Pictures plus clips is always the number of rows in the list.
 
+import { formatBytes } from "@/lib/format";
 import { isAsSaved, isUnchanged, keepAll, noneKept, savedChoice } from "./choice";
 import { clipMarks, lockedClipsLeftAlone, splitClips } from "./clips";
 import { text, type Text } from "./text";
@@ -34,16 +35,16 @@ export function tally(items: readonly DecideRow[], choice: Choice): Tally {
 }
 
 const plural = (n: number) => (n === 1 ? "singular" : "plural");
-const filesText = (n: number) => text(`files_${plural(n)}`, { n });
+const pictureText = (n: number) => text(`files_${plural(n)}`, { n });
 const clipsText = (n: number) => text(`clips_${plural(n)}`, { n });
 
 const withClips = (items: Text, clips: number): Text =>
   clips === 0 ? items : text("with_clips", { items, clips: clipsText(clips) });
 
 /** "2 files + 1 clip" */
-const files = (part: Part) => withClips(filesText(part.files), part.clips);
+export const filesText = (part: Part) => withClips(pictureText(part.files), part.clips);
 /** "2 + 1 clip" */
-const count = (part: Part) =>
+export const countText = (part: Part) =>
   withClips(text("count", { n: part.files }), part.clips);
 
 /** What the Enter button says. `armed`: the first Enter of "none kept" is done. */
@@ -56,20 +57,20 @@ export function enterText(
   const { kept, marked } = tally(group.items, choice);
   if (kept.files === 0) {
     return text(armed ? "enter.none_again" : "enter.none", {
-      count: count(marked),
+      count: countText(marked),
     });
   }
   // A locked clip can stay marked while every picture is kept. "Keep all"
   // would hide that mark, so both parts are named then.
   return marked.files + marked.clips === 0
-    ? text("keep_all", { count: count(kept) })
-    : text("enter.split", { kept: files(kept), marked: count(marked) });
+    ? text("keep_all", { count: countText(kept) })
+    : text("enter.split", { kept: filesText(kept), marked: countText(marked) });
 }
 
 /** What the A button says. */
 export function keepAllText(items: readonly DecideRow[]): Text {
   const all: Choice = new Map();
-  return text("keep_all", { count: count(tally(items, all).kept) });
+  return text("keep_all", { count: countText(tally(items, all).kept) });
 }
 
 /** How many marks "Keep all" takes off. A locked clip keeps its own, unless its marked
@@ -132,12 +133,15 @@ export function decidedMessage(
 
 function decidedSentence(g: number, kept: Part, marked: Part): Text {
   if (kept.files === 0) {
-    return text("message.none_kept", { g, marked: count(marked) });
+    return text("message.none_kept", { g, marked: countText(marked) });
   }
   return marked.files + marked.clips === 0
-    ? text("message.all_kept", { g, kept: files(kept) })
-    : text("message.split", { g, kept: files(kept), marked: count(marked) });
+    ? text("message.all_kept", { g, kept: filesText(kept) })
+    : text("message.split", { g, kept: filesText(kept), marked: countText(marked) });
 }
+
+/** The size of all its files, clips included. */
+export const groupSizeText = (items: readonly DecideRow[]): string => formatBytes(bytesOf(items));
 
 /** Top bar: "2 files · 8.2 MB", or "2 files + 2 clips" when there are clips. */
 export function filesInGroupText(
@@ -145,7 +149,7 @@ export function filesInGroupText(
   size: string
 ): Text {
   const { pictures, clips } = splitClips(items);
-  const shown = filesText(pictures.length);
+  const shown = pictureText(pictures.length);
   return clips.length === 0
     ? text("top.files", { files: shown, size })
     : text("top.files_with_clips", {
@@ -194,10 +198,21 @@ function savedTally(items: readonly DecideRow[]): Tally {
   return { kept: part("keep"), marked: part("delete") };
 }
 
-function markedBytes(items: readonly DecideRow[]): number {
-  return items
-    .filter((row) => row.user_decision === "delete")
-    .reduce(
+const markedBytes = (items: readonly DecideRow[]): number =>
+  bytesOf(items.filter((row) => row.user_decision === "delete"));
+
+/** The same before it is saved: the pictures this choice marks, and their clips. */
+export function markedBytesIn(items: readonly DecideRow[], choice: Choice): number {
+  const split = splitClips(items);
+  const clips = clipMarks(split, choice);
+  return bytesOf([
+    ...split.pictures.filter((row) => markOf(choice, row.file_path) === "delete"),
+    ...split.clips.map(({ row }) => row).filter((row) => clips.get(row.file_path) === "delete"),
+  ]);
+}
+
+function bytesOf(rows: readonly DecideRow[]): number {
+  return rows.reduce(
       (sum, { file_size_bytes: size }) =>
         // A missing size must not blank the whole figure.
         sum + (Number.isFinite(size) ? size : 0),
@@ -209,5 +224,5 @@ function markedBytes(items: readonly DecideRow[]): number {
 export function summaryValueText(part: Part): Text {
   return part.clips === 0
     ? text("summary.number", { n: part.files })
-    : count(part);
+    : countText(part);
 }

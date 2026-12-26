@@ -217,6 +217,56 @@ def test_the_decision_is_in_the_decision_history(lib):
     assert (entry.verb, entry.source_path, entry.new_decision) == ("decide_group", lib.path("a2"), "delete")
 
 
+# --------------------------------------------------------------- decide-groups
+
+
+def _page(lib, *groups):
+    """``(files, delete, lock)`` for each group, as names."""
+    return lib.client.post("/api/action/decide-groups", json={
+        "manifest_path": lib.manifest,
+        "groups": [
+            {"file_paths": lib.paths(files), "delete_paths": lib.paths(delete), "lock_paths": lib.paths(lock)}
+            for files, delete, lock in groups
+        ],
+    })
+
+
+def test_a_page_saves_each_group_like_a_decision_of_its_own(lib):
+    answer = _page(lib, ("a1 a2 a3", "a2", "a1"), ("b1 b2", "b2", "b1"))
+    assert answer.status_code == 200
+    page = lib.stored()
+    for name in FILES:
+        lib.set(name, user_decision="", is_locked=0, group_handled=0)
+    alone = [lib.decide(delete="a2", lock="a1").json(), lib.decide("b1 b2", delete="b2", lock="b1").json()]
+    assert answer.json() == {"groups": alone}
+    assert lib.stored() == page
+
+
+def test_undo_of_a_page_is_one_request_and_brings_back_all_of_it(lib):
+    lib.set("a3", user_decision="ignore")
+    before = lib.stored()
+    groups = _page(lib, ("a1 a2 a3", "a2", "a1"), ("b1 b2", "b2", "b1")).json()["groups"]
+    assert lib.stored() != before
+    rows = [row for group in groups for row in group["before"]]
+    opened = [path for group in groups for path in group["opened_by_undo"]]
+    assert lib.undo(rows, opened, confirmed_locked=lib.paths("a1 b1")).status_code == 200
+    assert lib.stored() == before
+
+
+@pytest.mark.parametrize(
+    "second, code",
+    [(("b1", "", ""), 422), (("b1 x1", "", ""), 409), (("b1 b2", "b2", "b1"), 409), (("a1 a2 a3", "", ""), 422)],
+    ids=["one file", "another group now", "a lock the window did not know", "a group twice"],
+)
+def test_one_refused_group_keeps_the_whole_page_from_being_saved(lib, second, code):
+    """Half a page saved, and the window would show neither the half nor the rest."""
+    lib.set("b2", is_locked=1)
+    before = lib.stored()
+    assert _page(lib, ("a1 a2 a3", "a2", "a1"), second).status_code == code
+    assert lib.stored() == before
+    assert ManifestRepository().decision_log(lib.manifest) == []
+
+
 # ----------------------------------------------------------------------- undo
 
 

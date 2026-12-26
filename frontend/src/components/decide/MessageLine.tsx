@@ -1,6 +1,7 @@
 // What just happened, in the middle of the top bar, with its Undo.
 
 import { Undo2 } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { isNotKnown, type Message } from "@/lib/decide/session";
 import { cn } from "@/lib/utils";
@@ -55,6 +56,53 @@ const ICONS = {
   note: null,
 };
 
+interface MessageBoxProps {
+  /** Null: nothing happened yet. */
+  kind: Message["kind"] | null;
+  pictures?: ReactNode;
+  words: string;
+  /** Null: there is nothing to take back. */
+  onUndo: (() => void) | null;
+}
+
+/** The box in the middle of the top bar; also of "Decide many at once". */
+export function MessageBox({ kind, pictures, words, onUndo }: MessageBoxProps) {
+  const { say } = useDecideText();
+  const isQuiet = kind === null || kind === "note";
+  return (
+    // The live region stays; only its words change, so they are read out.
+    <div
+      role="status"
+      data-testid={DECIDE_MESSAGE}
+      data-kind={kind ?? "nothing"}
+      className={cn(
+        "flex h-9 flex-shrink-0 items-center gap-2.5 whitespace-nowrap rounded-[8px] border pl-3 pr-1.5 text-[13px]",
+        isQuiet
+          ? "border-transparent text-ink-muted"
+          : "border-[#d8c9ae] bg-white text-ink",
+        kind === "failed" && "border-danger-warm"
+      )}
+    >
+      {kind !== null && ICONS[kind]}
+      {pictures}
+      <span className={cn(!isQuiet && "font-semibold")}>{words}</span>
+      {onUndo !== null ? (
+        <button
+          type="button"
+          data-testid={DECIDE_MESSAGE_UNDO}
+          onClick={onUndo}
+          className="inline-flex h-[26px] items-center gap-2 rounded-[6px] border border-[#d8c9ae] bg-white pl-2.5 pr-1.5 text-[12px] hover:bg-panel-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-warm"
+        >
+          {say("button.undo")}
+          <Keycap className="h-5 min-w-5 px-[5px]">U</Keycap>
+        </button>
+      ) : (
+        <span className="w-1.5" />
+      )}
+    </div>
+  );
+}
+
 interface MessageLineProps {
   /** Null: nothing happened yet. */
   message: Message | null;
@@ -74,44 +122,22 @@ export function MessageLine({ message, isSimilar, withPictures }: MessageLinePro
     message?.kind === "decided" ||
     message?.kind === "regrouped" ||
     message?.texts.some((value) => isNotKnown(value) && value.params.g === lastGroup);
-  const isQuiet = message === null || message.kind === "note";
   const count = message?.pictures.length ?? 0;
   return (
-    // The live region stays; only its words change, so they are read out.
-    <div
-      role="status"
-      data-testid={DECIDE_MESSAGE}
-      data-kind={message?.kind ?? "nothing"}
-      className={cn(
-        "flex h-9 flex-shrink-0 items-center gap-2.5 whitespace-nowrap rounded-[8px] border pl-3 pr-1.5 text-[13px]",
-        isQuiet
-          ? "border-transparent text-ink-muted"
-          : "border-[#d8c9ae] bg-white text-ink",
-        message?.kind === "failed" && "border-danger-warm"
-      )}
-    >
-      {message !== null && ICONS[message.kind]}
-      {message !== null && withPictures && count > 0 && count <= MOST_PICTURES && (
-        <SmallPictures message={message} />
-      )}
-      <span className={cn(!isQuiet && "font-semibold")}>
-        {message === null
+    <MessageBox
+      kind={message?.kind ?? null}
+      pictures={
+        message !== null &&
+        withPictures &&
+        count > 0 &&
+        count <= MOST_PICTURES && <SmallPictures message={message} />
+      }
+      words={
+        message === null
           ? say(isSimilar ? "message.similar" : "message.nothing_yet")
-          : message.texts.map(render).join(" ")}
-      </span>
-      {isAboutLast && canUndo ? (
-        <button
-          type="button"
-          data-testid={DECIDE_MESSAGE_UNDO}
-          onClick={() => undo()}
-          className="inline-flex h-[26px] items-center gap-2 rounded-[6px] border border-[#d8c9ae] bg-white pl-2.5 pr-1.5 text-[12px] hover:bg-panel-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-warm"
-        >
-          {say("button.undo")}
-          <Keycap className="h-5 min-w-5 px-[5px]">U</Keycap>
-        </button>
-      ) : (
-        <span className="w-1.5" />
-      )}
-    </div>
+          : message.texts.map(render).join(" ")
+      }
+      onUndo={isAboutLast && canUndo ? () => undo() : null}
+    />
   );
 }

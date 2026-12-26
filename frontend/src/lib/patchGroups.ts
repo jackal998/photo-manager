@@ -65,6 +65,7 @@ function groupedByFirstFile(groups: readonly Group[]): Map<string, Group[]> {
 const withoutSuggestion = (group: Group): Group => ({
   ...group,
   isSuggestionOld: true,
+  suggestion_settles: false,
   items: group.items.map((row) => ({ ...row, suggestion: null })),
 });
 
@@ -317,14 +318,16 @@ export function withoutFiles(paths: readonly string[]): Change {
   };
 }
 
-/** What POST /api/action/decide-group does to the group of `filePath`. */
-export function decideGroupOf(
-  filePath: string,
-  wanted: GroupState,
+/** What POST /api/action/decide-group(s) does to the group of each `filePath`. */
+export function decideGroupsOf(
+  choices: readonly { filePath: string; wanted: GroupState }[],
   confirmedLocked: readonly string[]
 ): Change {
+  const wantedAt = new Map(choices.map(({ filePath, wanted }) => [filePath, wanted]));
   return (groups) =>
-    patchGroups(groups, new Set([filePath]), (group) => {
+    patchGroups(groups, wantedAt, (group) => {
+      const found = group.items.find((row) => wantedAt.has(row.file_path));
+      const wanted = wantedAt.get(found!.file_path)!;
       const rows = rowsAfter(onePerFile(group.items), wanted, confirmedLocked);
       return withHandled(setRows(rows)([group])[0], true);
     });

@@ -867,6 +867,7 @@ _CONFIRMED_ALLOWLIST: dict[str, str] = {
     "api/client.ts": "the decision PATCH builder, the one place the wire key is set",
     "store/types.ts": "the setDecisions contract (opts.confirmedLocked)",
     "store/groupDecision.ts": "a group decision and its Undo name their confirmed rows",
+    "store/sendDecision.ts": "sends a group decision on with the rows its caller names",
     "store/decideView.ts": "the answer to the lock question of the view names the rows shown",
     "components/decide/viewFixture.tsx": "test helper: a server that refuses an unnamed locked row",
     "lib/groupState.ts": "a confirmed row loses its lock on the screen as on the server",

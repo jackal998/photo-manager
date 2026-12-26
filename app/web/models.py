@@ -307,6 +307,28 @@ class DecideGroupResult(BaseModel):
     opened_by_undo: list[str]
 
 
+class GroupChoiceModel(BaseModel):
+    """What the user wants for one group, as in DecideGroupRequest."""
+
+    file_paths: list[str] = Field(min_length=2)
+    delete_paths: list[str] = []
+    lock_paths: list[str] = []
+
+
+class DecideGroupsRequest(BaseModel):
+    """Body for POST /api/action/decide-groups: one page of groups, all or nothing."""
+
+    manifest_path: str
+    # A page shows 12 at most (frontend/src/lib/decideMany/layout.ts).
+    groups: list[GroupChoiceModel] = Field(min_length=1, max_length=50)
+
+
+class DecideGroupsResult(BaseModel):
+    """Response for POST /api/action/decide-groups, in the order of the request."""
+
+    groups: list[DecideGroupResult]
+
+
 class WebScanRequest(BaseModel):
     """HTTP boundary model for POST /api/scan.
 

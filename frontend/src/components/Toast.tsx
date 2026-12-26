@@ -24,7 +24,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { regroupedText } from "@/components/grouping/groupingText";
 import { useT } from "@/i18n/useT";
 import { isKnownWay } from "@/lib/regroup";
-import { isGroupToast } from "@/store/groupDecision";
+import { isGroupToast } from "@/store/sendDecision";
 import { useAppStore } from "@/store/useAppStore";
 import { DECISION_VOCAB } from "@/components/result/DecisionControl";
 import { MAIN_TOAST, MAIN_TOAST_UNDO } from "@/testids";

@@ -374,6 +374,9 @@ ALL_SCENARIOS = [
     # WEB-ONLY — the same list in the other way of grouping, without a scan: the row under
     # the cursor stays where it is, no mark changes, Undo, and the way is kept in the file.
     "s87_ways_of_grouping",
+    # WEB-ONLY — a page of groups accepted at once: what fits on a page, the second it has
+    # to be in view, one group taken out, one Undo for the page, and the summary.
+    "s88_decide_many",
 ]
 
 # Scenario ids that exist ONLY as qa/web/ Playwright drivers — the removed
@@ -402,4 +405,5 @@ WEB_ONLY_SCENARIOS: frozenset[str] = frozenset({
     "s85_clip_follows_photo",
     "s86_similar_photos",
     "s87_ways_of_grouping",
+    "s88_decide_many",
 })

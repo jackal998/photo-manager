@@ -222,6 +222,12 @@ of the three toggles can be on."""
 MAIN_SIMILAR_NOTE = "main-similar-note"
 """The line above the list while that toggle is on."""
 
+MAIN_MANY_NOTE = "main-many-note"
+"""The line above the list while "Needs your look" is on: how many of these groups can
+be decided at once."""
+MAIN_MANY_OPEN = "main-many-open"
+"""There: "Decide many at once" opens the full-window screen."""
+
 MAIN_STATUS_DECIDE = "main-status-decide"
 """'Decide one by one' in the status strip: opens the full-window view."""
 
@@ -260,6 +266,30 @@ DECIDE_SUMMARY_HANDLED = "decide-summary-handled"
 DECIDE_SUMMARY_GO_ON = "decide-summary-go-on"
 """On the summary: go on in a wider way of grouping, when that has groups to look at."""
 DECIDE_SIMILAR_NOT_COUNTED = "decide-similar-not-counted"
+
+MANY_VIEW = "many-view"
+"""Root of the screen "Decide many at once". ``data-page`` is the number of the open page,
+or "none" on the summary; ``data-accepts=true`` says that Enter counts now. The message
+and the keys panel are those of the view (DECIDE_MESSAGE, DECIDE_KEYS_PANEL)."""
+MANY_BACK = "many-back"
+MANY_COUNTS = "many-counts"
+MANY_HANDLED = "many-handled"
+MANY_ACCEPT = "many-accept"
+MANY_TAKEN_OUT = "many-taken-out"
+MANY_UNDO = "many-undo"
+MANY_CLOSER_BTN = "many-closer-btn"
+MANY_PREVIOUS = "many-previous"
+MANY_PAGE = "many-page"
+MANY_NEXT = "many-next"
+MANY_KEYS_BTN = "many-keys-btn"
+MANY_CLOSER = "many-closer"
+"""One group of the page, large; ``data-group`` is its number."""
+MANY_CLOSER_TOGGLE = "many-closer-toggle"
+MANY_CLOSER_BACK = "many-closer-back"
+MANY_SUMMARY = "many-summary"
+MANY_SUMMARY_BACK = "many-summary-back"
+MANY_SUMMARY_GO_ON = "many-summary-go-on"
+MANY_SUMMARY_HANDLED = "many-summary-handled"
 
 MAIN_LIST_EMPTY = "main-list-empty"
 """The sentence in the list when one of the two toggles leaves nothing to show."""
@@ -348,6 +378,9 @@ is the active one.  Re-picking it while the order is stale re-sorts."""
 MENU_VIEW_SORT_DELETE_FIRST = "menu-view-sort-delete-first"
 """View → Sort by action → Delete first (#923) — the descending order
 (Delete → Skip → Keep); ticked while active."""
+
+MENU_VIEW_DECIDE_MANY = "menu-view-decide-many"
+"""View → Decide many at once; off with fewer than two such groups."""
 
 MENU_VIEW_SORT_CLEAR = "menu-view-sort-clear"
 """View → Sort by action → Clear sort (#923).  Clears whatever sort is active
@@ -1071,6 +1104,21 @@ def decide_band_testid(number: int) -> str:
 def decide_strip_testid(number: int) -> str:
     """``data-testid`` of a file in the strip of a large group."""
     return f"decide-strip-{number}"
+
+
+def many_group_testid(place: int) -> str:
+    """``data-testid`` of a group on the page of "Decide many at once", by its place."""
+    return f"many-group-{place}"
+
+
+def many_toggle_testid(place: int) -> str:
+    """``data-testid`` of "Take out" / "Put back" of the group at that place."""
+    return f"many-toggle-{place}"
+
+
+def many_pictures_testid(place: int) -> str:
+    """``data-testid`` of the pictures of that group: a click opens it large."""
+    return f"many-pictures-{place}"
 
 
 def row_decision_testid(group_id: str, basename: str) -> str:

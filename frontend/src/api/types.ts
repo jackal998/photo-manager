@@ -97,6 +97,8 @@ export interface Group {
   handled?: boolean;
   /** How unsure the app is about what is still open in the group; null: nothing is. */
   question?: "low" | "medium" | null;
+  /** Nothing stays open once the user takes the suggestion, and something is open now. */
+  suggestion_settles?: boolean;
   /** At least two of the files that stay were taken at different moments. */
   other_moments?: boolean;
   /** Not from the server: the window has changed which files are in the group, so what
@@ -498,4 +500,15 @@ export interface DecideGroupResult {
   handled_before: boolean;
   /** The files that were not handled before: what an Undo opens again. */
   opened_by_undo: string[];
+}
+
+/** Several groups in one step: all of them are saved, or none. */
+export interface DecideGroupsRequest {
+  manifest_path: string;
+  groups: Pick<DecideGroupRequest, "file_paths" | "delete_paths" | "lock_paths">[];
+}
+
+/** In the order of the request. */
+export interface DecideGroupsResult {
+  groups: DecideGroupResult[];
 }

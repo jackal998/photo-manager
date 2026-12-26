@@ -20,14 +20,14 @@ export interface OnScreen {
   closeUp: CloseUpControls | null;
 }
 
-const isLayerOnTop = (root: HTMLElement | null) =>
+export const isLayerOnTop = (root: HTMLElement | null) =>
   [...document.querySelectorAll(LAYERS)].some((layer) => layer !== root);
 
 /**
  * A button that Tab led to: Enter and Space press it, as everywhere. The buttons
  * of a player are inside the browser; a key on one of them says it is on the video.
  */
-const isAtButton = (target: EventTarget | null) =>
+export const isAtButton = (target: EventTarget | null) =>
   target instanceof Element && target.closest("button, video") !== null;
 
 function run(command: Command, screen: OnScreen): void {

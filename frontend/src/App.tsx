@@ -32,6 +32,9 @@ import { ExecuteDialog } from "./components/execute/ExecuteDialog";
 import { ActionDialog } from "./components/action/ActionDialog";
 import { ContextMenu } from "./components/ContextMenu";
 import { DecideView } from "./components/decide/DecideView";
+import { DecideManyView } from "./components/decideMany/DecideManyView";
+import { ManyNote } from "./components/decideMany/ManyNote";
+import { useDecideMany } from "./store/decideMany";
 import { useDecideView } from "./store/decideView";
 import { LockConfirmDialog } from "./components/dialogs/LockConfirmDialog";
 import { PruneConfirmDialog } from "./components/dialogs/PruneConfirmDialog";
@@ -310,7 +313,9 @@ export default function App() {
   // Status bar text
   // ---------------------------------------------------------------------------
 
-  const isDeciding = useDecideView((s) => s.session.isOpen);
+  const isOneOpen = useDecideView((s) => s.session.isOpen);
+  const isManyOpen = useDecideMany((s) => s.session.isOpen);
+  const isDeciding = isOneOpen || isManyOpen;
   const scan = useAppStore((s) => s.scan);
   // Only what the sentence says: a decision changes the groups, and rendering
   // the whole app for it would hold up the next key in "Decide one by one".
@@ -483,6 +488,7 @@ export default function App() {
           ) : (
             <div className="flex h-full flex-col">
               <SimilarNote />
+              <ManyNote />
               <div className="min-h-0 flex-1">
                 <ResultTree
                   onContextMenu={handleContextMenu}
@@ -521,6 +527,7 @@ export default function App() {
       </Activity>
 
       <DecideView />
+      <DecideManyView />
 
       {/* ------------------------------------------------------------------ */}
       {/* Dialogs                                                              */}

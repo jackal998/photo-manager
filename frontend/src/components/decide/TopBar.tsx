@@ -2,11 +2,10 @@
 
 import { useLayoutEffect, useRef, useState } from "react";
 
-import { filesInGroupText } from "@/lib/decide/counts";
+import { filesInGroupText, groupSizeText } from "@/lib/decide/counts";
 import type { Round } from "@/lib/decide/listIndex";
 import type { Message } from "@/lib/decide/session";
 import type { DecideGroup } from "@/lib/decide/types";
-import { formatBytes } from "@/lib/format";
 import { useDecideView } from "@/store/decideView";
 import {
   DECIDE_BACK,
@@ -59,11 +58,6 @@ function useShed(...changes: readonly unknown[]) {
   return { bar, level: shed.level };
 }
 
-const totalSize = (group: DecideGroup) =>
-  formatBytes(
-    group.items.reduce((sum, row) => sum + (Number(row.file_size_bytes) || 0), 0)
-  );
-
 const BUTTON =
   "inline-flex h-8 flex-shrink-0 items-center gap-2 rounded-[8px] border border-[#d8c9ae] bg-white px-2.5 " +
   "text-ink hover:bg-panel-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-warm";
@@ -111,7 +105,7 @@ export function TopBar({
                 }
                 className="flex-shrink-0 text-[12px] text-ink-muted"
               >
-                {render(filesInGroupText(group.items, totalSize(group)))}
+                {render(filesInGroupText(group.items, groupSizeText(group.items)))}
               </span>
             )}
           </>

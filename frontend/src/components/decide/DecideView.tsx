@@ -45,7 +45,7 @@ const subscribeToWindow = (changed: () => void) => {
   return () => window.removeEventListener("resize", changed);
 };
 
-function useWindowSize(): Size {
+export function useWindowSize(): Size {
   const width = useSyncExternalStore(subscribeToWindow, () => window.innerWidth);
   const height = useSyncExternalStore(subscribeToWindow, () => window.innerHeight);
   return useMemo(() => ({ width, height }), [width, height]);
