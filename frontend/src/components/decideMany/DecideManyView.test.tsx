@@ -522,6 +522,25 @@ describe("the last page", () => {
     expect(onPage()).toEqual([1, 2]);
   });
 
+  it("opened again with a group that is new here, U still takes the whole last page back", async () => {
+    const groups = many(3);
+    groups[2].items[1].user_decision = "delete"; // so it is not offered yet
+    await showMany(groups);
+    expect(onPage()).toEqual([1, 2]);
+    press("Enter");
+    await wait();
+    press("Escape");
+    act(() => void useAppStore.getState().setDecisions(["/p/3-2.jpg"], ""));
+    await wait();
+    act(() => useDecideMany.getState().open());
+    expect(onPage()).toEqual([3]);
+    press("u");
+    await wait();
+    expect(message()).toContain("The 2 groups are open again");
+    expect(onPage()).toEqual([1, 2]);
+    expect(screen.getByTestId(MANY_COUNTS)).toHaveTextContent("3 here");
+  });
+
   it("offers no more to decide when nothing is left", async () => {
     await showMany(many(2));
     press("Enter");

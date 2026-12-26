@@ -173,12 +173,8 @@ export function opened(
   known: Candidates,
   { listPath, window, canUndo }: { listPath: string; window: Size; canUndo: boolean }
 ): ManySession {
-  const onPages = new Set(session.pages.flatMap(({ groups }) => groups));
-  const hasNew = [...known.keys()].some(
-    (key) => !onPages.has(key) && !session.retired.has(key)
-  );
-  // A round that is over opens at its summary while its last page can be taken back.
-  const isGoingOn = groupsHere(session).length > 0 || (canUndo && !hasNew);
+  // A round that is over goes on while its last page can be taken back.
+  const isGoingOn = groupsHere(session).length > 0 || canUndo;
   const round = isGoingOn ? session : { ...session, pages: [], page: null, cursor: "" };
   // A group accepted here can be open again since, for a press in the list.
   const staysDone = (key: string) => !known.has(key) || session.retired.has(key);
