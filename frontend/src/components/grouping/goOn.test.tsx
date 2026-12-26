@@ -227,6 +227,7 @@ describe("a wider way that asks nothing, but brings photos together", () => {
   it("offers it after the work is done, and opens the first group that is new", async () => {
     await showView(STRICT);
     expect(text(DECIDE_SUMMARY)).toContain("You can stop here. If you like, go on:");
+    expect(text(DECIDE_SUMMARY)).toContain("choose yourself. The app suggests to keep them all.");
     expect(text(DECIDE_SUMMARY_GO_ON)).toBe(COMPARE);
     await click(DECIDE_SUMMARY_GO_ON);
     expect(store().manifest.grouping).toBe(WIDE);
@@ -309,6 +310,57 @@ describe("a wider way that asks nothing, but brings photos together", () => {
     await wait();
     expect(store().manifest.grouping).toBe(WIDE);
     expect(openGroup()).toBe("3");
+  });
+
+  it("Undo twice after a decision does not change the way", async () => {
+    await goOn();
+    for (const number of ["2", "3"]) {
+      expect(openGroup()).toBe(number);
+      await look();
+      press("Enter");
+      await wait();
+    }
+    press("u");
+    await wait();
+    press("u");
+    await wait();
+    expect(store().manifest.grouping).toBe(WIDE);
+  });
+
+  it("closing the view forgets where it came from", async () => {
+    await goOn();
+    press("Escape");
+    await wait();
+    act(() => useDecideView.getState().open(2, "similar"));
+    await wait();
+    press("u");
+    await wait();
+    expect(store().manifest.grouping).toBe(WIDE);
+    expect(openGroup()).toBe("2");
+  });
+
+  it("does not open again when the view was closed while the change was on its way", async () => {
+    await showView(STRICT);
+    act(() => useOtherWays.setState({ ready: {} }));
+    await act(async () => {
+      const going = useDecideView.getState().goOnWith(WIDE);
+      useDecideView.getState().close();
+      await going;
+    });
+    await wait();
+    expect(store().manifest.grouping).toBe(WIDE);
+    expect(screen.queryByTestId(DECIDE_VIEW)).toBeNull();
+  });
+
+  it("does not say that nothing is to do when a copy is not marked yet", async () => {
+    lists[WIDE] = lists[WIDE].map((g) =>
+      g === joined ? { ...g, items: [...g.items, row("copy.jpg", { suggestion: "delete" })] } : g
+    );
+    await showView(STRICT);
+    expect(text(DECIDE_SUMMARY)).toContain("You can stop here.");
+    expect(text(DECIDE_SUMMARY)).not.toContain("suggests to keep them all");
+    await click(DECIDE_SUMMARY_GO_ON);
+    expect(text(DECIDE_MESSAGE)).toBe("Now grouping look-alikes and bursts. No mark changed.UndoU");
   });
 
   it("a change that was not saved leads back to the page", async () => {

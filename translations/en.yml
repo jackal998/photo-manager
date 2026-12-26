@@ -552,7 +552,9 @@ web:
     not_counted_singular: "1 group of similar photos is not counted here. Nothing has to be done in it."
     not_counted_plural: "{n} groups of similar photos are not counted here. Nothing has to be done in them."
     # The same places, when the wider way asks nothing: the user is done and may go on.
-    may_go_on: "You can stop here. If you like, go on: more photos that were taken together then share a group, so you can compare them and choose yourself. The app suggests to keep them all."
+    may_go_on: "You can stop here. If you like, go on: more photos that were taken together then share a group, so you can compare them and choose yourself."
+    # After it, unless one of those groups holds a copy that nobody has marked.
+    may_go_on_all_kept: "The app suggests to keep them all."
     compare_singular: "Go on with {w}: 1 new group of similar photos"
     compare_plural: "Go on with {w}: {n} new groups of similar photos"
     # After web.tree.none_similar, with the button below it.

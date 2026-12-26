@@ -12,6 +12,7 @@ import {
   regroupedMessage,
   type Session,
 } from "../lib/decide/session";
+import { hasNothingToDo } from "../lib/needsLook";
 import { isKnownWay, newSimilar, type GroupingWay } from "../lib/regroup";
 import type { AppStore, ResultViewState } from "./types";
 import { useAppStore } from "./useAppStore";
@@ -27,8 +28,6 @@ export interface From {
   switches: Switches;
   /** The round whose last page it was on; null: it was in the list. */
   round: Round | null;
-  /** The last decision that can be undone right after the change, which can drop one. */
-  decision: number | null;
 }
 
 interface View {
@@ -44,30 +43,31 @@ interface View {
 
 const app = () => useAppStore.getState();
 
-/** The list is as "Go on" made it, and nothing was decided since. */
+/** The list is as "Go on" made it. A decision in the view forgets where it came from. */
 export function canGoBack(from: From | null, now: AppStore): from is From {
   return (
     from !== null &&
     from.list === now.manifest.path &&
-    from.to === now.manifest.grouping &&
-    from.decision === (now.groupDecision?.id ?? null)
+    from.to === now.manifest.grouping
   );
 }
 
 export function createGoOn(view: View) {
-  function show(before: Omit<From, "decision">): From {
+  function show(from: From): void {
     const left = view.index("left");
     const asked = firstLeft(left.order, left.isLeft);
     const round: Round = asked === null ? "similar" : "left";
     const { groups, confirmBelow } = app().manifest;
-    const news = asked === null ? newSimilar(before.groups, groups, confirmBelow ?? "high") : [];
+    const news = asked === null ? newSimilar(from.groups, groups, confirmBelow ?? "high") : [];
     // The list behind the view shows what the view goes through.
     if (round === "similar") app().setSimilarOnly(true);
     view.open(asked ?? news[0]?.group_number ?? null, round);
-    view.step((now) => ({ ...now, message: regroupedMessage(before.to, round), note: null }));
-    const from = { ...before, decision: app().groupDecision?.id ?? null };
+    view.step((now) => {
+      const open = now.group === null ? undefined : view.index().find(now.group);
+      const isDone = open !== undefined && hasNothingToDo(open);
+      return { ...now, message: regroupedMessage(from.to, isDone), note: null };
+    });
     view.setCameFrom(from);
-    return from;
   }
 
   /** The page or the list with the button again. The groups come back on their own. */
@@ -98,7 +98,7 @@ export function createGoOn(view: View) {
       if (list === null || manifest.loading) return;
       const { needsLookOnly, handledOnly, similarOnly } = resultView;
       const { isOpen, round, opening } = view.session();
-      const before = {
+      const before: From = {
         list,
         way,
         to,
@@ -108,16 +108,19 @@ export function createGoOn(view: View) {
       };
       const isThere = () => app().manifest.grouping === to;
       const saving = changeGrouping(to);
-      const shown = isThere() ? show(before) : null;
+      const wasAtOnce = isThere();
+      if (wasAtOnce) show(before);
       await saving;
       if (app().manifest.path !== list) return;
       if (!isThere()) {
-        if (shown !== null && view.cameFrom() === shown) goBack(shown);
+        if (view.cameFrom() === before) goBack(before);
         tellNotDone();
-      } else if (shown === null && view.session().opening === opening) {
-        // The user has gone nowhere else meanwhile.
-        show(before);
+        return;
       }
+      const now = view.session();
+      // The user has gone nowhere else meanwhile, and has not closed the view.
+      const stands = now.isOpen === isOpen && now.opening === opening;
+      if (!wasAtOnce && stands) show(before);
     },
 
     /** Takes "Go on" back. False: something was decided since, or it was not used. */

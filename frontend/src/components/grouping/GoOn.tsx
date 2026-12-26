@@ -56,8 +56,10 @@ export function GoOnToCompare({ testid, className, onPick }: PartProps & { onPic
       <p className="text-[14px] leading-[22px]">
         {t(
           "web.grouping.may_go_on",
-          "You can stop here. If you like, go on: more photos that were taken together then share a group, so you can compare them and choose yourself. The app suggests to keep them all."
+          "You can stop here. If you like, go on: more photos that were taken together then share a group, so you can compare them and choose yourself."
         )}
+        {next.isAllKept &&
+          ` ${t("web.grouping.may_go_on_all_kept", "The app suggests to keep them all.")}`}
       </p>
       <button
         type="button"

@@ -277,13 +277,22 @@ def _other_picture(record: Any, ref: Any | None) -> bool:
 
 def _suggestions(items: list[Any]) -> dict[str, str]:
     """What "Keep best" would do to this group: path to "keep" or "delete". A file it
-    leaves alone is absent."""
+    leaves alone is absent.
+
+    So is a file that the user kept when it was in a group of its own, in a stricter way
+    of grouping: that answer stands as long as the whole has not been decided.
+    """
     keepers, deletes = best_copy_plan(items)
     plan = {**dict.fromkeys(deletes, "delete"), **dict.fromkeys(keepers, "keep")}
     for record in items:
         # Its photo stays on the disk, and must not lose its clip (R-REVIEW-7).
         if getattr(record, "photo_skipped", False) and plan.get(record.file_path) == "delete":
             del plan[record.file_path]
+    if any(not getattr(record, "group_handled", False) for record in items):
+        for record in items:
+            is_kept = getattr(record, "group_handled", False) and record.user_decision != "delete"
+            if is_kept and plan.get(record.file_path) == "delete":
+                del plan[record.file_path]
     return plan
 
 

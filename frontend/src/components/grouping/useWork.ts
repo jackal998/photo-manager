@@ -1,7 +1,7 @@
 // How much work the list leaves in each way of grouping.
 import { useEffect, useMemo } from "react";
 
-import { countLook } from "@/lib/needsLook";
+import { countLook, hasCopyToMark } from "@/lib/needsLook";
 import { newSimilar, widerWays, type GroupingWay } from "@/lib/regroup";
 import { ifCurrent, useOtherWays } from "@/store/otherWays";
 import { useAppStore } from "@/store/useAppStore";
@@ -27,6 +27,8 @@ interface WiderWay extends Work {
   way: GroupingWay;
   /** Those of `similar` that this way brings together and the way in use does not. */
   fresh: number;
+  /** The app would mark nothing in those. */
+  isAllKept: boolean;
 }
 
 /**
@@ -49,7 +51,9 @@ export function useWiderWays(): readonly WiderWay[] {
       const wider = ifCurrent(ready[way], manifest)?.groups;
       if (wider === undefined) break;
       const { left, similar } = countLook(wider, below);
-      known.push({ way, left, similar, fresh: newSimilar(manifest.groups, wider, below).length });
+      const news = newSimilar(manifest.groups, wider, below);
+      const isAllKept = !news.some((group) => hasCopyToMark(group.items));
+      known.push({ way, left, similar, fresh: news.length, isAllKept });
     }
     return known;
   }, [manifest, ready]);

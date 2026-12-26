@@ -208,6 +208,7 @@ export const useDecideView = create<DecideView>()((set, get) => {
   function save(pressed: Pressed, group: DecideGroup, options: SaveOptions = {}): void {
     const { wanted, shown } = pressed;
     const groupNumber = group.group_number;
+    set({ cameFrom: null }); // From here on Undo is about decisions.
     const saved = options.unlockedOnly ? withoutLocked(group.items, wanted) : wanted;
     const idBefore = useAppStore.getState().groupDecision?.id;
     const answer = useAppStore.getState().decideGroup(decideArgs(pressed, group, options));
@@ -386,6 +387,7 @@ export const useDecideView = create<DecideView>()((set, get) => {
       const wanted = key === "enter" ? shown : keepAll(group.items);
       if (isUnchanged(group, wanted)) {
         const files = group.items.map((row) => row.file_path);
+        set({ cameFrom: null });
         decidedAgain(useAppStore.getState(), group.group_number, files);
         step((now) => goOn(forget(now, group.group_number), group.group_number));
       } else if (key === "enter" && needsSecondEnter(group, wanted) && !session().isArmed) {

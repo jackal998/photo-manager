@@ -75,10 +75,11 @@ export const messageOf = (
 export const noteOf = (key: string): Message => messageOf("note", [text(key)]);
 
 /** In the words of the list: LIST_ENGLISH in ./english. */
-export const regroupedMessage = (way: GroupingWay, round: Round): Message =>
+/** @param isDone Nothing has to be done in the group that is open now. */
+export const regroupedMessage = (way: GroupingWay, isDone: boolean): Message =>
   messageOf("regrouped", [
     {
-      key: round === "left" ? "web.toast.regrouped" : "web.decide.message.regrouped_similar",
+      key: isDone ? "web.decide.message.regrouped_similar" : "web.toast.regrouped",
       params: { w: { key: `web.grouping.${way}_in_text`, params: {} } },
     },
   ]);
