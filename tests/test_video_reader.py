@@ -66,6 +66,12 @@ def test_a_cut_off_file_has_no_note(tmp_path, cut):
     assert crop_note(path) is None
 
 
+def test_a_box_longer_than_any_file_ends_the_search(tmp_path):
+    path = tmp_path / "odd.mp4"
+    path.write_bytes(struct.pack(">I4sQ", 1, b"mdat", 2**64 - 1) + bytes(99))
+    assert crop_note(path) is None
+
+
 def test_the_shown_part_turns_with_the_picture():
     part = (0.1, 0.2, 0.5, 0.9)
     assert _turn(part, 0) == part

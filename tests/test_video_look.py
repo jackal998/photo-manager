@@ -72,10 +72,10 @@ def test_a_copy_may_obey_the_crop_note_or_ignore_it(obeyed):
 
 
 def test_every_pair_of_near_length_is_compared_in_a_long_list():
-    """Videos are compared in blocks. The copies here lie in one block, in two
+    """Videos are compared in blocks of 512. The copies here lie in one block, in two
     neighbouring ones and in two further apart."""
-    looks = [VideoLook(15.0 + i / 1e4, _views(i, 1)) for i in range(300)]
-    copies = {(3, 40), (100, 150), (5, 290)}
+    looks = [VideoLook(15.0 + i / 1e5, _views(i, 1)) for i in range(1100)]
+    copies = {(3, 40), (500, 520), (5, 1090)}
     for a, b in copies:
         looks[b] = VideoLook(looks[b].length, _saved_again(looks[a].views, b))
     assert set(_same(*looks)) == copies

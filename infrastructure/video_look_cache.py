@@ -6,6 +6,7 @@ is not. ``infrastructure.housekeeping`` removes what no scan asked for in a whil
 
 from __future__ import annotations
 
+import contextlib
 import os
 import uuid
 from pathlib import Path
@@ -41,7 +42,8 @@ class VideoLookCache:
             os.replace(part, path)
         except OSError as error:
             logger.warning("could not keep a video look: {}", error)
-            part.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):  # Another program may hold it; it is trimmed later.
+                part.unlink()
 
     def trim_disk_cache(self) -> int:
         """Remove old files; returns the bytes freed."""

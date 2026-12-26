@@ -471,21 +471,30 @@ def score_group(
     copy is the better one. A Live clip still finds its still group-wide.
 
     GROUPING 24: files of one recording (a video and its smaller copy) are such
-    "pictures" too, and there the larger file is the better one. So these videos are
-    compared with each other. Copies of one file have one size and stay equal.
+    "pictures" too, and there the larger file is the better one. So each of these videos
+    gains by its size. Nothing is taken away: at the lowest score two copies of one file
+    would become equal, and the other one of them could be marked.
 
     Pure function — sample fixtures and weights, get deterministic scores.
     """
     pictures: dict[str | None, list] = {}
     for r in group_rows:
-        # A clip of a Live Photo is never joined by what it shows.
-        joined_video = r.content_group_id and is_video(r.source_path) and not r.content_identifier
-        pictures.setdefault("" if joined_video else r.content_group_id, []).append(r)
-    picture_of = {r.source_path: rows for rows in pictures.values() for r in rows}
-    return {
-        r.source_path: compute_score(r, group_rows, weights, picture_of[r.source_path])
+        pictures.setdefault(r.content_group_id, []).append(r)
+    scores = {
+        r.source_path: compute_score(r, group_rows, weights, pictures[r.content_group_id])
         for r in group_rows
     }
+    # A clip of a Live Photo is never joined by what it shows.
+    recording = [
+        r for r in group_rows
+        if r.content_group_id and is_video(r.source_path) and not r.content_identifier
+    ]
+    largest = max((r.file_size_bytes or 0 for r in recording), default=0)
+    if largest:
+        for r in recording:
+            gain = weights["file_size"] * (r.file_size_bytes or 0) / largest
+            scores[r.source_path] = min(1.0, scores[r.source_path] + gain)
+    return scores
 
 
 def apply_scoring_to_rows(

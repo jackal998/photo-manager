@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from core.app_service.video_pass import find_same_videos, videos_to_compare
 from infrastructure.video_look_cache import VideoLookCache
@@ -52,6 +53,25 @@ def test_a_video_that_cannot_be_read_does_not_stop_the_others():
     reader = _Reader({"a.mp4": views, "c.mp4": _saved_again(views, 2)})
     videos = [_video(f"{n}.mp4", n) for n in "abc"]
     assert _find(videos, reader) == ([("a.mp4", "c.mp4")], 1)
+
+
+@pytest.mark.parametrize("broken", ["the reader", "the temporary file", "the cache"])
+def test_a_failure_costs_the_comparison_and_never_the_scan(broken, tmp_path, monkeypatch):
+    """This step is an extra: a full disk or one odd file must not lose the whole scan."""
+    views = _views(1, 1)
+    reader, cache = _Reader({"a.mp4": views, "b.mp4": _saved_again(views, 2)}), None
+    if broken == "the reader":
+        reader.looks["odd.mp4"] = "not a picture"
+    elif broken == "the temporary file":
+        def full(self, data):
+            raise OSError(28, "No space left on device")
+        monkeypatch.setattr("scanner.thumb_store.ThumbStore.put", full)
+    else:
+        (tmp_path / "file").write_bytes(b"")
+        cache = VideoLookCache(tmp_path / "file")
+    videos = [_video(n, n * 9) for n in ("a.mp4", "b.mp4", "odd.mp4")]
+    pairs, _ = _find(videos, reader, cache)
+    assert pairs == ([] if broken == "the temporary file" else [("a.mp4", "b.mp4")])
 
 
 def test_the_next_scan_reads_only_what_is_new(tmp_path):

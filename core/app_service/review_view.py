@@ -181,7 +181,7 @@ def _build_file_row(
     suggestion: str | None = None,
     live_capture: str | None = None,
     photo_skipped: bool = False,
-    ref_is_video: bool = False,
+    ref_is_plain_video: bool = False,
 ) -> dict[str, Any]:
     """Build a FileRow dict for one PhotoRecord."""
     action = record.action or ""
@@ -200,9 +200,9 @@ def _build_file_row(
         if measured
         else compute_similarity(ref_action, record, is_ref_winner, ref_phash)
     )
-    if video and other_picture and ref_is_video:
-        # Only the look of the recording joins two videos (GROUPING 24). No number says
-        # how alike they are.
+    if ref_is_plain_video and other_picture and video and not record.content_identifier:
+        # Only the look of the recording joins two videos that are no clips of a Live Photo
+        # (GROUPING 24). No number says how alike they are.
         similarity = {"kind": "near_dup", "percent": None}
 
     return {
@@ -359,7 +359,7 @@ def serialize_groups(groups: list[Any]) -> list[dict[str, Any]]:
                 suggestions.get(record.file_path),
                 record.content_identifier if live_captures and record.content_identifier in live_captures else None,
                 getattr(record, "photo_skipped", False),
-                ref is not None and _is_video(ref.file_path),
+                ref is not None and _is_video(ref.file_path) and not ref.content_identifier,
             )
             for record in items_list
         ]

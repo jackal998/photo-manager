@@ -35,8 +35,9 @@ LOOK_MIN = 0.8
 # ... and the change at the middle one of the places, in order, at least this alike.
 MOVE_MIN = 0.5
 
-# Videos in memory at a time (twice). More only saves reading them again.
-_BLOCK = 128
+# Videos in memory at a time (twice, some 160 KB each). Fewer have to be read from the disk
+# more often, which takes most of the time.
+_BLOCK = 512
 _HEAD = struct.Struct("<dB")
 _VIEW = (len(PLACES), 2, SIDE, SIDE)
 

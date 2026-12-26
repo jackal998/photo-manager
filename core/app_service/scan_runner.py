@@ -13,7 +13,7 @@ from __future__ import annotations
 import queue
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from scanner.dedup import HashResult
     from scanner.media_extract import MediaExtract
 
-KeepFacts = Callable[["list[HashResult]", "dict[Path, MediaExtract]", SameVideos], None]
+KeepFacts = Callable[["list[HashResult]", "dict[Path, MediaExtract]", SameVideos | None], None]
 
 # ---------------------------------------------------------------------------
 # Stage name constants (mirrored from scan_worker.py — kept in sync manually;
@@ -1426,7 +1426,7 @@ def _run_pipeline(
         keep_facts(hash_results, extracts, same_videos)
     decide_and_write(
         config, cancel_token, bus, hash_results, extracts, grey_store, thumb_store,
-        keep_thumbnail, skipped=len(skipped), same_videos=same_videos,
+        keep_thumbnail, skipped=len(skipped), same_videos=same_videos.pairs if same_videos else (),
     )
 
 
@@ -1435,31 +1435,35 @@ def compare_videos(
     cancel_token: _CancelToken,
     bus: ScanProgressBus,
     look_cache: LookCache | None = None,
-) -> SameVideos:
-    """The pairs of videos that show one recording. Needs the content identifiers."""
+) -> SameVideos | None:
+    """The videos that show one recording; ``None`` without ffmpeg. Needs the content
+    identifiers."""
     from infrastructure.video_reader import VideoReader
 
     videos = videos_to_compare(hash_results)
     if not videos:
-        return []
+        return SameVideos([], 0)
     reader = VideoReader.find(cancel_token)
     if reader is None:
         bus.log(
             "WARNING: ffmpeg and ffprobe not found next to the app or on PATH — videos are"
             " grouped only when their files are equal."
         )
-        return []
+        return None
     bus.log(f"Comparing {len(videos):,} videos…")
     tracker = _StageTracker(STAGE_VIDEO)
     _emit_stage(bus, tracker, 0, len(videos), force=True)
-    pairs, unread = find_same_videos(
+    same = find_same_videos(
         videos, reader, look_cache, cancel_token,
         lambda done, total: _emit_stage(bus, tracker, done, total),
     )
-    bus.log(f"  {len(pairs):,} pair(s) show the same recording.")
-    if unread and not cancel_token():
-        bus.log(f"  {unread:,} video(s) could not be compared (very short or damaged).")
-    return pairs
+    bus.log(f"  {len(same.pairs):,} pair(s) show the same recording.")
+    if same.unread and not cancel_token():
+        bus.log(
+            f"  {same.unread:,} video(s) are not compared: ffmpeg did not find all ten pictures"
+            " (very short, damaged, few pictures a second, or a file that did not answer)."
+        )
+    return same
 
 
 def decide_and_write(
@@ -1474,7 +1478,7 @@ def decide_and_write(
     *,
     skipped: int = 0,
     read_photos: bool = True,
-    same_videos: SameVideos | None = None,
+    same_videos: Iterable[tuple[str, str]] = (),
 ) -> None:
     """Group the files, mark them and write the list.
 
@@ -1517,7 +1521,7 @@ def decide_and_write(
         group_bursts=config.burst_grouping == "camera_run",
         cancelled=cancel_token,
         progress=lambda done, total: _emit_stage(bus, classify_tracker, done, total),
-        same_videos=same_videos or (),
+        same_videos=same_videos,
     )
     _emit_stage(bus, classify_tracker, 1, 1, force=True)
     _report_grey_failures(

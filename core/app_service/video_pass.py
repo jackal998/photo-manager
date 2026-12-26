@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 from loguru import logger
 
@@ -20,8 +20,13 @@ if TYPE_CHECKING:
 # Each holds one ffmpeg with two threads.
 READERS = max(1, min(4, (os.cpu_count() or 2) // 2))
 
-# Pairs of paths.
-SameVideos = list[tuple[str, str]]
+
+class SameVideos(NamedTuple):
+    """The pairs of paths that show one recording, and how many videos are not compared
+    because they could not be read."""
+
+    pairs: list[tuple[str, str]]
+    unread: int
 
 
 class Reader(Protocol):
@@ -50,14 +55,19 @@ def find_same_videos(
     cache: LookCache | None,
     cancelled: Callable[[], bool],
     progress: Callable[[int, int], None],
-) -> tuple[SameVideos, int]:
-    """The pairs of ``videos`` that show one recording, and how many could not be read."""
+) -> SameVideos:
+    """Compares ``videos``. What goes wrong here costs a pair, never the scan."""
     looks: dict[int, StoredLook] = {}
     with ThumbStore() as store:
 
         def take(at: int) -> StoredLook | None:
-            if cancelled():
+            try:
+                return None if cancelled() else look_of(at)
+            except Exception as error:  # noqa: BLE001 - one odd file, or a full disk
+                logger.warning("a video is not compared: {!r}", error)
                 return None
+
+        def look_of(at: int) -> StoredLook | None:
             video = videos[at]
             kept = cache.get(video.sha256) if cache is not None else None
             if kept is not None:
@@ -81,6 +91,10 @@ def find_same_videos(
                     looks[jobs[job]] = look
                 progress(done, len(videos))
         known = sorted(looks)
-        pairs = same_recordings([looks[at] for at in known], cancelled)
+        try:
+            pairs = same_recordings([looks[at] for at in known], cancelled)
+        except OSError as error:
+            logger.warning("the videos are not compared: {!r}", error)
+            return SameVideos([], len(videos))
         names = [str(videos[at].record.path) for at in known]
-        return [(names[a], names[b]) for a, b in pairs], len(videos) - len(looks)
+        return SameVideos([(names[a], names[b]) for a, b in pairs], len(videos) - len(looks))

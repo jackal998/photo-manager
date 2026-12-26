@@ -161,7 +161,7 @@ def crop_note(path: Path) -> Part | None:
     (``clap``). Phones write it into Live Photo clips and some others."""
     try:
         return _noted(_index(path))
-    except (OSError, struct.error):
+    except (OSError, struct.error, ValueError):  # ValueError: a box longer than any file
         return None
 
 

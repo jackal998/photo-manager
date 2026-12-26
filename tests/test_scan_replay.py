@@ -27,6 +27,7 @@ from PIL import Image
 import scripts.scan_replay as tool
 from core.app_service.dtos import ScanConfig
 from core.app_service.small_copy_pass import REASON
+from core.app_service.video_pass import SameVideos
 from core.services.auto_select_rules import DEFAULT_RULES
 from qa.web._small_copy import camera_exif, write_small_copy
 from scanner.dedup import HashResult
@@ -171,7 +172,8 @@ def test_every_fact_comes_back(tmp_path):
                            gps_present=False, extracted_by={"pil", "hasher"})
     config = ScanConfig(sources={}, output_path=tmp_path / "x", source_priority={"src": 3},
                         auto_select_rules=replace(DEFAULT_RULES, b4=False))
-    tool.write_facts(tmp_path / "facts", config, [full, bare], {photo: extract}, [("one.mp4", "two.mp4")])
+    same = SameVideos([("one.mp4", "two.mp4")], 3)
+    tool.write_facts(tmp_path / "facts", config, [full, bare], {photo: extract}, same)
 
     greys = GreySigStore()
     try:
@@ -182,7 +184,32 @@ def test_every_fact_comes_back(tmp_path):
     assert replace(first, grey128=full.grey128) == full
     assert second == bare
     assert extracts == {photo: extract}
+    assert same_videos == same
     assert ScanConfig(sources={}, output_path=tmp_path / "x", **settings) == config
+
+
+def test_it_says_when_videos_were_not_compared(tmp_path, capfd, monkeypatch):
+    """"0 pairs" would read as "the new grouping changes nothing here"."""
+    library = tmp_path / "library"
+    library.mkdir()
+    for name in ("a.mp4", "b.mp4"):
+        (library / name).write_bytes(name.encode() * 99)
+    request = tmp_path / "scan.json"
+    request.write_text(json.dumps({"sources": {"x": str(library)}}), encoding="utf-8")
+    monkeypatch.setattr(tool, "VideoLookCache", lambda: None)
+    monkeypatch.setattr("infrastructure.video_reader._resolve_media_tool", lambda name: None)
+
+    def said(*command: object) -> str:
+        assert _run(*command) == 0
+        return capfd.readouterr().out
+
+    export = ("export", "--request", request, "--facts", tmp_path / "facts", "--out", tmp_path / "1")
+    assert "NOT compared" in said(*export)
+    replay = ("replay", "--facts", tmp_path / "facts")
+    assert "NOT compared" in said(*replay, "--out", tmp_path / "2")
+    assert "NOT compared" in said(*replay, "--read-videos", "--out", tmp_path / "3")
+    monkeypatch.setattr("infrastructure.video_reader._resolve_media_tool", lambda name: "no-such-program")
+    assert "NOT compared: 2" in said(*replay, "--read-videos", "--out", tmp_path / "4")
 
 
 @pytest.mark.parametrize("damage", [

@@ -152,7 +152,7 @@ def _shape() -> dict:
 
 def write_facts(
     target: Path, config: ScanConfig, results: list[HashResult],
-    extracts: dict[Path, MediaExtract], same_videos: SameVideos,
+    extracts: dict[Path, MediaExtract], same_videos: SameVideos | None,
 ) -> None:
     """Keep what the scan learned. ``target`` appears only when it is complete."""
     part = target.with_name(target.name + ".part")
@@ -174,8 +174,10 @@ def write_facts(
                 )
                 for number, r in enumerate(results)
             ))
-            db.execute("CREATE TABLE same_video (one TEXT, two TEXT)")
-            db.executemany("INSERT INTO same_video VALUES (?, ?)", same_videos)
+            if same_videos is not None:
+                db.execute("CREATE TABLE same_video (one TEXT, two TEXT)")
+                db.executemany("INSERT INTO same_video VALUES (?, ?)", same_videos.pairs)
+                db.execute("CREATE TABLE unread_videos AS SELECT ? AS count", (same_videos.unread,))
             db.commit()
         os.replace(part, target)
     finally:
@@ -202,7 +204,7 @@ def read_facts(
     source: Path, greys: GreySigStore
 ) -> tuple[dict, str, list[HashResult], dict[Path, MediaExtract], SameVideos | None]:
     """The scan's settings, the grouping version that made the file, the facts, and the
-    videos of one recording (``None`` when the scan was older than that comparison).
+    videos of one recording (``None`` when that scan did not compare them).
 
     The grey pictures go to ``greys``, where a scan has them too."""
     with _reading(source) as db:
@@ -225,7 +227,10 @@ def read_facts(
             raise ReplayError("the facts file is not complete: export it again")
         settings = {name: _real(value) for name, value in json.loads(about["settings"]).items()}
         compared = db.execute("SELECT 1 FROM sqlite_master WHERE name = 'same_video'").fetchone()
-        same_videos = [tuple(row) for row in db.execute("SELECT * FROM same_video")] if compared else None
+        same_videos = SameVideos(
+            [tuple(row) for row in db.execute("SELECT * FROM same_video")],
+            db.execute("SELECT count FROM unread_videos").fetchone()[0],
+        ) if compared else None
         return settings, about["grouping"], results, extracts, same_videos
 
 
@@ -271,6 +276,17 @@ def _new_file(path: Path) -> Path:
     return path
 
 
+def _print_videos(same_videos: SameVideos | None) -> None:
+    if same_videos is None:
+        print("  Videos were NOT compared. Facts from an older version or a scan without ffmpeg"
+              " do not say which show one recording; replay --read-videos asks the videos"
+              " themselves, and needs ffmpeg.")
+        return
+    print(f"  Pairs of videos that show one recording: {len(same_videos.pairs):,}")
+    if same_videos.unread:
+        print(f"  Videos that could not be read and are NOT compared: {same_videos.unread:,}")
+
+
 def _print_steps(bus: _Bus) -> None:
     for name, (first, last) in bus.steps.items():
         print(f"  {name}: {last - first:.1f} s")
@@ -289,15 +305,18 @@ def export(request: Path, facts: Path, out: Path, cancel: _CancelToken) -> int:
     bus, kept = _Bus(), []
 
     def keep(
-        results: list[HashResult], extracts: dict[Path, MediaExtract], same_videos: SameVideos
+        results: list[HashResult], extracts: dict[Path, MediaExtract],
+        same_videos: SameVideos | None,
     ) -> None:
         write_facts(facts, config, results, extracts, same_videos)
-        kept.append(len(results))
+        kept.append((len(results), same_videos))
 
     run_pipeline(config, cancel, bus, keep_facts=keep, look_cache=VideoLookCache())
     if not (bus.done and kept):
         raise ReplayError("the scan did not finish or found no file")
-    print(f"Scanned and kept the facts of {kept[0]:,} files.")
+    count, same_videos = kept[0]
+    print(f"Scanned and kept the facts of {count:,} files.")
+    _print_videos(same_videos)
     _print_steps(bus)
     return 0
 
@@ -312,7 +331,7 @@ def replay(facts: Path, out: Path, cancel: _CancelToken, read_videos: bool = Fal
             same_videos = compare_videos(results, cancel, bus, VideoLookCache())
         decide_and_write(
             config, cancel, bus, results, extracts, greys, thumbs, read_photos=False,
-            same_videos=same_videos,
+            same_videos=same_videos.pairs if same_videos else (),
         )
     finally:
         greys.close_and_delete()
@@ -321,10 +340,7 @@ def replay(facts: Path, out: Path, cancel: _CancelToken, read_videos: bool = Fal
         raise ReplayError("the replay did not finish")
     print(f"Replayed {len(results):,} files with grouping {GROUPING_STRATEGY_VERSION};"
           f" the facts come from a scan with grouping {grouping}.")
-    if same_videos is None:
-        print("  The facts are older than the comparison of videos: add --read-videos to do it now.")
-    else:
-        print(f"  Pairs of videos that show one recording: {len(same_videos):,}")
+    _print_videos(same_videos)
     _print_steps(bus)
     return 0
 

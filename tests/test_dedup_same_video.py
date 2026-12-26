@@ -95,6 +95,28 @@ def test_only_equal_files_are_ever_marked(press, digest):
     assert marked(after) <= marked(before)
 
 
+def test_which_of_two_equal_files_is_the_better_one_does_not_change():
+    """The better one stays, the other can be marked. Both have about the lowest score
+    there is, so a score that is lowered when a larger file joins would make them equal."""
+    def file(path: str, sha: str) -> HashResult:
+        return HashResult(FileRecord(Path(path), "src", "mp4"), sha, None, None)
+
+    large = file("/Camera/VID.mp4", "large")
+    copies = [file(f"/{folder}/VID copy (1).avi", "small") for folder in ("Downloads", "Videos")]
+    pair = (str(large.record.path), str(copies[0].record.path))
+
+    def better(same_videos: list) -> list[str]:
+        rows = classify([large, *copies], source_priority={"src": 0}, same_videos=same_videos)
+        for row in rows:
+            row.file_size_bytes = 9_000 if row.source_hash == "large" else 1_000
+        apply_scoring_to_rows(rows, {})
+        low, high = sorted((r for r in rows if r.source_hash == "small"), key=lambda r: r.score)
+        assert low.score < high.score
+        return [low.source_path, high.source_path]
+
+    assert better([pair]) == better([])
+
+
 def test_the_larger_file_of_a_recording_is_the_ref():
     """The names and all else are equal, and the small one comes first by name."""
     small, large = _file("a small.mp4", "1"), _file("b.mp4", "2")

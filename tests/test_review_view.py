@@ -55,6 +55,7 @@ class _FakeRecord:
     # GROUPING 20 — which picture of a burst-joined group this is.
     content_group_id: str | None = None
     source_hash: str | None = None
+    content_identifier: str | None = None
 
 
 # Phashes for deterministic hamming-distance tests
@@ -459,6 +460,19 @@ class TestReasonAndConfidenceSerialisation:
             "b2.mp4": {"kind": "near_dup", "percent": None},
             "p.jpg": {"kind": "none", "percent": None},
         }
+
+    def test_clips_of_two_photos_of_one_burst_are_not_near(self):
+        """Their photos are gone from the group. The burst put the clips together, not
+        what they show."""
+        class _Group:
+            group_number = 1
+            items = [
+                _FakeRecord(f"/v/{n}.mov", score=0.5, content_group_id=n, content_identifier=n)
+                for n in ("1", "2")
+            ]
+
+        rows = rv.serialize_groups([_Group()])[0]["items"]
+        assert [r["similarity"]["kind"] for r in rows] == ["ref", "none"]
 
     @pytest.mark.parametrize("measured", [True, False])
     def test_a_copy_of_a_burst_picture_is_not_shown_as_a_copy_of_the_ref(self, measured):
