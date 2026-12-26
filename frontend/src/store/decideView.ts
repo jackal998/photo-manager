@@ -29,10 +29,12 @@ import {
   messageOf,
   noteOf,
   NOT_KNOWN_GONE,
+  notRegroupedMessage,
   notKnownText,
   openGroup,
   openOrSummary,
   openSummary,
+  regroupedMessage,
   remember,
   saysNotKnown,
   undoneText,
@@ -42,6 +44,7 @@ import {
   type Session,
 } from "@/lib/decide/session";
 import { markOf, type Choice, type DecideGroup } from "@/lib/decide/types";
+import type { GroupingWay } from "@/lib/regroup";
 import { isKeysPanelClosed } from "./decideKeysPanel";
 import { createLooked, type Seen } from "./decideLooked";
 import { decidedAgain, undoNow } from "./groupDecision";
@@ -89,6 +92,8 @@ export interface DecideView {
   /** Open at this group if it is one of the round or handled, or else at the first one
    *  left. Not while a list is loading: another one may be on its way. */
   open(groupNumber: number | null, round?: Round): void;
+  /** From the page without a group: group the list in this way, and open the first group. */
+  goOnWith(way: GroupingWay): Promise<void>;
   close(): void;
   listReturned(): void;
   /** The group whose large pictures can all be seen; null when one is missing. */
@@ -125,6 +130,12 @@ const groupOfFiles = (filePaths: readonly string[]): DecideGroup | null => {
 const goOn = (session: Session, from: number): Session => {
   const list = currentIndex();
   return openOrSummary(session, list, nextLeft(list.order, list.isLeft, from));
+};
+
+/** The first group left, or the summary. */
+const openFirstLeft = (session: Session): Session => {
+  const list = currentIndex();
+  return openOrSummary(session, list, firstLeft(list.order, list.isLeft));
 };
 
 const decideArgs = (pressed: Pressed, group: DecideGroup, options: SaveOptions = {}) => {
@@ -335,6 +346,30 @@ export const useDecideView = create<DecideView>()((set, get) => {
         );
         return isUntold ? { ...opened, note: null } : opened;
       });
+    },
+
+    async goOnWith(way) {
+      const { path: list } = useAppStore.getState().manifest;
+      const isThere = () => useAppStore.getState().manifest.grouping === way;
+      const openFirst = () =>
+        step((now) => ({ ...openFirstLeft(now), message: regroupedMessage(way) }));
+      const saving = useAppStore.getState().changeGrouping(way);
+      const wasAtOnce = isThere();
+      if (wasAtOnce) openFirst();
+      await saving;
+      const { manifest } = useAppStore.getState();
+      if (manifest.path !== list || !session().isOpen) return;
+      if (!isThere()) {
+        const isKnown = !manifest.error?.startsWith("Grouping not known");
+        step((now) => {
+          // The groups of before are back, and the one that was opened is decided in them.
+          const isLeft = now.group !== null && currentIndex().isLeft(now.group);
+          const stands = isLeft ? now : openFirstLeft(now);
+          return { ...stands, message: notRegroupedMessage(isKnown), note: null };
+        });
+      } else if (!wasAtOnce && session().group === null) {
+        openFirst();
+      }
     },
 
     close() {

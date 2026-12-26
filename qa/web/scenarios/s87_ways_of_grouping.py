@@ -14,6 +14,8 @@ and one photo like no other), then thirty pairs.
   4. Undo brings the groups of before back, again at the same height.
   5. After a reload the list opens in the way that was chosen last.
   6. The strip has room for everything it shows in windows of 1280, 1024 and 800 pixels.
+  7. A list of one burst: its two pairs are decided one by one in the stricter way. The page
+     without a group offers the wider way, and that opens the whole burst. The marks stay.
 """
 from __future__ import annotations
 
@@ -31,11 +33,19 @@ from infrastructure.list_settings import LOOK_ALIKES, LOOK_ALIKES_AND_BURSTS, re
 from qa.web._invariants import open_manifest_via_picker, set_row_decision
 from qa.web._pw import PWContext
 from qa.web.testid_constants import (
+    DECIDE_KEYS_PANEL,
+    DECIDE_MESSAGE,
+    DECIDE_SUMMARY,
+    DECIDE_SUMMARY_GO_ON,
+    DECIDE_VIEW,
+    MAIN_GO_ON,
     MAIN_GROUPING_BUTTON,
     MAIN_GROUPING_LOOK_ALIKES,
     MAIN_GROUPING_LOOK_ALIKES_AND_BURSTS,
     MAIN_GROUPING_PANEL,
+    MAIN_RESULT_TREE,
     MAIN_STATUS_DELETE_COUNT,
+    MAIN_STATUS_NEEDS_LOOK,
     MAIN_STATUS_STRIP,
     MAIN_TOAST,
     MAIN_TOAST_UNDO,
@@ -48,6 +58,7 @@ from scanner.manifest import write_manifest
 
 _BURSTS, _PAIRS = 8, 30
 _CURSOR = "[data-cursor]"
+_GO_ON = "Go on with look-alikes and bursts: 1 more group to look at"
 
 
 def _row(path: Path, group: str, picture: str | None, is_copy: bool, taken: str) -> ManifestRow:
@@ -73,13 +84,13 @@ def _row(path: Path, group: str, picture: str | None, is_copy: bool, taken: str)
     )
 
 
-def _make_list(folder: Path, db_path: str) -> None:
+def _make_list(folder: Path, db_path: str, bursts: int = _BURSTS, pairs: int = _PAIRS) -> None:
     files: list[tuple[str, str, str | None, str]] = []
-    for burst in range(1, _BURSTS + 1):
+    for burst in range(1, bursts + 1):
         group = f"a{burst:02d}"
         for name in ("p1", "p1b", "p2", "p2b", "p3"):
             files.append((f"{group}_{name}.jpg", group, f"{group}_{name[:2]}", f"2026-04-{burst:02d}T10:00:0{name[1]}"))
-    for pair in range(1, _PAIRS + 1):
+    for pair in range(1, pairs + 1):
         group = f"b{pair:02d}"
         files += [(f"{group}_{name}.jpg", group, None, f"2026-05-{pair:02d}T10:00:00") for name in ("p1", "p1b")]
     rows = []
@@ -187,11 +198,78 @@ def _room_in_the_strip(page) -> None:
         assert too_wide <= 0, f"the strip is cut off at {width} pixels"
 
 
+def _decide_group(page, group: int, *keys: str) -> None:
+    """Look at this group in the view, press the keys, and wait until the last one is saved."""
+    view = page.get_by_test_id(DECIDE_VIEW)
+    expect(view).to_have_attribute("data-group", str(group))
+    expect(view.locator('[data-ready="true"]')).to_be_visible(timeout=15_000)
+    page.wait_for_timeout(500)
+    for key in keys[:-1]:
+        page.keyboard.press(key)
+    with page.expect_response(lambda r: "/api/action/decide-group" in r.url) as answer:
+        page.keyboard.press(keys[-1])
+    assert answer.value.ok, answer.value.text()
+
+
+def _press_go_on(page, testid: str) -> None:
+    with page.expect_response(lambda r: "/api/grouping" in r.url and r.request.method == "POST"):
+        page.get_by_test_id(testid).click()
+
+
+def _go_on(page, db_path: str) -> None:
+    """Step 7."""
+    page.reload()
+    open_manifest_via_picker(page, db_path, timeout=30_000)
+    _choose(page, MAIN_GROUPING_LOOK_ALIKES)
+    page.get_by_test_id(MAIN_STATUS_NEEDS_LOOK).click()
+    page.get_by_test_id(MAIN_RESULT_TREE).focus()
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("Enter")
+    expect(page.get_by_test_id(DECIDE_VIEW)).to_be_visible()
+    if page.get_by_test_id(DECIDE_KEYS_PANEL).count():
+        page.keyboard.press("Enter")
+    _decide_group(page, 1, "2", "Enter")  # Without the second picture.
+    _decide_group(page, 2, "a")
+    marked = _saved(db_path)
+    assert marked == (LOOK_ALIKES, ["a01_p1b.jpg"]), marked
+
+    expect(page.get_by_test_id(DECIDE_SUMMARY)).to_be_visible()
+    expect(page.get_by_test_id(DECIDE_SUMMARY_GO_ON)).to_have_text(_GO_ON)
+    page.keyboard.press("Enter")
+    expect(page.get_by_test_id(DECIDE_SUMMARY)).to_be_visible()
+
+    # The empty list behind the view offers the same; its first group gets the cursor.
+    page.keyboard.press("Escape")
+    expect(page.get_by_test_id(MAIN_GO_ON)).to_have_text(_GO_ON)
+    _press_go_on(page, MAIN_GO_ON)
+    expect(page.get_by_test_id(row_group_testid("1"))).to_contain_text("5 files")
+    page.keyboard.press("Enter")
+    expect(page.get_by_test_id(DECIDE_VIEW)).to_have_attribute("data-group", "1")
+    page.keyboard.press("Escape")
+    assert _saved(db_path) == (LOOK_ALIKES_AND_BURSTS, marked[1])
+
+    # Back, and now from the view: the burst opens right there.
+    _choose(page, MAIN_GROUPING_LOOK_ALIKES)
+    expect(page.get_by_test_id(MAIN_GO_ON)).to_be_visible()
+    page.get_by_test_id(MAIN_STATUS_NEEDS_LOOK).click()
+    page.get_by_test_id(row_group_testid("1")).focus()
+    page.keyboard.press("Enter")
+    _decide_group(page, 1, "Enter")
+    _press_go_on(page, DECIDE_SUMMARY_GO_ON)
+    expect(page.get_by_test_id(DECIDE_VIEW)).to_have_attribute("data-group", "1")
+    message = page.get_by_test_id(DECIDE_MESSAGE)
+    expect(message).to_have_text("Now grouping look-alikes and bursts. No mark changed.")
+    print(f"probe_status: s87 went on in the view, saved = {_saved(db_path)}")
+    assert _saved(db_path) == (LOOK_ALIKES_AND_BURSTS, marked[1])
+
+
 def run(*, base_url: str) -> None:
     """Go to the stricter way and back, and look where the list stands."""
     tmpdir = tempfile.mkdtemp(prefix="qa_s87_")
     db_path = os.path.join(tmpdir, "manifest.db")
     _make_list(Path(tmpdir), db_path)
+    burst_path = os.path.join(tmpdir, "one_burst.db")
+    _make_list(Path(tmpdir), burst_path, bursts=1, pairs=0)
     try:
         with PWContext(base_url=base_url) as ctx:
             page = ctx.new_page()
@@ -201,5 +279,7 @@ def run(*, base_url: str) -> None:
             _there_and_back(page, db_path)
             _kept_with_the_list(page, db_path)
             _room_in_the_strip(page)
+            page.set_viewport_size({"width": 1280, "height": 800})
+            _go_on(page, burst_path)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)

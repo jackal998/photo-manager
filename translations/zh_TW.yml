@@ -446,6 +446,14 @@ web:
     look_alikes_and_bursts: "幾乎一樣的照片與連拍"
     look_alikes_and_bursts_in_text: "幾乎一樣的照片與連拍"
     look_alikes_and_bursts_help: "再加上看起來不同、但一起拍的照片：連拍，或鏡頭稍微移動後拍的。"
+    # 這種分組方式看完之後，換成較寬方式的按鈕。
+    go_on_singular: "改用「{w}」繼續：還有 1 組要看"
+    go_on_plural: "改用「{w}」繼續：還有 {n} 組要看"
+    not_counted_singular: "另有 1 組相似照片沒有計入，這些不用處理。"
+    not_counted_plural: "另有 {n} 組相似照片沒有計入，這些不用處理。"
+    wider_similar_singular: "依「{w}」分組時有 1 組。"
+    wider_similar_plural: "依「{w}」分組時有 {n} 組。"
+    group_by: "改用「{w}」分組"
   # 單一插槽的復原提示（#878 slice G / Q5）。「保留最佳 · 其餘刪除」不再有確認
   # 對話框，這段文字就是使用者唯一得到的說明；鎖定那一行是按鈕的承諾：永遠不會
   # 覆蓋鎖定，而且跳過時一定要說出來。中文沒有單複數變化，兩個鍵刻意相同。
@@ -1017,7 +1025,7 @@ web:
     # 狀態列的切換鈕開啟、但沒有群組可顯示時。
     none_left: "沒有要看的群組了。"
     none_handled: "還沒有已處理的群組。"
-    none_similar: "這份清單沒有相似照片。"
+    none_similar: "這種分組方式沒有相似照片。"
   delete_confirm:
     title_groups: "整個群組將被刪除"
     title_all: "刪除所有檔案？"

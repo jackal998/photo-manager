@@ -9,6 +9,10 @@ import { isListed } from "./listed";
 export const GROUPING_WAYS = ["look_alikes", "look_alikes_and_bursts"] as const;
 export type GroupingWay = (typeof GROUPING_WAYS)[number];
 
+/** The ways that are wider than this one, the nearest first. */
+export const widerWays = (way: string | undefined): readonly GroupingWay[] =>
+  isKnownWay(way) ? GROUPING_WAYS.slice(GROUPING_WAYS.indexOf(way) + 1) : [];
+
 export const isKnownWay = (way: string | undefined): way is GroupingWay =>
   GROUPING_WAYS.some((known) => known === way);
 

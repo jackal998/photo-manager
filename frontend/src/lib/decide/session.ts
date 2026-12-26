@@ -2,6 +2,7 @@
 // groups seen, and the choices that were not saved. Pure steps from one state to
 // the next; store/decideView.ts adds saving and the outside world.
 
+import type { GroupingWay } from "@/lib/regroup";
 import type { GroupUndo } from "@/store/types";
 import type { Point } from "./closeUp";
 import { initialChoice, opensAsSaved, orderFiles } from "./choice";
@@ -15,8 +16,9 @@ import { text } from "./text";
 import type { Choice, DecideGroup, DecideRow, Mark } from "./types";
 
 export interface Message {
-  /** "before": this group was decided earlier. "note": there is nothing to go to. */
-  kind: "decided" | "undone" | "failed" | "before" | "note";
+  /** "before": this group was decided earlier. "note": there is nothing to go to.
+   *  "regrouped": the list is grouped in another way now. */
+  kind: "decided" | "undone" | "failed" | "before" | "note" | "regrouped";
   texts: readonly Text[];
   /** What was kept and marked, for the small pictures. */
   pictures: readonly { row: DecideRow; mark: Mark }[];
@@ -71,6 +73,20 @@ export const messageOf = (
 ): Message => ({ kind, texts, pictures });
 
 export const noteOf = (key: string): Message => messageOf("note", [text(key)]);
+
+/** In the words of the list: LIST_ENGLISH in ./english. */
+export const regroupedMessage = (way: GroupingWay): Message =>
+  messageOf("regrouped", [
+    {
+      key: "web.toast.regrouped",
+      params: { w: { key: `web.grouping.${way}_in_text`, params: {} } },
+    },
+  ]);
+
+export const notRegroupedMessage = (isKnown: boolean): Message =>
+  messageOf("failed", [
+    { key: `web.error.grouping_${isKnown ? "not_saved" : "not_known"}`, params: {} },
+  ]);
 
 /** What was not saved. The first two also say why, when it was a lock. */
 const FAILED = {

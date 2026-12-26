@@ -188,7 +188,8 @@ def test_patch_settings_accepts_ui_locale(tmp_path) -> None:
 
 
 def test_decide_view_falls_back_to_the_same_english() -> None:
-    """The texts in the code of "Decide one by one" equal web.decide in en.yml.
+    """The texts in the code of "Decide one by one" equal web.decide in en.yml, and the few
+    of the list that it says too equal theirs.
 
     Real failure mode: a text is corrected in one place only, and the view says
     something else for as long as (or whenever) the catalog is not loaded."""
@@ -198,7 +199,7 @@ def test_decide_view_falls_back_to_the_same_english() -> None:
 
     source = Path(__file__).parents[1] / "frontend/src/lib/decide/english.ts"
     pairs = re.findall(
-        r'^\s*("web\.decide\.[^"]+"):\s*("(?:[^"\\]|\\.)*"),$',
+        r'^\s*("web\.[^"]+"):\s*("(?:[^"\\]|\\.)*"),$',
         source.read_text(encoding="utf-8"),
         re.MULTILINE,
     )
@@ -206,6 +207,6 @@ def test_decide_view_falls_back_to_the_same_english() -> None:
     in_catalog = {
         key: value
         for key, value in _client().get("/api/i18n/en").json()["strings"].items()
-        if key.startswith("web.decide.")
+        if key.startswith("web.decide.") or key in in_code
     }
     assert in_code == in_catalog

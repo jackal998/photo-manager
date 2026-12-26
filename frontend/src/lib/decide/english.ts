@@ -115,6 +115,15 @@ export const ENGLISH = {
   "web.decide.picture.cannot_show": "This picture cannot be shown",
 } as const;
 
+/** Texts of the list that the view says too, when the way of grouping changes. */
+export const LIST_ENGLISH = {
+  "web.toast.regrouped": "Now grouping {w}. No mark changed.",
+  "web.grouping.look_alikes_in_text": "look-alikes",
+  "web.grouping.look_alikes_and_bursts_in_text": "look-alikes and bursts",
+  "web.error.grouping_not_saved": "The grouping could not be changed.",
+  "web.error.grouping_not_known": "It is not known whether the grouping was changed.",
+} as const;
+
 type KeyOf<K> = K extends `web.decide.${infer Rest}` ? Rest : never;
 
 /** The key of a text of the view, without "web.decide.". */

@@ -45,6 +45,7 @@ function SmallPictures({ message }: { message: Message }) {
 const ICONS = {
   decided: <Sign of="check" />,
   before: <Sign of="check" />,
+  regrouped: <Sign of="check" />,
   undone: <Undo2 aria-hidden="true" className="h-4 w-4 flex-shrink-0 text-warm" />,
   failed: (
     <span aria-hidden="true" className="flex-shrink-0 font-bold text-danger-warm">

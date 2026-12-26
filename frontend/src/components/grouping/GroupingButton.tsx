@@ -1,16 +1,14 @@
 // "Grouping: look-alikes and bursts" at the left end of the status strip, and its panel.
 // A way applies at once and asks nothing: it changes no mark, and its message has Undo.
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 
-import type { ConfirmBelow } from "@/api/types";
 import { GroupingPictures } from "@/components/grouping/GroupingPictures";
 import { wayText } from "@/components/grouping/groupingText";
+import { useWork } from "@/components/grouping/useWork";
 import { useT } from "@/i18n/useT";
 import { listedGroups } from "@/lib/listed";
-import { countLook } from "@/lib/needsLook";
 import { GROUPING_WAYS, isKnownWay, type GroupingWay } from "@/lib/regroup";
-import { ifCurrent, useOtherWays } from "@/store/otherWays";
 import { useAppStore } from "@/store/useAppStore";
 import {
   MAIN_GROUPING_BUTTON,
@@ -25,21 +23,6 @@ const TESTID: Record<GroupingWay, string> = {
 };
 const WIDEST = GROUPING_WAYS[GROUPING_WAYS.length - 1];
 const NUMBER = "w-[104px] flex-none text-right";
-
-interface Work {
-  left: number;
-  similar: number;
-}
-
-/** What the two switches would show in each way. Null: not read yet. */
-function useWork(way: GroupingWay): Work | null {
-  const manifest = useAppStore((s) => s.manifest);
-  const ready = useOtherWays((s) => s.ready[way]);
-  const groups =
-    manifest.grouping === way ? manifest.groups : ifCurrent(ready, manifest)?.groups;
-  const below: ConfirmBelow = manifest.confirmBelow ?? "high";
-  return useMemo(() => (groups === undefined ? null : countLook(groups, below)), [groups, below]);
-}
 
 function WayRow({ way, onPick }: { way: GroupingWay; onPick: () => void }) {
   const t = useT();

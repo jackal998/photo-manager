@@ -23,6 +23,7 @@ import { largePaths, largePicture } from "@/lib/decide/pictures";
 import { choiceIn, type Session } from "@/lib/decide/session";
 import type { DecideGroup } from "@/lib/decide/types";
 import { hasNothingToDo } from "@/lib/needsLook";
+import type { GroupingWay } from "@/lib/regroup";
 import { useDecideKeysPanel } from "@/store/decideKeysPanel";
 import { useDecideView } from "@/store/decideView";
 import { useAppStore } from "@/store/useAppStore";
@@ -251,6 +252,11 @@ function OpenView() {
     useAppStore.getState().setHandledOnly(true);
     close();
   };
+  const goOn = (way: GroupingWay) => {
+    void useDecideView.getState().goOnWith(way);
+    // The button goes away, and the keys of the group are read here.
+    root.current?.focus();
+  };
   const group: DecideGroup | null = open?.group ?? null;
   const inList = group === null ? undefined : index.find(group.group_number);
   return (
@@ -280,7 +286,7 @@ function OpenView() {
       />
       {open === null ? (
         <>
-          <Summary index={index} round={session.round} onSeeHandled={seeHandled} />
+          <Summary index={index} round={session.round} onSeeHandled={seeHandled} onGoOn={goOn} />
           <SummaryKeys root={root} />
         </>
       ) : (
