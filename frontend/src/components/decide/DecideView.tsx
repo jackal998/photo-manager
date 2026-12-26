@@ -234,7 +234,7 @@ function OpenView() {
   const close = useDecideView((s) => s.close);
   const groups = useAppStore((s) => s.manifest.groups);
   const below = useAppStore((s) => s.manifest.confirmBelow ?? "high");
-  const index = listIndex(groups, below);
+  const index = listIndex(groups, below, session.round);
   const open = useOpenGroup(session, index);
   const root = useRef<HTMLDivElement>(null);
   usePlayerFocus(root);
@@ -271,12 +271,13 @@ function OpenView() {
         group={group}
         message={session.note ?? session.message}
         left={index.left}
+        round={session.round}
         handled={index.handled}
         onSeeHandled={seeHandled}
       />
       {open === null ? (
         <>
-          <Summary index={index} onSeeHandled={seeHandled} />
+          <Summary index={index} round={session.round} onSeeHandled={seeHandled} />
           <SummaryKeys root={root} />
         </>
       ) : (

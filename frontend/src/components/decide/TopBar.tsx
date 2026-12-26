@@ -3,6 +3,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
 import { filesInGroupText } from "@/lib/decide/counts";
+import type { Round } from "@/lib/decide/listIndex";
 import type { Message } from "@/lib/decide/session";
 import type { DecideGroup } from "@/lib/decide/types";
 import { formatBytes } from "@/lib/format";
@@ -23,6 +24,7 @@ interface TopBarProps {
   group: DecideGroup | null;
   message: Message | null;
   left: number;
+  round: Round;
   handled: number;
   onSeeHandled: () => void;
 }
@@ -65,7 +67,7 @@ const BUTTON =
   "inline-flex h-8 flex-shrink-0 items-center gap-2 rounded-[8px] border border-[#d8c9ae] bg-white px-2.5 " +
   "text-ink hover:bg-panel-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-warm";
 
-export function TopBar({ group, message, left, handled, onSeeHandled }: TopBarProps) {
+export function TopBar({ group, message, left, round, handled, onSeeHandled }: TopBarProps) {
   const { say, render } = useDecideText();
   const close = useDecideView((s) => s.close);
   const { bar, level } = useShed(group, message, left, handled, say("top.back"));
@@ -107,12 +109,12 @@ export function TopBar({ group, message, left, handled, onSeeHandled }: TopBarPr
         )}
       </div>
       {(group !== null || message !== null) && (
-        <MessageLine message={message} withPictures={level < 1} />
+        <MessageLine message={message} round={round} withPictures={level < 1} />
       )}
       <div className="flex min-w-0 flex-1 basis-0 items-center justify-end gap-3 overflow-hidden whitespace-nowrap text-[14px]">
         <span data-testid={DECIDE_LEFT} className="flex flex-shrink-0 items-center gap-1.5 font-bold">
-          <Sign of="flag" />
-          {say("top.left", { n: left })}
+          <Sign of={round === "similar" ? "clock" : "flag"} />
+          {say(round === "similar" ? "top.similar" : "top.left", { n: left })}
         </span>
         <button
           type="button"

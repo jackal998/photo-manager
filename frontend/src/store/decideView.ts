@@ -12,7 +12,7 @@ import { isUnchanged, keepAll, needsSecondEnter, orderFiles } from "@/lib/decide
 import type { Point } from "@/lib/decide/closeUp";
 import { decidedMessage } from "@/lib/decide/counts";
 import { followList, groupWith, movesBetween } from "@/lib/decide/followList";
-import { listIndex, toDecideGroup, type ListIndex } from "@/lib/decide/listIndex";
+import { listIndex, toDecideGroup, type ListIndex, type Round } from "@/lib/decide/listIndex";
 import { firstLeft, goNext, goPrevious, nextLeft } from "@/lib/decide/navigation";
 import { buildRequest, lockedThatWouldChange, withoutLocked } from "@/lib/decide/request";
 import {
@@ -85,9 +85,9 @@ export interface DecideView {
   /** The list goes to this group when the view has closed. */
   returnTo: number | null;
 
-  /** Open at this group if it needs a look, or else at the first one left. Not
-   *  while a list is loading: another one may be on its way. */
-  open(groupNumber: number | null): void;
+  /** Open at this group if it is one of the round or handled, or else at the first one
+   *  left. Not while a list is loading: another one may be on its way. */
+  open(groupNumber: number | null, round?: Round): void;
   close(): void;
   listReturned(): void;
   /** The group whose large pictures can all be seen; null when one is missing. */
@@ -104,9 +104,9 @@ export interface DecideView {
   answerLocks(answer: LockAnswer, lockedPaths: readonly string[]): void;
 }
 
-const currentIndex = (): ListIndex => {
+const currentIndex = (round = useDecideView.getState().session.round): ListIndex => {
   const { groups, confirmBelow } = useAppStore.getState().manifest;
-  return listIndex(groups, confirmBelow ?? "high");
+  return listIndex(groups, confirmBelow ?? "high", round);
 };
 
 const groupOf = (groupNumber: number | null): DecideGroup | null => {
@@ -307,11 +307,12 @@ export const useDecideView = create<DecideView>()((set, get) => {
     session: CLOSED,
     returnTo: null,
 
-    open(groupNumber) {
+    open(groupNumber, round = "left") {
       const { manifest, groupDecision } = useAppStore.getState();
       if (manifest.path === null || manifest.loading) return;
-      const list = currentIndex();
-      const isWanted = groupNumber !== null && list.lookOf(groupNumber) !== "none";
+      const list = currentIndex(round);
+      const isWanted =
+        groupNumber !== null && [round, "handled"].includes(list.lookOf(groupNumber));
       set({ returnTo: null });
       step((now) => {
         // The list may have decided a group since: then this is not the last one.
@@ -322,6 +323,7 @@ export const useDecideView = create<DecideView>()((set, get) => {
           {
             ...now,
             isOpen: true,
+            round,
             listPath: manifest.path,
             message: isLast || isUntold ? now.message : null,
           },

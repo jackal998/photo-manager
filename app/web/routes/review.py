@@ -37,7 +37,7 @@ def get_manifest(path: str = "", request: Request = None) -> dict:  # type: igno
     not apply. See #790.
 
     Returns:
-        200 {manifest_path, groups, total_groups, total_files}
+        200 {manifest_path, groups, total_groups, total_files, confirm_below}
         400 if path is empty
         404 if the file does not exist on disk
         422 if the sqlite/load raises an unexpected error
@@ -75,6 +75,7 @@ def get_manifest(path: str = "", request: Request = None) -> dict:  # type: igno
         "groups": result["groups"],
         "total_groups": result["total_groups"],
         "total_files": result["total_files"],
+        "confirm_below": result["confirm_below"],
     }
 
 

@@ -135,6 +135,7 @@ Each entry lives in its Area file under [`features/`](features/). The table belo
 | [Web — scan SSE connection-drop watchdog (#661)](features/web-ui.md#web--scan-sse-connection-drop-watchdog-661) | Web UI |
 | [Web — ScanDialog source/output persistence](features/web-ui.md#web--scandialog-sourceoutput-persistence) | Web UI |
 | [Web — settings dialog](features/web-ui.md#web--settings-dialog) | Web UI |
+| [Web — Similar photos](features/web-ui.md#web--similar-photos) | Web UI |
 | [Web — sort by decision (Action header)](features/web-ui.md#web--sort-by-decision-action-header) | Web UI |
 <!-- features-index:end -->
 

@@ -150,13 +150,24 @@ export function Toast() {
           ? t("web.toast.file_singular", "file")
           : t("web.toast.file_plural", "files"),
     };
+    const unmarked = toast.unmarkedCount ?? 0;
+    const allKept =
+      unmarked === 0
+        ? t("web.toast.group_all_kept", "Group {g}: all {m} {fileWord} kept, none marked.", params)
+        : unmarked === 1
+          ? t(
+              "web.toast.group_unmarked_singular",
+              "Group {g}: all {m} {fileWord} kept, 1 mark taken back.",
+              params
+            )
+          : t(
+              "web.toast.group_unmarked_plural",
+              "Group {g}: all {m} {fileWord} kept, {u} marks taken back.",
+              { ...params, u: unmarked }
+            );
     message =
       kept === toast.totalCount
-        ? t(
-            "web.toast.group_all_kept",
-            "Group {g}: all {m} {fileWord} kept, none marked.",
-            params
-          )
+        ? allKept
         : kept === 0
           ? t(
               "web.toast.group_none_kept",

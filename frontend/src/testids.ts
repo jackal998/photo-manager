@@ -35,6 +35,8 @@ export const MAIN_STATUS_DELETE_COUNT = "main-status-delete-count";
 export const MAIN_STATUS_RECLAIM = "main-status-reclaim";
 export const MAIN_STATUS_NEEDS_LOOK = "main-status-needs-look";
 export const MAIN_STATUS_HANDLED = "main-status-handled";
+export const MAIN_STATUS_SIMILAR = "main-status-similar";
+export const MAIN_SIMILAR_NOTE = "main-similar-note";
 export const MAIN_STATUS_DECIDE = "main-status-decide";
 export const DECIDE_VIEW = "decide-view";
 export const DECIDE_BACK = "decide-back";
@@ -253,6 +255,14 @@ export function groupDoneTestid(groupId: string): string {
 
 export function groupHandledTestid(groupId: string): string {
   return `group-handled-${groupId}`;
+}
+
+export function groupSimilarTestid(groupId: string): string {
+  return `group-similar-${groupId}`;
+}
+
+export function groupUnmarkTestid(groupId: string): string {
+  return `group-unmark-${groupId}`;
 }
 
 export function decidePictureTestid(number: number): string {

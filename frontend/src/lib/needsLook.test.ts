@@ -39,7 +39,7 @@ describe("needsLook", () => {
       group(2, ["high", "high"]),
       group(3, [null, "medium"]),
     ];
-    expect(countLook(groups, "high")).toEqual({ left: 2, handled: 0 });
+    expect(countLook(groups, "high")).toMatchObject({ left: 2, handled: 0 });
     expect(groupNeedsLook(groups[1], "high")).toBe(false);
   });
 
@@ -49,8 +49,8 @@ describe("needsLook", () => {
       { ...group(2, ["high"]), handled: true },
       group(3, ["low"]),
     ];
-    expect(countLook(groups, "high")).toEqual({ left: 1, handled: 1 });
+    expect(countLook(groups, "high")).toMatchObject({ left: 1, handled: 1 });
     // The user lowers the threshold: group 1 is not in question any more.
-    expect(countLook(groups, "medium")).toEqual({ left: 1, handled: 0 });
+    expect(countLook(groups, "medium")).toMatchObject({ left: 1, handled: 0 });
   });
 });
