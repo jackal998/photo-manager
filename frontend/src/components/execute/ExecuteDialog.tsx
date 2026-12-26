@@ -32,6 +32,7 @@ import { useAppStore } from "@/store/useAppStore";
 import { describeApiError } from "@/lib/apiErrorText";
 import { nextSelection, type SelectionResult } from "@/lib/multiSelect";
 import { deleteFolderBuckets } from "@/lib/deleteConfirmRows";
+import { listedGroups } from "@/lib/listed";
 import {
   EXECUTE_DIALOG,
   EXECUTE_BTN_EXECUTE,
@@ -75,7 +76,8 @@ export function findAllDeleteGroupIds(
   filter: TypeFilterValue
 ): string[] {
   const ids: string[] = [];
-  for (const group of groups) {
+  // A file that is in no group of the list has no group to warn about.
+  for (const group of listedGroups(groups)) {
     if (group.items.length === 0) continue;
     if (filter === "all") {
       if (group.items.every((item) => item.user_decision === "delete")) {
@@ -109,6 +111,9 @@ export function findAllDeleteGroupIds(
  *   count for or against "complete" — mirrors Qt's ``paths_filter``
  *   narrowing so partial-execute doesn't false-positive on unselected kept
  *   rows or false-negative on a group whose only selected rows are delete.
+ *
+ * A file that is in no group of the list counts as one: the user has not seen it in
+ * this list, so it is asked about too.
  *
  * This is the PRE-EXECUTE BLOCKING gate (§5.5/#733) — distinct from
  * ``findAllDeleteGroupIds`` (the passive banner), which narrows by the
@@ -457,7 +462,7 @@ export function ExecuteDialog() {
       deleteCount={deleteCount}
       groups={scopedGroups}
       scopePaths={deleteConfirmScopePaths}
-      groupIds={deleteConfirmGroupIds}
+      groupIds={deleteConfirmGroupIds.filter((id) => Number(id) >= 0)}
       onConfirm={handleDeleteConfirmConfirm}
       onCancel={handleDeleteConfirmCancel}
     />

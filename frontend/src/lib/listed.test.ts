@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { FileRow, Group } from "@/api/types";
 import { listIndex } from "@/lib/decide/listIndex";
-import { deleteFolderBuckets } from "@/lib/deleteConfirmRows";
+import { completeDeleteGroupIds, findAllDeleteGroupIds } from "@/components/execute/ExecuteDialog";
+import { deleteFolderBuckets, deleteReason } from "@/lib/deleteConfirmRows";
 import { deleteTotals } from "@/lib/deleteTotals";
 import { countLook } from "@/lib/needsLook";
 import { filterGroups } from "@/lib/rowFilter";
@@ -30,9 +31,16 @@ const groups = [group(1, "a.jpg", "b.jpg"), group(-7, "alone.jpg")];
 
 describe("a marked file that is in no group of the list", () => {
   it("is counted and named with the files that will be deleted", () => {
-    expect(deleteTotals(groups)).toEqual({ count: 3, bytes: 30 });
+    expect(deleteTotals(groups)).toEqual({ count: 3, bytes: 30, notInList: 1 });
     const named = deleteFolderBuckets(groups).flatMap((bucket) => bucket.rows);
     expect(named.map((row) => row.basename)).toEqual(["a.jpg", "b.jpg", "alone.jpg"]);
+    const english = (_key: string, fallback?: string) => fallback ?? "";
+    expect(deleteReason(named[2], english)).toEqual({ text: "Marked in another grouping." });
+  });
+
+  it("is asked about before Execute, without naming a group for it", () => {
+    expect(completeDeleteGroupIds([groups[1]], null)).toEqual(["-7"]);
+    expect(findAllDeleteGroupIds(groups, "all")).toEqual(["1"]);
   });
 
   it("is no group: not in the list, not in a filter, not in a count, not in the view", () => {

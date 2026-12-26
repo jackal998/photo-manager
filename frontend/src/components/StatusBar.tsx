@@ -138,7 +138,7 @@ export function StatusBar({ statusText }: StatusBarProps) {
   const manifest = useAppStore((s) => s.manifest);
   const executeError = useAppStore((s) => s.execute.executeError);
   const executeOpen = useAppStore((s) => s.execute.executeOpen);
-  const { count: deleteCount, bytes: deleteBytes } = deleteTotals(manifest.groups);
+  const { count: deleteCount, bytes: deleteBytes, notInList } = deleteTotals(manifest.groups);
   // PR-3 — the switches count groups over the whole manifest, like the delete
   // counter, so they read the same with a filter on or off.
   const needsLookOnly = useAppStore((s) => s.resultView.needsLookOnly ?? false);
@@ -174,9 +174,14 @@ export function StatusBar({ statusText }: StatusBarProps) {
               data-testid={MAIN_STATUS_DELETE_COUNT}
               className="whitespace-nowrap font-semibold text-danger-warm"
             >
-              {t("web.status.marked_to_delete", "⊗ {count} marked to delete", {
-                count: deleteCount,
-              })}
+              {notInList === 0
+                ? t("web.status.marked_to_delete", "⊗ {count} marked to delete", {
+                    count: deleteCount,
+                  })
+                : t("web.status.marked_not_in_list", "⊗ {n} to delete ({m} not in this list)", {
+                    n: deleteCount,
+                    m: notInList,
+                  })}
             </span>
             <span
               data-testid={MAIN_STATUS_RECLAIM}

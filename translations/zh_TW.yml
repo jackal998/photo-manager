@@ -422,6 +422,7 @@ web:
     # #906 —— 狀態列存在的理由：這兩個數字是「這次整理還值不值得繼續」的即時
     # 答案。兩者都以整份清單計算，不受篩選影響，因為那才是「執行」會動到的範圍。
     marked_to_delete: "⊗ {count} 個待刪除"
+    marked_not_in_list: "⊗ {n} 個待刪除（{m} 個不在清單中）"
     reclaims: "↺ 可回收 {size}"
     needs_look: "⚑ 需要你看 · {count}"
     needs_look_tip: "只顯示你還要看的群組：信心低於確認門檻（進階設定），而且尚未處理。再按一次顯示全部。"
@@ -1025,6 +1026,7 @@ web:
     # 比講得模糊一點更糟。
     reason_near_generic: "近似 — 同一群組"
     reason_linked_generic: "間接比對"
+    reason_not_in_list: "在另一種分組方式中標記。"
   # "Decide one by one": the full-window view, and its way in from the list.
   # A text may hold another one: {kept}, {marked}, {count}, {items}, {files}, {clips}.
   decide:
