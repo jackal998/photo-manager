@@ -53,7 +53,7 @@ export function verdictChipTooltip(
   if (chip !== "burst_joined") return verdictChipLabel(chip, t);
   return t(
     "web.reason.burst_joined_tooltip",
-    "This picture is in the group because it is from the same burst or shows the same scene. The app does not see it as the same picture as the Ref, but can still suggest it for delete if the group has an identical copy of it, or a photo the app judges to be nearly the same, such as the next frame of the burst."
+    "This picture is in the group because it is from the same burst or shows the same scene. The app does not see it as the same picture as the Ref, but can still suggest it for delete, for example when the group has a copy of it."
   );
 }
 
