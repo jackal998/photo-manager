@@ -21,6 +21,7 @@ Coverage scope:
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime
 from typing import Optional
 
@@ -197,16 +198,49 @@ class TestExifCompletenessScore:
 
 
 class TestDateProvenanceScore:
-    def test_a_date_in_the_file_counts_whatever_the_file_time_says(self):
+    def test_a_date_equal_to_the_file_time_is_no_fault_by_itself(self):
         """A camera writes its file the moment it takes the photo, so for the original
-        the two times are the same. The shot date never comes from the file time."""
+        the two times are the same."""
         for mtime in ("2024-06-15T10:30:00", "2024-06-15T10:30:01", "2025-01-01T12:00:00", None):
             row = _row("/x/a.jpg", shot_date="2024-06-15T10:30:00", mtime=mtime)
-            assert _score_date_provenance(row) == 1.0, mtime
+            assert _score_date_provenance(row, [row]) == 1.0, mtime
 
     def test_no_shot_date_scores_zero(self):
         row = _row("/x/a.jpg", shot_date=None, mtime="2025-01-01T12:00:00")
-        assert _score_date_provenance(row) == 0.0
+        assert _score_date_provenance(row, [row]) == 0.0
+
+    @pytest.mark.parametrize(("other", "expected"), [
+        ("2019-05-04T09:12:33", 0.3),  # years earlier
+        ("2024-06-15T08:47:12", 0.3),  # an edit saved on the same day
+        ("2024-06-15T02:30:00", 1.0),  # the same moment in UTC
+        ("2024-06-15T05:00:01", 1.0),  # five and a half hours, rounded to another second
+        ("2024-06-15T10:30:00", 1.0),
+        ("2024-06-15T10:29:20", 1.0),  # an earlier frame of one burst
+        ("2025-01-01T12:00:00", 1.0),  # a later copy says nothing against this one
+        (None, 1.0),
+        ("not a date", 1.0),
+    ])
+    def test_a_date_written_when_the_file_was_saved_again(self, other, expected):
+        """The date equals the file time, and another copy of the picture is older."""
+        row = _row("/x/edit.jpg", shot_date="2024-06-15T10:30:00", mtime="2024-06-15T10:30:01")
+        copy = _row("/x/a.jpg", shot_date=other, mtime="2025-03-03T03:03:03")
+        assert _score_date_provenance(row, [copy, row]) == expected
+        # A date that no save wrote stays trusted, whatever the other copy says.
+        assert _score_date_provenance(replace(row, mtime="2024-06-20T10:30:00"), [copy, row]) == 1.0
+
+    def test_an_edit_dated_when_it_was_saved_does_not_rank_above_the_original(self):
+        """The original was copied to another disk later, so its file time says nothing.
+        The edit is larger."""
+        original = _row(
+            "/pictures/IMG_1.jpg", shot_date="2019-05-04T09:12:33", mtime="2023-01-01T00:00:00",
+            pixel_width=4000, pixel_height=3000, file_size_bytes=2_000_000, exif_tag_count=5,
+        )
+        edit = _row(
+            "/pictures/EDIT_1.jpg", shot_date="2024-06-15T10:30:00", mtime="2024-06-15T10:30:00",
+            pixel_width=4000, pixel_height=3000, file_size_bytes=3_000_000, exif_tag_count=5,
+        )
+        scores = score_group([original, edit])
+        assert scores[original.source_path] > scores[edit.source_path]
 
     def test_the_cameras_file_ranks_above_the_one_an_online_album_saved_again(self):
         """The album wrote the photo again: fewer bytes, its date in UTC, and one tag more.

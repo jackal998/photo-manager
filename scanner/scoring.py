@@ -27,7 +27,7 @@ This implementation is a two-tier architecture:
   Tier 2 — Eight weighted continuous signals (configurable weights)
     resolution       w=0.25   within-group normalised pixel count
     exif_complete    w=0.20   census tag count vs. format baseline
-    date_provenance  w=0.15   the file says when it was taken
+    date_provenance  w=0.15   dated; less when the date is that of a later save
     gps_present      w=0.08   binary
     filename         w=0.12   penalise copy / (N) / edited / thumb …
     path             w=0.08   penalise Downloads/, WhatsApp/, temp/ …
@@ -45,6 +45,7 @@ PR 6's action layer skips None-score rows when applying decisions.
 from __future__ import annotations
 
 import re
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Iterable, Optional, TYPE_CHECKING
 
@@ -156,6 +157,14 @@ _VIDEO_SUFFIXES: frozenset[str] = frozenset({"mov", "mp4", "avi"})
 # a bare JPG does NOT (it is an ordinary photo), so jpg is deliberately excluded
 # here — broadening this set would wrongly penalise every orphan JPEG.
 _HEIC_SUFFIXES: frozenset[str] = frozenset({"heic", "heif"})
+
+
+# File systems and tools round a time to another second.
+_SAME_TIME = timedelta(seconds=2)
+# Nobody edits a photo so soon after taking it; the frames of a burst are that close.
+_SOON = timedelta(minutes=1)
+_ZONE_STEP = timedelta(minutes=15)
+_ZONE_MAX = timedelta(hours=26)
 
 
 # ── Helpers ─────────────────────────────────────────────────────────────────
@@ -299,14 +308,36 @@ def _score_exif_completeness(row: "ManifestRow") -> float:
     return min(count / baseline, 1.0)
 
 
-def _score_date_provenance(row: "ManifestRow") -> float:
-    """1.0 if the file says when the photo was taken, else 0.0.
+def _moment(text: str | None) -> datetime | None:
+    try:
+        return datetime.fromisoformat(text).replace(tzinfo=None) if text else None
+    except ValueError:
+        return None
 
-    ``shot_date`` is only ever read from the file's own metadata. A shot date equal to
-    the file time is no sign of a guess: a camera writes its file at that very moment.
-    Counting it as suspicious ranked a copy that an online album had saved again, with
-    its date in UTC, above the camera's original."""
-    return 1.0 if row.shot_date else 0.0
+
+def _is_later_shot_date(date: datetime, other: datetime | None) -> bool:
+    """True when ``date`` is later than ``other`` and no time zone explains that.
+
+    Zones are whole quarters of an hour apart, and at most 26 hours."""
+    if other is None or date - other <= _SOON:
+        return False
+    beside_a_zone = (date - other + _SAME_TIME) % _ZONE_STEP
+    return date - other > _ZONE_MAX or beside_a_zone > 2 * _SAME_TIME
+
+
+def _score_date_provenance(row: "ManifestRow", picture_rows: Iterable["ManifestRow"]) -> float:
+    """1.0 for a date in the file, 0.3 for one that a later save wrote, 0.0 for none.
+
+    A shot date equal to the file time says little by itself: a camera writes its file at
+    that very moment, and so does an app that saves an edit and dates it now. What tells
+    them apart is another copy of the picture with an earlier date. An online album that
+    saves a photo again may write its date in UTC; that copy is not an earlier one."""
+    if not row.shot_date:
+        return 0.0
+    shot, saved = _moment(row.shot_date), _moment(row.mtime)
+    if shot is None or saved is None or abs(shot - saved) > _SAME_TIME:
+        return 1.0
+    return 0.3 if any(_is_later_shot_date(shot, _moment(r.shot_date)) for r in picture_rows) else 1.0
 
 
 def _score_gps(row: "ManifestRow") -> float:
@@ -384,8 +415,8 @@ def compute_score(
     ranking candidate. Under rule B6 its delete decision follows its photo
     (``core/services/live_photo.py``).
 
-    ``picture_rows`` (default: the whole group) are the rows resolution and file
-    size are compared with; see :func:`score_group`.
+    ``picture_rows`` (default: the whole group) are the rows resolution, file
+    size and date are compared with; see :func:`score_group`.
 
     Pure function: no I/O, no globals. Same (row, group_rows, weights)
     always produces the same result.
@@ -406,7 +437,7 @@ def compute_score(
         weights["resolution"]    * _score_resolution(row, copies)
         + weights["file_size"]     * _score_file_size(row, copies)
         + weights["exif_complete"] * _score_exif_completeness(row)
-        + weights["date_prov"]     * _score_date_provenance(row)
+        + weights["date_prov"]     * _score_date_provenance(row, copies)
         + weights["gps"]           * _score_gps(row)
         + weights["filename"]      * _score_filename(row)
         + weights["path"]          * _score_path(row)
