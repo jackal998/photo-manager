@@ -353,5 +353,12 @@ function sameGroup(a: Group, b: Group): boolean {
 
 function sameFields<T extends object>(a: T, b: T): boolean {
   const keys = Object.keys(a) as (keyof T)[];
-  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
+  return keys.length === Object.keys(b).length && keys.every((key) => isSame(a[key], b[key]));
+}
+
+/** The similarity of a file is an object, and every answer brings a new one. */
+function isSame(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  const areObjects = typeof a === "object" && typeof b === "object" && a !== null && b !== null;
+  return areObjects && sameFields(a, b);
 }

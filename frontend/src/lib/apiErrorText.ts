@@ -208,6 +208,9 @@ function notKnownText([, n, g, verb]: RegExpExecArray, t: Translate): string {
   if (verb === "Undo") {
     return t("web.error.undo_not_known", "It is not known whether the Undo was saved.");
   }
+  if (verb === "Grouping") {
+    return t("web.error.grouping_not_known", "It is not known whether the grouping was changed.");
+  }
   return verb !== undefined
     ? t("web.error.bulk_decide_not_known", "It is not known whether the bulk action was applied.")
     : t("web.error.group_not_known", "It is not known whether group {g} was saved.", { g });

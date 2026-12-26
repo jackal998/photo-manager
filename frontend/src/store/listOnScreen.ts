@@ -55,6 +55,8 @@ export interface ListWrite<T> {
   saved: (answer: T) => Group[] | Change | null;
   /** Store changes that belong to the answer; not called when another list is open. */
   done?: (state: AppStore, answer: T) => void;
+  /** Takes `pressed` back, together with the list; not called when another list is open. */
+  takenBack?: StoreChange;
 }
 
 /** Waits for the next read of a list. */
@@ -67,7 +69,10 @@ export interface Look {
 }
 
 /** `besideWrites`: nothing to go back to. */
-type BesideWrites<T> = Omit<ListWrite<T>, "change" | "pressed" | "send" | "saved"> & {
+type BesideWrites<T> = Omit<
+  ListWrite<T>,
+  "change" | "pressed" | "takenBack" | "send" | "saved"
+> & {
   send: (groups: Group[]) => Promise<T>;
   /** The whole list in the answer. */
   saved: (answer: T) => Group[];
@@ -244,7 +249,7 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
         if (inDoubt.has(list)) void reread(list);
         return answer;
       } catch (error) {
-        settle(entry, withLocksOf(error, serverHas(list)));
+        settle(entry, withLocksOf(error, serverHas(list)), args.takenBack);
         if (inDoubt.has(list)) void reread(list);
         if (!(error instanceof ApiConflictError)) inDoubt.add(list);
         throw error;
