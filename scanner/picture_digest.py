@@ -7,8 +7,8 @@ the safe way round: a short list names the metadata that MAY differ, and every
 other byte of the file counts. Colour profiles, bit depth, RAW rendering tags, a
 second picture, the HDR layer and bytes this reader does not know are all in it,
 without being named. What only hangs on a picture counts one way: the file without it
-may go for the one that has it, never the other way round. That is the maker note, and
-in a JPEG what a phone or an editor put after the picture (the HDR layer, a motion clip,
+may go for the one that has it, never the other way round. That is the maker note (in a
+TIFF or RAW it counts both ways), and in a JPEG what a phone or an editor put after the picture (the HDR layer, a motion clip,
 a depth map) with the segments that point to it. An app that hands out a photo often
 passes the compressed picture on as it is and drops these.
 
@@ -123,7 +123,7 @@ _TIFF_DIRECTORIES = (330, _TIFF_EXIF, _INTEROP, _TIFF_GPS)
 # start. A tool that rewrites the file may store the same fields in another order.
 _MAKER_NOTE = 37500
 # EXIF ColorSpace, and the mark of a plain sRGB file beside the one of Adobe RGB.
-_SRGB, _SRGB_FILE = 1, "R98"
+_COLOUR_SPACE, _SRGB, _SRGB_FILE = 0xA001, 1, "R98"
 _APPLE_NOTE = b"Apple iOS\0\0\x01MM"
 # Apple writes this between the header and the first directory; a tool drops it.
 _APPLE_SIGNATURE = b"APPLEDNG\0\0"
@@ -162,15 +162,21 @@ def picture_digest(data: bytes, opened: Image.Image | None = None) -> Fingerprin
 def _exif_facts(data: bytes, opened: Image.Image | None) -> Iterator[Part]:
     """The date and place in the EXIF block. One that is there but cannot be read
     raises: what is lost with it is then not known. Pillow answers a second
-    ``getexif()`` of a damaged block with an empty one, so it is read anew here."""
+    ``getexif()`` of a damaged block with an empty one, so it is read anew here.
+
+    So does an unreadable maker note or colour space: :func:`_shown_as` would take it
+    for one that is not there. Pillow drops every field after the first damaged one. A
+    RAW has its fields read one by one."""
+    looked_up = EXIF_DATES
     if data[:4] in (b"II*\0", b"MM\0*"):
         block = data
     elif opened is not None and opened.info.get("exif"):
         block = opened.info["exif"].removeprefix(b"Exif\0\0")
+        looked_up = EXIF_DATES | {_MAKER_NOTE, _COLOUR_SPACE, _INTEROP}
     else:
         return
     exif = raw_exif(block)
-    for directory, tags in ((0x8769, EXIF_DATES), (_TIFF_GPS, EXIF_PLACE)):
+    for directory, tags in ((0x8769, looked_up), (_TIFF_GPS, EXIF_PLACE)):
         if directory in exif and _listed(block, exif[directory]) & tags - set(exif.get_ifd(directory)):
             raise ValueError("EXIF cannot be read")
     for fact in exif_facts(exif):
@@ -196,12 +202,18 @@ def _shown_as(opened: Image.Image | None) -> Iterator[Part]:
     exif = opened.getexif()
     details = exif.get_ifd(0x8769)
     adobe_rgb = exif.get_ifd(_INTEROP).get(1) if _INTEROP in details else None
-    colours = (details.get(0xA001) or _SRGB, None if adobe_rgb == _SRGB_FILE else adobe_rgb)
+    colours = (details.get(_COLOUR_SPACE) or _SRGB, None if adobe_rgb == _SRGB_FILE else adobe_rgb)
     yield "shown as", repr((exif.get(0x0112, 1), opened.info.get("original_orientation"), *colours)).encode()
     note = details.get(_MAKER_NOTE, b"")
     if note.startswith(_APPLE_NOTE):
         # One piece: the fields together say how the HDR layer is applied.
-        note = repr([(name, bytes(part)) for name, part in _apple_note_parts(note)]).encode()
+        fields, room = [], 2 * len(note)
+        for name, part in _apple_note_parts(note):
+            room -= len(part)
+            if room < 0:  # copying them could take gigabytes
+                raise ValueError("pieces overlap")
+            fields.append((name, bytes(part)))
+        note = repr(fields).encode()
     if note:
         yield _attached("note", note)
 
