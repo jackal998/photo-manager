@@ -94,6 +94,7 @@ def _segment(marker: int, body: bytes) -> bytes:
 class TestJpeg:
     PLAIN = _saved(_photo(), "JPEG", quality=90)
     CAMERA = _segment(0xE1, _exif())
+    SRGB_FILE = _segment(0xE1, _exif(adobe_rgb=True).replace(b"R03", b"R98"))
 
     def _with(self, *segments: bytes) -> bytes:
         """The same compressed picture with more segments in front. Pillow cannot
@@ -225,6 +226,26 @@ class TestJpeg:
         assert plain.content == full.content == other.content
         assert held_by(full.facts, plain.facts)
         assert not held_by(plain.facts, full.facts) and not held_by(other.facts, full.facts)
+
+    @pytest.mark.parametrize("pieces", [
+        [_segment(0xE1, _exif(note=value)) for value in (b"", b"a camera's note", b"another note")],
+        [b"", _segment(0xE2, b"MPF\0 a list"), _segment(0xE2, b"MPF\0 another list")],
+        [b"", _segment(0xE2, b"urn:iso:std:iso:ts:21496:-1\0 a"), _segment(0xE2, b"urn:iso:std:iso:ts:21496:-1\0 b")],
+    ], ids=["maker note", "list of further pictures", "values for the HDR layer"])
+    def test_what_hangs_on_the_picture_must_be_in_the_kept_file(self, scanned, pieces):
+        """An app hands out a photo without these. Catches: that copy never goes for the
+        full file; or, worse, the full file goes for the copy."""
+        bare, full, other = (scanned(self._with(piece), "jpeg") for piece in pieces)
+        assert bare.content == full.content == other.content
+        assert held_by(full.facts, bare.facts)
+        assert not held_by(bare.facts, full.facts) and not held_by(other.facts, full.facts)
+
+    def test_a_file_that_names_no_colour_space_is_srgb(self, scanned):
+        """An app that drops the EXIF block drops the field too. Any other colour space
+        is another picture (``test_what_is_not_plain_metadata_counts``)."""
+        plain = scanned(self.PLAIN, "jpeg")
+        assert scanned(self._with(self.CAMERA), "jpeg") == plain
+        assert scanned(self._with(self.SRGB_FILE), "jpeg") == plain
 
     def test_a_picture_in_several_scans_ends_after_the_last(self):
         """Catches: the picture ends at a table between two scans, so the rest of it counts
