@@ -976,7 +976,7 @@ class TestLiveVideoRule:
         assert doubted == {"/a/p.mov"}
         assert plan_auto_select(equal, aggressive=True, doubted=doubted, **given)[1] == {"/b/p.jpg"}
         # The same when the scan calls the clip of the kept photo the original.
-        equal[2].action, equal[3].action = "EXACT", ""
+        equal[2].action, equal[3].action, equal[3].match_confidence = "EXACT", "", None
         doubted = doubt_unproven_copies(equal, **given)
         assert plan_auto_select(equal, aggressive=True, doubted=doubted, **given)[1] == {"/b/p.jpg"}
         film = row("/b/p.mov", None, None, "", "another film")
