@@ -1458,6 +1458,7 @@ def decide_and_write(
         logger.warning("Scan cancelled by user before classify pass")
         bus.failed("Scan cancelled.")
         return
+    from core.services.auto_select import prefer_what_people_wrote
     from core.services.auto_select_rules import describe_rules
     from core.services.burst_grouping import start_way
 
@@ -1494,6 +1495,12 @@ def decide_and_write(
     score_tracker = _StageTracker(STAGE_SCORE)
     _emit_stage(bus, score_tracker, 0, 0, force=True)
     apply_scoring_to_rows(rows, extracts)
+    preferred = prefer_what_people_wrote(rows)
+    if preferred:
+        bus.log(
+            f"{preferred:,} file(s) rank first among equal pictures, because they hold a"
+            " rating, a keyword or another text that the others lack."
+        )
     _emit_stage(bus, score_tracker, 1, 1, force=True)
 
     # --- 4.6: optional auto-select keepers (#212, #393) ---

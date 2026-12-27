@@ -52,8 +52,8 @@ def _photo(path: Path, grain: int, seconds: float | None = 0, subsec: str | None
 def _scan(tmp_path: Path, **options) -> dict[str, dict]:
     out = tmp_path / "manifest.sqlite"
     run_pipeline(
-        ScanConfig(sources={"src": tmp_path}, output_path=out, auto_select_enabled=True,
-                   auto_select_aggressive_delete=True, **options),
+        ScanConfig(sources={"src": tmp_path}, output_path=out,
+                   **{"auto_select_enabled": True, "auto_select_aggressive_delete": True, **options}),
         _CancelToken(), _SpyBus(),
     )
     return _rows(out)

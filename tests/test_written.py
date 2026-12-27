@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
+from core.app_service.review_service import load_review
 from scanner.facts import Fingerprint, held_by
 from scanner.picture_digest import picture_digest
 from tests.test_movie_digest import _box, _digest, _movie, _packet
@@ -421,12 +422,19 @@ def test_the_time_to_read_grows_only_with_the_file(size):
 # --- A whole scan ----------------------------------------------------------
 
 
-@pytest.mark.parametrize("rated", ["a.jpg", "b.jpg"])
-def test_a_scan_never_marks_the_only_file_with_the_rating(tmp_path: Path, rated):
-    """Catches: the file with five stars goes, and the one without stays."""
-    for name in ("a.jpg", "b.jpg"):
+@pytest.mark.parametrize("rated", ["Downloads/IMG_1 copy (1).jpg", "a downloads/IMG_3 copy (1).jpg"])
+@pytest.mark.parametrize("marking", [True, False], ids=["the scan marks", "only Keep best"])
+def test_the_file_with_the_rating_stays_and_the_other_one_goes(tmp_path: Path, rated, marking):
+    """Catches: the file with five stars goes, as its name looks like that of a copy; or
+    both stay, though one holds it all; or the scan and Keep best name two files."""
+    other = "IMG_2.jpg"
+    (tmp_path / rated).parent.mkdir()
+    for name in (rated, other):
         _photo(tmp_path / name, 1)
     data = (tmp_path / rated).read_bytes()
     (tmp_path / rated).write_bytes(data[:2] + _segment(0xE1, XMP_HEAD + _packet('xmp:Rating="5"')) + data[2:])
-    marked = {Path(path).name for path, row in _scan(tmp_path).items() if row["user_decision"] == "delete"}
-    assert rated not in marked
+    rows = _scan(tmp_path, auto_select_enabled=marking)
+    assert [name for name, row in rows.items() if row["user_decision"] == "delete"] == [other] * marking
+    (group,) = load_review(str(tmp_path / "manifest.sqlite"))["groups"]
+    suggested = {row["suggestion"]: Path(row["file_path"]).name for row in group["items"]}
+    assert suggested == {"keep": Path(rated).name, "delete": other}

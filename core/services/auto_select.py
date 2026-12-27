@@ -28,14 +28,15 @@ UI and the automatic version triggered here:
 from __future__ import annotations
 
 from collections import defaultdict
-from itertools import groupby
+from itertools import groupby, pairwise
+import math
 import os
 from types import SimpleNamespace
 from typing import Collection, Iterable
 
 from core.services.auto_select_rules import LEGACY_RULES, RuleToggles
 from core.services.live_photo import content_identifier, live_photo_stills
-from scanner.facts import held_by
+from scanner.facts import adds_a_text, held_by
 from scanner.media import RAW_EXTENSIONS, is_video
 
 # #824 — extensions the scanner types as ``raw``. This is
@@ -414,6 +415,93 @@ def _loses_no_fact(row: object, keeper: object) -> bool:
         return False
     size, kept = row.file_size_bytes, keeper.file_size_bytes
     return size is not None and kept is not None and size <= kept + TWIN_EXTRA_BYTES_MAX
+
+
+def prefer_what_people_wrote(rows: list) -> int:
+    """Among files with the same picture data, let one that holds more of what people wrote
+    take the place of the best one, when it also holds everything that one holds. Return
+    how many did.
+
+    Then the copy without the stars goes, instead of both staying. It is done to the score,
+    once and before anything reads it: the scan, "Keep best" and the list all name the file
+    with the highest one. A best one that the scan had called the original becomes the copy.
+    Files of different pictures or qualities keep their order. When each of the two holds
+    something that the other lacks, nothing changes. Nor does it when the best one is a photo
+    with a Live video that the other one has not got beside it: the video would be left
+    without its photo."""
+    groups: dict[str, list] = defaultdict(list)
+    for row in rows:
+        if row.group_id is not None and row.score is not None:
+            groups[row.group_id].append(row)
+    clips = _clips_beside(rows)
+    changed = 0
+    for group in groups.values():
+        order = sorted(group, key=lambda row: (-row.score, row.source_path))
+        alike: dict[tuple, list] = defaultdict(list)
+        for row in order:
+            if row.picture_digest is not None:
+                alike[row.content_group_id, row.picture_digest.content].append(row)
+        moved = 0
+        for files in alike.values():
+            best = files[0]
+            for row in files:
+                if _holds_more(row, best, clips):
+                    best = row
+            if best is not files[0]:
+                order.remove(best)
+                order.insert(order.index(files[0]), best)
+                if best.action == "EXACT" != files[0].action:
+                    _exchange_verdicts(best, files[0], order)
+                moved += 1
+        if moved:
+            _score_in_order(order)
+        changed += moved
+    return changed
+
+
+# What the scan said about a file as a copy of another one.
+_VERDICT = ("action", "reason", "match_confidence", "hamming_distance", "duplicate_of", "other_shot")
+
+
+def _exchange_verdicts(best: object, first: object, group: list) -> None:
+    """``best`` was a copy and ``first`` was not. They hold the same picture, so what the
+    scan said about the one is true of the other: now ``first`` is the copy."""
+    for name in _VERDICT:
+        one, other = getattr(best, name), getattr(first, name)
+        setattr(best, name, other)
+        setattr(first, name, one)
+    for row in group:
+        if row.duplicate_of == first.source_path:
+            row.duplicate_of = best.source_path
+    first.reason = f"the same picture as {os.path.basename(best.source_path)}, which holds more"
+
+
+def _score_in_order(order: list) -> None:
+    """Raise scores by next to nothing until they rank the files as ``order`` does."""
+    for row, after in reversed(list(pairwise(order))):
+        if (-row.score, row.source_path) > (-after.score, after.source_path):
+            row.score = math.nextafter(after.score, math.inf)
+
+
+def _holds_more(row: object, best: object, clips: dict[str, list]) -> bool:
+    return (
+        adds_a_text(row.picture_digest.facts, best.picture_digest.facts)
+        and _same_picture(best, row)
+        and all(
+            any(_same_picture(clip, other) for other in clips.get(row.source_path, ()))
+            for clip in clips.get(best.source_path, ())
+        )
+    )
+
+
+def _clips_beside(rows: list) -> dict[str, list]:
+    """The Live videos of each photo, by its path."""
+    by_path = {row.source_path: row for row in rows}
+    clips: dict[str, list] = defaultdict(list)
+    for video, photos in live_photo_stills(rows).items():
+        for photo in photos:
+            clips[photo].append(by_path[video])
+    return clips
 
 
 def _dated_or_same_bytes(row: object, keeper: object) -> bool:

@@ -99,6 +99,12 @@ def _close(one: Fact, other: Fact) -> bool:
     return gap <= _PLACE_TOLERANCE
 
 
+def adds_a_text(one: Iterable[Fact], other: Iterable[Fact]) -> bool:
+    """True when ``one`` holds something a person wrote (:mod:`scanner.written`) that
+    ``other`` does not."""
+    return any(kind not in _PLACES for kind, _ in frozenset(one) - frozenset(other))
+
+
 def date_facts(text: object) -> Iterator[Fact]:
     """The date in ``text``, in the zone it is written in. Nothing for an empty one."""
     if isinstance(text, bytes):
