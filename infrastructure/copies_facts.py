@@ -20,6 +20,7 @@ from infrastructure.list_settings import write_value
 SAME_FILE = "same_file"  # every byte is equal
 SAME_PHOTO = "same_photo"  # the same picture, with other data around it
 SMALLER = "smaller"  # a smaller or converted version of the picture
+_FROM_BEST = (SAME_FILE, SAME_PHOTO, SMALLER)
 
 
 @dataclass(frozen=True)
@@ -76,14 +77,15 @@ def read_copies(list_path: str) -> dict[str, Copy] | None:
 
 def end_of_copies(path: str, copies: Mapping[str, Copy], leaving: Collection[str]) -> tuple[str, str] | None:
     """The file that stays in place of ``path``, and why: a file may be a copy of one that is
-    itself a copy that goes. None when no such file is known."""
+    itself a copy that goes. It is as much like it as the least of these steps says. None when
+    no such file is known."""
     why, seen = copies[path].why, {path}
     path = copies[path].of
     while path in leaving:
         if path in seen or path not in copies:
             return None
         seen.add(path)
-        why = SMALLER if SMALLER in (why, copies[path].why) else why
+        why = max(why, copies[path].why, key=_FROM_BEST.index)
         path = copies[path].of
     return path, why
 

@@ -438,6 +438,64 @@ def test_what_the_user_says_during_the_clearing_counts(make, monkeypatch, sugges
     assert (last["files"], last["left"]) == (1, {"decided": 1})
 
 
+@pytest.mark.parametrize("say", [
+    pytest.param(lambda s: set_locks(s.list, {s.full("two/live.jpg"): True}), id="the photo is locked"),
+    pytest.param(lambda s: set_decisions(s.list, {s.full("one/live.jpg"): "delete"}), id="the photo that stays is marked"),
+])
+def test_a_clip_stays_with_a_photo_decided_before_its_round(make, monkeypatch, say):
+    """Catches: half of a Live Photo that the user has just locked is gone for good."""
+    shelf = make({
+        "one.jpg": ("a.jpg", SAME_FILE), "two/live.jpg": ("one/live.jpg", SAME_FILE), "two/live.mov": ("one/live.mov", SAME_FILE),
+    })
+    monkeypatch.setattr(cleaning, "drive_of", lambda path: "S:" if "two" in Path(path).parts else "D:")
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(GONE if drive == "S:" else BIN))
+    last = shelf.clear(for_good=["S:"], look=lambda pair: say(shelf) and None)
+    assert {"two/live.jpg", "two/live.mov"} <= shelf.on_disk()
+    assert (last["files"], last["left"]) == (1, {"decided": 2})
+
+
+def test_a_clip_that_stays_with_its_photo_is_counted_for_the_same_reason(make):
+    """Catches: the page says that Windows does not allow it, though the user locked the photo."""
+    shelf = make({
+        "a1.jpg": ("a.jpg", SAME_FILE), "two/live.jpg": ("one/live.jpg", SAME_FILE), "two/live.mov": ("one/live.mov", SAME_FILE),
+    })
+    last = shelf.clear(look=lambda pair: set_locks(shelf.list, {shelf.full("two/live.jpg"): True}) and None)
+    assert {"two/live.jpg", "two/live.mov"} <= shelf.on_disk()
+    assert (last["files"], last["left"]) == (1, {"decided": 2})
+
+
+@pytest.mark.parametrize(("away", "reason"), [("one", "staying_file_gone"), ("two", "already_gone")])
+def test_a_drive_that_is_away_for_a_moment_is_asked_again(make, away, reason):
+    """Catches: a cable that came loose takes all files out of the offer until a new scan."""
+    shelf = make({"two/b.jpg": ("one/a.jpg", SAME_FILE)})
+    os.rename(shelf.folder / away, shelf.folder / "unplugged")
+    assert shelf.clear()["left"] == {"away": 1}
+    os.rename(shelf.folder / "unplugged", shelf.folder / away)
+    assert set(shelf.going()) == {"two/b.jpg"}
+    os.remove(shelf.folder / away / ("a.jpg" if away == "one" else "b.jpg"))
+    assert shelf.clear()["left"] == {reason: 1}
+    assert shelf.going() == {}
+
+
+def test_a_long_list_does_not_make_each_file_slow(make, monkeypatch):
+    """Catches: the whole list is read again for each file, so 12,000 files wait a minute."""
+    shelf = make({f"{n}.jpg": ("a.jpg", SAME_FILE) for n in range(5)})
+    asked = []
+
+    def counted(path):
+        conn = copies_facts.open_to_read(path)
+        conn.set_trace_callback(asked.append)
+        return conn
+
+    monkeypatch.setattr(cleaning, "open_to_read", counted)
+    shelf.clear()
+    with sqlite3.connect(shelf.list) as conn:
+        plans = [conn.execute("EXPLAIN QUERY PLAN " + sql).fetchall() for sql in asked if "user_decision" in sql]
+    whole = [plan for plan in plans if any(step[3].startswith("SCAN") for step in plan)]
+    assert len(whole) == 1
+    assert len(plans) == 6
+
+
 def test_a_new_scan_during_the_clearing_ends_it(make):
     """Its list may keep the other file of a pair."""
     shelf = make({"b.jpg": ("a.jpg", SAME_FILE), "c.jpg": ("a.jpg", SAME_FILE)})

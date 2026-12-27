@@ -9,11 +9,11 @@ import shutil
 
 import pytest
 
-from core.app_service import cleaning
+from core.app_service import cleaning, deleted_files
 from core.app_service.deleted_files import record_path
 from core.app_service.review_service import set_decisions
 from infrastructure import delete_service, housekeeping
-from infrastructure.copies_facts import SAME_FILE, SMALLER
+from infrastructure.copies_facts import SAME_FILE, SAME_PHOTO, SMALLER
 from scanner.hasher import compute_sha256
 from tests.test_cleaning import bin_folder, make  # noqa: F401  (fixtures)
 
@@ -74,7 +74,7 @@ def test_a_file_stays_when_it_cannot_be_written_down(make):  # noqa: F811
 
 
 def test_what_did_not_go_is_told_from_what_did(make):  # noqa: F811
-    shelf = make({name: ("a.jpg", SAME_FILE) for name in ("b.jpg", "c.jpg", "d.jpg", "e.jpg", "f.jpg")})
+    shelf = make(dict.fromkeys(("b.jpg", "c.jpg", "d.jpg", "e.jpg", "f.jpg"), ("a.jpg", SAME_FILE)))
     os.remove(shelf.full("d.jpg"))
     progress = cleaning.Progress(shelf.list, 5)
 
@@ -87,8 +87,8 @@ def test_what_did_not_go_is_told_from_what_did(make):  # noqa: F811
     ends = {name: (one["end"], one["reason"]) for name, one in _files().items()}
     assert ends == {
         "b.jpg": ("gone", None), "c.jpg": ("stayed", "file_changed"),
-        "d.jpg": ("stayed", "missing"), "e.jpg": ("gone", None), "f.jpg": ("stayed", "stopped"),
-    }
+        "e.jpg": ("gone", None), "f.jpg": ("stayed", "stopped"),
+    }, "and the one that was away was never about to go"
 
 
 def test_a_crash_leaves_a_line_and_the_next_run_can_go_on(make, monkeypatch, bin_folder):  # noqa: F811
@@ -127,24 +127,126 @@ def test_the_full_window_names_the_file_that_stays_only_when_it_is_known(make): 
         assert (files[name]["end"], files[name]["stays"], files[name]["copy"]) == ("gone", None, None), name
 
 
-def test_the_hash_is_that_of_the_file_that_went(make):  # noqa: F811
+@pytest.mark.parametrize("change", [
+    lambda path: os.remove(path),
+    lambda path: path.write_bytes(b"another picture"),
+    lambda path: (path.write_bytes(path.read_bytes()[::-1]), os.utime(path, (0, 0))),
+], ids=["gone", "another picture", "another picture of the same size"])
+def test_the_full_window_names_no_file_that_does_not_stay(make, change):  # noqa: F811
+    """Catches: a program looks for the copy of a lost photo where there is none."""
     shelf = make({"b.jpg": ("a.jpg", SAME_FILE)})
-    Path(shelf.full("b.jpg")).write_bytes(b"edited since the scan")
-    now = compute_sha256(shelf.folder / "b.jpg")
+    change(shelf.folder / "a.jpg")
     shelf.execute()
-    assert (_files()["b.jpg"]["sha256"], _files()["b.jpg"]["bytes"]) == (now, 21)
+    found = _files()["b.jpg"]
+    assert (found["end"], found["stays"], found["copy"]) == ("gone", None, None)
+
+
+def test_the_clock_was_moved_and_the_file_still_stays(make):  # noqa: F811
+    """In another time zone every file has another date than in the list."""
+    shelf = make({"b.jpg": ("a.jpg", SAME_FILE), "c.jpg": ("a.jpg", SAME_FILE)})
+    for name in ("a.jpg", "b.jpg", "c.jpg"):
+        os.utime(shelf.folder / name, (0, 0))
+    shelf.execute()
+    assert [_files()[name]["stays"]["path"] for name in ("b.jpg", "c.jpg")] == [shelf.full("a.jpg")] * 2
+
+
+def test_the_hash_is_that_of_the_file_that_went(make, monkeypatch, bin_folder):  # noqa: F811
+    """Also when it was edited after it was written down, or keeps its size."""
+    shelf = make(dict.fromkeys(("b.jpg", "c.jpg", "d.jpg"), ("a.jpg", SAME_FILE)))
+    (shelf.folder / "b.jpg").write_bytes(b"edited since the scan")
+    size = (shelf.folder / "d.jpg").stat().st_size
+    (shelf.folder / "d.jpg").write_bytes(b"d" * size)
+    os.utime(shelf.folder / "d.jpg", (0, 0))
+
+    def send(path):
+        if path.endswith("b.jpg"):
+            (shelf.folder / "c.jpg").write_bytes(b"edited while the first one went")
+        shutil.move(path, bin_folder)
+
+    monkeypatch.setattr(delete_service, "send2trash", send)
+    shelf.execute()
+    for name in ("b.jpg", "c.jpg", "d.jpg"):
+        went = bin_folder / name
+        assert (_files()[name]["sha256"], _files()[name]["bytes"]) == (compute_sha256(went), went.stat().st_size), name
+
+
+def test_no_hash_is_better_than_the_one_of_another_content(make, monkeypatch):  # noqa: F811
+    shelf = make({"b.jpg": ("a.jpg", SAME_FILE)})
+    (shelf.folder / "b.jpg").write_bytes(b"edited since the scan")
+
+    def in_use(path):
+        raise PermissionError(13, "in use", str(path))
+
+    monkeypatch.setattr(deleted_files, "compute_sha256", in_use)
+    shelf.execute()
+    found = _files()["b.jpg"]
+    assert (found["end"], found["bytes"], found["sha256"]) == ("gone", 21, None)
+
+
+def test_a_changed_file_is_read_when_its_turn_comes(make, monkeypatch):  # noqa: F811
+    """Catches: after a move to another time zone, 50 videos are read before the first one goes."""
+    shelf = make(dict.fromkeys(("b.jpg", "c.jpg", "d.jpg"), ("a.jpg", SAME_FILE)))
+    for name in ("b.jpg", "c.jpg", "d.jpg"):
+        os.utime(shelf.folder / name, (0, 0))
+    read, before = [], []
+    monkeypatch.setattr(deleted_files, "compute_sha256", lambda path: read.append(path.name) or compute_sha256(path))
+    real = delete_service.send2trash
+    monkeypatch.setattr(delete_service, "send2trash", lambda path: (before.append(len(read)), real(path)))
+    shelf.execute()
+    assert before == [1, 2, 3]
+
+
+def test_a_picture_that_is_the_same_through_another_one_is_not_the_same_file(make):  # noqa: F811
+    shelf = make({"b.jpg": ("m.jpg", SAME_FILE), "m.jpg": ("a.jpg", SAME_PHOTO)})
+    shelf.clear()
+    assert (_files()["b.jpg"]["stays"]["path"], _files()["b.jpg"]["copy"]) == (shelf.full("a.jpg"), "same_photo")
+
+
+@pytest.mark.parametrize("disk", ["does not confirm", "is full"])
+def test_a_file_stays_when_the_line_is_not_really_on_the_disk(make, monkeypatch, disk):  # noqa: F811
+    shelf = make({"b.jpg": ("a.jpg", SAME_FILE)})
+    write = os.write
+
+    def failing(file):
+        raise OSError(5, "input/output error")
+
+    with monkeypatch.context() as patch:
+        if disk == "is full":
+            patch.setattr(deleted_files.os, "write", lambda file, data: write(file, data[:40]))
+        else:
+            patch.setattr(deleted_files.os, "fsync", failing)
+        assert shelf.clear()["left"] == {"no_record": 1}
+    assert "b.jpg" in shelf.on_disk()
+    assert shelf.clear()["files"] == 1
+    assert _files()["b.jpg"]["end"] == "gone", "half a line does no harm to the next one"
+
+
+def _where_is_it_now(path: str) -> str:
+    """The steps in docs/deleted-files.md under "The file that is there now"."""
+    lines = _lines()
+    gone = {line["id"] for line in lines if line["event"] == "gone"}
+    files = [line for line in lines if line["event"] == "going" and line["id"] in gone]
+    at = max(number for number, one in enumerate(files) if one["path"] == path)
+    while True:
+        stays = files[at]["stays"]
+        if os.path.exists(stays["path"]):
+            return Path(stays["path"]).name
+        at = next(n for n, one in enumerate(files) if n > at and one["sha256"] == stays["sha256"] and one["stays"])
 
 
 def test_a_reader_finds_the_file_that_is_there_now(make):  # noqa: F811
-    """The file that stayed the first time goes the next time, from another list."""
-    first = make({"b.jpg": ("a.jpg", SAME_FILE)})
-    first.clear()
+    """The file that stayed the first time goes the next time, from another list. A third
+    one with the same content, deleted by hand, leads nowhere."""
+    make({"b.jpg": ("a.jpg", SAME_FILE)}).clear()
+    b = str(make({}).folder / "b.jpg")
+    third = make({"e.jpg": ("z.jpg", SAME_FILE)})
+    (third.folder / "e.jpg").write_bytes((third.folder / "a.jpg").read_bytes())
+    third.copies = []
+    third.write({third.full("e.jpg")})
+    third.execute()
+    assert _where_is_it_now(b) == "a.jpg"
     make({"a.jpg": ("z.jpg", SAME_FILE)}).clear()
-    gone = {one["sha256"]: one for one in _files().values() if one["end"] == "gone"}
-    at = _files()["b.jpg"]["stays"]
-    while at["sha256"] in gone:
-        at = gone[at["sha256"]]["stays"]
-    assert Path(at["path"]).name == "z.jpg"
+    assert _where_is_it_now(b) == "z.jpg"
 
 
 def test_the_cleanup_of_old_files_leaves_it_alone(make, monkeypatch):  # noqa: F811

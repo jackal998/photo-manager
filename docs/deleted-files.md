@@ -39,12 +39,14 @@ and one after it:
 | `path` | full path, as in the list |
 | `bytes`, `sha256` | size and hash of the whole content right before it went. `sha256` is null when the file could not be read |
 | `taken`, `created`, `modified` | dates as the scan read them: when the photo was taken, the date of creation in the file, the date of the file. Local time without an offset, or null |
-| `copy` | `same_file`: every byte is equal to the file that stays. `same_photo`: the same picture, other data in the file. `smaller`: a smaller or converted version. Null when the app does not know the file that stays |
-| `stays` | path and hash of the file that stays in its place, as the scan read them; or null. The app does not guess one: files that were marked by hand in the full window often have none |
+| `copy` | `same_file`: every byte is equal to the file that stays. `same_photo`: the same picture, other data in the file. `smaller`: a smaller or converted version. Null when `stays` is |
+| `stays` | path and hash of the file that stays in its place; the app has looked that it is there and has not changed since the scan. Null when it is not, or when the app knows of none: files that were marked by hand in the full window often have none |
 | `reason` | why it stayed: a word or a sentence, for people |
 
 - Up to 50 files are written down together before the first of them goes, and the disk confirms the
   lines before any file goes. When that fails, the file stays.
+- A file that changes between its line and its turn gets `stayed` with the reason `changed`, and
+  then a new `going` with another `id`.
 - A `going` without `gone` or `stayed` means that the app or the computer stopped in between. The
   file may be there or not: look.
 - `gone` says what happened then. The user may have put the file back from the Recycle Bin since.
@@ -52,6 +54,10 @@ and one after it:
 ## The file that is there now
 
 A file that stays today can go later, as a copy of a third one. Then the record has a later `going`
-and `gone` for it, with its own `stays`. So follow `stays`: look for a later `gone` whose `sha256` is
-that of the file that stays, and go on from there until there is none. By the hash, a file is also
-found after it was moved or got another name.
+and `gone` for it, with its own `stays`. So, starting with the last line of a file:
+
+1. Is there a file at `stays.path`? Then this is it.
+2. If not, look for a later file that is `gone`, has the `sha256` of `stays` and a `stays` of its own,
+   and go on with that one at step 1. "Later" matters: without it, two equal files lead to each other.
+3. If there is none, the file was moved, renamed or deleted without the app. Its hash still tells it
+   from all others.

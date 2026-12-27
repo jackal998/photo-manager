@@ -1641,6 +1641,7 @@ web:
     not_6: "You left out {name}"
     not_7: "You chose something else for it in the meantime"
     not_8: "The app could not write down what it would delete, so it left this one alone"
+    not_9: "Its drive or folder did not answer. Try again when it is there"
     not_again: "Try {n} files again…"
     not_on: "Go on with {n} files…"
     start_n_one: "1 place chosen"
@@ -1691,4 +1692,5 @@ web:
     run_failed: "The files could not be cleared: {error}"
     run_changed: "The result has changed since. Please look at the numbers again."
     run_interrupted: "The clearing was interrupted. Some of the files may be gone already. A copy of each one is still there."
+    run_unread: "The files were cleared. The result cannot be shown right now: open this page again."
     wait: "One moment…"

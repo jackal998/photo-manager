@@ -44,6 +44,7 @@ ALREADY_GONE = "already_gone"
 NOT_ALLOWED = "not_allowed"
 STOPPED = "stopped"
 DECIDED = "decided"  # by the user, while it was clearing
+AWAY = "away"  # with its folder: a drive or a network place that does not answer
 NO_RECORD = "no_record"  # in core/app_service/deleted_files.py
 LIST_CHANGED = "list_changed"
 # These need a new scan. Until then the file is not offered again.
@@ -289,11 +290,11 @@ def reason_to_leave(pair: Pair) -> str | None:
         if not _is_unchanged(pair.stays, stays):
             return STAYING_FILE_GONE
     except OSError:
-        return STAYING_FILE_GONE
+        return _not_there(pair.stays.file_path, STAYING_FILE_GONE)
     try:
         copy = os.stat(pair.copy.file_path)
     except OSError:
-        return ALREADY_GONE
+        return _not_there(pair.copy.file_path, ALREADY_GONE)
     # Two names of one file, as with a network drive that has a letter too: no copy at all.
     if os.path.samestat(copy, stays):
         return STAYING_FILE_GONE
@@ -301,6 +302,11 @@ def reason_to_leave(pair: Pair) -> str | None:
         return None if _is_unchanged(pair.copy, copy) else FILE_CHANGED
     except OSError:
         return FILE_CHANGED
+
+
+def _not_there(path: str, reason: str) -> str:
+    """``reason`` only when that is sure."""
+    return reason if os.path.isdir(os.path.dirname(path)) else AWAY
 
 
 def _is_unchanged(record: PhotoRecord, now: os.stat_result) -> bool:
@@ -358,6 +364,8 @@ class _Clearing:
         self._bins: dict[str, DriveBin] = {}
         self._gone: list[str] = []
         self._reasons: dict[str, str] = {}
+        self._ids: dict[str, int] = {}
+        self._clips: dict[tuple, list[str]] = defaultdict(list)
 
     def run(self, paths: set[str], for_good: set[str]) -> None:
         self._plan(paths, for_good)
@@ -382,6 +390,9 @@ class _Clearing:
         agreed = [pair for pair in offered if pair.copy.file_path in paths]
         self._files = {one.copy.file_path: one for pair in offered for one in pair.with_clips}
         self._going = {one.copy.file_path: one for pair in agreed for one in pair.with_clips}
+        for path, pair in self._going.items():
+            if is_video(path) and (live := _live_photo(pair)):
+                self._clips[live].append(path)
         used = {drive_of(path) for path in self._going}
         left = {drive_of(path) for path in self._files if path not in self._going}
         if (
@@ -395,8 +406,11 @@ class _Clearing:
     def _clear(self, batch: list[str]) -> None:
         from core.app_service import execute_service as service
 
+        is_same, states = self._is_same_list(), self._states()
         for path in batch:
-            self._note(path, self._said_since(self._going[path]))
+            reason = self._said_since(self._going[path], states) if is_same else LIST_CHANGED
+            if reason is not None:
+                self._note(path, reason)  # with its clips: alone they would go
         batch = [path for path in batch if path not in self._reasons]
         if not batch:
             return
@@ -410,8 +424,8 @@ class _Clearing:
             suggested=batch,
             stays={path: (self._going[path].stays.file_path, self._going[path].why) for path in batch},
         )
-        for path in result["missing"]:
-            self._note(path, ALREADY_GONE)
+        for path in set(result["missing"]) - set(self._gone):  # a damaged list can name one twice
+            self._note(path, _not_there(path, ALREADY_GONE))
         known = {
             service.ROW_LOCKED_AFTER_GATE: DECIDED,
             service.ROW_OUTCOME_CHANGED: DECIDED,
@@ -420,22 +434,33 @@ class _Clearing:
         }
         for path, reason in result["failed"]:
             self._note(path, known.get(reason, NOT_ALLOWED))
-        self._take_marks_away(result["missing"])
+        self._take_marks_away([path for path in result["missing"] if self._reasons.get(path) == ALREADY_GONE])
+
+    def _with_clips(self, path: str) -> list[str]:
+        """By what the files say: a clip of two photos is in the pair of only one of them."""
+        live = None if is_video(path) else _live_photo(self._going[path])
+        return [path, *(self._clips.get(live, ()) if live else ())]
 
     def _reason_to_leave(self, path: str) -> str | None:
+        if path in self._reasons:  # a clip, with its photo
+            return self._reasons[path]
         pair = self._going[path]
-        reason = self._said_since(pair) or self._look(pair)
+        ids = [self._ids[one.file_path] for one in (pair.copy, pair.stays)]
+        if self._is_same_list():
+            reason = self._said_since(pair, self._states(ids)) or self._look(pair)
+        else:
+            self._progress.stop.set()
+            reason = LIST_CHANGED
         self._note(path, reason)
         if reason in _FINAL:
-            # Its clips stay with it.
-            for clip in pair.clips:
-                self._note(clip.copy.file_path, reason)
-            self._take_marks_away([one.copy.file_path for one in pair.with_clips])
+            self._take_marks_away(self._with_clips(path))
         return reason
 
     def _note(self, path: str, reason: str | None) -> None:
+        """Why ``path`` stays, and its clips with it."""
         if reason is not None:
-            self._reasons.setdefault(path, reason)
+            for one in self._with_clips(path):
+                self._reasons.setdefault(one, reason)
 
     def _after(self, path: str, is_deleted: bool) -> None:
         self._progress.done += 1
@@ -443,27 +468,32 @@ class _Clearing:
             self._gone.append(path)
             self._progress.bytes += _size(self._going[path].copy)
 
-    def _said_since(self, pair: Pair) -> str | None:
-        """What the user said in the full view about one of the two files since the question,
-        or that a new scan wrote another list."""
-        if not self._is_same_list():
-            self._progress.stop.set()
-            return LIST_CHANGED
-        copy, stays = pair.copy.file_path, pair.stays.file_path
-        sql = "SELECT source_path, outcome, COALESCE(user_decision, ''), is_locked, group_handled " \
-              "FROM migration_manifest WHERE source_path IN (?, ?)"
+    def _states(self, ids: Collection[int] = ()) -> dict[str, tuple]:
+        """What the list says now, of these rows or of all. By number: there is no index of the
+        paths, and a list can have 100,000."""
+        sql = "SELECT source_path, id, outcome, COALESCE(user_decision, ''), is_locked, group_handled " \
+              "FROM migration_manifest"
+        if ids:
+            sql += f" WHERE id IN ({', '.join('?' * len(ids))})"
         with closing(open_to_read(self._list_path)) as conn:
-            rows = conn.execute(sql, (copy, stays)).fetchall()
-        for path, outcome, decision, is_locked, is_handled in rows:
-            if path == stays:
-                changed = outcome == "deleted" or (decision == "delete" and not is_locked)
-            else:
-                changed = bool(outcome or is_locked) or decision == "ignore" or (
-                    not decision and (pair.copy.user_decision == "delete" or bool(is_handled))
-                )
-            if changed:
-                return DECIDED
-        return None if {row[0] for row in rows} == {copy, stays} else LIST_CHANGED
+            rows = {path: (row_id, *row) for path, row_id, *row in conn.execute(sql, tuple(ids))}
+        if not ids:
+            self._ids = {path: row[0] for path, row in rows.items()}
+        return rows
+
+    def _said_since(self, pair: Pair, states: dict[str, tuple]) -> str | None:
+        """What the user said in the full view about one of the two files since the question."""
+        copy, stays = pair.copy.file_path, pair.stays.file_path
+        if copy not in states or stays not in states:
+            return LIST_CHANGED
+        _, outcome, decision, is_locked, _ = states[stays]
+        if outcome == "deleted" or (decision == "delete" and not is_locked):
+            return DECIDED
+        _, outcome, decision, is_locked, is_handled = states[copy]
+        changed = bool(outcome or is_locked) or decision == "ignore" or (
+            not decision and (pair.copy.user_decision == "delete" or bool(is_handled))
+        )
+        return DECIDED if changed else None
 
     def _is_same_list(self) -> bool:
         return read_scanned(self._list_path) == self._scanned
@@ -478,7 +508,7 @@ class _Clearing:
     def _what_happened(self) -> dict[str, Any]:
         """``places`` holds all that went since the scan, the rest is about this time only."""
         before = read_cleared(self._list_path) or {}
-        left = Counter(reason if reason in _FINAL | {DECIDED, NO_RECORD} else NOT_ALLOWED for reason in self._reasons.values())
+        left = Counter(reason if reason in _FINAL | {DECIDED, NO_RECORD, AWAY} else NOT_ALLOWED for reason in self._reasons.values())
         left[STOPPED] = len(self._going) - len(self._gone) - len(self._reasons)
         places = {drive: dict(place) for drive, place in before.get("places", {}).items()}
         for path in self._gone:

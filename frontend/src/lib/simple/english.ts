@@ -156,6 +156,7 @@ export const ENGLISH = {
   "web.simple.not_6": "You left out {name}",
   "web.simple.not_7": "You chose something else for it in the meantime",
   "web.simple.not_8": "The app could not write down what it would delete, so it left this one alone",
+  "web.simple.not_9": "Its drive or folder did not answer. Try again when it is there",
   "web.simple.not_again": "Try {n} files again…",
   "web.simple.not_on": "Go on with {n} files…",
   "web.simple.start_n_one": "1 place chosen",
@@ -206,6 +207,7 @@ export const ENGLISH = {
   "web.simple.run_failed": "The files could not be cleared: {error}",
   "web.simple.run_changed": "The result has changed since. Please look at the numbers again.",
   "web.simple.run_interrupted": "The clearing was interrupted. Some of the files may be gone already. A copy of each one is still there.",
+  "web.simple.run_unread": "The files were cleared. The result cannot be shown right now: open this page again.",
   "web.simple.wait": "One moment…",
 } as const;
 

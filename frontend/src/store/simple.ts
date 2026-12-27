@@ -157,26 +157,23 @@ export const useSimple = create<SimpleState>()((set, get) => {
       () => get().clearing?.list_path !== listPath,
       () => true
     );
+    const failure = get().clearing?.error ?? null;
+    const read = await api.getCleaning(listPath).then(({ found }) => found, () => null);
     if (isInterrupted) {
-      const result = await api.getCleaning(listPath).then(({ found }) => found, () => get().result);
+      // What the list says of a clearing is about the one before.
+      const shown = read ?? get().result;
+      const result = shown && { ...shown, last: null };
       set({ result, isNewForAll: true, step: homeOf(result), note: { key: "run_interrupted" } });
       return;
     }
-    const failure = get().clearing?.error ?? null;
-    const result = (await api.getCleaning(listPath)).found;
-    const isDone = failure === null && result?.last != null;
-    const changed: Note = { key: "run_changed" };
-    set({
-      result,
-      isNewForAll: true,
-      step: isDone ? "done" : homeOf(result),
-      note:
-        failure === null
-          ? null
-          : failure === "list_changed"
-            ? changed
-            : { key: "run_failed", params: { error: failure } },
-    });
+    const noteOfEnd = (): Note | null => {
+      if (failure === "list_changed") return { key: "run_changed" };
+      if (failure !== null) return { key: "run_failed", params: { error: failure } };
+      // The files went. Only the numbers cannot be shown.
+      return read === null ? { key: "run_unread" } : null;
+    };
+    const isDone = failure === null && read?.last != null;
+    set({ result: read, isNewForAll: true, step: isDone ? "done" : homeOf(read), note: noteOfEnd() });
   }
 
   return {

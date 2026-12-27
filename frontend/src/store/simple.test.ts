@@ -269,7 +269,20 @@ describe("clearing", () => {
     api.getClearing.mockResolvedValue(idle);
     found = overview([pair("b.jpg")], { last: LAST });
     await state().clear(yes(2));
-    expect(state()).toMatchObject({ step: "found", note: { key: "run_interrupted" }, result: found });
+    expect(state()).toMatchObject({ step: "found", note: { key: "run_interrupted" } });
+    expect(state().result).toEqual({ ...found, last: null });
+    found = overview([], { last: LAST });
+    await state().clear(yes(2));
+    expect(state()).toMatchObject({ step: "nothing", note: { key: "run_interrupted" } });
+  });
+
+  it.each([
+    ["no answer", () => Promise.reject(new Error("HTTP 500"))],
+    ["no list", () => Promise.resolve({ found: null })],
+  ])("says that the files went when only the result cannot be read: %s", async (_, answer) => {
+    api.getCleaning.mockImplementation(answer as never);
+    await state().clear(yes(2));
+    expect(state()).toMatchObject({ step: "start", result: null, note: { key: "run_unread" } });
   });
 
   it("ends on the result", async () => {

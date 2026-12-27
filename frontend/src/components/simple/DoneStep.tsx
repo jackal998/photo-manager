@@ -20,6 +20,7 @@ const REASONS: Record<Reason, TextKey> = {
   stopped: "not_5",
   decided: "not_7",
   no_record: "not_8",
+  away: "not_9",
 };
 
 function LeftBox({ result, last }: { result: Overview; last: Cleared }) {

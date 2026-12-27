@@ -39,6 +39,7 @@ export type Reason =
   | "already_gone"
   | "not_allowed"
   | "decided"
+  | "away"
   | "no_record"
   | "stopped";
 
