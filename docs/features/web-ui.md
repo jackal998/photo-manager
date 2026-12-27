@@ -5,7 +5,7 @@ Entries for the **Web UI** area of the feature inventory. The index and the sect
 ### Web — simple cleanup, the first page
 - **Area:** Web UI
 
-- **Entry point:** The page the app opens on ([frontend/src/components/simple/SimpleView.tsx](../../frontend/src/components/simple/SimpleView.tsx), shown by [frontend/src/Root.tsx](../../frontend/src/Root.tsx)). **All tools** / 「全部工具」 at its top right opens the full window with the list, the menus and every setting; **‹ Simple cleanup** / 「‹ 簡單清理」, first in the menu bar there, leads back. Both stay as they were left. `/?all` opens the full window directly.
+- **Entry point:** The page the app opens on ([frontend/src/components/simple/SimpleView.tsx](../../frontend/src/components/simple/SimpleView.tsx), shown by [frontend/src/Root.tsx](../../frontend/src/Root.tsx)). **All tools** / 「完整功能」 at its top right opens the full window with the list, the menus and every setting; **‹ Simple cleanup** / 「‹ 簡單清理」, first in the menu bar there, leads back. Both stay as they were left. `/?all` opens the full window directly.
 - **Trigger:** The user ticks where to look and presses **Start looking** / 「開始尋找」. No setting is asked for, and no place for the list.
 - **Behaviour:** One step after the other, each a page of its own:
   1. *Where to look.* Tiles for the user's own folders (Pictures, Desktop, Downloads), for each drive and for folders that were added. Pictures is ticked the first time, later what was ticked last. A folder inside another ticked one is searched once.
