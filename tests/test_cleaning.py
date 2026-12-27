@@ -182,7 +182,6 @@ def _clip(title: str = "", media: bytes = MEDIA, *, by_name: bool = False) -> by
 @pytest.mark.parametrize("auto_select", [True, False], ids=["auto-select on", "auto-select off"])
 @pytest.mark.parametrize(("first", "second", "goes"), [
     pytest.param({"clip": _clip()}, {"clip": _clip()}, {"b/IMG_1.jpg", "b/IMG_1.mov"}, id="the same clip"),
-    pytest.param({"clip": _clip()}, {"clip": _clip("first steps")}, {"a/IMG_1.jpg", "a/IMG_1.mov"}, id="one clip has a title"),
     pytest.param({"clip": _clip()}, {"clip": _clip(media=MEDIA + b"more of it")}, set(), id="a longer clip"),
     pytest.param({"clip": None}, {"clip": _clip()}, {"a/IMG_1.jpg"}, id="one photo has no clip"),
     pytest.param({"clip": None, "stars": True}, {"clip": _clip()}, set(), id="one has the stars, one the clip"),
@@ -211,6 +210,24 @@ def test_a_live_photo_goes_only_when_its_clip_stays_too(tmp_path, first, second,
     assert {name for name, item in rows.items() if item["suggestion"] == "delete"} <= goes
     if not goes:
         assert all(group["question"] for group in groups), "the user is asked to look"
+
+
+@pytest.mark.parametrize("has_exiftool", [True, False], ids=["as installed", "without exiftool"])
+@pytest.mark.parametrize("titled", ["a", "b"])
+def test_a_clip_with_a_title_of_its_own_stays_with_its_photo(tmp_path, monkeypatch, titled, has_exiftool):
+    """Catches: the photos are equal, so one goes and takes the only clip with the title.
+    Without exiftool the notes of a clip are not read, and then both pairs stay."""
+    if not has_exiftool:
+        def missing(*_args, **_kwargs):
+            raise FileNotFoundError("exiftool not found")
+
+        monkeypatch.setattr("scanner.exif.ExiftoolProcess", missing)
+    for folder in ("a", "b"):
+        _live_photo(tmp_path / folder, _clip("first steps" if folder == titled else ""))
+    for auto_select in (True, False):
+        items = [item for group in load_review(_simple_scan(tmp_path, auto_select_enabled=auto_select))["groups"] for item in group["items"]]
+        going = {item["file_path"] for item in items if "delete" in (item["user_decision"], item["suggestion"])}
+        assert not {path for path in going if Path(path).parent.name == titled}
 
 
 def test_a_copy_stays_when_the_user_has_deleted_the_file_that_proved_it(tmp_path, bin_folder):

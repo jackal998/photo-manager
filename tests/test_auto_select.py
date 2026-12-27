@@ -1306,6 +1306,18 @@ class TestTheFileWithTheStarsStays:
             rows.append(_File("/b/p.mov", "g1", None, source_hash="4", picture_digest=clip, **known))
         assert self._deleted(*rows) == gone
 
+    def test_the_photo_whose_clip_holds_more_stays(self):
+        """Catches: two equal photos, and the clip with a title goes or stays without need
+        beside a plain one."""
+        live = {"match_confidence": "high", "content_identifier": "live"}
+        rows = [
+            _File("/a/p.jpg", "g1", 0.9, source_hash="p", picture_digest=_held(), **live),
+            _File("/a/p.mov", "g1", None, source_hash="1", picture_digest=_held(content=b"clip"), **live),
+            _File("/b/p.jpg", "g1", 0.9, action="EXACT", source_hash="p", picture_digest=_held(), **live),
+            _File("/b/p.mov", "g1", None, source_hash="2", picture_digest=_held(WORDS, content=b"clip"), **live),
+        ]
+        assert self._deleted(*rows) == {"/a/p.jpg", "/a/p.mov"}
+
 
 class TestReducedCopyCandidates:
     """Which files are worth decoding. Every "not" case is a file whose loss the
