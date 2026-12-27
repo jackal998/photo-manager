@@ -305,6 +305,10 @@ class ManifestRow:
     # its original. Turned into REVIEW_DUPLICATE after auto-select
     # (``core.services.auto_select.call_other_shots_similar``). NOT written to the DB.
     other_shot: bool = False
+    # The file that stays of which this one was found to be a smaller copy, or to show
+    # every pixel (``core.services.auto_select.copies_of_kept``). NOT written here, but
+    # in the ``copies`` table.
+    copy_of: str | None = None
 
 
 # ---------------------------------------------------------------------------

@@ -22,7 +22,7 @@ import os
 import shutil
 import sqlite3
 from pathlib import Path
-from collections.abc import Collection
+from collections.abc import Callable, Collection, Iterable
 from typing import Any
 
 from loguru import logger
@@ -271,6 +271,9 @@ def execute_decisions(
     confirmed_locked: Collection[str] = (),
     allowed_roots: list[str] | None = None,
     shown_state: int | None = None,
+    reason_to_leave: Callable[[str], str | None] | None = None,
+    after_each: Callable[[str, bool], None] | None = None,
+    should_stop: Callable[[], bool] = lambda: False,
 ) -> dict[str, Any]:
     """Execute all decided rows in the manifest.
 
@@ -293,6 +296,12 @@ def execute_decisions(
         shown_state: ``review_view.list_state`` of the list the user agreed to.
             When the manifest holds another one (another window marked a file, a
             save failed), nothing is deleted. None skips the check.
+        reason_to_leave: Asked for each file right before it would be deleted. A text
+            leaves the file alone and is its reason in ``failed``.
+        after_each: Told of each file to delete when it is done with, and whether it
+            was deleted.
+        should_stop: Asked before each file to delete. True leaves this one and all
+            that follow as they are; they are in no list of the answer.
 
     Returns:
         Dict with keys: success_paths, failed, ignored, missing, log_path,
@@ -368,8 +377,17 @@ def execute_decisions(
     # R-REVIEW-7: a clip goes after the photos of its Live Photo, and only with them.
     clips = ClipsOfExecute(manifest_path, [*safe_delete_paths, *failed])
 
+    def told(paths: Iterable[str]) -> Iterable[str]:
+        """``paths``, with ``after_each`` called once the loop is done with each."""
+        for path in paths:
+            if should_stop():
+                return
+            yield path
+            if after_each is not None:
+                after_each(path, bool(success_paths) and success_paths[-1] == path)
+
     with repo.delete_session(manifest_path, verb="execute_delete") as session:
-        for path in clips.after_their_photos(safe_delete_paths):
+        for path in told(clips.after_their_photos(safe_delete_paths)):
             if not os.path.exists(path):
                 missing[path] = None
                 logger.warning("File not found, skipping delete: {}", path)
@@ -382,6 +400,8 @@ def execute_decisions(
             skip_reason = _recheck_reason(session, path, confirmed) or clips.reason_to_stay(
                 path, failed, missing, db_write_failed
             )
+            if skip_reason is None and reason_to_leave is not None:
+                skip_reason = reason_to_leave(path)
             if skip_reason is not None:
                 failed[path] = skip_reason
                 logger.warning("Skipped delete of {}: {}", path, skip_reason)

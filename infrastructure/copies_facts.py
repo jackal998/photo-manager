@@ -1,0 +1,126 @@
+"""Which files of a list are sure copies, and of which file; stored in the list itself.
+
+Written by the scan, which compared the two files. Later nobody has to guess the pair
+from the list: two screenshots that differ in the clock look the same there.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Collection, Iterable
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import datetime
+import json
+from pathlib import Path
+import sqlite3
+from typing import Any
+
+from infrastructure.list_settings import write_value
+
+SAME_FILE = "same_file"  # every byte is equal
+SAME_PHOTO = "same_photo"  # the same picture, with other data around it
+SMALLER = "smaller"  # a smaller or converted version of the picture
+
+
+@dataclass(frozen=True)
+class Copy:
+    """``path`` shows what ``of`` shows. ``is_marked``: the scan marked it for delete;
+    otherwise it only suggests it."""
+
+    path: str
+    of: str
+    why: str
+    is_marked: bool = True
+
+
+_CREATE = """
+CREATE TABLE IF NOT EXISTS copies (
+    path      TEXT PRIMARY KEY,
+    of        TEXT NOT NULL,
+    why       TEXT NOT NULL,
+    is_marked INTEGER NOT NULL
+) WITHOUT ROWID
+"""
+
+# The copies that the user wants to keep too. A new scan takes them over.
+_CREATE_KEPT = "CREATE TABLE IF NOT EXISTS kept_copies (path TEXT PRIMARY KEY) WITHOUT ROWID"
+
+# In list_settings, as JSON: where and when the scan looked, and what became of the clearing.
+_SCANNED = "scanned"
+_CLEARED = "cleared"
+
+
+def write_copies(
+    conn: sqlite3.Connection, copies: Iterable[Copy], kept: Collection[str], folders: Collection[str] = ()
+) -> None:
+    """Also for a list without any copy: then it is known that it has none."""
+    conn.execute(_CREATE)
+    conn.executemany(
+        "INSERT OR REPLACE INTO copies VALUES (?, ?, ?, ?)",
+        [(one.path, one.of, one.why, int(one.is_marked)) for one in copies],
+    )
+    conn.execute(_CREATE_KEPT)
+    conn.executemany("INSERT OR IGNORE INTO kept_copies VALUES (?)", [(path,) for path in kept])
+    scanned = {"folders": list(folders), "at": datetime.now().isoformat(timespec="seconds")}
+    write_value(conn, _SCANNED, json.dumps(scanned))
+
+
+def read_copies(list_path: str) -> dict[str, Copy] | None:
+    """The copies by path. None for a list whose scan did not look for them."""
+    with closing(_open(list_path)) as conn:
+        if not _has(conn, "copies"):
+            return None
+        rows = conn.execute("SELECT path, of, why, is_marked FROM copies").fetchall()
+    return {path: Copy(path, of, why, bool(marked)) for path, of, why, marked in rows}
+
+
+def read_kept(list_path: Path | str) -> set[str]:
+    """Empty when there is no such list, or it cannot be read."""
+    if not Path(list_path).is_file():
+        return set()
+    try:
+        with closing(_open(str(list_path))) as conn:
+            if not _has(conn, "kept_copies"):
+                return set()
+            return {path for (path,) in conn.execute("SELECT path FROM kept_copies")}
+    except sqlite3.DatabaseError:  # the user chose another file as the place for the list
+        return set()
+
+
+def write_kept(list_path: str, paths: Collection[str], keep: bool) -> None:
+    sql = "INSERT OR IGNORE INTO kept_copies VALUES (?)" if keep else "DELETE FROM kept_copies WHERE path = ?"
+    with closing(sqlite3.connect(list_path)) as conn, conn:
+        conn.execute(_CREATE_KEPT)
+        conn.executemany(sql, [(path,) for path in paths])
+
+
+def read_scanned(list_path: str) -> dict[str, Any]:
+    """``folders`` and ``at`` of the scan that wrote the list."""
+    return _read_json(list_path, _SCANNED) or {"folders": [], "at": None}
+
+
+def read_cleared(list_path: str) -> dict[str, Any] | None:
+    """What ``core.app_service.cleaning`` wrote down after its last clearing."""
+    return _read_json(list_path, _CLEARED)
+
+
+def write_cleared(list_path: str, value: dict[str, Any]) -> None:
+    with closing(sqlite3.connect(list_path)) as conn, conn:
+        write_value(conn, _CLEARED, json.dumps(value))
+
+
+def _read_json(list_path: str, key: str) -> dict[str, Any] | None:
+    with closing(_open(list_path)) as conn:
+        if not _has(conn, "list_settings"):
+            return None
+        row = conn.execute("SELECT value FROM list_settings WHERE key = ?", (key,)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def _open(list_path: str) -> sqlite3.Connection:
+    return sqlite3.connect(f"{Path(list_path).absolute().as_uri()}?mode=ro", uri=True)
+
+
+def _has(conn: sqlite3.Connection, table: str) -> bool:
+    sql = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?"
+    return conn.execute(sql, (table,)).fetchone() is not None

@@ -1,0 +1,132 @@
+"""/api/cleaning: the simple way through the app (core/app_service/cleaning.py).
+
+A clearing takes minutes, so POST /api/cleaning/clear only starts it; the window asks
+GET /api/cleaning/progress. It holds the same lock as POST /api/execute: two runs never
+delete at once.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request
+from loguru import logger
+from pydantic import BaseModel
+
+from app.web.routes._path_guard import list_key, validate_manifest
+from app.web.routes.review import _merge_roots
+from core.app_service import cleaning
+from infrastructure import user_places
+
+router = APIRouter()
+
+
+class KeepRequest(BaseModel):
+    list_path: str
+    path: str
+    keep: bool
+
+
+class ClearRequest(BaseModel):
+    list_path: str
+    # How many files the user agreed to.
+    files: int
+    # The drives whose files stay this time.
+    leave_drives: list[str] = []
+
+
+@router.get("/api/cleaning/places")
+def get_places() -> dict[str, Any]:
+    """The places to choose from, and where the list of a scan goes."""
+    return {
+        "list_path": cleaning.own_list(),
+        "folders": user_places.own_folders(),
+        "drives": user_places.drives(),
+    }
+
+
+@router.get("/api/cleaning")
+def get_overview(request: Request, list_path: str = "") -> dict[str, Any]:
+    """What can be cleared in this list, by default the app's own.
+
+    ``{"found": null}`` when there is no such list, or its scan did not look for copies."""
+    path = list_path or cleaning.own_list()
+    if not Path(path).is_file():
+        return {"found": None}
+    try:
+        found = cleaning.overview(path)
+    except Exception as error:  # noqa: BLE001  (a file that is no list, or a damaged one)
+        logger.warning("The list cannot be read: {}", error)
+        return {"found": None}
+    if found is not None:
+        folders = {str(Path(pair[side]["path"]).parent) for pair in found["pairs"] for side in ("copy", "stays")}
+        _merge_roots(request, sorted(folders))
+        request.app.state.opened_lists.add(list_key(path))
+    return {"found": found}
+
+
+@router.post("/api/cleaning/keep")
+def post_keep(body: KeepRequest, request: Request) -> dict[str, bool]:
+    """Keep a copy too, or take that back. 404 when it is none of the copies."""
+    _validate(body.list_path, request)
+    try:
+        cleaning.keep_too(body.list_path, body.path, body.keep)
+    except KeyError as error:
+        raise HTTPException(status_code=404, detail={"code": "not_a_copy"}) from error
+    return {"kept": body.keep}
+
+
+@router.post("/api/cleaning/clear", status_code=202)
+async def post_clear(body: ClearRequest, request: Request) -> dict[str, Any]:
+    """Start the clearing. 409 while another one, or an Execute, is running."""
+    state = request.app.state
+    loop = asyncio.get_running_loop()
+    await loop.run_in_executor(None, _validate, body.list_path, request)
+    if state.execute_lock.locked():
+        raise HTTPException(status_code=409, detail={"code": "execute_already_running"})
+    await state.execute_lock.acquire()
+    progress = cleaning.Progress(body.list_path, body.files)
+    state.cleaning = progress
+
+    async def run() -> None:
+        try:
+            await loop.run_in_executor(
+                None, cleaning.clear, body.list_path, [str(root) for root in state.allowed_roots],
+                progress, body.leave_drives,
+            )
+        except Exception as error:  # noqa: BLE001  (the window reads it from the progress)
+            logger.exception("The clearing ended early: {}", error)
+        finally:
+            state.execute_lock.release()
+
+    state.cleaning_task = asyncio.create_task(run())
+    return progress.as_dict()
+
+
+@router.get("/api/cleaning/progress")
+def get_progress(request: Request) -> dict[str, Any]:
+    """How far the last clearing since the start of the app is; ``running`` false without one."""
+    progress = getattr(request.app.state, "cleaning", None)
+    return progress.as_dict() if progress else {"running": False}
+
+
+@router.post("/api/cleaning/stop")
+def post_stop(request: Request) -> dict[str, bool]:
+    """Stop after the current file."""
+    progress = getattr(request.app.state, "cleaning", None)
+    if progress is not None:
+        progress.stop.set()
+    return {"stopping": progress is not None and progress.is_running}
+
+
+@router.post("/api/cleaning/open-bin")
+def post_open_bin() -> dict[str, bool]:
+    return {"opened": user_places.open_recycle_bin()}
+
+
+def _validate(list_path: str, request: Request) -> None:
+    validate_manifest(list_path, request.app.state.allowed_roots, request.app.state.opened_lists)
+    if not Path(list_path).is_file():
+        raise HTTPException(status_code=404, detail={"code": "no_list"})
