@@ -1,8 +1,8 @@
 """The dates and places a file holds, for the question "is anything lost with it?".
 
 A fingerprint says that two files show the same picture whatever their metadata
-says. Before one of them goes, every date and every place in it must also be in the
-one that stays. "Has a date, has a place" is not enough: a phone may hand out a copy
+says. Before one of them goes, every date and every place in it, and all that people
+wrote into it (:mod:`scanner.written`), must also be in the one that stays. "Has a date, has a place" is not enough: a phone may hand out a copy
 whose coordinates are zero, and a tool may write a date into one file only.
 
 What may be lost is named here (when a file was last changed, and the like). Every
@@ -21,16 +21,18 @@ from typing import NamedTuple
 
 from PIL import Image
 
-# ("date", seconds) | ("lat", degrees) | ("lon", degrees) | ("text", as written)
+# ("date", seconds) | ("lat", degrees) | ("lon", degrees) | ("text", as written), and
+# the kinds of ``scanner.written``
 Fact = tuple[str, "float | str"]
 
 
-# A file names a few dates and places. Comparing thousands would take minutes.
-FACTS_MAX = 100
+# A file names a few dates and places, and some dozen keywords. Comparing many thousands
+# would take minutes.
+FACTS_MAX = 1000
 
 
 class Fingerprint(NamedTuple):
-    """What a file shows, and which dates and places its metadata holds."""
+    """What a file shows, and what its metadata holds that must not be lost."""
 
     content: bytes
     facts: frozenset[Fact]
@@ -42,6 +44,7 @@ EXIF_PLACE = frozenset({2, 4, 29})
 # Tools round the coordinates; this is about 50 metres.
 _PLACE_TOLERANCE = 0.0005
 # One tool writes local time, the next one UTC: zones are quarters of an hour apart.
+_MEASURED = frozenset({"date", "lat", "lon"})  # all others must be equal
 _ZONE, _ZONE_MAX, _ROUNDING = 900, 14 * 3600, 2
 _DATE = re.compile(r"(\d{4})[-:/.](\d\d)[-:/.](\d\d)[T ](\d\d):(\d\d)(?::(\d\d))?")
 _NOTHING = re.compile(r"[\s\0:0/.TZ+-]*")
@@ -72,13 +75,15 @@ _EPOCH = datetime(1970, 1, 1)
 
 def held_by(kept: Iterable[Fact], going: Iterable[Fact]) -> bool:
     """True when every fact of the file that goes is in the one that is kept."""
-    return all(any(_same(fact, other) for other in kept) for fact in going)
+    kept = frozenset(kept)
+    missing = frozenset(going) - kept
+    if any(kind not in _MEASURED for kind, _ in missing):
+        return False
+    return all(any(_close(fact, other) for other in kept) for fact in missing)
 
 
-def _same(one: Fact, other: Fact) -> bool:
-    if one == other:
-        return True
-    if one[0] != other[0] or one[0] == "text":
+def _close(one: Fact, other: Fact) -> bool:
+    if one[0] != other[0]:
         return False
     gap = abs(float(one[1]) - float(other[1]))
     if one[0] == "date":
@@ -145,9 +150,13 @@ def raw_exif(data: bytes) -> Image.Exif:
     return exif
 
 
+def names_a_date(path: tuple[str, ...]) -> bool:
+    return any(map(_XMP_DATE.search, path))
+
+
 def xmp_facts(path: tuple[str, ...], value: str) -> Iterator[Fact]:
     """The date or place one XMP property holds. ``path`` leads to it from the top."""
-    if any(map(_XMP_DATE.search, path)):
+    if names_a_date(path):
         yield from date_facts(value)
     elif degrees := _XMP_DEGREES.search(path[0]):
         yield from _written_degrees(value, degrees[1].lower())
@@ -167,16 +176,23 @@ def _written_degrees(value: str, axis: str) -> Iterator[Fact]:
         yield axis, -amount if found[4] in "SW" else amount
 
 
-def iptc_facts(block: bytes) -> Iterator[Fact]:
-    """The dates and the place names of an IPTC block."""
-    at, end, found = 0, len(block.rstrip(b"\0")), defaultdict(list)
+def iptc_fields(block: bytes) -> Iterator[tuple[int, bytes]]:
+    """``(number, value)`` of the fields of an IPTC block that describe the picture."""
+    at, end = 0, len(block.rstrip(b"\0"))
     while at < end:
         size = int.from_bytes(block[at + 3:at + 5], "big")
         if block[at] != 0x1C or size > 0x7FFF or at + 5 + size > len(block):
             raise ValueError("not an IPTC block")
         if block[at + 1] == 2:
-            found[block[at + 2]].append(block[at + 5:at + 5 + size].decode("latin-1").strip(" \0"))
+            yield block[at + 2], block[at + 5:at + 5 + size]
         at += 5 + size
+
+
+def iptc_facts(block: bytes) -> Iterator[Fact]:
+    """The dates and the place names of an IPTC block."""
+    found = defaultdict(list)
+    for name, value in iptc_fields(block):
+        found[name].append(value.decode("latin-1").strip(" \0"))
     for name in _IPTC_PLACE:
         yield from (("text", value) for value in found[name] if value)
     for days, times in _IPTC_DATES:

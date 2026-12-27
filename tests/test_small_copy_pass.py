@@ -4,11 +4,13 @@ from __future__ import annotations
 from core.app_service.small_copy_pass import REASON, name_reduced_copies
 from qa.web._small_copy import write_small_copy
 from scanner.dedup import ManifestRow
+from scanner.facts import Fingerprint
 
 
 def _rows(folder) -> list[ManifestRow]:
     photo, copy = write_small_copy(folder)
-    common = {"source_label": "a", "duplicate_of": None, "source_hash": "", "phash": "", "group_id": "g", "hamming_distance": 0}
+    common = {"source_label": "a", "duplicate_of": None, "source_hash": "", "phash": "", "group_id": "g", "hamming_distance": 0,
+              "picture_digest": Fingerprint(b"", frozenset())}
     return [
         ManifestRow(source_path=str(photo), action="", reason="unique", score=0.9, shot_date="2024-05-06T07:08:09",
                     pixel_width=1500, pixel_height=2000, file_size_bytes=photo.stat().st_size, **common),

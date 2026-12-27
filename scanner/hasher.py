@@ -150,7 +150,10 @@ except ImportError:
 # "7" — the picture fingerprint (scanner/picture_digest.py), a 13th return
 # element. No hash VALUE changes. Measured per file with the bytes in memory:
 # JPEG 3 ms, DNG 26 ms, HEIC 3 ms, PNG 2 ms.
-HASH_RECIPE_VERSION = "7"
+# "8" — the fingerprint also holds what people wrote (scanner/written.py). No hash VALUE
+# changes. Facts that were kept for scripts/scan_replay.py without it are refused: they
+# would say that nothing is lost.
+HASH_RECIPE_VERSION = "8"
 
 # Shrink-on-load target shared by every pixel path, so RAW and JPEG hash at the
 # same working resolution (#569 chose it; #826 pointed the RAW path at it).

@@ -6,8 +6,9 @@ even when a tool rewrote the date or the place of one of them.
 
 A video is read once, in pieces, for its SHA-256; this reader is fed the same pieces
 and keeps none of them but the index (``moov``) and the notes. ``None`` (another
-container, a fragmented or damaged file) matches nothing. The dates and places in
-the notes come with it (:mod:`scanner.facts`).
+container, a fragmented or damaged file) matches nothing. What must not be lost of the
+notes comes with it: the dates and places (:mod:`scanner.facts`) and what people wrote
+(:mod:`scanner.written`).
 """
 from __future__ import annotations
 
@@ -19,7 +20,8 @@ from collections.abc import Callable, Iterator
 from itertools import accumulate
 
 from scanner.facts import FACTS_MAX, Fact, Fingerprint, video_facts
-from scanner.picture_digest import dates_and_places
+from scanner.picture_digest import xmp_all_facts
+from scanner.written import movie_written
 
 # What may differ: at the top of the file, and anywhere in the index. Anything
 # else counts, also what this module does not know.
@@ -46,13 +48,13 @@ _XMP_OPENING = re.compile(rb"<(x:xmpmeta|rdf:RDF)\b")
 
 
 def _noted(notes: bytes, created: int) -> Iterator[Fact]:
-    """The dates and places in the notes. Programs also put the XMP text of a photo
+    """What the notes say. Programs also put the XMP text of a photo
     there, which has names for both."""
     at, plain, dated = 0, [], False
     while opening := _XMP_OPENING.search(notes, at):
         closing = b"</" + opening[1] + b">"
         end = notes.index(closing, opening.end()) + len(closing)
-        for fact in dates_and_places(notes[opening.start():end]):
+        for fact in xmp_all_facts(notes[opening.start():end]):
             dated |= fact[0] == "date"
             yield fact
         plain.append(notes[at:opening.start()])
@@ -69,7 +71,7 @@ class MovieDigest:
         self._kind = b""
         self._left = 0  # bytes of the current box still to come; -1: up to the end
         self._index: bytearray | None = None
-        self._notes = bytearray()
+        self._notes: list[bytearray] = []
         self._free = hashlib.sha256()
         self._free_counts = False
         self._at = 0  # position in the file
@@ -100,14 +102,16 @@ class MovieDigest:
                 self._data.update(name + struct.pack(">Q", len(part)))
                 self._data.update(part)
             created, notes = _created_and_notes(index)
-            facts = frozenset(_noted(bytes(self._notes) + notes, created))
+            notes = [*((_NOTES, bytes(body)) for body in self._notes), *notes]
+            facts = {fact for kind, body in notes for fact in movie_written(kind, body)}
+            facts.update(_noted(b"".join(body for _, body in notes), created))
             if len(facts) > FACTS_MAX:
-                raise ValueError("too many dates and places")
+                raise ValueError("too many facts")
         except Exception:  # pylint: disable=broad-exception-caught  # noqa: BLE001
             # Deliberately broad, as in ``picture_digest``. The fingerprint is an
             # extra: a damaged video keeps its SHA-256 and stays in the scan.
             return None
-        return Fingerprint(self._data.digest(), facts)
+        return Fingerprint(self._data.digest(), frozenset(facts))
 
     def _read_head(self, view: memoryview) -> memoryview:
         wanted = 16 if self._head[:4] == b"\0\0\0\1" else 8
@@ -139,6 +143,8 @@ class MovieDigest:
         elif kind == b"moov":
             self._valid = self._index is None and 0 < self._left <= _INDEX_BYTES_MAX
             self._index = bytearray()
+        elif kind == _NOTES:
+            self._notes.append(bytearray())
         elif kind not in _IGNORED and kind not in _FREE:
             self._data.update(kind + struct.pack(">q", self._left))
             if kind == b"mdat":
@@ -149,8 +155,8 @@ class MovieDigest:
         if self._kind == b"moov" and self._index is not None:
             self._index += part
         elif self._kind == _NOTES:
-            self._notes += part
-            self._valid = len(self._notes) <= _NOTES_BYTES_MAX
+            self._notes[-1] += part
+            self._valid = sum(map(len, self._notes)) <= _NOTES_BYTES_MAX
         elif self._kind in _FREE:
             self._free.update(part)
             self._free_counts = self._free_counts or bool(bytes(part).strip(b"\0"))
@@ -193,20 +199,22 @@ def _boxes(view: memoryview) -> Iterator[tuple[bytes, memoryview]]:
         at += size
 
 
-def _created_and_notes(index: memoryview) -> tuple[int, bytes]:
-    """The date in the header, in seconds since 1904, and all notes in the index."""
-    created, notes, todo = 0, bytearray(), [index]
+def _created_and_notes(index: memoryview) -> tuple[int, list[tuple[bytes, bytes]]]:
+    """The date in the header, in seconds since 1904, and all notes in the index, each
+    with the name of its box."""
+    created, size, notes, todo = 0, 0, [], [index]
     for view in todo:
         for kind, body in _boxes(view):
             if kind in _INDEX_NOTES:
-                notes += body
-                if len(notes) > _NOTES_BYTES_MAX:
+                notes.append((kind, bytes(body)))
+                size += len(body)
+                if size > _NOTES_BYTES_MAX:
                     raise ValueError("notes too large")
             elif kind == b"mvhd":
                 created = struct.unpack_from(">Q" if body[0] == 1 else ">I", body, 4)[0]
             elif kind in _CONTAINERS:
                 todo.append(body)
-    return created, bytes(notes)
+    return created, notes
 
 
 def _played(

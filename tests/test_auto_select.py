@@ -1064,8 +1064,8 @@ class TestReducedCopyCandidates:
     """Which files are worth decoding. Every "not" case is a file whose loss the
     comparison of the two pictures could not see."""
 
-    LARGE = {"pixel_width": 4000, "pixel_height": 3000, "file_size_bytes": 3_000_000}
-    SMALL = {"pixel_width": 1280, "pixel_height": 960, "file_size_bytes": 200_000}
+    LARGE = {"pixel_width": 4000, "pixel_height": 3000, "file_size_bytes": 3_000_000, "picture_digest": b"large"}
+    SMALL = {"pixel_width": 1280, "pixel_height": 960, "file_size_bytes": 200_000, "picture_digest": b"small"}
 
     def _pairs(self, copy: dict, kept: dict, *more: _File, names=("/copy.jpg", "/kept.jpg")) -> list[tuple[str, str]]:
         from core.services.auto_select import reduced_copy_candidates
@@ -1094,8 +1094,12 @@ class TestReducedCopyCandidates:
         ({"file_size_bytes": None}, {}),
         ({"action": ""}, {}),
         ({"action": "EXACT"}, {}),
+        ({"picture_digest": Fingerprint(b"small", frozenset({("rating", 5.0)}))}, {}),
+        ({"picture_digest": None}, {}),
+        ({}, {"picture_digest": None}),
     ], ids=["copy dated", "kept undated", "as many pixels", "more bytes", "unknown size", "unknown bytes",
-            "an original", "already exact"])
+            "an original", "already exact", "a rating of its own", "what it says cannot be read",
+            "what the kept file says cannot be read"])
     def test_not_worth_a_look(self, copy, kept):
         assert self._pairs(copy, kept) == []
 

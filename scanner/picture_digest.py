@@ -14,7 +14,8 @@ passes the compressed picture on as it is and drops these.
 
 It is taken in the hash pass from bytes already in memory. Nothing is decoded and
 no file is read twice. ``None`` (a damaged file, an unknown format) matches
-nothing. The dates and places in the metadata come with it (:mod:`scanner.facts`).
+nothing. What must not be lost of the metadata comes with it: the dates and places
+(:mod:`scanner.facts`) and what people wrote (:mod:`scanner.written`).
 """
 from __future__ import annotations
 
@@ -37,18 +38,28 @@ from scanner.facts import (
     date_facts,
     exif_facts,
     iptc_facts,
+    iptc_fields,
     raw_exif,
     xmp_facts,
 )
+from scanner.written import (
+    EXIF_WRITTEN,
+    comment_written,
+    exif_field,
+    exif_written,
+    iptc_written,
+    png_written,
+    xmp_written,
+)
 
-# A piece of the picture, or under the name ``_FACT`` a date or place beside it.
+# A piece of the picture, or under the name ``_FACT`` something the metadata says.
 Part = tuple[str, "memoryview | bytes | Fact"]
 _FACT = "a fact"
 
 # --- What may differ -------------------------------------------------------
 
-# XMP properties of these vocabularies may differ: titles, keywords, dates, people
-# and their faces, ratings, places and copies of EXIF fields. All others count:
+# XMP properties of these vocabularies are no part of the picture: titles, keywords, dates,
+# people and their faces, ratings, places and copies of EXIF fields. All others count:
 # Lightroom keeps its edits in XMP, phones the place of a motion clip, and how the
 # HDR layer or the depth map is applied.
 _XMP_METADATA = frozenset({
@@ -156,7 +167,7 @@ def picture_digest(data: bytes, opened: Image.Image | None = None) -> Fingerprin
             if name == _FACT:
                 facts.add(part)
                 if len(facts) > FACTS_MAX:
-                    raise ValueError("too many dates and places")
+                    raise ValueError("too many facts")
                 continue
             budget -= len(part) + 32
             if budget < 0:
@@ -195,6 +206,8 @@ def _exif_facts(data: bytes, opened: Image.Image | None) -> Iterator[Part]:
             block = block[6:]
         exif = raw_exif(block)
         _check_all_read(block, exif, _LOOKED_UP)
+        for fact in exif_written(block):
+            yield _FACT, fact
     else:
         return
     for fact in exif_facts(exif):
@@ -289,8 +302,10 @@ def _xmp_properties(packet: bytes) -> Iterator[tuple[tuple[str, ...], str]]:
 def _xmp_part(packet: bytes) -> Iterator[Part]:
     """The properties of an XMP packet that are not plain metadata, in one order
     and one spelling: a tool that rewrites the packet may change both."""
-    kept = []
-    for path, value in _xmp_properties(packet):
+    kept, properties = [], list(_xmp_properties(packet))
+    for fact in xmp_written(properties):
+        yield _FACT, fact
+    for path, value in properties:
         if path and path[0].partition("}")[0][1:] in _XMP_METADATA:
             for fact in xmp_facts(path, value):
                 yield _FACT, fact
@@ -301,9 +316,16 @@ def _xmp_part(packet: bytes) -> Iterator[Part]:
         yield "xmp", repr(kept).encode()
 
 
-def dates_and_places(packet: bytes) -> Iterator[Fact]:
+def xmp_all_facts(packet: bytes) -> Iterator[Fact]:
     """Those of an XMP text of which nothing else counts, so all of its names do."""
-    return (fact for path, value in _xmp_properties(packet) if path for fact in xmp_facts(path, value))
+    properties = list(_xmp_properties(packet))
+    yield from (fact for path, value in properties if path for fact in xmp_facts(path, value))
+    yield from xmp_written(properties)
+
+
+def _iptc_part(block: bytes) -> Iterator[Part]:
+    for fact in chain(iptc_facts(block), iptc_written(iptc_fields(block))):
+        yield _FACT, fact
 
 
 def _xmp_values(element: ElementTree.Element, path: tuple[str, ...]) -> Iterator[tuple[tuple[str, ...], str]]:
@@ -336,8 +358,7 @@ def _photoshop_parts(block: bytes) -> Iterator[Part]:
             raise ValueError("not a Photoshop block")
         number = int.from_bytes(block[at + 4:at + 6], "big")
         if number == _IPTC:
-            for fact in iptc_facts(block[body:body + size]):
-                yield _FACT, fact
+            yield from _iptc_part(block[body:body + size])
         elif number not in _PHOTOSHOP_METADATA:
             yield "photoshop", block[at:body + size]
         at = body + size + size % 2
@@ -386,7 +407,10 @@ def _jpeg_parts(data: bytes, view: memoryview) -> Iterator[Part]:
             exif_read = True
         elif any(marker == known[0] and data.startswith(known[1], at + 4) for known in _JPEG_ATTACHED):
             yield _attached("segment", view[at:after])
-        elif marker != _JPEG_COMMENT:  # a second EXIF block too: only the first is read
+        elif marker == _JPEG_COMMENT:
+            for fact in comment_written(data[at + 4:after]):
+                yield _FACT, fact
+        else:  # a second EXIF block too: only the first is read
             yield f"segment {marker:x}", view[at:after]
         at = after
     raise ValueError("no picture data")
@@ -425,8 +449,11 @@ def _png_parts(data: bytes, view: memoryview) -> Iterator[Part]:
                 # Only the plain spelling is read; another one must then be equal.
                 for fact in date_facts(rest) if kind == b"tEXt" else [("text", body.hex())]:
                     yield _FACT, fact
-            elif keyword not in _PNG_KEYWORDS:
-                yield kind.hex(), body
+            else:
+                for fact in png_written(kind, keyword, rest):
+                    yield _FACT, fact
+                if keyword not in _PNG_KEYWORDS:
+                    yield kind.hex(), body
         elif kind == b"eXIf" and not exif_read:  # Pillow reads one
             exif_read = True
         elif kind != b"tIME":
@@ -522,6 +549,9 @@ def _tiff_parts(data: bytes, view: memoryview) -> Iterator[Part]:
             if tag in _TIFF_DIRECTORIES or tag in _TIFF_IMAGES or tag in _TIFF_IMAGES.values():
                 numbers[tag] = struct.unpack_from(f"{order}{count}{_TIFF_POSITIONS[kind]}", data, start)
         for tag, kind, _, start, size in fields:
+            if tag in EXIF_WRITTEN and counts:
+                for fact in exif_field(tag, kind, data[start:start + size], order):
+                    yield _FACT, fact
             if tag in (_TIFF_XMP, _TIFF_PHOTOSHOP) or tag in _TIFF_METADATA or (not counts and tag in _TIFF_GPS_FIELDS):
                 room -= size
                 if room < 0:
@@ -544,8 +574,7 @@ def _tiff_parts(data: bytes, view: memoryview) -> Iterator[Part]:
                 for fact in date_facts(data[start:start + size]):
                     yield _FACT, fact
             elif tag == _TIFF_IPTC and counts:
-                for fact in iptc_facts(data[start:start + size]):
-                    yield _FACT, fact
+                yield from _iptc_part(data[start:start + size])
             elif tag == _MAKER_NOTE and data.startswith(_APPLE_NOTE, start):
                 yield from _apple_note_parts(data[start:start + size])
             elif tag not in (_TIFF_METADATA if counts else _TIFF_GPS_FIELDS):

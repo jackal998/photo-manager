@@ -374,7 +374,7 @@ def _same_picture(row: object, keeper: object) -> bool:
 
     Either the two files have the same bytes, or everything in them except their
     metadata is the same (``picture_digest``), the metadata of ``row`` was read,
-    every date and place in it is in ``keeper`` too, and ``row`` is not notably
+    every date and place in it and all that people wrote is in ``keeper`` too, and ``row`` is not notably
     larger. "Has a place" would not do: some apps hand out a file with place 0, 0.
     Without an ``exif_tag_count`` nothing was read (no exiftool, or it failed on
     this file), so "no date, no place" would be a guess. Two videos may name their
@@ -393,12 +393,18 @@ def _same_picture(row: object, keeper: object) -> bool:
     return _loses_no_fact(row, keeper)
 
 
-def _loses_no_fact(row: object, keeper: object) -> bool:
-    """True when the metadata of ``row`` was read, ``keeper`` holds every date and place
-    in it too, and ``row`` is not notably larger."""
+def _holds_all_of(keeper: object, row: object) -> bool:
+    """True when both files could be read, and every date and place in ``row`` and all that
+    people wrote into it (ratings, keywords, names, captions) is in ``keeper`` too."""
     going = getattr(row, "picture_digest", None)
     kept_one = getattr(keeper, "picture_digest", None)
-    if going is None or kept_one is None or not held_by(kept_one.facts, going.facts):
+    return going is not None and kept_one is not None and held_by(kept_one.facts, going.facts)
+
+
+def _loses_no_fact(row: object, keeper: object) -> bool:
+    """True when the metadata of ``row`` was read, ``keeper`` holds all of it that must not
+    be lost, and ``row`` is not notably larger."""
+    if not _holds_all_of(keeper, row):
         return False
     if getattr(row, "exif_tag_count", None) is None:
         return False
@@ -569,6 +575,7 @@ def reduced_copy_candidates(rows: list) -> list[tuple]:
             for kept in kept_by_group.get(row.group_id, ())
             if _area(kept) > _area(row) > 0
             and (kept.file_size_bytes or 0) > (row.file_size_bytes or 0) > 0
+            and _holds_all_of(kept, row)
         ]
         # In a burst the content group names the picture the copy belongs to. A larger
         # file of another shot proves nothing: the copy would go as the last one of its own.
