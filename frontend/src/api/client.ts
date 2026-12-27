@@ -415,16 +415,19 @@ export async function keepCopy(listPath: string, path: string, keep: boolean): P
   await postJson("/api/cleaning/keep", { list_path: listPath, path, keep });
 }
 
-/** `files`: how many the user agreed to. With another number the server clears nothing. */
+/** What the user agreed to: the copies, how many files that is with the clips of Live
+ * Photos, and the drives without a bin. When the list is not like that, nothing goes. */
 export async function startClearing(
   listPath: string,
+  paths: string[],
   files: number,
-  leaveDrives: string[]
+  goneDrives: string[]
 ): Promise<void> {
   await postJson("/api/cleaning/clear", {
     list_path: listPath,
+    paths,
     files,
-    leave_drives: leaveDrives,
+    for_good: goneDrives,
   });
 }
 

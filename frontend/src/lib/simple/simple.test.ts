@@ -61,8 +61,8 @@ describe("the question", () => {
 
   it("deletes for good only where the user agreed", () => {
     const question = questionOf(sums("D:", "X:", "Y:"), { "D:": BIN, "X:": GONE, "Y:": GONE });
-    expect(agreed(question, new Set())).toEqual({ files: 10, forGood: 0, leaveDrives: ["X:", "Y:"] });
-    expect(agreed(question, new Set(["Y:"]))).toEqual({ files: 20, forGood: 10, leaveDrives: ["X:"] });
+    expect(agreed(question, new Set())).toEqual({ files: 10, forGood: 0, goneDrives: [], leaveDrives: ["X:", "Y:"] });
+    expect(agreed(question, new Set(["Y:"]))).toEqual({ files: 20, forGood: 10, goneDrives: ["Y:"], leaveDrives: ["X:"] });
   });
 
   it("takes a drive it knows nothing about for one without a bin", () => {

@@ -30,7 +30,7 @@ export function ClearQuestion({ result }: { result: Overview }) {
   };
   const start = () => {
     setTicked(NONE);
-    void clear(yes.files, yes.leaveDrives);
+    void clear(yes);
   };
 
   const one = { n: question.files };

@@ -38,6 +38,7 @@ export type Reason =
   | "file_changed"
   | "already_gone"
   | "not_allowed"
+  | "decided"
   | "stopped";
 
 export interface Cleared {

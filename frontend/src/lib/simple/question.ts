@@ -55,17 +55,21 @@ export interface Agreed {
   files: number;
   /** Of these, how many are deleted for good. */
   forGood: number;
+  /** The drives without a bin that were ticked, and those that were not. */
+  goneDrives: string[];
   leaveDrives: string[];
 }
 
 /** What goes when the user presses the red button. */
 export function agreed(question: Question, ticked: ReadonlySet<string>): Agreed {
   const isTicked = (row: Row) => ticked.has(row.drives[0]);
-  const forGood = question.gone.filter(isTicked).reduce((sum, row) => sum + row.files, 0);
+  const ticks = question.gone.filter(isTicked);
+  const forGood = ticks.reduce((sum, row) => sum + row.files, 0);
   const left = question.gone.filter((row) => !isTicked(row));
   return {
     files: question.files - left.reduce((sum, row) => sum + row.files, 0),
     forGood,
+    goneDrives: ticks.flatMap((row) => row.drives),
     leaveDrives: left.flatMap((row) => row.drives),
   };
 }

@@ -25,6 +25,8 @@ const simpleAtFirst = useSimple.getState();
 const appAtFirst = useAppStore.getState();
 const LAST = { files: 2, bytes: 2000, places: {}, left: {}, left_drives: {} };
 const idle = { running: false };
+const yes = (files: number, over = {}) => ({ files, forGood: 0, goneDrives: [], leaveDrives: [], ...over });
+const pathOf = (at: number) => found!.pairs[at].copy.path;
 
 const state = () => useSimple.getState();
 const scan = (over: object) =>
@@ -123,12 +125,12 @@ describe("keep this one too", () => {
     let save = () => undefined as void;
     api.keepCopy.mockReturnValue(new Promise<void>((resolve) => (save = resolve)));
     void state().keepToo(state().result!.pairs[0], true);
-    const cleared = state().clear(1, []);
+    const cleared = state().clear(yes(1));
     await Promise.resolve();
     expect(api.startClearing).not.toHaveBeenCalled();
     save();
     await cleared;
-    expect(api.startClearing).toHaveBeenCalledWith(found!.list_path, 1, []);
+    expect(api.startClearing).toHaveBeenCalledWith(found!.list_path, [pathOf(1)], 1, []);
   });
 });
 
@@ -136,22 +138,27 @@ describe("clearing", () => {
   beforeEach(() => state().open());
 
   it("ends on the result", async () => {
+    const onStick = pair("x.jpg", { drive: "X:" });
+    const onOther = pair("y.jpg", { drive: "Y:" });
+    found = overview([pair("a.jpg"), onStick, onOther]);
+    await state().refresh();
+    const agreedTo = [pathOf(0), pathOf(1)];
     found = overview([], { last: LAST });
-    await state().clear(2, ["X:"]);
-    expect(api.startClearing).toHaveBeenCalledWith(found.list_path, 2, ["X:"]);
+    await state().clear(yes(2, { forGood: 1, goneDrives: ["X:"], leaveDrives: ["Y:"] }));
+    expect(api.startClearing).toHaveBeenCalledWith(found.list_path, agreedTo, 2, ["X:"]);
     expect(state()).toMatchObject({ step: "done", note: null, isNewForAll: true });
   });
 
   it("asks again when the list is another one by now", async () => {
     api.getClearing.mockResolvedValue({ running: false, error: "list_changed" });
     found = overview([pair("a.jpg")], { last: LAST });
-    await state().clear(2, []);
+    await state().clear(yes(2));
     expect(state()).toMatchObject({ step: "found", note: { key: "run_changed" } });
   });
 
   it("says so when it could not start", async () => {
     api.startClearing.mockRejectedValue(new Error("busy"));
-    await state().clear(2, []);
+    await state().clear(yes(2));
     expect(state()).toMatchObject({ step: "found", note: { key: "run_failed" } });
   });
 });

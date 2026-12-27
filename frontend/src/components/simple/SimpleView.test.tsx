@@ -46,11 +46,11 @@ describe("the question", () => {
     // Enter on a held key, or a hurried one, changes nothing.
     expect(screen.getByTestId(SIMPLE_NOT_NOW)).toHaveFocus();
     fireEvent.click(screen.getByTestId(SIMPLE_YES));
-    expect(clear).toHaveBeenLastCalledWith(1, ["X:"]);
+    expect(clear).toHaveBeenLastCalledWith({ files: 1, forGood: 0, goneDrives: [], leaveDrives: ["X:"] });
 
     fireEvent.click(screen.getByTestId(SIMPLE_GONE_TICK));
     fireEvent.click(screen.getByTestId(SIMPLE_YES));
-    expect(clear).toHaveBeenLastCalledWith(2, []);
+    expect(clear).toHaveBeenLastCalledWith({ files: 2, forGood: 1, goneDrives: ["X:"], leaveDrives: [] });
   });
 
   it("cannot be answered with yes while nothing would go", () => {

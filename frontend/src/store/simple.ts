@@ -11,6 +11,7 @@ import type { TextKey } from "@/lib/simple/english";
 import { homeOf } from "@/lib/simple/numbers";
 import { choiceOf, firstChoice, outerPlaces } from "@/lib/simple/places";
 import { newSearch, noteStage, type SearchProgress } from "@/lib/simple/progress";
+import type { Agreed } from "@/lib/simple/question";
 import type { ChosenPlaces, Clearing, Kind, Overview, Pair, Places } from "@/lib/simple/types";
 import { useAppStore } from "./useAppStore";
 
@@ -67,7 +68,7 @@ interface SimpleState {
   stopSearch(): Promise<void>;
   keepToo(pair: Pair, keep: boolean): Promise<void>;
   ask(isAsking: boolean): void;
-  clear(files: number, leaveDrives: string[]): Promise<void>;
+  clear(agreed: Agreed): Promise<void>;
   stopClearing(): void;
 }
 
@@ -278,9 +279,13 @@ export const useSimple = create<SimpleState>()((set, get) => {
 
     ask: (isAsking) => set({ isAsking }),
 
-    async clear(files, leaveDrives) {
+    async clear({ files, goneDrives, leaveDrives }) {
       const { result } = get();
       if (result === null) return;
+      // What the page shows now, whatever is saved or fails until it starts.
+      const paths = result.pairs
+        .filter((pair) => !pair.kept && !leaveDrives.includes(pair.drive))
+        .map((pair) => pair.copy.path);
       set({
         isAsking: false,
         isStopping: false,
@@ -290,7 +295,7 @@ export const useSimple = create<SimpleState>()((set, get) => {
       });
       try {
         await saving;
-        await api.startClearing(result.list_path, files, leaveDrives);
+        await api.startClearing(result.list_path, paths, files, goneDrives);
         await finishClearing();
       } catch (error) {
         set({

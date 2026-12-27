@@ -1637,6 +1637,7 @@ web:
     not_4: "The file is in use, or Windows does not allow it"
     not_5: "You stopped before it was their turn"
     not_6: "You left out {name}"
+    not_7: "You chose something else for it in the meantime"
     not_again: "Try {n} files again…"
     not_on: "Go on with {n} files…"
     start_n_one: "1 place chosen"
