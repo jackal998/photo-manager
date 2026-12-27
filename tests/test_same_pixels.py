@@ -100,6 +100,14 @@ def test_what_only_one_file_holds_beside_the_picture(photo, tmp_path, more):
     assert show_the_same(copy, photo), "the kept file may hold more"
 
 
+def test_a_clip_behind_a_picture_without_a_certain_end(photo, tmp_path):
+    """The scan then takes the clip for a part of the picture and does not list it."""
+    copy = _again(tmp_path / "c.jpg")
+    assert copy.read_bytes().endswith(b"\xff\xd9")
+    copy.write_bytes(copy.read_bytes()[:-2] + b"\xff\xe1\0\0\xff\xd9" + b"\0\0\0\x18ftypmp42")
+    assert not show_the_same(photo, copy)
+
+
 def test_a_title_is_no_loss(photo, tmp_path):
     copy = _again(tmp_path / "c.jpg", xmp=_xmp('xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="3"'))
     assert show_the_same(photo, copy)

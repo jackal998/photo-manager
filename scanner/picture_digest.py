@@ -174,11 +174,13 @@ def beside_the_jpeg(data: bytes, opened: Image.Image) -> frozenset[tuple[str, by
     """What counts in the fingerprint of a JPEG besides the picture itself: the colour
     profile, how it is shown, the mark of a 360 degree photo, edits kept in XMP, any part
     this reader does not know. The facts are left out. Raises on a damaged file."""
-    return frozenset(
-        (name, bytes(part))
-        for name, part in chain(_shown_as(opened), _parts(data))
-        if name != _FACT and name not in _JPEG_PACKING and not (name == "segment e0" and part[4:9] == b"JFIF\0")
-    )
+    found = set()
+    for name, part in chain(_shown_as(opened), _parts(data)):
+        if name == "picture" and bytes(part).find(b"\xff\xd9") != len(part) - 2:
+            raise ValueError("no certain end")  # what hangs behind it is then no fact
+        if name != _FACT and name not in _JPEG_PACKING and not (name == "segment e0" and part[4:9] == b"JFIF\0"):
+            found.add((name, bytes(part)))
+    return frozenset(found)
 
 
 def _exif_facts(data: bytes, opened: Image.Image | None) -> Iterator[Part]:
