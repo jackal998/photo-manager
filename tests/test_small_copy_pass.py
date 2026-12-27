@@ -23,6 +23,7 @@ def test_the_count_is_known_before_the_first_file_is_read(tmp_path):
     assert heard == [(1, "similar")]
     # A hint for the review: the row stays one that is never marked on its own.
     assert (rows[1].action, rows[1].reason) == ("REVIEW_DUPLICATE", REASON)
+    assert (rows[0].copy_of, rows[1].copy_of) == (None, rows[0].source_path), "the simple cleanup shows this pair"
 
 
 def test_after_a_cancel_nothing_is_read_or_changed(tmp_path):

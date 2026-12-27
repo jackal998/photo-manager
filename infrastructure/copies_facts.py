@@ -67,7 +67,7 @@ def write_copies(
 
 def read_copies(list_path: str) -> dict[str, Copy] | None:
     """The copies by path. None for a list whose scan did not look for them."""
-    with closing(_open(list_path)) as conn:
+    with closing(open_to_read(list_path)) as conn:
         if not _has(conn, "copies"):
             return None
         rows = conn.execute("SELECT path, of, why, is_marked FROM copies").fetchall()
@@ -75,14 +75,16 @@ def read_copies(list_path: str) -> dict[str, Copy] | None:
 
 
 def read_kept(list_path: Path | str) -> set[str]:
-    """Empty when there is no such list, or it cannot be read."""
+    """Empty when there is no such list, or the file is none."""
     if not Path(list_path).is_file():
         return set()
     try:
-        with closing(_open(str(list_path))) as conn:
+        with closing(open_to_read(str(list_path))) as conn:
             if not _has(conn, "kept_copies"):
                 return set()
             return {path for (path,) in conn.execute("SELECT path FROM kept_copies")}
+    except sqlite3.OperationalError:  # in use: a new list must not forget what the user kept
+        raise
     except sqlite3.DatabaseError:  # the user chose another file as the place for the list
         return set()
 
@@ -110,15 +112,20 @@ def write_cleared(list_path: str, value: dict[str, Any]) -> None:
 
 
 def _read_json(list_path: str, key: str) -> dict[str, Any] | None:
-    with closing(_open(list_path)) as conn:
+    with closing(open_to_read(list_path)) as conn:
         if not _has(conn, "list_settings"):
             return None
         row = conn.execute("SELECT value FROM list_settings WHERE key = ?", (key,)).fetchone()
     return json.loads(row[0]) if row else None
 
 
-def _open(list_path: str) -> sqlite3.Connection:
-    return sqlite3.connect(f"{Path(list_path).absolute().as_uri()}?mode=ro", uri=True)
+def open_to_read(list_path: str) -> sqlite3.Connection:
+    """By its plain path: SQLite takes no address of a network folder (``file://nas/...``)."""
+    if not Path(list_path).is_file():  # SQLite would make an empty one
+        raise FileNotFoundError(list_path)
+    conn = sqlite3.connect(list_path)
+    conn.execute("PRAGMA query_only = 1")
+    return conn
 
 
 def _has(conn: sqlite3.Connection, table: str) -> bool:

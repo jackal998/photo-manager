@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 import os
+import shutil
 import sys
 from threading import Thread
 import time
@@ -24,6 +25,8 @@ _NAS_BIN_FOLDER = "#recycle"
 
 # GetDriveTypeW: a disk built in or plugged in as a disk. Only these have a bin.
 _DRIVE_FIXED = 3
+_DRIVE_NETWORK = 4
+_POLICIES_KEY = r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer"
 _VOLUMES_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume"
 
 # A network drive that is switched off keeps a question waiting for half a minute.
@@ -66,9 +69,12 @@ def drive_bin(drive: str) -> DriveBin:
     """The bin of ``drive``, as :func:`drive_of` names it, on this computer."""
     if sys.platform != "win32":
         return DriveBin(BIN)
-    if is_fixed(drive):
+    kind = drive_type(drive)
+    if kind == _DRIVE_FIXED:
         return _windows_bin(drive)
-    return DriveBin(NAS_BIN if os.path.isdir(f"{drive}\\{_NAS_BIN_FOLDER}") else GONE)
+    # On a stick such a folder is only a copy: nobody puts files there.
+    has_nas_bin = kind == _DRIVE_NETWORK and os.path.isdir(f"{drive}\\{_NAS_BIN_FOLDER}")
+    return DriveBin(NAS_BIN if has_nas_bin else GONE)
 
 
 def drive_bins(drives: list[str]) -> dict[str, DriveBin]:
@@ -79,20 +85,46 @@ def drive_bins(drives: list[str]) -> dict[str, DriveBin]:
 
 def is_fixed(drive: str) -> bool:
     """A disk of this computer, and not one of the network, a stick or a card."""
+    return drive_type(drive) == _DRIVE_FIXED
+
+
+def drive_type(drive: str) -> int:
     import ctypes
 
     kernel32 = ctypes.windll.kernel32
     kernel32.GetDriveTypeW.argtypes = [ctypes.c_wchar_p]
     kernel32.GetDriveTypeW.restype = ctypes.c_uint
-    return kernel32.GetDriveTypeW(drive + "\\") == _DRIVE_FIXED
+    return kernel32.GetDriveTypeW(drive + "\\")
 
 
 def _windows_bin(drive: str) -> DriveBin:
     settings = _bin_settings(drive)
-    if settings is None or settings.get("NukeOnDelete"):
+    if settings is None or settings.get("NukeOnDelete") or _are_bins_off():
         return DriveBin(GONE)
     megabytes = settings.get("MaxCapacity")
-    return DriveBin(BIN, megabytes * 1024 * 1024 if megabytes else None)
+    return DriveBin(BIN, megabytes * 1024 * 1024 if megabytes else _usual_size(drive))
+
+
+def _usual_size(drive: str) -> int | None:
+    """About what Windows gives the bin of a disk while the user sets nothing: a twentieth."""
+    try:
+        return shutil.disk_usage(drive + "\\").total // 20
+    except OSError:
+        return None
+
+
+def _are_bins_off() -> bool:
+    """Whether the owner of the computer turned all bins off, by a policy."""
+    import winreg
+
+    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            with winreg.OpenKey(root, _POLICIES_KEY) as key:
+                if winreg.QueryValueEx(key, "NoRecycleFiles")[0]:
+                    return True
+        except OSError:
+            continue
+    return False
 
 
 def _bin_settings(drive: str) -> dict[str, int] | None:
