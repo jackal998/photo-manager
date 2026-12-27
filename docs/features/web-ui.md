@@ -2,6 +2,24 @@
 
 Entries for the **Web UI** area of the feature inventory. The index and the section schema are in [`../features.md`](../features.md).
 
+### Web — simple cleanup, the first page
+- **Area:** Web UI
+
+- **Entry point:** The page the app opens on ([frontend/src/components/simple/SimpleView.tsx](../../frontend/src/components/simple/SimpleView.tsx), shown by [frontend/src/Root.tsx](../../frontend/src/Root.tsx)). **All tools** / 「全部工具」 at its top right opens the full window with the list, the menus and every setting; **‹ Simple cleanup** / 「‹ 簡單清理」, first in the menu bar there, leads back. Both stay as they were left. `/?all` opens the full window directly.
+- **Trigger:** The user ticks where to look and presses **Start looking** / 「開始尋找」. No setting is asked for, and no place for the list.
+- **Behaviour:** One step after the other, each a page of its own:
+  1. *Where to look.* Tiles for the user's own folders (Pictures, Desktop, Downloads), for each drive and for folders that were added. Pictures is ticked the first time, later what was ticked last. A folder inside another ticked one is searched once.
+  2. *Looking.* One bar for the whole search, the time that is left once it can be known, and **Stop looking**. Nothing is deleted.
+  3. *The result.* How much space can be freed, how many files can go, by kind: the same file again, the same photo with other data around it, a smaller copy. One copy of each stays, and nothing is deleted yet. Below are the photos that only look alike and those that are not certain: all of these stay, and **All tools** shows them.
+  4. *See what would go* (optional). What goes beside what stays, eight pairs on a page, a few of each kind first; a click shows both large. **Keep this one too** / 「這個也留下」 leaves the pair in its place, takes it out of every number at once and can be taken back.
+  5. *The question.* It names for each drive what becomes of the files (`R-CLEAN-2`), with the focus on **Not now**.
+  6. *Clearing*, with a bar and a button to stop. What is done stays done, the rest can go later.
+  7. *The end.* What is gone, where it lies, that the space is free only when the bin is empty, a button that opens the Recycle Bin, and what was left alone and why.
+- **Conditions / variants:** Only files that the scan has proven to be copies take part (`R-CLEAN-1`), and each is checked again right before it goes (`R-CLEAN-3`). The search always has auto-select with its delete marks on, whatever the scan dialog has, and writes to a list of its own, `cleaning.sqlite` in the data folder of the app. Copies that were kept stay kept after a new search. The page opens on the last result, also after the app was closed, and on the clearing when one is running. The clip of a Live Photo goes and stays with its photo and is counted with it. English and Traditional Chinese.
+- **Related:** Rules register `R-CLEAN-1` to `R-CLEAN-3`. Pinned by `tests/test_cleaning.py`, `frontend/src/lib/simple/simple.test.ts`, `frontend/src/store/simple.test.ts`, `frontend/src/components/simple/SimpleView.test.tsx` and [`qa/web/scenarios/s91_simple_cleaning.py`](../../qa/web/scenarios/s91_simple_cleaning.py).
+
+---
+
 ### Web — preview panel resizable + persistence
 - **Area:** Web UI
 

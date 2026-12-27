@@ -1,0 +1,156 @@
+// Step 6: what went, what did not, and the one step that is still open.
+
+import { useMemo } from "react";
+
+import { openRecycleBin } from "@/api/client";
+import type { TextKey } from "@/lib/simple/english";
+import { count, size } from "@/lib/simple/format";
+import { totalsOf } from "@/lib/simple/numbers";
+import type { Cleared, Overview, Reason } from "@/lib/simple/types";
+import { useSimple } from "@/store/simple";
+import { SIMPLE_GO_ON, SIMPLE_OPEN_BIN, SIMPLE_OTHER, SIMPLE_SIMILAR } from "@/testids";
+import { Glyph, Heading, NoteLine, TopBar } from "./parts";
+import { useSimpleText } from "./useSimpleText";
+
+const REASONS: Record<Reason, TextKey> = {
+  staying_file_gone: "not_1",
+  file_changed: "not_2",
+  already_gone: "not_3",
+  not_allowed: "not_4",
+  stopped: "not_5",
+};
+
+function LeftBox({ result, last }: { result: Overview; last: Cleared }) {
+  const { say, drive } = useSimpleText();
+  const ask = useSimple((s) => s.ask);
+  const again = useMemo(() => totalsOf(result).files, [result]);
+  const rows = [
+    ...Object.entries(last.left).map(([reason, files]) => ({
+      files: files ?? 0,
+      text: say(REASONS[reason as Reason]),
+    })),
+    ...Object.entries(last.left_drives).map(([name, files]) => ({
+      files,
+      text: say("not_6", { name: drive(name) }),
+    })),
+  ].sort((a, b) => b.files - a.files);
+  if (rows.length === 0) return null;
+  const hasRest = (last.left.stopped ?? 0) > 0 || Object.keys(last.left_drives).length > 0;
+  return (
+    <section className="bx" style={{ padding: "18px 24px" }}>
+      <div className="flex items-center gap-3" style={{ marginBottom: 10 }}>
+        <h2 className="sp" style={{ fontSize: 18, lineHeight: "26px", fontWeight: 700 }}>
+          {say("not_h", { n: rows.reduce((sum, row) => sum + row.files, 0) })}
+        </h2>
+        {again > 0 && (
+          <button type="button" className="bt" data-testid={SIMPLE_GO_ON} onClick={() => ask(true)}>
+            {say(hasRest ? "not_on" : "not_again", { n: again })}
+          </button>
+        )}
+      </div>
+      {rows.map((row) => (
+        <div key={row.text} className="why">
+          <b>{count(row.files)}</b>
+          <span className="sp">{row.text}</span>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+/** Where the files are now. Only the Recycle Bin of this computer still needs a step. */
+function SpaceBox({ result, last }: { result: Overview; last: Cleared }) {
+  const { say, drive } = useSimpleText();
+  const places = Object.entries(last.places).filter(([, place]) => place.bytes > 0);
+  if (places.length === 0) return null;
+  // A bin that is too small keeps only what it holds.
+  const inBin = places
+    .filter(([, place]) => place.kind === "bin")
+    .reduce((sum, [name, place]) => sum + Math.min(place.bytes, result.drives[name]?.size ?? place.bytes), 0);
+  const others = places.filter(([, place]) => place.kind !== "bin");
+  const lines = others.map(([name, place]) => (
+    <p key={name}>
+      {say(place.kind === "nas_bin" ? "done_nas" : "done_gone", { name: drive(name), size: size(place.bytes) })}
+    </p>
+  ));
+  const isFree = others.every(([, place]) => place.kind === "gone");
+  return (
+    <section className="bx light flex gap-4" style={{ padding: "20px 24px" }}>
+      <Glyph name="bin" size={28} />
+      <div className="sp flex flex-col" style={{ gap: 10 }}>
+        {(inBin > 0 || isFree) && (
+          <h2 style={{ fontSize: 18, lineHeight: "26px", fontWeight: 700 }}>
+            {say(inBin > 0 ? "done_bin_h" : "done_gone_h")}
+          </h2>
+        )}
+        {inBin > 0 && <p className="lead">{say("done_bin_p", { size: size(inBin) })}</p>}
+        {lines}
+        {inBin > 0 && (
+          <div style={{ marginTop: 4 }}>
+            <button
+              type="button"
+              className="bt pri"
+              data-testid={SIMPLE_OPEN_BIN}
+              onClick={() => void openRecycleBin().catch(() => undefined)}
+            >
+              {say("done_bin_btn")}
+            </button>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+export function DoneStep({ result, last }: { result: Overview; last: Cleared }) {
+  const { say } = useSimpleText();
+  const toAll = useSimple((s) => s.toAll);
+  const otherPlaces = useSimple((s) => s.otherPlaces);
+  const heading: TextKey =
+    (last.left.stopped ?? 0) > 0 ? "done_stop_h" : last.files === 0 ? "done_zero_h" : "done_h";
+  const isShort = Object.keys(last.left).length + Object.keys(last.left_drives).length > 0;
+  return (
+    <>
+      <main className="main">
+        <div className="col nar" style={{ gap: isShort ? 20 : 28, paddingTop: isShort ? 20 : 48 }}>
+          <NoteLine />
+          <div className="flex items-start gap-4">
+            <span className="round">
+              <Glyph name="tick" size={22} />
+            </span>
+            <div>
+              <Heading className="hero small">{say(heading, { n: last.files })}</Heading>
+              {last.files > 0 && <p className="lead">{say("done_p", { size: size(last.bytes) })}</p>}
+            </div>
+          </div>
+          <LeftBox result={result} last={last} />
+          <SpaceBox result={result} last={last} />
+          <section className="flex flex-col gap-2">
+            <h2 className="h2">{say("done_next")}</h2>
+            <div className="bx nx">
+              {result.alike > 0 && (
+                <button type="button" data-testid={SIMPLE_SIMILAR} onClick={() => void toAll({ similar: true })}>
+                  <Glyph name="photos" size={22} />
+                  <span className="sp">
+                    <b className="block text-[15px]">{say("done_sim", { n: result.alike })}</b>
+                    <span className="dim text-[13px]">{say("done_sim_d")}</span>
+                  </span>
+                  <Glyph name="right" />
+                </button>
+              )}
+              <button type="button" data-testid={SIMPLE_OTHER} onClick={otherPlaces}>
+                <Glyph name="folder" size={22} />
+                <span className="sp">
+                  <b className="block text-[15px]">{say("done_other")}</b>
+                  <span className="dim text-[13px]">{say("done_other_d")}</span>
+                </span>
+                <Glyph name="right" />
+              </button>
+            </div>
+          </section>
+        </div>
+      </main>
+      <TopBar />
+    </>
+  );
+}

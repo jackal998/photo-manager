@@ -555,7 +555,7 @@ def test_probe_no_legacy_move_wording_in_user_facing_translations():
 # be on _PLAIN_TRANSPORT_ALLOWLIST. A write that answers 409 locked_paths has to
 # go through the …OrConflict transport, or the lock-confirm dialog never opens
 # and the user sees a raw "HTTP 409" string (#1000). The allow-list holds only
-# the eight writers that touch no decision, outcome or lock row, each pinned to
+# the writers that never have to ask about a locked file, each pinned to
 # the one path it may use. Boundaries come from the token stream (brace and
 # paren depth on comment- and string-masked source), not from line ranges, so
 # one declaration cannot be absorbed into another.
@@ -580,6 +580,16 @@ _PLAIN_TRANSPORT_ALLOWLIST: dict[str, tuple[str, str]] = {
         "/api/grouping",
         "stores the way the list is grouped in; writes no decision, outcome or lock",
     ),
+    "keepCopy": (
+        "/api/cleaning/keep",
+        "takes the mark away and locks; a locked file is never refused there",
+    ),
+    "startClearing": (
+        "/api/cleaning/clear",
+        "starts the clearing, which leaves locked files alone; its 409 means that it runs already",
+    ),
+    "stopClearing": ("/api/cleaning/stop", "stops the clearing; writes nothing"),
+    "openRecycleBin": ("/api/cleaning/open-bin", "opens the Recycle Bin window; writes nothing"),
 }
 _TRANSPORT_PRIMITIVES = frozenset({"postJson", "patchJson"})
 _TOP_KEYWORD_RE = re.compile(
@@ -1168,6 +1178,8 @@ _ALLOWED_SQL_CONSTANTS = frozenset({
     ("infrastructure.manifest_repository", "_RECONCILE_DISMISS_SQL"),  # R-LOCK-6 system write
     ("infrastructure.manifest_repository", "_UPDATE_LOCK_SQL"),      # lock verb
     ("scanner.manifest", "_UPDATE_DECISION_SQL"),                    # fresh temp DB (moved by A5)
+    # The same fresh DB: takes the mark off files the user kept before, and locks them.
+    ("scanner.manifest", "_keep_again"),
 })
 
 # constant name -> (module, qualified function) allowed to reference it by name.

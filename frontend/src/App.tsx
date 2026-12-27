@@ -12,8 +12,6 @@ import { cn } from "./lib/utils";
 import { visibleSelection } from "./lib/rowFilter";
 import { stageLabel } from "./lib/scanProgress";
 import { useAppStore } from "./store/useAppStore";
-import { useScanSSE } from "./hooks/useScanSSE";
-import { useBeforeUnloadGuard } from "./hooks/useBeforeUnloadGuard";
 import { useClickKeepsFocus } from "./hooks/useClickKeepsFocus";
 import { useDecisionShortcuts } from "./hooks/useDecisionShortcuts";
 import { useI18nStore } from "./i18n/useI18nStore";
@@ -92,19 +90,11 @@ function groupAsShown(groupNumber: number): PressedGroup {
 }
 
 export default function App() {
-  // ---------------------------------------------------------------------------
-  // i18n — initialise once on boot
-  // ---------------------------------------------------------------------------
-
-  const initI18n = useI18nStore((s) => s.initI18n);
+  // Root.tsx starts the texts, follows the scan and guards the closing of the
+  // window: these go on while the simple way is shown.
   const setLocale = useI18nStore((s) => s.setLocale);
   const locale = useI18nStore((s) => s.locale);
   const t = useT();
-
-  useEffect(() => {
-    void initI18n();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   // ---------------------------------------------------------------------------
   // Dialog open states
@@ -292,16 +282,6 @@ export default function App() {
     },
     [loadManifest]
   );
-
-  // ---------------------------------------------------------------------------
-  // SSE subscription — single mount at App level
-  // ---------------------------------------------------------------------------
-
-  const taskId = useAppStore((s) => s.scan.taskId);
-  useScanSSE(taskId);
-
-  // Warn before the tab unloads while a scan is running (Qt close-guard #468).
-  useBeforeUnloadGuard();
 
   // Bare 'd' / 'k' decision shortcuts over the main-tree selection (#615 parity).
   useDecisionShortcuts();

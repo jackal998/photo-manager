@@ -100,10 +100,17 @@ class PWContext:
             self._playwright = None
 
     def new_page(self) -> "Page":
-        """Open a new page inside the browser context."""
+        """Open a new page inside the browser context.
+
+        "/" opens the full screen ("All tools"), which nearly every scenario is about.
+        The app itself opens on the simple way there: "/?simple" (s91).
+        """
         if self._context is None:
             raise RuntimeError("PWContext must be used as a context manager")
-        return self._context.new_page()
+        page = self._context.new_page()
+        go = page.goto
+        page.goto = lambda url, **options: go("/?all" if url == "/" else url, **options)  # type: ignore[method-assign]
+        return page
 
     # ------------------------------------------------------------------
     # Higher-level convenience stubs (Phase 2+ will flesh these out)

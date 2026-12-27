@@ -1,0 +1,84 @@
+// What GET /api/cleaning says (core/app_service/cleaning.py).
+
+export type Kind = "same_file" | "same_photo" | "smaller";
+
+export const KINDS: readonly Kind[] = ["same_file", "same_photo", "smaller"];
+
+export interface PhotoFile {
+  path: string;
+  bytes: number;
+  width: number | null;
+  height: number | null;
+  date: string | null;
+  video: boolean;
+}
+
+/** A file that would go, and the one that stays. */
+export interface Pair {
+  copy: PhotoFile;
+  stays: PhotoFile;
+  why: Kind;
+  /** The user keeps the copy too. */
+  kept: boolean;
+  drive: string;
+  /** Sizes of the videos of a Live Photo, which go and stay with it. */
+  clips: number[];
+}
+
+export type BinKind = "bin" | "nas_bin" | "gone";
+
+export interface Drive {
+  kind: BinKind;
+  /** What the Recycle Bin holds, when that is known. */
+  size: number | null;
+}
+
+export type Reason =
+  | "staying_file_gone"
+  | "file_changed"
+  | "already_gone"
+  | "not_allowed"
+  | "stopped";
+
+export interface Cleared {
+  files: number;
+  bytes: number;
+  /** All that went since the search. The rest is about the last clearing only. */
+  places: Record<string, { kind: BinKind; bytes: number }>;
+  left: Partial<Record<Reason, number>>;
+  left_drives: Record<string, number>;
+}
+
+export interface Overview {
+  list_path: string;
+  scanned: { folders: string[]; at: string | null };
+  looked_at: number;
+  deleted: number;
+  alike: number;
+  unsure: number;
+  other_marks: number;
+  pairs: Pair[];
+  drives: Record<string, Drive>;
+  last: Cleared | null;
+}
+
+export interface Places {
+  /** Where the list of a search goes. */
+  list_path: string;
+  folders: { name: string; path: string }[];
+  drives: { name: string; path: string; network: boolean }[];
+}
+
+/** The setting `simple.places`. */
+export interface ChosenPlaces {
+  chosen: string[];
+  added: string[];
+}
+
+export interface Clearing {
+  running: boolean;
+  total?: number;
+  done?: number;
+  bytes?: number;
+  error?: string | null;
+}

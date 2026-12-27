@@ -1,0 +1,198 @@
+// The rules of the simple way that need no page.
+
+import { describe, expect, it } from "vitest";
+
+import { listOf, searchedAt, size, sizeAtMost, timeLeft } from "./format";
+import { examples, ofKind, PAGE } from "./looking";
+import { homeOf, totalsOf } from "./numbers";
+import { allPlaces, choiceOf, firstChoice, holderOf, outerPlaces } from "./places";
+import { newSearch, noteStage, readOf, secondsLeft, steadyTime } from "./progress";
+import { agreed, questionOf } from "./question";
+import { file, GB, overview, pair, PLACES, say } from "./testFixtures";
+import type { Drive, Kind, Pair } from "./types";
+
+describe("numbers", () => {
+  it("counts the clip of a Live Photo with its photo, and leaves out what the user keeps", () => {
+    const totals = totalsOf(
+      overview([
+        pair("live.heic", { clips: [500] }),
+        pair("kept.jpg", { kept: true }),
+        pair("film.mp4", { copy: file("H:\\film.mp4", { video: true, bytes: 70 }), drive: "H:", why: "same_photo" }),
+      ])
+    );
+    expect(totals).toMatchObject({ files: 3, bytes: 1570, videos: 1, kept: 1, stay: 97 });
+    expect(totals.kinds.same_file).toEqual({ files: 2, bytes: 1500 });
+    expect(totals.drives).toEqual({ "D:": { files: 2, bytes: 1500 }, "H:": { files: 1, bytes: 70 } });
+  });
+
+  it("opens on what is still open", () => {
+    const last = { files: 1, bytes: 1, places: {}, left: {}, left_drives: {} };
+    expect(homeOf(null)).toBe("start");
+    expect(homeOf(overview([]))).toBe("nothing");
+    expect(homeOf(overview([], { last }))).toBe("done");
+    // Stopped half way: the rest can still go.
+    expect(homeOf(overview([pair("a.jpg")], { last }))).toBe("found");
+    expect(homeOf(overview([pair("a.jpg", { kept: true })]))).toBe("nothing");
+  });
+});
+
+describe("the question", () => {
+  const sums = (...drives: string[]) =>
+    Object.fromEntries(drives.map((drive) => [drive, { files: 10, bytes: 10 * GB }]));
+  const BIN: Drive = { kind: "bin", size: null };
+  const NAS: Drive = { kind: "nas_bin", size: null };
+  const GONE: Drive = { kind: "gone", size: null };
+
+  it.each([
+    ["bin", { "D:": BIN }],
+    ["nas", { "J:": NAS }],
+    ["gone", { "X:": GONE }],
+    ["multi", { "D:": BIN, "J:": NAS }],
+    // One Recycle Bin for the user, however many drives.
+    ["bin", { "C:": BIN, "D:": BIN }],
+  ] as [string, Record<string, Drive>][])("is about %s", (mode, drives) => {
+    expect(questionOf(sums(...Object.keys(drives)), drives).mode).toBe(mode);
+  });
+
+  it("says so when the bin is too small for all of it", () => {
+    const [row] = questionOf(sums("D:"), { "D:": { kind: "bin", size: 4 * GB } }).bins;
+    expect(row.holds).toBe(4 * GB);
+  });
+
+  it("deletes for good only where the user agreed", () => {
+    const question = questionOf(sums("D:", "X:", "Y:"), { "D:": BIN, "X:": GONE, "Y:": GONE });
+    expect(agreed(question, new Set())).toEqual({ files: 10, forGood: 0, leaveDrives: ["X:", "Y:"] });
+    expect(agreed(question, new Set(["Y:"]))).toEqual({ files: 20, forGood: 10, leaveDrives: ["X:"] });
+  });
+
+  it("takes a drive it knows nothing about for one without a bin", () => {
+    expect(questionOf(sums("Q:"), {}).mode).toBe("gone");
+  });
+});
+
+describe("the page of pairs", () => {
+  const many = (why: Kind, count: number): Pair[] =>
+    Array.from({ length: count }, (_, at) => pair(`${why}_${at}.jpg`, { why }));
+
+  it("shows two of each kind, every pair once, and the same again for the same search", () => {
+    const pairs = [...many("same_file", 20), ...many("same_photo", 3), ...many("smaller", 9)];
+    const order = examples(pairs, "2026-12-27T14:05:00");
+    const kinds = order.slice(0, PAGE).map((one) => one.why).sort();
+    expect(kinds).toEqual(["same_file", "same_file", "same_photo", "same_photo", "smaller", "smaller"]);
+    expect(new Set(order.map((one) => one.copy.path)).size).toBe(32);
+    expect(order).toHaveLength(32);
+    expect(examples(pairs, "2026-12-27T14:05:00")).toEqual(order);
+  });
+
+  it("shows the smallest copies first, and other kinds by name as a person counts", () => {
+    const small = (name: string, width: number) =>
+      pair(name, { why: "smaller", copy: file(`D:\\${name}`, { width, height: 750 }) });
+    const pairs = [small("half.jpg", 2000), small("tiny.jpg", 1000), pair("10.jpg"), pair("9.jpg")];
+    const names = (kind: Kind) => ofKind(pairs, kind).map((one) => one.copy.path.split("\\").pop());
+    expect(names("smaller")).toEqual(["tiny.jpg", "half.jpg"]);
+    expect(names("same_file")).toEqual(["9.jpg", "10.jpg"]);
+  });
+});
+
+describe("places", () => {
+  it("names them as Windows does", () => {
+    const names = allPlaces(PLACES, ["E:\\Old photos\\", "d:"], say).map((place) => place.name);
+    // "d:" is the drive that is there already.
+    expect(names).toEqual(["Pictures", "Downloads", "Drive (C:)", "Data (D:)", "home (H:)", "Old photos"]);
+  });
+
+  it("does not search a folder twice", () => {
+    expect(outerPlaces(["D:\\Downloads", "D:\\", "d:\\", "C:\\Users\\me\\Pictures"])).toEqual([
+      "D:\\",
+      "C:\\Users\\me\\Pictures",
+    ]);
+    expect(holderOf("D:\\Downloads", ["D:\\"])).toBe("D:\\");
+    // The beginning of a name is not a folder around it.
+    expect(holderOf("D:\\Downloads 2", ["D:\\Downloads"])).toBeUndefined();
+  });
+
+  it("starts with Pictures, and later as the user left it", () => {
+    expect(firstChoice(PLACES, null).chosen).toEqual(["C:\\Users\\me\\Pictures"]);
+    expect(firstChoice(PLACES, { chosen: [], added: [] }).chosen).toEqual([]);
+  });
+
+  it("ticks what was searched, also a folder that has no tile", () => {
+    expect(choiceOf(["d:\\", "E:\\Old"], PLACES, { chosen: [], added: [] })).toEqual({
+      chosen: ["d:\\", "E:\\Old"],
+      added: ["E:\\Old"],
+    });
+  });
+});
+
+describe("the search", () => {
+  const at = (stageName: string, completed = 0, total = 0) => ({ stageName, completed, total });
+
+  it("tells reading and ExifTool as one, however their messages mix", () => {
+    let search = noteStage(newSearch(0), at("WALK", 1000), 1000);
+    expect(search).toMatchObject({ stage: 1, found: 1000 });
+    search = noteStage(search, at("HASH", 400, 1000), 2000);
+    search = noteStage(search, at("EXIFTOOL", 100, 300), 3000);
+    search = noteStage(search, at("HASH", 500, 1000), 4000);
+    // 200 of the 500 still wait for ExifTool.
+    expect(readOf(search)).toEqual({ done: 300, total: 1000 });
+    expect(search.stageAt).toBe(2000);
+    expect(secondsLeft(search, 32_000)).toBeCloseTo(70);
+  });
+
+  it("never goes back", () => {
+    const search = noteStage(newSearch(0), at("SIMILARITY", 1, 2), 1000);
+    expect(noteStage(search, at("HASH", 1, 2), 2000)).toBe(search);
+    expect(noteStage(search, at("SCORE", 0, 0), 2000).compared).toBe(search.compared);
+  });
+
+  it("says no time while nobody can know it", () => {
+    const search = noteStage(newSearch(0), at("HASH", 5, 1000), 0);
+    expect(secondsLeft(search, 5000)).toBeNull();
+    expect(secondsLeft(noteStage(newSearch(0), at("HASH", 0, 1000), 0), 60_000)).toBeNull();
+  });
+
+  it("keeps the time calm", () => {
+    const shown = steadyTime(null, 100, 0);
+    expect(steadyTime(shown, 50, 5000).seconds).toBe(100);
+    expect(steadyTime(shown, 50, 10_000).seconds).toBe(50);
+    expect(steadyTime(shown, 105, 10_000).seconds).toBe(100);
+    expect(steadyTime(shown, 150, 10_000).seconds).toBe(150);
+  });
+});
+
+describe("how it is written", () => {
+  it("writes sizes as Windows does", () => {
+    expect([0, 1, 310 * 1024, 9.6 * GB, 153 * GB, 1023.7 * 1024 ** 2].map((bytes) => size(bytes))).toEqual([
+      "0 KB",
+      "1 KB",
+      "310 KB",
+      "9.6 GB",
+      "153 GB",
+      "1 GB",
+    ]);
+    // A promise about what can come back is never rounded up.
+    expect(sizeAtMost(49.9 * GB)).toBe("49 GB");
+  });
+
+  it("writes an estimate coarser the longer it is", () => {
+    const written = [30, 200, 23 * 60, 100 * 60, 400 * 60].map((seconds) => timeLeft(seconds, say));
+    expect(written).toEqual(["less than a minute", "3 minutes", "25 minutes", "1 hour 40 minutes", "7 hours"]);
+  });
+
+  it("uses the text for one, and separators for many", () => {
+    expect(say("found_go", { n: 1 })).toBe("Clear 1 file…");
+    expect(say("found_go", { n: 12600 })).toBe("Clear 12,600 files…");
+  });
+
+  it("lists names", () => {
+    expect(listOf(["A", "B", "C"], say)).toBe("A, B and C");
+    expect(listOf(["A", "B", "C", "D", "E"], say)).toBe("A, B and 3 more places");
+  });
+
+  it("writes when the search was, with the year only if it is another one", () => {
+    const now = new Date("2026-12-31T00:00:00");
+    expect(searchedAt("2026-12-27T14:05:00", "zh_TW", now)).toBe("12月27日 14:05");
+    expect(searchedAt("2025-12-27T14:05:00", "en", now)).toBe("27 Dec 2025, 14:05");
+    expect(searchedAt(null, "en", now)).toBe("");
+  });
+});

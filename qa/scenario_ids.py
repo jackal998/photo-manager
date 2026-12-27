@@ -380,6 +380,9 @@ ALL_SCENARIOS = [
     # WEB-ONLY — a real scan tells two presses of the shutter from an edit: the first pair
     # is under "Similar photos", the other needs a look, and none is marked.
     "s90_two_shots",
+    # WEB-ONLY — the simple way from the first page to the files that are gone: what the
+    # window showed is what went, a kept copy stays, and the page loaded again says so.
+    "s91_simple_cleaning",
 ]
 
 # Scenario ids that exist ONLY as qa/web/ Playwright drivers — the removed
@@ -410,4 +413,5 @@ WEB_ONLY_SCENARIOS: frozenset[str] = frozenset({
     "s87_ways_of_grouping",
     "s88_decide_many",
     "s90_two_shots",
+    "s91_simple_cleaning",
 })
