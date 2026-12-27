@@ -61,9 +61,9 @@ def _said(kind: str, text: str | bytes) -> Iterator[Fact]:
     known = True
     if isinstance(text, bytes):
         text, known = _decoded(text)
-    # EXIF separates two owners with a zero. Elsewhere zeros only fill up.
-    text = text.strip("\0").replace("\0", ";" if kind in _LISTS or kind == _RIGHTS else " ")
-    for part in text.split(";") if kind in _LISTS or kind == _RIGHTS else [text]:
+    # EXIF separates two owners with a zero. Behind the last letter a camera may leave the
+    # rest of an older text, which a tool cuts off: so this is a text of its own.
+    for part in re.split("[\0;]" if kind in _LISTS or kind == _RIGHTS else "\0", text):
         # In unknown letters a byte that looks like a space may be half of one.
         words = " ".join(unicodedata.normalize("NFC", part).split()) if known else part.strip(" \t\r\n\0")
         if words:
@@ -79,7 +79,8 @@ def _decoded(text: bytes) -> tuple[str, bool]:
     """The text, and whether its letters are known: most programs write UTF-8, a few UTF-16
     where it does not belong. Of others only equal or not can be told."""
     text = text.rstrip(b"\0")
-    if text[:2] in (b"\xff\xfe", b"\xfe\xff") or text.count(0) > max(1, len(text) // 4):
+    halves = sorted((text[::2].count(0), text[1::2].count(0)))
+    if text[:2] in (b"\xff\xfe", b"\xfe\xff") or (sum(halves) > max(1, len(text) // 4) and halves[0] * 8 <= halves[1]):
         return _utf16(text + b"\0" * (len(text) % 2), ">"), True
     try:
         return text.decode("utf-8"), True
@@ -127,7 +128,7 @@ def exif_field(tag: int, kind: int, value: bytes, order: str) -> Iterator[Fact]:
         else:
             yield from _rating(int.from_bytes(value[:2] if kind == _SHORT else value[:4], "little" if order == "<" else "big"))
     elif tag in _WINDOWS_TEXTS:
-        yield from _said(_WINDOWS_TEXTS[tag], value.decode("utf-16-le", _ODD))
+        yield from _said(_WINDOWS_TEXTS[tag], _whole(value).decode("utf-16-le", _ODD))
     elif tag in _EXIF_TEXTS:
         yield from _said(_EXIF_TEXTS[tag], value)
     elif value[:8] == b"UNICODE\0":
@@ -136,9 +137,15 @@ def exif_field(tag: int, kind: int, value: bytes, order: str) -> Iterator[Fact]:
         yield from _said(_WORDS, value[8:] if value[:8] in (b"ASCII\0\0\0", bytes(8)) else value)
 
 
+def _whole(text: bytes) -> bytes:
+    """Without half a letter of zeros at the end."""
+    return text[:-1] if len(text) % 2 and text[-1] == 0 else text
+
+
 def _utf16(text: bytes, order: str) -> str:
     """Not every program keeps to the byte order of the block. The half that is zero in
     plain letters tells."""
+    text = _whole(text)
     if text[:2] in (b"\xff\xfe", b"\xfe\xff"):
         return text.decode("utf-16", _ODD)
     first, second = text[::2].count(0), text[1::2].count(0)
@@ -192,7 +199,7 @@ _IPTC_SOURCE = "{http://ns.adobe.com/photoshop/1.0/}Source"
 _LIST_ENTRY = "rdf-syntax-ns#}li"
 # Lists of regions in a picture (Metadata Working Group, Microsoft, IPTC), and what in an
 # entry says who is there and where. The rest of an entry is read like any other property.
-_REGIONS = frozenset({"Regions", "RegionInfo", "ImageRegion"})
+_REGIONS = frozenset({"Regions", "RegionInfo", "RegionList", "ImageRegion"})
 _REGION_NAME, _REGION_PLACE = ("Name", "PersonDisplayName"), ("Area", "DLYArea", "ALGArea", "RegionBoundary", "Rectangle")
 
 
@@ -204,7 +211,7 @@ def iptc_written(fields: Iterable[tuple[int, bytes]]) -> Iterator[Fact]:
 
 def xmp_written(properties: Iterable[tuple[tuple[str, ...], str]]) -> Iterator[Fact]:
     """From all properties of an XMP packet, in whatever vocabulary."""
-    regions: dict[tuple[str, ...], tuple[list[str], list[tuple[str, str]]]] = defaultdict(lambda: ([], []))
+    regions: dict[tuple[str, ...], tuple[list[str], list[tuple[tuple[str, ...], str]]]] = defaultdict(lambda: ([], []))
     for path, value in properties:
         if not path or path[-1].endswith("}lang") or _NOT_WRITTEN.search(path[0]):
             continue
@@ -216,7 +223,7 @@ def xmp_written(properties: Iterable[tuple[tuple[str, ...], str]]) -> Iterator[F
         if entry and names and names[0] in _REGION_NAME:
             regions[path[:entry]][0].append(value)
         elif entry and names and names[0] in _REGION_PLACE:
-            regions[path[:entry]][1].append((names[-1], value))
+            regions[path[:entry]][1].append((path[entry:], value))
         elif "rating" in words:
             yield from _rating(value)
         elif "label" in words:
@@ -236,21 +243,24 @@ def xmp_written(properties: Iterable[tuple[tuple[str, ...], str]]) -> Iterator[F
 
 
 def _region_entry(path: tuple[str, ...]) -> int:
-    """Where in ``path`` the inside of a region begins; 0 when it leads to none."""
+    """Where in ``path`` the inside of a region begins; 0 when it leads to none. They
+    stand in a list; a single one may also stand there alone."""
     if path[0].rpartition("}")[2] not in _REGIONS:
         return 0
-    return next((at for at, name in enumerate(path, 1) if _LIST_ENTRY in name), 0)
+    alone = next((at for at, name in enumerate(path) if name.rpartition("}")[2] not in _REGIONS), len(path))
+    return next((at for at, name in enumerate(path, 1) if _LIST_ENTRY in name), alone)
 
 
-def _middle(place: list[tuple[str, str]]) -> str:
+def _middle(place: list[tuple[tuple[str, ...], str]]) -> str:
     """The middle and the size of a region. One of another form must be equal as it is."""
-    sides = {name.lower().removeprefix("rb"): value for name, value in place}
+    names = {path[-1].rpartition("}")[2] for path, _ in place}
+    sides = {path[-1].rpartition("}")[2].lower().removeprefix("rb"): value for path, value in place}
     try:
         if "rectangle" in sides:
             x, y, w, h = (float(part) for part in sides["rectangle"].split(","))
         else:
             x, y, w, h = (float(sides.get(side) or sides["d"]) for side in "xywh")
-        if any(name in ("Rectangle", "rbW") for name, _ in place):  # from the upper left corner
+        if names & {"Rectangle", "rbW"}:  # from the upper left corner
             x, y = x + w / 2, y + h / 2
         return f"{x:.2f} {y:.2f} {w:.2f} {h:.2f}"
     except (KeyError, ValueError):
