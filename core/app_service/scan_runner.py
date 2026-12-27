@@ -1503,7 +1503,7 @@ def decide_and_write(
     if preferred:
         bus.log(
             f"{preferred:,} file(s) rank first among equal pictures, because they hold a"
-            " rating, a keyword or another text that the others lack."
+            " rating, a keyword, another text or the clip of a Live Photo that the others lack."
         )
     _emit_stage(bus, score_tracker, 1, 1, force=True)
 

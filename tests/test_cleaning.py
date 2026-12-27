@@ -156,14 +156,18 @@ def _simple_scan(folder: Path, **options) -> str:
     return str(out)
 
 
-def _live_photo(folder: Path, clip: bytes | None, *, by_name: bool = False) -> None:
-    """A photo with noise of its own, equal in every folder, and its Live video."""
+def _live_photo(folder: Path, clip: bytes | None, *, by_name: bool = False, stars: bool = False) -> None:
+    """A photo that is equal in every folder, and its Live video."""
     folder.mkdir()
     exif = Image.Exif()
     exif[0x010F] = "Apple"
     exif[0x8769] = {0x9003: "2024:06:12 20:38:00"} | ({} if by_name else {0x927C: _apple_note([_cid_entry()])})
     picture = Image.effect_mandelbrot((640, 480), (-2.0, -1.2, 0.8, 1.2), 60).convert("RGB")
     picture.save(folder / "IMG_1.jpg", "JPEG", quality=95, exif=exif.tobytes())
+    if stars:
+        data = (folder / "IMG_1.jpg").read_bytes()
+        text = _segment(0xE1, XMP_HEAD + _packet('xmp:Rating="5"'))
+        (folder / "IMG_1.jpg").write_bytes(data[:2] + text + data[2:])
     if clip is not None:
         (folder / "IMG_1.mov").write_bytes(clip)
 
@@ -176,33 +180,37 @@ def _clip(title: str = "", media: bytes = MEDIA, *, by_name: bool = False) -> by
 
 
 @pytest.mark.parametrize("auto_select", [True, False], ids=["auto-select on", "auto-select off"])
-@pytest.mark.parametrize(("kept_clip", "own_clip", "by_name", "goes"), [
-    pytest.param(_clip(), _clip(), False, True, id="the same clip"),
-    pytest.param(_clip(), _clip("first steps"), False, False, id="a clip with a title"),
-    pytest.param(_clip(), _clip(media=MEDIA + b"more of it"), False, False, id="a longer clip"),
-    pytest.param(None, _clip(), False, False, id="the kept photo has no clip"),
-    pytest.param(None, _clip(by_name=True), True, False, id="no clip, paired by the name"),
+@pytest.mark.parametrize(("first", "second", "goes"), [
+    pytest.param({"clip": _clip()}, {"clip": _clip()}, {"b/IMG_1.jpg", "b/IMG_1.mov"}, id="the same clip"),
+    pytest.param({"clip": _clip()}, {"clip": _clip("first steps")}, {"a/IMG_1.jpg", "a/IMG_1.mov"}, id="one clip has a title"),
+    pytest.param({"clip": _clip()}, {"clip": _clip(media=MEDIA + b"more of it")}, set(), id="a longer clip"),
+    pytest.param({"clip": None}, {"clip": _clip()}, {"a/IMG_1.jpg"}, id="one photo has no clip"),
+    pytest.param({"clip": None, "stars": True}, {"clip": _clip()}, set(), id="one has the stars, one the clip"),
+    pytest.param(
+        {"clip": None, "by_name": True}, {"clip": _clip(by_name=True), "by_name": True}, {"a/IMG_1.jpg"},
+        id="one photo has no clip, paired by the name"),
+    pytest.param(
+        {"clip": _clip(by_name=True), "by_name": True}, {"clip": _clip(by_name=True), "by_name": True, "stars": True},
+        {"a/IMG_1.jpg"}, id="the stars and the clip that ranks first are in two folders, paired by the name"),
 ])
-def test_a_live_photo_goes_only_when_its_clip_stays_too(tmp_path, kept_clip, own_clip, by_name, goes, auto_select):
+def test_a_live_photo_goes_only_when_its_clip_stays_too(tmp_path, first, second, goes, auto_select):
     """Catches: the photo is a byte copy, so it goes, and the only copy of its clip goes
-    with it or is left alone in its folder."""
-    _live_photo(tmp_path / "a", kept_clip, by_name=by_name)
-    _live_photo(tmp_path / "b", own_clip, by_name=by_name)
+    with it, or a photo that stays loses its clip to a copy in another folder."""
+    _live_photo(tmp_path / "a", **first)
+    _live_photo(tmp_path / "b", **second)
     out = _simple_scan(tmp_path, auto_select_enabled=auto_select)
-    (group,) = load_review(out)["groups"]
-    rows = {Path(item["file_path"]).relative_to(tmp_path).as_posix(): item for item in group["items"]}
+    groups = load_review(out)["groups"]
+    rows = {Path(item["file_path"]).relative_to(tmp_path).as_posix(): item for group in groups for item in group["items"]}
     marked = {name for name, item in rows.items() if item["user_decision"] == "delete"}
     offered = {
         Path(one.copy.file_path).relative_to(tmp_path).as_posix()
         for pair in (cleaning.find(out) or ([],))[0] for one in pair.with_clips
     }
-    suggested = {name for name, item in rows.items() if item["suggestion"] == "delete"}
-    if goes:
-        assert len(suggested) == 1
-        assert marked == offered == ({f"{Path(*suggested).parent}/IMG_1.{end}" for end in ("jpg", "mov")} if auto_select else set())
-    else:
-        assert (marked, offered, suggested) == (set(), set(), set())
-        assert group["question"], "the user is asked to look"
+    assert marked == offered == (goes if auto_select else set())
+    # "Keep best" offers nothing else; it never offers what the scan calls an original.
+    assert {name for name, item in rows.items() if item["suggestion"] == "delete"} <= goes
+    if not goes:
+        assert all(group["question"] for group in groups), "the user is asked to look"
 
 
 def test_a_copy_stays_when_the_user_has_deleted_the_file_that_proved_it(tmp_path, bin_folder):

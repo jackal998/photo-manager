@@ -934,10 +934,10 @@ class TestLiveVideoRule:
             "/b/p.heic": (0.6, "EXACT", "darker photo", "live"),
             "/c/p.heic": (0.5, "EXACT", "darker photo", "live"), "/c/p.mov": (None, "", "clip", "live"),
         }, id="of two unproven ones only the second has a clip"),
-        pytest.param({  # paired by the name; the clip beside the kept photo is itself a copy that goes
-            "/a/p.heic": (0.9, "", "photo", None), "/a/p.mov": (0.2, "EXACT", "clip", None),
-            "/b/p.heic": (0.5, "EXACT", "photo", None), "/b/p.mov": (0.3, "", "clip", None),
-        }, id="the clip beside the kept photo goes"),
+        pytest.param({  # another picture with the same clip, so its photo is in another group
+            "/a/p.heic": (0.9, "", "photo", "live"), "/b/p.heic": (0.5, "EXACT", "photo", "live"),
+            "/b/p.mov": (None, "", "clip", "live", None),
+        }, id="the clip is in no group"),
     ])
     def test_no_photo_is_parted_from_its_only_clip(self, files):
         """Catches: a photo goes because its picture stays, and its clip has no photo left."""
@@ -945,14 +945,46 @@ class TestLiveVideoRule:
         from core.services.auto_select_rules import DEFAULT_RULES
 
         rows = [
-            _File(path, "g1", score, action=action, source_hash=content, content_identifier=live, match_confidence="high",
+            _File(path, *(group or ["g1"]), score, action=action, source_hash=content, content_identifier=live, match_confidence="high",
                   duplicate_of="/a/p.heic" if action else None)
-            for path, (score, action, content, live) in files.items()
+            for path, (score, action, content, live, *group) in files.items()
         ]
         doubted = doubt_unproven_copies(rows, confirm_below="high", rules=DEFAULT_RULES)
         deletes, _ = _live_plan(rows, DEFAULT_RULES)
         assert not {path for path in deletes if path.endswith("heic")}
         assert doubted, "nobody is asked to look"
+
+    @pytest.mark.parametrize("may_go", [False, True], ids=["default", "similar photos may go"])
+    def test_a_clip_stays_with_the_photo_that_stays(self, may_go):
+        """Catches: two pairs by name, and the photo of one and the clip of the other go.
+        That a similar photo may go says nothing about another film beside it."""
+        from core.services.auto_select import doubt_unproven_copies, plan_auto_select
+        from core.services.auto_select_rules import DEFAULT_RULES
+
+        def row(path, group, score, action, content):
+            return _File(path, group, score, action=action, source_hash=content, match_confidence="high")
+
+        given = {
+            "confirm_below": "medium" if may_go else "high",
+            "rules": replace(DEFAULT_RULES, b8=not may_go),
+        }
+        equal = [
+            row("/a/p.jpg", "g1", 0.9, "", "photo"), row("/b/p.jpg", "g1", 0.5, "EXACT", "photo"),
+            row("/b/p.mov", "g2", 0.4, "", "clip"), row("/a/p.mov", "g2", 0.3, "EXACT", "clip"),
+        ]
+        doubted = doubt_unproven_copies(equal, **given)
+        assert doubted == {"/a/p.mov"}
+        assert plan_auto_select(equal, aggressive=True, doubted=doubted, **given)[1] == {"/b/p.jpg"}
+        # The same when the scan calls the clip of the kept photo the original.
+        equal[2].action, equal[3].action = "EXACT", ""
+        doubted = doubt_unproven_copies(equal, **given)
+        assert plan_auto_select(equal, aggressive=True, doubted=doubted, **given)[1] == {"/b/p.jpg"}
+        film = row("/b/p.mov", None, None, "", "another film")
+        for action in ("EXACT", "REVIEW_DUPLICATE") if may_go else ("EXACT",):
+            other = [equal[0], row("/b/p.jpg", "g1", 0.5, action, "photo"), film]
+            doubted = doubt_unproven_copies(other, **given)
+            assert doubted == {"/b/p.jpg"}
+            assert plan_auto_select(other, aggressive=True, doubted=doubted, **given)[1] == set()
 
     def test_a_clip_goes_only_when_the_same_clip_stays(self):
         """Catches: the photo of a copy goes and takes a clip with it that plays
@@ -1247,15 +1279,17 @@ class TestTheFileWithTheStarsStays:
         assert self._deleted(raw, copy, jpeg) == {"/first.dng"}
 
     def test_the_clip_of_a_third_photo_counts_too(self):
-        """Catches: the photo in the middle goes, and its clip is left alone in its folder."""
+        """Catches: the photo in the middle goes, and its clip is left alone in its folder. It
+        stays, and so do the stars."""
         live = {"content_identifier": "live"}
         first, stars = self._pair(_held(), _held(STARS))
         middle = _File("/o/p.heic", "g1", 0.7, source_hash="o", picture_digest=_held(), **live)
         clip = _File("/o/p.mov", "g1", None, source_hash="c", picture_digest=b"clip", **live)
         first.action, first.match_confidence = "EXACT", "high"
         first.duplicate_of = stars.duplicate_of = middle.source_path
-        self._deleted(first, stars, middle, clip)
-        assert top_score_path_per_group([first, stars, middle]) == {"/first.jpg"}
+        assert self._deleted(first, stars, middle, clip) == {"/first.jpg"}
+        assert top_score_path_per_group([first, stars, middle]) == {"/o/p.heic"}
+        assert stars.match_confidence == "low"
 
     @pytest.mark.parametrize(("clip", "gone"), [
         (b"clip", {"/a/p.heic", "/a/p.mov"}), (b"other", set()), (None, set()),
