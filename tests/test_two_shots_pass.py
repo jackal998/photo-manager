@@ -21,7 +21,7 @@ from infrastructure.list_settings import GROUPING_WAYS, LOOK_ALIKES_AND_BURSTS
 from infrastructure.manifest_repository import ManifestRepository
 from infrastructure.two_shots_facts import TwoShotsMemory
 from tests.test_scan_runner import _SpyBus
-from tests.two_shots_scene import scene
+from qa.web._two_shots import scene
 
 
 @pytest.fixture(autouse=True)

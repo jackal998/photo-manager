@@ -11,7 +11,7 @@ from PIL import Image, ImageEnhance, ImageFilter
 import pytest
 
 from scanner.two_shots import Photo, are_two_shots
-from tests.two_shots_scene import SIZE, save, scene
+from qa.web._two_shots import SIZE, save, scene
 
 WIDTH, HEIGHT = SIZE
 

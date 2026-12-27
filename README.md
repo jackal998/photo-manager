@@ -529,6 +529,10 @@ SQL update — ~1–3 seconds for 100k rows, zero file I/O.
   before #820 and on files whose camera wrote neither tag — a re-scan fills
   them. No scoring weight reads them; the review reads `subsec_time_original` to see
   that two photos of one second are two shots (`R-REVIEW-10`)
+- **Two shots told by what moved** — the last step of a scan compares the similar photos
+  that no date tells apart. When something moved between them, both stay and the review
+  does not ask (`R-REVIEW-14`). The list holds these pairs in its `two_shots` table; all
+  answers are kept in `two_shots.sqlite` in the app-data folder for the next scan
 - **Persisted match confidence** — `match_confidence` (`"high"` / `"low"` /
   NULL) is written to the manifest so the review-time "Apply best-copy" action
   applies the same rule as the scan-time aggressive auto-select: a pHash-only
