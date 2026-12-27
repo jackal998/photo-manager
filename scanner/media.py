@@ -50,6 +50,10 @@ SKIP_FILENAMES = {"thumbs.db", "desktop.ini", "failed_inserting_exif.txt", ".ds_
 #     already-deleted files. Same "already deleted" semantics as
 #     ``$RECYCLE.BIN``; named in #821 as the folder the walker was
 #     believed to already skip.
+#   - ``@eaDir`` — where a Synology NAS keeps the thumbnails it makes
+#     itself, beside the photos. A share hides it, but a copy of the
+#     folder made on the NAS brings it along. The NAS makes them again,
+#     so they are nobody's photos and no copies to clear.
 #
 # This set is the single definition of the skip-prefix rule. Both the
 # walker (new rows) and the manifest reconcile (#821, existing rows)
@@ -61,6 +65,7 @@ SKIP_DIRECTORIES = {
     ".trashes",
     ".trash",
     "#recycle",
+    "@eadir",
 }
 
 # Google Takeout: "IMG_9556(1).HEIC" → base="IMG_9556", number=1

@@ -816,6 +816,20 @@ class TestWalkerSkipDirectories:
             f"walker pulled in a Synology recycle-bin file: {names}"
         )
 
+    def test_skips_the_thumbnails_a_synology_nas_makes(self, tmp_path):
+        """A folder copied on the NAS brings ``@eaDir`` along: one folder for each photo,
+        with the same picture in several sizes. They would all be called copies of it."""
+        from scanner.walker import scan_sources
+
+        made_by_nas = tmp_path / "trip" / "@eaDir" / "photo.jpg"
+        made_by_nas.mkdir(parents=True)
+        _write_jpeg(made_by_nas / "SYNOPHOTO_THUMB_XL.jpg")
+        _write_jpeg(tmp_path / "trip" / "photo.jpg")
+        _write_jpeg(tmp_path / "trip" / "@eaDir.jpg")
+
+        names = sorted(r.path.name for r in scan_sources({"src": tmp_path}))
+        assert names == ["@eaDir.jpg", "photo.jpg"]
+
 
 class TestHasSkipDirectoryAncestor:
     """``has_skip_directory_ancestor`` is the single definition of the
