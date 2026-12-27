@@ -3,13 +3,14 @@ taken at different moments (R-REVIEW-10)?
 
 Two similar photos of different moments are two photos. The app suggests to keep both, so
 the review does not ask about them. It asks when a file may be a copy and that is not
-sure, and when two similar files may be one and the same moment.
+sure, and when two similar files may be one and the same moment. A date tells two moments
+apart, and so does something that moved between the two pictures (R-REVIEW-14).
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from itertools import combinations
 from typing import Any, NamedTuple
 
@@ -24,7 +25,7 @@ _ZONE_MAX_S = 26 * 60 * 60
 
 
 class _Moment(NamedTuple):
-    """When a photo was taken. A burst of 200 compares each photo with each other one:
+    """When a dated photo was taken. A burst of 200 compares each photo with each other one:
     a number for the second keeps that quick."""
 
     second: int
@@ -54,17 +55,44 @@ def _is_other_moment(first: _Moment | None, second: _Moment | None) -> bool:
     return differ_below_a_second(first.below, second.below)
 
 
-def _is_open(record: Any, deletes: Collection[str], beside: Mapping[str, _Moment | None]) -> bool:
+class _Staying(NamedTuple):
+    """A file that stays, and its moment."""
+
+    record: Any
+    taken: _Moment | None
+
+
+def _same_moment(record: Any, beside: Collection[_Staying]) -> Iterator[Any]:
+    """Those of the files beside it that may show the same moment as this one."""
+    own, other_shots = _moment(record), record.other_shots
+    for other, taken in beside:
+        if other is record or _is_other_moment(own, taken):
+            continue
+        if not other_shots or other.source_hash not in other_shots:
+            yield other
+
+
+def _is_open(record: Any, deletes: Collection[str], beside: Collection[_Staying]) -> bool:
     """True when the user has something to decide about this unsure file.
 
-    ``beside``: the files that stay and look the same or nearly the same, with the
-    moment of each."""
+    ``beside``: the files that stay and look the same or nearly the same."""
     path = record.file_path
     if record.action == "EXACT" or path in deletes:
         return True  # it may be a copy, whatever its date says
-    own = _moment(record)
-    others = [taken for other, taken in beside.items() if other != path]
-    return not others or not all(_is_other_moment(own, taken) for taken in others)
+    is_alone = all(other is record for other, _ in beside)
+    return is_alone or any(True for _ in _same_moment(record, beside))
+
+
+def _staying(
+    records: Collection[Any], deletes: Collection[str], live_clips: Collection[str]
+) -> dict[str | None, list[_Staying]]:
+    """The files that stay, by picture: those that only a burst or a moved camera brought
+    together look different."""
+    beside: dict[str | None, list[_Staying]] = defaultdict(list)
+    for record in records:
+        if record.file_path not in deletes and record.file_path not in live_clips:
+            beside[record.content_group_id].append(_Staying(record, _moment(record)))
+    return beside
 
 
 def open_files(
@@ -93,16 +121,34 @@ def open_files(
     asked = [(level, record) for level, record in asked if level in _ASKED]
     if not asked:
         return {}
-    # Pictures that only a burst or a moved camera brought together look different.
-    beside: dict[str | None, dict[str, _Moment | None]] = defaultdict(dict)
-    for record in records:
-        if record.file_path not in deletes and record.file_path not in live_clips:
-            beside[record.content_group_id][record.file_path] = _moment(record)
+    beside = _staying(records, deletes, live_clips)
     return {
         record.file_path: level
         for level, record in asked
         if _is_open(record, deletes, beside[record.content_group_id])
     }
+
+
+def pairs_in_question(
+    records: Collection[Any], deletes: Collection[str], live_clips: Collection[str] = ()
+) -> list[tuple[Any, Any]]:
+    """The pairs of files that must all be two shots for this group to ask nothing.
+
+    Empty when nothing is open, when the suggestion answers it all, and when no comparison
+    can: for a file that the scan calls a copy, or that is alone with its question."""
+    open_levels = open_files(records, deletes, live_clips)
+    if not open_levels or is_settled_by(deletes, open_levels):
+        return []
+    beside = _staying(records, deletes, live_clips)
+    pairs: list[tuple[Any, Any]] = []
+    for record in records:
+        if record.file_path not in open_levels or record.file_path in deletes:
+            continue
+        others = list(_same_moment(record, beside[record.content_group_id]))
+        if record.action == "EXACT" or not others:
+            return []
+        pairs += [(record, other) for other in others]
+    return pairs
 
 
 def least_sure(open_levels: Mapping[str, str]) -> str | None:
@@ -123,11 +169,13 @@ def has_other_moments(
     records: Collection[Any], deletes: Collection[str], live_clips: Collection[str] = ()
 ) -> bool:
     """True when at least two files that stay were taken at different moments."""
+    staying = [r for r in records if r.file_path not in deletes and r.file_path not in live_clips]
+    contents = {record.source_hash for record in staying}
+    if any(not contents.isdisjoint(record.other_shots) for record in staying):
+        return True
     moments = {
         _moment(record)
-        for record in records
+        for record in staying
         if record.shot_date is not None
-        and record.file_path not in deletes
-        and record.file_path not in live_clips
     }
     return any(_is_other_moment(one, two) for one, two in combinations(moments, 2))

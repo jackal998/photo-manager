@@ -13,7 +13,7 @@ from __future__ import annotations
 import queue
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -23,6 +23,7 @@ from core.app_service.cancel_token import _CancelToken, _SharedCancelFlag
 from core.app_service.dtos import ScanConfig
 from core.app_service.events import ScanProgressBus
 from core.app_service.thumbnail_handover import KeepThumbnail, hand_over_thumbnails
+from core.app_service.two_shots_pass import Memory, find_two_shots
 from scanner.grey_store import GreyBytes, GreySigStore, StoredGreySig
 from scanner.thumb_store import ThumbBytes, ThumbStore
 
@@ -42,6 +43,7 @@ STAGE_EXIFTOOL = "EXIFTOOL"
 STAGE_CLASSIFY = "CLASSIFY"
 STAGE_SCORE = "SCORE"
 STAGE_SIMILARITY = "SIMILARITY"
+STAGE_TWO_SHOTS = "TWO_SHOTS"
 STAGE_WRITE = "WRITE"
 
 # Throughput / throttle constants — same values as scan_worker.py.
@@ -545,6 +547,7 @@ def run_pipeline(
     bus: ScanProgressBus,
     keep_thumbnail: KeepThumbnail | None = None,
     keep_facts: KeepFacts | None = None,
+    shot_answers: Memory | None = None,
 ) -> None:
     """Run the full scan pipeline — Qt-free.
 
@@ -569,7 +572,7 @@ def run_pipeline(
     grey_store = _new_grey_store()
     thumb_store = _new_thumb_store()
     try:
-        _run_pipeline(config, cancel_token, bus, grey_store, thumb_store, keep_thumbnail, keep_facts)
+        _run_pipeline(config, cancel_token, bus, grey_store, thumb_store, keep_thumbnail, keep_facts, shot_answers)
     finally:
         grey_store.close_and_delete()
         thumb_store.close_and_delete()
@@ -583,6 +586,7 @@ def _run_pipeline(
     thumb_store: ThumbStore,
     keep_thumbnail: KeepThumbnail | None = None,
     keep_facts: KeepFacts | None = None,
+    shot_answers: Memory | None = None,
 ) -> None:
     """The pipeline body; ``run_pipeline`` owns the lifetime of ``grey_store``
     and ``thumb_store``."""
@@ -1412,7 +1416,7 @@ def _run_pipeline(
         keep_facts(hash_results, extracts)
     decide_and_write(
         config, cancel_token, bus, hash_results, extracts, grey_store, thumb_store,
-        keep_thumbnail, skipped=len(skipped),
+        keep_thumbnail, shot_answers=shot_answers, skipped=len(skipped),
     )
 
 
@@ -1426,6 +1430,7 @@ def decide_and_write(
     thumb_store: ThumbStore,
     keep_thumbnail: KeepThumbnail | None = None,
     *,
+    shot_answers: Memory | None = None,
     skipped: int = 0,
     read_photos: bool = True,
 ) -> None:
@@ -1433,8 +1438,9 @@ def decide_and_write(
 
     The second half of a scan. It works on what the first half learned, so
     ``scripts/scan_replay.py`` runs the same code on stored facts. With
-    ``read_photos`` off, no photo is opened again and the small copies keep their
-    first reason; nothing else depends on that step."""
+    ``read_photos`` off, no photo is opened again: the small copies keep their first
+    reason, and no two photos are found to be two shots. Nothing else depends on these
+    steps."""
     import io
     from contextlib import redirect_stdout
 
@@ -1607,6 +1613,21 @@ def decide_and_write(
     for line in buf.getvalue().splitlines():
         bus.log(line)
 
+    def write_list(path: Path, two_shots: Collection[tuple[str, str]] = ()) -> None:
+        write_manifest(
+            rows,
+            path,
+            keepers=keepers if (keepers or non_keepers) else None,
+            non_keepers_for_delete=non_keepers,
+            grouping=grouping,
+            two_shots=two_shots,
+        )
+
+    # --- 4.8: which photos the review need not ask about, as something moved in them ---
+    two_shots = (
+        _find_two_shots(write_list, shot_answers, cancel_token, bus) if read_photos else ()
+    )
+
     # --- 5. Write manifest (atomic incl. auto-select decisions — #651) ---
     if cancel_token():
         logger.warning("Scan cancelled by user before manifest write")
@@ -1615,16 +1636,38 @@ def decide_and_write(
     bus.log(f"Writing manifest → {config.output_path}")
     write_tracker = _StageTracker(STAGE_WRITE)
     _emit_stage(bus, write_tracker, 0, 0, force=True)
-    write_manifest(
-        rows,
-        config.output_path,
-        keepers=keepers if (keepers or non_keepers) else None,
-        non_keepers_for_delete=non_keepers,
-        grouping=grouping,
-    )
+    write_list(config.output_path, two_shots)
     _emit_stage(bus, write_tracker, 1, 1, force=True)
     if keepers or non_keepers:
         bus.log("Auto-select: decisions written (no keeper is locked).")
 
     bus.log("Done.")
     bus.finished(str(config.output_path))
+
+
+def _find_two_shots(
+    write_list: Callable[[Path], None], answers: Memory | None, cancel_token: _CancelToken, bus: ScanProgressBus
+) -> set[tuple[str, str]]:
+    """Compare the photos that the review would ask about. It reads them from a list of
+    its own: the user's list stays as it is until the scan is done."""
+    import tempfile
+
+    if cancel_token():
+        return set()
+    tracker = _StageTracker(STAGE_TWO_SHOTS)
+    _emit_stage(bus, tracker, 0, 0, force=True)
+    with tempfile.TemporaryDirectory(prefix="photo-manager-list-", ignore_cleanup_errors=True) as folder:
+        draft = Path(folder) / "list.sqlite"
+        write_list(draft)
+        found = find_two_shots(
+            draft, answers, cancel_token,
+            lambda done, total: _emit_stage(bus, tracker, done, total),
+        )
+    if found.groups:
+        bus.log(
+            f"Two shots: something moved between the photos of {found.settled:,} of"
+            f" {found.groups:,} group(s) with similar photos; these ask nothing."
+        )
+    if found.left:
+        bus.log(f"  {found.left:,} group(s) were not compared for want of time; the next scan does it.")
+    return found.two_shots

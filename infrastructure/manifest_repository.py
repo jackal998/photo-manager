@@ -66,6 +66,7 @@ from infrastructure.list_settings import (
     similarity_column,
     write_grouping,
 )
+from infrastructure.two_shots_facts import read_two_shots
 from infrastructure.utils import get_exif_datetime_original, get_filesystem_creation_datetime
 from scanner.look_alikes import ALONE, Member, look_alike_groups
 from scanner.media import SKIP_DIRECTORIES, is_video
@@ -627,6 +628,7 @@ class Regrouped(NamedTuple):
 def _records(
     all_rows: Iterable[tuple],
     skipped_photos: set[tuple[str, str, str]],
+    two_shots: Mapping[str, frozenset[str]],
     numbers: Iterator[int] | None = None,
 ) -> Iterator[PhotoRecord]:
     """The records of the rows of _LOAD_ALL_SQL, with the number of their group.
@@ -641,6 +643,8 @@ def _records(
             try:
                 # A row's own id: it stays the same when another group goes.
                 record = _photo_record(row, number if is_listed else -db_rows[0][0])
+                if two_shots:
+                    record.other_shots = two_shots.get(record.source_hash, frozenset())
                 if skipped_photos and is_video(record.file_path):
                     # In the widest way, whatever the one in use: a clip must not
                     # lose the photo that keeps it.
@@ -1404,12 +1408,13 @@ class ManifestRepository:
         try:
             all_rows = conn.execute(_load_sql(grouping or read_grouping(conn))).fetchall()
             skipped_photos = _live_photos(conn.execute(_SKIPPED_LIVE_SQL))
+            two_shots = read_two_shots(conn)
         finally:
             conn.close()
 
         # WHERE outcome='' already excludes ignored/deleted rows. The orphan-skip
         # must remain in Python (post-grouping survivor count).
-        yield from _records(all_rows, skipped_photos)
+        yield from _records(all_rows, skipped_photos, two_shots)
 
     def regrouped(self, manifest_path: str, way: str) -> Regrouped:
         """What of :meth:`load` is different in another way of grouping.
@@ -1449,9 +1454,10 @@ class ManifestRepository:
                 only = f"AND group_id IN ({', '.join('?' * len(some))})"
                 full += conn.execute(_load_sql(way, only), some).fetchall()
             skipped_photos = _live_photos(conn.execute(_SKIPPED_LIVE_SQL))
+            two_shots = read_two_shots(conn)
         finally:
             conn.close()
-        records = list(_records(full, skipped_photos, iter(numbers)))
+        records = list(_records(full, skipped_photos, two_shots, iter(numbers)))
         replaced = [row[0] for row in rows if row[1] in split]
         return Regrouped(records, replaced, total_groups, total_files)
 

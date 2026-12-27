@@ -25,6 +25,7 @@ from core.app_service.review_service import (
 )
 from infrastructure.list_settings import LOOK_ALIKES, LOOK_ALIKES_AND_BURSTS
 from infrastructure.manifest_repository import ManifestRepository, migrate_manifest_schema
+from infrastructure.two_shots_facts import pair_of, write_two_shots
 from scanner.dedup import ManifestRow
 from scanner.look_alikes import Member, look_alike_groups
 from scanner.manifest import write_manifest
@@ -456,3 +457,14 @@ def test_nothing_is_written_when_the_way_changes_during_a_press(lib, monkeypatch
     with pytest.raises(ValueError, match="list_changed"):
         bulk_decide(lib.path, "Score", "__top_n__:1:desc", action)
     assert lib.stored() == before
+
+
+def test_two_shots_ask_nothing_in_a_way_that_is_chosen_later(lib):
+    """The window gets only the groups that differ then, from another query."""
+    with closing(sqlite3.connect(lib.path)) as conn, conn:
+        write_two_shots(conn, {pair_of("p1b.jpg", "p1.jpg")})
+    changed = {
+        " ".join(sorted(Path(row["file_path"]).stem for row in group["items"])): group["question"]
+        for group in grouped_in(lib.path, LOOK_ALIKES)["groups"]
+    }
+    assert changed == {"p1 p1b": None, "p2 p2b": "low"}

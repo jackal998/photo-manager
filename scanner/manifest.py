@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from collections.abc import Collection
 from pathlib import Path
 
 from infrastructure import decision_log
 from infrastructure.list_settings import write_grouping
+from infrastructure.two_shots_facts import write_two_shots
 from scanner.dedup import ManifestRow
 from scanner.look_alikes import look_alike_groups_of_scan
 
@@ -81,6 +83,7 @@ def write_manifest(
     keepers: "set[str] | None" = None,
     non_keepers_for_delete: "set[str] | None" = None,
     grouping: str | None = None,
+    two_shots: Collection[tuple[str, str]] = (),
 ) -> None:
     """Create (or overwrite) the SQLite manifest at ``output``.
 
@@ -123,6 +126,8 @@ def write_manifest(
             Ignored when ``keepers`` is ``None``.
         grouping: The way of grouping in which the list opens
             (``infrastructure/list_settings.py``). ``None``: the default one.
+        two_shots: The pairs of photos that are two shots, by their SHA-256
+            (``infrastructure/two_shots_facts.py``).
     """
     output.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = output.with_name(output.name + ".tmp.sqlite")
@@ -234,6 +239,8 @@ def write_manifest(
 
         if grouping is not None:
             write_grouping(conn, grouping)
+        if two_shots:
+            write_two_shots(conn, two_shots)
         conn.commit()
         # Force WAL checkpoint so the temp DB has no live sidecars when
         # the connection closes — keeps the rename single-file atomic.
