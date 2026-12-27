@@ -21,9 +21,9 @@ checkout. What it prints holds no path and no file name, errors included.
 
 A replay sees a change in grouping, scoring and marking (``decide_and_write`` in
 ``core/app_service/scan_runner.py``). It does not see one in reading, hashing or
-EXIF: that needs a new export. Two things are left out because they need the photos:
-the similarity numbers, and the hint on a small copy, which ``compare`` counts
-apart. Neither marks a file.
+EXIF: that needs a new export. Three things are left out because they need the photos:
+the similarity numbers, the hint on a small copy, and the check for a photo saved
+again. ``compare`` counts the last two apart. None of them marks a file.
 """
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ from core.app_service.cancel_token import _CancelToken  # noqa: E402
 from core.app_service.dtos import ScanConfig  # noqa: E402
 from core.app_service.scan_runner import decide_and_write, run_pipeline  # noqa: E402
 from core.app_service.small_copy_pass import REASON as SMALL_COPY_REASON  # noqa: E402
-from core.services.auto_select import best_copy_plan  # noqa: E402
+from core.services.auto_select import SAVED_AGAIN_REASON, best_copy_plan  # noqa: E402
 from core.services.auto_select_rules import RuleToggles  # noqa: E402
 from infrastructure.list_settings import read_grouping  # noqa: E402
 from scanner.dedup import GROUPING_STRATEGY_VERSION, HashResult  # noqa: E402
@@ -315,6 +315,7 @@ def replay(facts: Path, out: Path, cancel: _CancelToken) -> int:
 
 # Read from the photos, which a replay does not open.
 _NOT_COMPARED = frozenset({"similarity", "look_alike_similarity"})
+_SAVED_AGAIN_WRITES = frozenset({"action", "reason", "match_confidence"})
 
 
 def _way(path: Path) -> str:
@@ -410,6 +411,11 @@ def compare(before: Path, after: Path, same: bool = False) -> int:
     other_columns = old_columns ^ new_columns
     differs: Counter[str] = Counter()
     hints = 0
+    # That check may also change the file it was saved from.
+    checked = {
+        row["group_id"] for listed in (old_list, new_list) for row in listed.values()
+        if row["reason"] == SAVED_AGAIN_REASON
+    }
     for path in both:
         old, new = old_list[path], new_list[path]
         for column in (old_columns & new_columns) - _NOT_COMPARED:
@@ -417,13 +423,16 @@ def compare(before: Path, after: Path, same: bool = False) -> int:
                 continue
             if column == "reason" and SMALL_COPY_REASON in (old[column], new[column]):
                 hints += 1
+            elif column in _SAVED_AGAIN_WRITES and {old["group_id"], new["group_id"]} & checked:
+                pass
             else:
                 differs[column] += 1
     for column, count in sorted(differs.items()):
         print(f"Column {column}: {count:,} files differ")
     if other_columns:
         print(f"Columns only in one list: {', '.join(sorted(other_columns))}")
-    print(f"Not compared: similarity, and the small-copy hint of {hints:,} files")
+    print(f"Not compared: similarity, and the small-copy hint of {hints:,} files,"
+          f" and the check for photos saved again in {len(checked):,} groups")
 
     if same:
         good = not (missing or extra or differs or other_columns or old_way != new_way)

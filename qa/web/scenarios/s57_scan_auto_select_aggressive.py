@@ -46,6 +46,11 @@ Third scan, a photo and the smaller copy a messenger makes of it (qa/web/_small_
 Fourth scan, two files the scan calls exact copies that are none (qa/web/_lookalikes.py):
 two colourings of one photo, and one saved again at a lower quality. Nothing is marked.
 
+Fifth scan, a photo and the same photo saved again by an app, as large (qa/web/_small_copy.py):
+  - Nothing is marked. The reason of the later file says what it is, and Keep best
+    (the suggestion in the list) offers that one.
+  - The later file shows another amount (one digit): no hint, and nothing is offered.
+
 Desktop source: the s57_scan_auto_select_aggressive driver (removed with #646)
 Fixture:        qa/sandbox/near-duplicates/ (5 JPEGs; q95 = keeper)
 """
@@ -61,7 +66,7 @@ from pathlib import Path
 
 from qa.web._lookalikes import write_lookalikes
 from qa.web._metadata_twins import write_metadata_twins
-from qa.web._small_copy import write_small_copy
+from qa.web._small_copy import write_saved_again, write_small_copy
 from qa.web._pw import PWContext
 from qa.web._invariants import (
     add_scan_source,
@@ -109,6 +114,7 @@ def _collect(manifest: dict) -> dict[str, dict]:
                 "user_decision": it.get("user_decision", "") or "",
                 "is_locked": bool(it.get("is_locked")),
                 "reason": it.get("reason", "") or "",
+                "suggestion": it.get("suggestion"),
             }
     return out
 
@@ -130,6 +136,18 @@ def _check_small_copy(base_url: str, tmpdir: str, *, changed: bool) -> None:
     photo, copy = write_small_copy(folder, changed=changed)
     state = _check_pair(base_url, tmpdir, name, kept=photo, other=copy, expected="")
     assert ("smaller copy" in state[copy.name]["reason"]) is not changed, state
+
+
+def _check_saved_again(base_url: str, tmpdir: str, *, changed: bool) -> None:
+    """The camera's file stays; the one an app made of it is offered, not marked."""
+    name = "again_other_amount" if changed else "saved_again"
+    folder = Path(tmpdir) / name
+    folder.mkdir()
+    photo, saved = write_saved_again(folder, changed=changed)
+    state = _check_pair(base_url, tmpdir, name, kept=photo, other=saved, expected="")
+    assert ("saved again" in state[saved.name]["reason"]) is not changed, state
+    assert (state[saved.name]["suggestion"] == "delete") is not changed, state
+    assert state[photo.name]["suggestion"] != "delete", state
 
 
 def _check_lookalikes(base_url: str, tmpdir: str, kind: str) -> None:
@@ -270,6 +288,8 @@ def run(*, base_url: str) -> None:
         _check_metadata_twins(base_url, tmpdir, edited=True)
         _check_small_copy(base_url, tmpdir, changed=False)
         _check_small_copy(base_url, tmpdir, changed=True)
+        _check_saved_again(base_url, tmpdir, changed=False)
+        _check_saved_again(base_url, tmpdir, changed=True)
         _check_lookalikes(base_url, tmpdir, "colour")
         _check_lookalikes(base_url, tmpdir, "quality")
     finally:

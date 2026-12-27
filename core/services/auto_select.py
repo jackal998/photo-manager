@@ -35,7 +35,7 @@ from typing import Collection, Iterable
 
 from core.services.auto_select_rules import LEGACY_RULES, RuleToggles
 from core.services.live_photo import content_identifier, live_photo_stills
-from scanner.facts import held_by
+from scanner.facts import held_by, is_note
 from scanner.media import RAW_EXTENSIONS, is_video
 
 # #824 — extensions the scanner types as ``raw``. This is
@@ -214,6 +214,10 @@ _DUPLICATE_ACTIONS = frozenset({"EXACT", "REVIEW_DUPLICATE"})
 # The reason of a REVIEW_DUPLICATE that was compared with the kept file in full detail
 # and looks like it, only smaller (core/app_service/small_copy_pass.py).
 SMALLER_COPY_REASON = "looks like a smaller copy of the kept picture"
+# The reason of a REVIEW_DUPLICATE whose every block fits a JPEG saved from the kept
+# file (core/app_service/saved_again_pass.py).
+SAVED_AGAIN_REASON = "the kept picture, saved again"
+_LOOKED_AT_REASONS = frozenset({SMALLER_COPY_REASON, SAVED_AGAIN_REASON})
 
 # PR-3 — the confidence threshold ("confirm below"). The setting names the
 # lowest level auto-select decides on alone: a group with any row below it
@@ -383,13 +387,31 @@ def _same_picture(row: object, keeper: object) -> bool:
     kept_one = getattr(keeper, "picture_digest", None)
     if going is None or kept_one is None or going.content != kept_one.content:
         return False
-    if not held_by(kept_one.facts, going.facts):
-        return False
-    if getattr(row, "exif_tag_count", None) is None:
-        return False
     if row.shot_date and row.shot_date != keeper.shot_date:
         if not (keeper.shot_date and is_video(row.source_path)):
             return False
+    return _loses_no_fact(row, keeper)
+
+
+def _loses_no_fact(row: object, keeper: object, *, saved_again: bool = False) -> bool:
+    """True when the metadata of ``row`` was read, ``keeper`` holds every date and place
+    in it too, and ``row`` is not notably larger.
+
+    An app that saves a photo again often rewrites the maker note. With ``saved_again``
+    another note is no loss as long as ``keeper`` has one: it is the camera's own."""
+    going = getattr(row, "picture_digest", None)
+    kept_one = getattr(keeper, "picture_digest", None)
+    if going is None or kept_one is None:
+        return False
+    facts = going.facts
+    if saved_again and any(map(is_note, kept_one.facts)):
+        facts = [fact for fact in facts if not is_note(fact)]
+    if not held_by(kept_one.facts, facts):
+        return False
+    if getattr(row, "exif_tag_count", None) is None:
+        return False
+    if row.shot_date and not keeper.shot_date:
+        return False
     if getattr(row, "gps_present", 0) and not getattr(keeper, "gps_present", 0):
         return False
     size, kept = row.file_size_bytes, keeper.file_size_bytes
@@ -564,6 +586,67 @@ def reduced_copy_candidates(rows: list) -> list[tuple]:
         if larger:
             pairs.append((row, larger[0]))
     return pairs
+
+
+def _is_doubted(row: object) -> bool:
+    return row.action == "EXACT" and row.match_confidence == "low"
+
+
+def saved_again_candidates(
+    rows: list, *, confirm_below: str, rules: RuleToggles = LEGACY_RULES
+) -> list[tuple]:
+    """Return ``(copy, kept)`` for every photo that may be the best file of its picture,
+    saved again: a doubted copy (:func:`doubt_unproven_copies` runs before this) of the
+    same size in pixels, with no date or place of its own. Only a look at both pictures
+    can confirm it.
+
+    The best file may itself be the doubted one. Then the other one is the scan's
+    "original", and it is asked about too. A photo that is merely similar is not: of 592
+    such pairs in one real library one was a copy, and they took most of the time. A
+    photo with its own Live video is left out: the kept file may lack its motion. Nothing
+    is asked when the user lets similar photos be marked (B8 off at "medium"): the scan
+    would then mark the file."""
+    if not rules.b8 and confirm_below == "medium":
+        return []
+    live_photos = {photo for photos in live_photo_stills(rows).values() for photo in photos}
+    pictures: dict[str, list] = defaultdict(list)
+    for row in rows:
+        if row.group_id is not None and row.score is not None:
+            pictures[getattr(row, "content_group_id", None) or row.group_id].append(row)
+    pairs = []
+    for files in pictures.values():
+        kept = min(files, key=lambda row: (-row.score, row.source_path))
+        if is_video(kept.source_path) or _is_raw_path(kept.source_path):
+            continue
+        pairs += [
+            (row, kept)
+            for row in files
+            if row is not kept
+            and (_is_doubted(row) or (row.action not in _DUPLICATE_ACTIONS and _is_doubted(kept)))
+            and row.source_path not in live_photos
+            and _sides(row) == _sides(kept) != (0, 0)
+            and _loses_no_fact(row, kept, saved_again=True)
+        ]
+    return pairs
+
+
+def _sides(row: object) -> tuple[int, int]:
+    """Width and height, the shorter first: a copy may be turned for good."""
+    sides = (getattr(row, "pixel_width", None) or 0, getattr(row, "pixel_height", None) or 0)
+    return min(sides), max(sides)
+
+
+def call_saved_again(copy: object, kept: object) -> None:
+    """Write down that ``copy`` was saved from ``kept``.
+
+    ``copy`` becomes a similar photo with that reason: the scan never marks it, and
+    "Keep best" offers to delete it. When the scan had taken it for the original of
+    ``kept``, the two change places, so no later order of the files can offer ``kept``
+    as the copy."""
+    if copy.action not in _DUPLICATE_ACTIONS:
+        kept.action = "" if kept.shot_date else copy.action
+        kept.reason, kept.match_confidence = "", None
+    copy.action, copy.reason, copy.match_confidence = "REVIEW_DUPLICATE", SAVED_AGAIN_REASON, "medium"
 
 
 def _delete_blocker(
@@ -759,7 +842,7 @@ def _is_copy(record: object) -> bool:
     """What "Keep best" may offer to delete: see :func:`best_copy_plan`."""
     action = getattr(record, "action", "")
     return action == "EXACT" or (
-        action == "REVIEW_DUPLICATE" and getattr(record, "reason", "") == SMALLER_COPY_REASON
+        action == "REVIEW_DUPLICATE" and getattr(record, "reason", "") in _LOOKED_AT_REASONS
     )
 
 
@@ -771,7 +854,8 @@ def best_copy_plan(records: Iterable) -> tuple[set[str], set[str]]:
     a scored row there is nothing to keep and both sets are empty.
 
     Only a copy goes: an ``EXACT`` row, or one that was compared with the kept file in
-    full detail (:data:`SMALLER_COPY_REASON`). A photo that is merely similar stays. Of
+    full detail (:data:`SMALLER_COPY_REASON`, :data:`SAVED_AGAIN_REASON`). A photo that
+    is merely similar stays. Of
     284 such photos without a date that this once offered to delete, 193 showed something
     else than the kept one, and so did 86 of 89 taken in the same second.
 
