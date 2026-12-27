@@ -45,7 +45,7 @@ export function totalsOf(result: Pick<Overview, "pairs" | "looked_at" | "deleted
     all = add(all, pair);
     kinds[pair.why] = add(kinds[pair.why], pair);
     drives[pair.drive] = add(drives[pair.drive], pair);
-    if (pair.copy.video) videos += 1;
+    videos += pair.clips.length + (pair.copy.video ? 1 : 0);
   }
   const stay = Math.max(0, result.looked_at - result.deleted - all.files);
   return { ...all, videos, kept, stay, kinds, drives };

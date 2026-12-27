@@ -46,7 +46,7 @@ export function ClearQuestion({ result }: { result: Overview }) {
     gone: say("conf_gone_yes", { n: yes.files }),
     multi:
       yes.forGood > 0
-        ? say("conf_multi_yes2", { n: yes.files, m: yes.forGood })
+        ? say(yes.files === yes.forGood ? "conf_gone_yes" : "conf_multi_yes2", { n: yes.files, m: yes.forGood })
         : say("conf_multi_yes", { n: yes.files }),
   }[mode];
   const inAll = { size: size(question.bytes) };

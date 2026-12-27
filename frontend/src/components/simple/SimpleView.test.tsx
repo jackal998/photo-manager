@@ -11,6 +11,7 @@ import {
   SIMPLE_GO_ON,
   SIMPLE_GONE_TICK,
   SIMPLE_KEEP,
+  SIMPLE_KEPT,
   SIMPLE_LARGE,
   SIMPLE_NEXT,
   SIMPLE_NOT_NOW,
@@ -67,6 +68,31 @@ describe("the question", () => {
   });
 });
 
+describe("the question, for who uses the keys", () => {
+  it("gives the focus back to the button that asked", async () => {
+    show(overview([pair("a.jpg")]), { step: "found" });
+    screen.getByTestId(SIMPLE_CLEAR).focus();
+    fireEvent.click(screen.getByTestId(SIMPLE_CLEAR));
+    fireEvent.click(screen.getByTestId(SIMPLE_NOT_NOW));
+    await vi.waitFor(() => expect(screen.getByTestId(SIMPLE_CLEAR)).toHaveFocus());
+  });
+});
+
+describe("when the user keeps every copy", () => {
+  const all = [pair("a.jpg", { kept: true }), pair("b.jpg", { kept: true })];
+
+  it.each([
+    ["nothing", null],
+    ["done", { files: 1, bytes: 1, places: {}, left: {}, left_drives: {} }],
+  ] as const)("leads back to them from the page %s", (step, last) => {
+    show(overview(all, { last }), { step });
+    expect(screen.getByText("2 files stay because you said so.")).toBeInTheDocument();
+    expect(screen.queryByText(/certain copy/)).toBeNull();
+    fireEvent.click(screen.getByTestId(SIMPLE_KEPT));
+    expect(kept()).toEqual(["true", "true"]);
+  });
+});
+
 describe("the page of pairs", () => {
   const eight = overview(Array.from({ length: 8 }, (_, at) => pair(`${at}.jpg`)));
 
@@ -104,10 +130,16 @@ describe("the end", () => {
   const cleared = { files: 5, bytes: 5000, places: {}, left: {}, left_drives: {} };
 
   it("asks to empty the bin only when files are in it", () => {
-    show(overview([], { last: { ...cleared, places: { "J:": { kind: "nas_bin", bytes: 5000 } } } }), {
+    show(overview([], { last: { ...cleared, places: { "J:": { kind: "nas_bin", size: null, bytes: 5000 } } } }), {
       step: "done",
     });
     expect(screen.queryByTestId(SIMPLE_OPEN_BIN)).toBeNull();
+  });
+
+  it("counts in the bin only what the bin holds", () => {
+    const last = { ...cleared, places: { "D:": { kind: "bin", size: 600 * 1024, bytes: 1700 * 1024 } } } as const;
+    show(overview([], { last }), { step: "done" });
+    expect(screen.getByText(/600 KB/)).toBeInTheDocument();
   });
 
   it("says why files are left, and offers the rest", () => {

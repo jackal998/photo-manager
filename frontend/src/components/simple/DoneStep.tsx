@@ -8,7 +8,7 @@ import { count, size } from "@/lib/simple/format";
 import { totalsOf } from "@/lib/simple/numbers";
 import type { Cleared, Overview, Reason } from "@/lib/simple/types";
 import { useSimple } from "@/store/simple";
-import { SIMPLE_GO_ON, SIMPLE_OPEN_BIN, SIMPLE_OTHER, SIMPLE_SIMILAR } from "@/testids";
+import { SIMPLE_GO_ON, SIMPLE_KEPT, SIMPLE_OPEN_BIN, SIMPLE_OTHER, SIMPLE_SIMILAR } from "@/testids";
 import { Glyph, Heading, NoteLine, TopBar } from "./parts";
 import { useSimpleText } from "./useSimpleText";
 
@@ -60,14 +60,14 @@ function LeftBox({ result, last }: { result: Overview; last: Cleared }) {
 }
 
 /** Where the files are now. Only the Recycle Bin of this computer still needs a step. */
-function SpaceBox({ result, last }: { result: Overview; last: Cleared }) {
+function SpaceBox({ last }: { last: Cleared }) {
   const { say, drive } = useSimpleText();
   const places = Object.entries(last.places).filter(([, place]) => place.bytes > 0);
   if (places.length === 0) return null;
   // A bin that is too small keeps only what it holds.
   const inBin = places
     .filter(([, place]) => place.kind === "bin")
-    .reduce((sum, [name, place]) => sum + Math.min(place.bytes, result.drives[name]?.size ?? place.bytes), 0);
+    .reduce((sum, [, place]) => sum + Math.min(place.bytes, place.size ?? place.bytes), 0);
   const others = places.filter(([, place]) => place.kind !== "bin");
   const lines = others.map(([name, place]) => (
     <p key={name}>
@@ -107,6 +107,8 @@ export function DoneStep({ result, last }: { result: Overview; last: Cleared }) 
   const { say } = useSimpleText();
   const toAll = useSimple((s) => s.toAll);
   const otherPlaces = useSimple((s) => s.otherPlaces);
+  const lookAt = useSimple((s) => s.lookAt);
+  const kept = useMemo(() => totalsOf(result).kept, [result]);
   const heading: TextKey =
     (last.left.stopped ?? 0) > 0 ? "done_stop_h" : last.files === 0 ? "done_zero_h" : "done_h";
   const isShort = Object.keys(last.left).length + Object.keys(last.left_drives).length > 0;
@@ -125,7 +127,7 @@ export function DoneStep({ result, last }: { result: Overview; last: Cleared }) 
             </div>
           </div>
           <LeftBox result={result} last={last} />
-          <SpaceBox result={result} last={last} />
+          <SpaceBox last={last} />
           <section className="flex flex-col gap-2">
             <h2 className="h2">{say("done_next")}</h2>
             <div className="bx nx">
@@ -135,6 +137,16 @@ export function DoneStep({ result, last }: { result: Overview; last: Cleared }) 
                   <span className="sp">
                     <b className="block text-[15px]">{say("done_sim", { n: result.alike })}</b>
                     <span className="dim text-[13px]">{say("done_sim_d")}</span>
+                  </span>
+                  <Glyph name="right" />
+                </button>
+              )}
+              {kept > 0 && (
+                <button type="button" data-testid={SIMPLE_KEPT} onClick={() => lookAt("kept")}>
+                  <Glyph name="eye" size={22} />
+                  <span className="sp">
+                    <b className="block text-[15px]">{say("kept_see")}</b>
+                    <span className="dim text-[13px]">{say("see_keep_p", { n: kept })}</span>
                   </span>
                   <Glyph name="right" />
                 </button>

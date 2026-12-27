@@ -176,7 +176,7 @@ export function StartStep() {
             </button>
             <div>
               <div className="text-[15px] font-semibold">
-                {chosen.length === 0 ? say("start_none") : say("start_n", { n: chosen.length })}
+                {!isReady ? say("wait") : chosen.length === 0 ? say("start_none") : say("start_n", { n: chosen.length })}
               </div>
               <div className="dim">{say("start_time")}</div>
             </div>

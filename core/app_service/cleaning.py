@@ -286,6 +286,7 @@ class Progress:
     def as_dict(self) -> dict[str, Any]:
         return {
             "running": self.is_running,
+            "list_path": self.list_path,
             "total": self.total,
             "done": self.done,
             "bytes": self.bytes,
@@ -366,7 +367,7 @@ class _Clearing:
         self._scanned = read_scanned(list_path)
         self._files: dict[str, Pair] = {}
         self._going: dict[str, Pair] = {}
-        self._kinds: dict[str, str] = {}
+        self._bins: dict[str, DriveBin] = {}
         self._gone: list[str] = []
         self._reasons: dict[str, str] = {}
 
@@ -374,7 +375,7 @@ class _Clearing:
         self._plan(paths, for_good)
         # What cannot come back goes last: who stops early keeps it.
         batches = [
-            [path for path in self._going if (self._kinds[drive_of(path)] == GONE) == is_gone]
+            [path for path in self._going if (self._bins[drive_of(path)].kind == GONE) == is_gone]
             for is_gone in (False, True)
         ]
         try:
@@ -388,19 +389,18 @@ class _Clearing:
             raise ValueError(LIST_CHANGED)
 
     def _plan(self, paths: set[str], for_good: set[str]) -> None:
-        pairs, bins = _for_the_bins((find(self._list_path) or ([], []))[0])
+        pairs, self._bins = _for_the_bins((find(self._list_path) or ([], []))[0])
         offered = [pair for pair in pairs if not pair.is_kept]
         agreed = [pair for pair in offered if pair.copy.file_path in paths]
         self._files = {one.copy.file_path: one for pair in offered for one in pair.with_clips}
         self._going = {one.copy.file_path: one for pair in agreed for one in pair.with_clips}
-        self._kinds = {drive: found.kind for drive, found in bins.items()}
         used = {drive_of(path) for path in self._going}
         left = {drive_of(path) for path in self._files if path not in self._going}
         if (
             len(agreed) != len(paths)
             or len(self._going) != self._progress.total
             or used & left
-            or any(self._kinds[drive] == GONE for drive in used - for_good)
+            or any(self._bins[drive].kind == GONE for drive in used - for_good)
         ):
             raise ValueError(LIST_CHANGED)
 
@@ -489,7 +489,8 @@ class _Clearing:
         places = {drive: dict(place) for drive, place in before.get("places", {}).items()}
         for path in self._gone:
             drive = drive_of(path)
-            place = places.setdefault(drive, {"kind": self._kinds[drive], "bytes": 0})
+            found = self._bins[drive]
+            place = places.setdefault(drive, {"kind": found.kind, "size": found.size, "bytes": 0})
             place["bytes"] += _size(self._going[path].copy)
         return {
             "files": len(self._gone),

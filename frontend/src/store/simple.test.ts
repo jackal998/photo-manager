@@ -2,6 +2,9 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { renderHook } from "@testing-library/react";
+
+import { CONNECTION_LOST_MSG } from "@/hooks/useScanSSE";
 import { overview, pair, PLACES } from "@/lib/simple/testFixtures";
 import type { Overview } from "@/lib/simple/types";
 
@@ -19,12 +22,15 @@ const api = vi.hoisted(() => ({
 vi.mock("@/api/client", async (original) => ({ ...(await original<object>()), ...api }));
 
 const { followSearch, useSimple } = await import("./simple");
+const { useBeforeUnloadGuard } = await import("@/hooks/useBeforeUnloadGuard");
 const { useAppStore } = await import("./useAppStore");
 
 const simpleAtFirst = useSimple.getState();
 const appAtFirst = useAppStore.getState();
 const LAST = { files: 2, bytes: 2000, places: {}, left: {}, left_drives: {} };
 const idle = { running: false };
+const OWN = overview([]).list_path;
+const ended = (over = {}) => ({ running: false, list_path: OWN, total: 2, done: 2, bytes: 1, error: null, ...over });
 const yes = (files: number, over = {}) => ({ files, forGood: 0, goneDrives: [], leaveDrives: [], ...over });
 const pathOf = (at: number) => found!.pairs[at].copy.path;
 
@@ -46,19 +52,31 @@ beforeEach(() => {
   api.patchSettings.mockResolvedValue({ updated: 1 });
   api.keepCopy.mockResolvedValue(undefined);
   api.startClearing.mockResolvedValue(undefined);
+  api.stopClearing.mockResolvedValue(undefined);
   api.getClearing.mockResolvedValue(idle);
   api.startScan.mockResolvedValue({ task_id: "t1" });
 });
 
 describe("opening", () => {
   it("shows the last result at once, though a drive is still asleep", async () => {
-    api.getPlaces.mockReturnValue(new Promise(() => undefined));
+    let wakeUp: (places: typeof PLACES) => void = () => undefined;
+    api.getPlaces.mockReturnValue(new Promise((resolve) => (wakeUp = resolve)));
     await state().open();
     expect(state().step).toBe("found");
+    // Stop works while the search waits for the drive, and nothing starts afterwards.
+    const search = state().startSearch(["D:\\"]);
+    await state().stopSearch();
+    expect(state()).toMatchObject({ step: "start", note: { key: "start_stopped" } });
+    wakeUp(PLACES);
+    await search;
+    expect(api.startScan).not.toHaveBeenCalled();
+    expect(state().places).toEqual(PLACES);
   });
 
   it("goes on with a clearing that runs, as after the page was loaded again", async () => {
-    api.getClearing.mockResolvedValueOnce({ running: true, total: 2, done: 1, bytes: 1 });
+    api.getClearing
+      .mockResolvedValueOnce(ended({ running: true }))
+      .mockResolvedValueOnce(ended());
     found = overview([], { last: LAST });
     await state().open();
     expect(api.getClearing).toHaveBeenCalledTimes(2);
@@ -96,15 +114,33 @@ describe("the search", () => {
     expect(useAppStore.getState().scan.status).toBe("idle");
   });
 
+  it("keeps the last result when a scan of the full screen looked for no copies", async () => {
+    api.getCleaning.mockImplementation(async (path?: string) => ({ found: path ? null : found }));
+    scan({ status: "finished", outputPath: "D:\\other.sqlite" });
+    await settled();
+    expect(state()).toMatchObject({ step: "found", result: found });
+  });
+
   it.each([
     ["start_stopped", { status: "cancelled" }],
     ["start_failed", { status: "failed", error: "no room" }],
+    ["start_away", { status: "failed", error: "Source directory not found: H:\\" }],
+    ["start_lost", { status: "failed", error: CONNECTION_LOST_MSG }],
     // No photo in these places: there is no list.
     ["start_empty", { status: "finished", outputPath: null }],
   ])("goes back to the places with %s", async (key, end) => {
     scan(end);
     await settled();
     expect(state()).toMatchObject({ step: "start", note: { key } });
+  });
+});
+
+describe("a search that cannot start", () => {
+  it("says that another window is looking", async () => {
+    await state().open();
+    api.startScan.mockRejectedValue(new Error("HTTP 409: A scan is already running (task_id=1)"));
+    await state().startSearch(["D:\\"]);
+    expect(state()).toMatchObject({ step: "start", note: { key: "start_busy" } });
   });
 });
 
@@ -134,8 +170,107 @@ describe("keep this one too", () => {
   });
 });
 
+describe("keep this one too, and an answer that comes late", () => {
+  let finish: (how: "saved" | "failed") => void;
+  let saved: Promise<void>;
+  beforeEach(async () => {
+    await state().open();
+    api.keepCopy.mockReturnValue(
+      new Promise<void>((resolve, reject) => {
+        finish = (how) => (how === "saved" ? resolve() : reject(new Error("locked database")));
+      })
+    );
+    saved = state().keepToo(state().result!.pairs[0], true);
+  });
+
+  it("asks before the page is left", async () => {
+    const { unmount } = renderHook(() => useBeforeUnloadGuard());
+    const leave = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+    expect(leave()).toBe(true);
+    finish("saved");
+    await saved;
+    expect(leave()).toBe(false);
+    unmount();
+  });
+
+  it("clears nothing when Stop was pressed while it was saved", async () => {
+    const cleared = state().clear(yes(1));
+    state().stopClearing();
+    finish("saved");
+    await cleared;
+    expect(api.startClearing).not.toHaveBeenCalled();
+    expect(state()).toMatchObject({ step: "found", note: { key: "start_stopped" } });
+  });
+
+  it("clears nothing when it was not saved", async () => {
+    const cleared = state().clear(yes(1));
+    finish("failed");
+    await cleared;
+    expect(api.startClearing).not.toHaveBeenCalled();
+    expect(state()).toMatchObject({ step: "found", note: { key: "see_keep_failed" } });
+  });
+
+  it("is not undone by a result that was read before", async () => {
+    finish("saved");
+    await saved;
+    api.keepCopy.mockResolvedValue(undefined);
+    const old = structuredClone(found!);
+    const second = state().result!.pairs[1];
+    api.getCleaning.mockImplementationOnce(async () => {
+      void state().keepToo(second, true);
+      found = { ...old, pairs: old.pairs.map((pair) => ({ ...pair, kept: true })) };
+      return { found: old };
+    });
+    await state().refresh();
+    expect(state().result!.pairs.map((pair) => pair.kept)).toEqual([true, true]);
+  });
+
+  it("is in the list before the full screen reads it", async () => {
+    const loadManifest = vi.fn(async () => undefined);
+    useAppStore.setState({ loadManifest } as never);
+    const shown = state().toAll();
+    await Promise.resolve();
+    expect(loadManifest).not.toHaveBeenCalled();
+    finish("saved");
+    await shown;
+    expect(loadManifest).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("clearing", () => {
-  beforeEach(() => state().open());
+  beforeEach(async () => {
+    api.getClearing.mockResolvedValueOnce(idle);
+    await state().open();
+    api.getClearing.mockResolvedValue(ended());
+  });
+
+  it("tells the app to stop, also when Stop was pressed before it had started", async () => {
+    let started = () => undefined as void;
+    api.startClearing.mockReturnValue(new Promise<void>((resolve) => (started = resolve)));
+    const cleared = state().clear(yes(2));
+    await vi.waitFor(() => expect(api.startClearing).toHaveBeenCalled());
+    state().stopClearing();
+    started();
+    await cleared;
+    expect(api.stopClearing).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the list that was cleared, though the full screen has another one open", async () => {
+    useAppStore.setState((app) => ({ manifest: { ...app.manifest, path: "D:\\other.sqlite" } }));
+    const cleared = overview([], { last: LAST });
+    api.getCleaning.mockImplementation(async (path?: string) => ({
+      found: path === OWN ? cleared : overview([pair("other.jpg")]),
+    }));
+    await state().clear(yes(2));
+    expect(state()).toMatchObject({ step: "done", result: cleared });
+  });
+
+  it("does not show the last numbers as those of a clearing that was cut off", async () => {
+    api.getClearing.mockResolvedValue(idle);
+    found = overview([pair("b.jpg")], { last: LAST });
+    await state().clear(yes(2));
+    expect(state()).toMatchObject({ step: "found", note: { key: "run_interrupted" }, result: found });
+  });
 
   it("ends on the result", async () => {
     const onStick = pair("x.jpg", { drive: "X:" });
@@ -150,7 +285,7 @@ describe("clearing", () => {
   });
 
   it("asks again when the list is another one by now", async () => {
-    api.getClearing.mockResolvedValue({ running: false, error: "list_changed" });
+    api.getClearing.mockResolvedValue(ended({ error: "list_changed" }));
     found = overview([pair("a.jpg")], { last: LAST });
     await state().clear(yes(2));
     expect(state()).toMatchObject({ step: "found", note: { key: "run_changed" } });

@@ -203,10 +203,10 @@ def test_copies_of_kept_prefers_the_same_bytes_and_a_file_that_stays():
 
     rows = [
         row("going", "x"), row("best", "y"), row("same bytes", "x"),
-        row("small", "z", copy_of="best"),
+        row("small", "z", copy_of="best"), row("equals none", "q"),
     ]
     rows[3].reason = SMALLER_COPY_REASON
-    assert copies_of_kept(rows, {"going"}) == [
+    assert copies_of_kept(rows, {"going", "equals none"}) == [
         Copy("going", "same bytes", SAME_FILE), Copy("small", "best", SMALLER, is_marked=False),
     ]
 
@@ -277,8 +277,9 @@ def test_a_file_too_large_for_the_bin_is_not_offered(make, monkeypatch):
     monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(BIN, 60))
     shelf = make({"b.jpg": ("a.jpg", SAME_FILE), "large file.jpg": ("a.jpg", SAME_FILE)})
     assert [Path(pair["copy"]["path"]).name for pair in cleaning.overview(shelf.list)["pairs"]] == ["b.jpg"]
-    shelf.clear("b.jpg")
+    last = shelf.clear("b.jpg")
     assert shelf.on_disk() == {"a.jpg", "large file.jpg"}
+    assert [place["size"] for place in last["places"].values()] == [60], "the page at the end says what it holds"
 
 
 # ------------------------------------------------------------------------ clearing
@@ -519,7 +520,9 @@ def test_the_way_through_the_routes(client, make):
     assert client.post("/api/cleaning/keep", json=keep).status_code == 200
     assert client.post("/api/cleaning/keep", json={**keep, "path": "nothing"}).status_code == 404
     assert client.post("/api/cleaning/clear", json=_yes(shelf, "c.jpg")).status_code == 202
-    assert _until_done(client) == {"running": False, "total": 1, "done": 1, "bytes": 50, "error": None}
+    assert _until_done(client) == {
+        "running": False, "list_path": shelf.list, "total": 1, "done": 1, "bytes": 50, "error": None,
+    }
     assert shelf.on_disk() == {"a.jpg", "b.jpg"}
 
 

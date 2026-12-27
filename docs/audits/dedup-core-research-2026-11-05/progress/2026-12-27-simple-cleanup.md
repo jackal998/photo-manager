@@ -38,7 +38,28 @@ copy" is only proven on made-up photos, in `tests/test_cleaning.py` and s91.
   filter is needed. The folders in which a NAS keeps its thumbnails are skipped by a scan as well
   (#1144).
 
+## Two reviews, and what they changed
+
+Two reviewers who had not seen the work looked for a way to lose a photo, and for a page that says
+something untrue. Fixed, each with a test:
+
+- A file that was refused kept the delete mark of the scan, so a later Execute would have deleted
+  the last copy. A clearing now sets no marks and takes this one away.
+- "Unchanged" meant the same size. A file with another date is now read again.
+- The user agreed to a number of files; now it is these files and these drives. A decision in the
+  full window during a clearing counts, and so does a new scan.
+- A stick with a folder `#recycle`, a file larger than the bin and a policy that turns the bins off
+  were all shown as "goes to the Recycle Bin".
+- A Live Photo could lose its clip.
+- Stop pressed while "Keep this one too" was being saved was ignored; that answer was lost when the
+  page was closed at once; after a clearing the page of another open list could come up.
+
+Clearing 3,000 files takes 10 s, about 3 ms each, with files on a local disk.
+
 ## Open
+
+- A NAS whose recycle bin was turned off but that still has its old `#recycle` folder is told as one
+  with a bin. Windows does not say which it is.
 
 - A NAS switched off between the question and the clearing: its files stay, and the page says so
   only at the end.

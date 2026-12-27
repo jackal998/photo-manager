@@ -288,6 +288,7 @@ export const SIMPLE_OTHER = "simple-other";
 export const SIMPLE_TAB = "simple-tab";
 export const SIMPLE_PAIR = "simple-pair";
 export const SIMPLE_KEEP = "simple-keep";
+export const SIMPLE_KEPT = "simple-kept";
 export const SIMPLE_PREVIOUS = "simple-previous";
 export const SIMPLE_NEXT = "simple-next";
 export const SIMPLE_SUM = "simple-sum";

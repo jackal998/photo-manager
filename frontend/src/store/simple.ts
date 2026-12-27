@@ -13,6 +13,7 @@ import { choiceOf, firstChoice, outerPlaces } from "@/lib/simple/places";
 import { newSearch, noteStage, type SearchProgress } from "@/lib/simple/progress";
 import type { Agreed } from "@/lib/simple/question";
 import type { ChosenPlaces, Clearing, Kind, Overview, Pair, Places } from "@/lib/simple/types";
+import { CONNECTION_LOST_MSG } from "@/hooks/useScanSSE";
 import { useAppStore } from "./useAppStore";
 
 export type Step =
@@ -53,6 +54,8 @@ interface SimpleState {
   isAsking: boolean;
   /** Paths the user kept since the page was opened, newest last. */
   keptNow: string[];
+  /** Answers to "keep this one too" that are not in the list yet. */
+  unsaved: number;
   note: Note | null;
 
   open(): Promise<void>;
@@ -76,6 +79,15 @@ const textOf = (error: unknown): string => (error instanceof Error ? error.messa
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** What went wrong with a search, in words of this page. */
+function noteOf(error: string): Note {
+  if (error.startsWith("HTTP 409")) return { key: "start_busy" };
+  if (error === CONNECTION_LOST_MSG) return { key: "start_lost" };
+  const folder = /^Source directory not found: (.+)$/.exec(error);
+  if (folder !== null) return { key: "start_away", params: { name: folder[1] } };
+  return { key: "start_failed", params: { error } };
+}
+
 /** The full screen, by its address: http://127.0.0.1:…/?all */
 const opensAll = (): boolean => new URLSearchParams(window.location.search).has("all");
 
@@ -87,6 +99,9 @@ const withKept = (result: Overview, path: string, kept: boolean): Overview => ({
 export const useSimple = create<SimpleState>()((set, get) => {
   // One after the other: the last answer about a file must be the last one saved.
   let saving: Promise<void> = Promise.resolve();
+  let answers = 0;
+  let notSaved = 0;
+  let readingPlaces: Promise<void> | null = null;
 
   /** The list of the full screen, when its scan looked for copies; otherwise the own one. */
   async function readResult(): Promise<Overview | null> {
@@ -95,9 +110,29 @@ export const useSimple = create<SimpleState>()((set, get) => {
     return shown ?? (await api.getCleaning()).found;
   }
 
-  async function readPlaces(): Promise<void> {
-    const [places, settings] = await Promise.all([api.getPlaces(), api.getSettings()]);
-    set({ places, choice: firstChoice(places, settings["simple.places"] ?? null) });
+  /** As above, with all that the user kept, also while it was read. */
+  async function readSaved(): Promise<Overview | null> {
+    for (;;) {
+      await saving;
+      const before = answers;
+      const result = await readResult();
+      if (answers === before) return result;
+    }
+  }
+
+  /** Again only when it failed. */
+  async function placesRead(): Promise<void> {
+    if (get().places !== null) return;
+    const read = async () => {
+      const [places, settings] = await Promise.all([
+        api.getPlaces(),
+        // Only the ticks of the last time.
+        api.getSettings().catch(() => ({}) as Awaited<ReturnType<typeof api.getSettings>>),
+      ]);
+      set({ places, choice: firstChoice(places, settings["simple.places"] ?? null) });
+    };
+    readingPlaces ??= read().finally(() => (readingPlaces = null));
+    await readingPlaces;
   }
 
   async function follow(): Promise<void> {
@@ -116,10 +151,19 @@ export const useSimple = create<SimpleState>()((set, get) => {
     }
   }
 
-  async function finishClearing(): Promise<void> {
-    await follow();
+  async function finishClearing(listPath: string): Promise<void> {
+    // No answer, or an app that was started again since and knows of no clearing.
+    const isInterrupted = await follow().then(
+      () => get().clearing?.list_path !== listPath,
+      () => true
+    );
+    if (isInterrupted) {
+      const result = await api.getCleaning(listPath).then(({ found }) => found, () => get().result);
+      set({ result, isNewForAll: true, step: homeOf(result), note: { key: "run_interrupted" } });
+      return;
+    }
     const failure = get().clearing?.error ?? null;
-    const result = await readResult();
+    const result = (await api.getCleaning(listPath)).found;
     const isDone = failure === null && result?.last != null;
     const changed: Note = { key: "run_changed" };
     set({
@@ -149,22 +193,25 @@ export const useSimple = create<SimpleState>()((set, get) => {
     clearing: null,
     isAsking: false,
     keptNow: [],
+    unsaved: 0,
     note: null,
 
     async open() {
       try {
         // The names of the drives may come late, when one of them is asleep.
-        const placesRead = readPlaces();
-        placesRead.catch(() => undefined);
+        const places = placesRead();
+        places.catch(() => undefined);
         const [result, clearing] = await Promise.all([readResult(), api.getClearing()]);
         // The page was loaded again in the middle of a clearing.
-        if (clearing.running) {
+        if (clearing.running && clearing.list_path !== undefined) {
           set({ result, clearing, step: "clearing" });
-          await finishClearing();
+          await finishClearing(clearing.list_path);
           return;
         }
-        if (result === null) await placesRead;
-        set({ result, isNewForAll: result !== null, step: homeOf(result) });
+        if (result === null) await places;
+        // A search of the full screen may be running, before this page was opened first.
+        const isLooking = useAppStore.getState().scan.status === "running";
+        set({ result, isNewForAll: result !== null, step: isLooking ? "looking" : homeOf(result) });
       } catch (error) {
         set({ step: "start", note: { key: "start_failed", params: { error: textOf(error) } } });
       }
@@ -176,19 +223,21 @@ export const useSimple = create<SimpleState>()((set, get) => {
         return;
       }
       const { result: before, step } = get();
-      const result = await readResult().catch(() => before);
+      const result = await readSaved().catch(() => before);
       const home = homeOf(result);
       const isOther =
         result?.list_path !== before?.list_path || result?.scanned.at !== before?.scanned.at;
       const stays =
         !isOther &&
-        (step === "start" || (step === "look" && home === "found") || (step === "done" && result?.last != null));
+        (step === "start" ||
+          (step === "look" && result !== null && result.pairs.length > 0) || (step === "done" && result?.last != null));
       set({ result, step: stays ? step : home });
     },
 
     async toAll(options) {
       const { result, isNewForAll } = get();
       set({ view: "all", isAllBuilt: true, note: null });
+      await saving;
       const app = useAppStore.getState();
       if (result !== null && (isNewForAll || app.manifest.path === null)) {
         set({ isNewForAll: false });
@@ -219,21 +268,26 @@ export const useSimple = create<SimpleState>()((set, get) => {
     },
 
     otherPlaces() {
-      const { result, places, choice } = get();
-      const folders = result?.scanned.folders ?? [];
-      if (places !== null && folders.length > 0) {
-        get().choosePlaces(choiceOf(folders, places, choice));
-      }
+      const tickThoseOfTheResult = () => {
+        const { result, places, choice } = get();
+        const folders = result?.scanned.folders ?? [];
+        if (places !== null && folders.length > 0) get().choosePlaces(choiceOf(folders, places, choice));
+      };
       set({ step: "start", note: null });
+      if (get().places !== null) return tickThoseOfTheResult();
+      placesRead().then(tickThoseOfTheResult, (error: unknown) => set({ note: noteOf(textOf(error)) }));
     },
 
     async startSearch(folders) {
-      const { places } = get();
       const outer = outerPlaces(folders);
-      if (places === null || outer.length === 0) return;
+      if (outer.length === 0) return;
       const names = outer.map((_, at) => `place ${at + 1}`);
-      set({ step: "looking", search: newSearch(Date.now()), isStopping: false, note: null });
+      const search = newSearch(Date.now());
+      set({ step: "looking", search, isStopping: false, note: null });
       try {
+        await placesRead();
+        const { places } = get();
+        if (get().search !== search || places === null) return;
         await useAppStore.getState().startScan({
           sources: Object.fromEntries(outer.map((path, at) => [names[at], path])),
           recursive_map: Object.fromEntries(names.map((name) => [name, true])),
@@ -241,12 +295,18 @@ export const useSimple = create<SimpleState>()((set, get) => {
           auto_select_enabled: true,
           auto_select_aggressive_delete: true,
         });
+        // Stop was pressed before there was a search to stop.
+        if (get().step !== "looking") await get().stopSearch();
       } catch (error) {
-        set({ step: "start", note: { key: "start_failed", params: { error: textOf(error) } } });
+        set({ search: null, step: "start", note: noteOf(textOf(error)) });
       }
     },
 
     async stopSearch() {
+      if (useAppStore.getState().scan.status !== "running") {
+        set({ step: "start", search: null, note: { key: "start_stopped" } });
+        return;
+      }
       set({ isStopping: true });
       await useAppStore
         .getState()
@@ -263,17 +323,20 @@ export const useSimple = create<SimpleState>()((set, get) => {
         result: withKept(result, path, keep),
         keptNow: keep ? [...keptNow, path] : keptNow,
         isNewForAll: true,
+        unsaved: get().unsaved + 1,
         note: null,
       });
+      answers += 1;
       saving = saving.then(() =>
         api.keepCopy(result.list_path, path, keep).catch((error: unknown) => {
+          notSaved += 1;
           const now = get().result;
           set({
             result: now && withKept(now, path, !keep),
             note: { key: "see_keep_failed", params: { error: textOf(error) } },
           });
         })
-      );
+      ).then(() => set({ unsaved: get().unsaved - 1 }));
       await saving;
     },
 
@@ -293,10 +356,16 @@ export const useSimple = create<SimpleState>()((set, get) => {
         clearing: { running: true, total: files, done: 0, bytes: 0 },
         note: null,
       });
+      const before = notSaved;
       try {
         await saving;
+        // Not what the user agreed to, or not any more. The note about the first is there.
+        if (notSaved !== before) return set({ step: homeOf(get().result) });
+        if (get().isStopping) return set({ step: homeOf(get().result), note: { key: "start_stopped" } });
         await api.startClearing(result.list_path, paths, files, goneDrives);
-        await finishClearing();
+        // Stop was pressed before there was anything to stop.
+        if (get().isStopping) get().stopClearing();
+        await finishClearing(result.list_path);
       } catch (error) {
         set({
           step: homeOf(get().result),
@@ -336,10 +405,11 @@ async function searchEnded(): Promise<void> {
   resetScan();
   const toStart = (note: Note) => useSimple.setState({ step: "start", note });
   if (status === "cancelled") return toStart({ key: "start_stopped" });
-  if (status === "failed") return toStart({ key: "start_failed", params: { error: error ?? "" } });
+  if (status === "failed") return toStart(noteOf(error ?? ""));
   if (outputPath === null) return toStart({ key: "start_empty" });
   try {
-    const { found } = await api.getCleaning(outputPath);
+    // A scan of the full screen that looked for no copies leaves the last result.
+    const found = (await api.getCleaning(outputPath)).found ?? (await api.getCleaning()).found;
     useSimple.setState({
       result: found,
       isNewForAll: true,

@@ -7,7 +7,7 @@ import { examples, KIND_TEXTS } from "@/lib/simple/looking";
 import { totalsOf } from "@/lib/simple/numbers";
 import { KINDS, type Overview, type PhotoFile } from "@/lib/simple/types";
 import { useSimple } from "@/store/simple";
-import { SIMPLE_AGAIN, SIMPLE_CLEAR, SIMPLE_KIND, SIMPLE_OTHER, SIMPLE_SEE } from "@/testids";
+import { SIMPLE_AGAIN, SIMPLE_CLEAR, SIMPLE_KEPT, SIMPLE_KIND, SIMPLE_OTHER, SIMPLE_SEE } from "@/testids";
 import { Glyph, Heading, NoteLine, Sure, TopBar } from "./parts";
 import { PairPicture } from "./Pictures";
 import { useSimpleText } from "./useSimpleText";
@@ -187,6 +187,8 @@ export function FoundStep({ result }: { result: Overview }) {
 export function NothingStep({ result }: { result: Overview }) {
   const { say } = useSimpleText();
   const otherPlaces = useSimple((s) => s.otherPlaces);
+  const lookAt = useSimple((s) => s.lookAt);
+  const { kept } = useMemo(() => totalsOf(result), [result]);
   return (
     <>
       <main className="main">
@@ -200,14 +202,22 @@ export function NothingStep({ result }: { result: Overview }) {
                 </span>
                 <div>
                   <Heading className="hero small">{say("none_h")}</Heading>
-                  <p className="lead">{say("none_p", { n: result.looked_at })}</p>
+                  <p className="lead">
+                    {kept > 0 ? say("see_keep_p", { n: kept }) : say("none_p", { n: result.looked_at })}
+                  </p>
                 </div>
               </div>
-              <div style={{ paddingLeft: 60 }}>
+              <div className="flex flex-wrap" style={{ paddingLeft: 60, gap: 12 }}>
                 <button type="button" className="bt big pri" data-testid={SIMPLE_OTHER} onClick={otherPlaces}>
                   <Glyph name="folder" size={18} />
                   {say("found_other")}
                 </button>
+                {kept > 0 && (
+                  <button type="button" className="bt big" data-testid={SIMPLE_KEPT} onClick={() => lookAt("kept")}>
+                    <Glyph name="eye" size={16} />
+                    {say("kept_see")}
+                  </button>
+                )}
               </div>
             </div>
             <StayBox result={result} />

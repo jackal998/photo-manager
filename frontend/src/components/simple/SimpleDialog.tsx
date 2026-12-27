@@ -17,6 +17,7 @@ interface SimpleDialogProps {
 
 export function SimpleDialog({ isOpen, onClose, title, lead, buttons, children, testId }: SimpleDialogProps) {
   const first = useRef<HTMLButtonElement>(null);
+  const opener = useRef<Element | null>(null);
   return (
     <Dialog.Root open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
@@ -27,7 +28,12 @@ export function SimpleDialog({ isOpen, onClose, title, lead, buttons, children, 
           aria-describedby={undefined}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
+            opener.current = document.activeElement;
             first.current?.focus();
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            if (opener.current instanceof HTMLElement) opener.current.focus({ preventScroll: true });
           }}
           onPointerDownOutside={(event) => event.preventDefault()}
           onInteractOutside={(event) => event.preventDefault()}

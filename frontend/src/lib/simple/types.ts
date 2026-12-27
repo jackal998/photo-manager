@@ -45,7 +45,7 @@ export interface Cleared {
   files: number;
   bytes: number;
   /** All that went since the search. The rest is about the last clearing only. */
-  places: Record<string, { kind: BinKind; bytes: number }>;
+  places: Record<string, Drive & { bytes: number }>;
   left: Partial<Record<Reason, number>>;
   left_drives: Record<string, number>;
 }
@@ -78,6 +78,8 @@ export interface ChosenPlaces {
 
 export interface Clearing {
   running: boolean;
+  /** This and the rest only when there was a clearing since the start of the app. */
+  list_path?: string;
   total?: number;
   done?: number;
   bytes?: number;

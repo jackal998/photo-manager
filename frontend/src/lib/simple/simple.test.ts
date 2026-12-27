@@ -20,7 +20,7 @@ describe("numbers", () => {
         pair("film.mp4", { copy: file("H:\\film.mp4", { video: true, bytes: 70 }), drive: "H:", why: "same_photo" }),
       ])
     );
-    expect(totals).toMatchObject({ files: 3, bytes: 1570, videos: 1, kept: 1, stay: 97 });
+    expect(totals).toMatchObject({ files: 3, bytes: 1570, videos: 2, kept: 1, stay: 97 });
     expect(totals.kinds.same_file).toEqual({ files: 2, bytes: 1500 });
     expect(totals.drives).toEqual({ "D:": { files: 2, bytes: 1500 }, "H:": { files: 1, bytes: 70 } });
   });
