@@ -42,7 +42,7 @@ import urllib.request
 from pathlib import Path
 
 from qa.web._pw import PWContext
-from qa.web._two_copies import COPIES, KEPT, write_two_copies
+from qa.web._two_copies import COPIES, KEPT, SAVED_AGAIN, write_two_copies
 from qa.web._invariants import run_scan, set_row_decision
 from qa.web.testid_constants import (
     MAIN_LANG_TOGGLE,
@@ -152,7 +152,7 @@ def _best_is_locked_and_marked(
     """
     control = row_decision_testid(group_id, _EXPECTED_KEEPER)
     began = _collect(_get_manifest(base_url, db_path))
-    similar = [name for name, row in began.items() if row["action"] == "REVIEW_DUPLICATE"]
+    similar = [name for name in SAVED_AGAIN if began[name]["user_decision"] == ""]
     _click_lock(page, group_id, locked_victim)
     for name in similar:
         set_row_decision(page, row_decision_testid(group_id, name), "Delete")

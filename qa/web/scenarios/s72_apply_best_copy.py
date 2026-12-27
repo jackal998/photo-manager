@@ -107,6 +107,8 @@ def _assert_best_copy_applied(state: dict[str, dict], *, context: str) -> None:
         )
         expected = "delete" if name in COPIES else ""
         print(f"probe_status: s72 [{context}] {name} (action={r['action']!r}) = {r['user_decision']!r}")
+        if name == SAVED_AGAIN[0]:
+            assert r["action"] == "EXACT", f"[{context}] {name} is to look like a copy: {r}"
         assert r["user_decision"] == expected, (
             f"[{context}] {name} (action={r['action']!r}) expected "
             f"user_decision={expected!r}: only a proven copy goes. Got {r['user_decision']!r}."

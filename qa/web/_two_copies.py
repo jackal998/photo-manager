@@ -13,8 +13,8 @@ from pathlib import Path
 _NEAR_DUPS = Path(__file__).resolve().parents[2] / "qa" / "sandbox" / "near-duplicates"
 
 KEPT = "neardup_00_q95.jpg"
-COPIES = ("neardup_01_copy.jpg", "neardup_02_copy.jpg")
-SAVED_AGAIN = ("neardup_03_q72.jpg", "neardup_04_q65.jpg")
+COPIES = ("neardup_02_copy.jpg", "neardup_03_copy.jpg")
+SAVED_AGAIN = ("neardup_01_q88.jpg", "neardup_04_q65.jpg")  # the scan calls the first one EXACT
 
 
 def write_two_copies(tmpdir: str) -> str:
