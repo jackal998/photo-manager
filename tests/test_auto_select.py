@@ -924,6 +924,36 @@ class TestLiveVideoRule:
         assert "/b/IMG_1.MOV" not in deletes
 
 
+    @pytest.mark.parametrize("files", [
+        pytest.param({  # the score keeps the copy, and the scan's original has another clip
+            "/a/p.heic": (0.5, "", "photo", "live"), "/a/p.mov": (None, "", "longer clip", "live"),
+            "/b/p.heic": (0.9, "EXACT", "photo", "live"), "/b/p.mov": (None, "", "clip", "live"),
+        }, id="the original has another clip"),
+        pytest.param({  # neither is like the kept file; the one without a clip proves nothing
+            "/a/p.heic": (0.9, "", "photo", "live"),
+            "/b/p.heic": (0.6, "EXACT", "darker photo", "live"),
+            "/c/p.heic": (0.5, "EXACT", "darker photo", "live"), "/c/p.mov": (None, "", "clip", "live"),
+        }, id="of two unproven ones only the second has a clip"),
+        pytest.param({  # paired by the name; the clip beside the kept photo is itself a copy that goes
+            "/a/p.heic": (0.9, "", "photo", None), "/a/p.mov": (0.2, "EXACT", "clip", None),
+            "/b/p.heic": (0.5, "EXACT", "photo", None), "/b/p.mov": (0.3, "", "clip", None),
+        }, id="the clip beside the kept photo goes"),
+    ])
+    def test_no_photo_is_parted_from_its_only_clip(self, files):
+        """Catches: a photo goes because its picture stays, and its clip has no photo left."""
+        from core.services.auto_select import doubt_unproven_copies
+        from core.services.auto_select_rules import DEFAULT_RULES
+
+        rows = [
+            _File(path, "g1", score, action=action, source_hash=content, content_identifier=live, match_confidence="high",
+                  duplicate_of="/a/p.heic" if action else None)
+            for path, (score, action, content, live) in files.items()
+        ]
+        doubted = doubt_unproven_copies(rows, confirm_below="high", rules=DEFAULT_RULES)
+        deletes, _ = _live_plan(rows, DEFAULT_RULES)
+        assert not {path for path in deletes if path.endswith("heic")}
+        assert doubted, "nobody is asked to look"
+
     def test_a_clip_goes_only_when_the_same_clip_stays(self):
         """Catches: the photo of a copy goes and takes a clip with it that plays
         something else than the clip that stays."""

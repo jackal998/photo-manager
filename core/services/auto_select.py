@@ -485,13 +485,41 @@ def _fullest(files: list, clips: dict[str, list]) -> object:
 
 
 def _clips_beside(rows: list) -> dict[str, list]:
-    """The Live videos of each photo, by its path."""
+    """The Live videos of each photo, by its path. A video without a photo by its content
+    identifier goes by its name, in any group or none, when one of the two has no identifier.
+    That is a guess, and good enough here, where it only makes files stay."""
     by_path = {row.source_path: row for row in rows}
     clips: dict[str, list] = defaultdict(list)
-    for video, photos in live_photo_stills(rows).items():
+    paired = live_photo_stills(rows)
+    for video, photos in paired.items():
         for photo in photos:
             clips[photo].append(by_path[video])
+    alone: dict[str, list] = defaultdict(list)
+    for row in rows:
+        if is_video(row.source_path) and row.source_path not in paired:
+            alone[_path_without_suffix(row)].append(row)
+    if alone:
+        for row in rows:
+            if row.group_id is not None and not is_video(row.source_path):
+                for video in alone.get(_path_without_suffix(row), ()):
+                    if not (content_identifier(row) and content_identifier(video)):
+                        clips[row.source_path].append(video)
     return clips
+
+
+def _path_without_suffix(row: object) -> str:
+    return os.path.splitext(row.source_path)[0].casefold()
+
+
+def _has_the_clips(row: object, keeper: object, clips: dict[str, list], deletes: Collection[str]) -> bool:
+    """True when every clip of ``row`` is also beside ``keeper``, and stays there."""
+    return all(
+        any(
+            _same_picture(clip, own)
+            for own in clips.get(keeper.source_path, ()) if own.source_path not in deletes
+        )
+        for clip in clips.get(row.source_path, ())
+    )
 
 
 # What the scan said about a file as a copy of another one.
@@ -523,8 +551,9 @@ def _dated_or_same_bytes(row: object, keeper: object) -> bool:
     return bool(getattr(row, "shot_date", None)) or row.source_hash == keeper.source_hash
 
 
-def _without_a_twin(rows: list, deletes: set[str]) -> set[str]:
-    """Paths in ``deletes`` that no file staying in their group equals.
+def _without_a_twin(rows: list, deletes: set[str], clips: dict[str, list] | None = None) -> set[str]:
+    """Paths in ``deletes`` that no file staying in their group equals. With ``clips`` a
+    photo needs its clips beside that file too.
 
     Taking them out only adds files that stay, so what is left keeps its twin."""
     staying: dict[str, list] = defaultdict(list)
@@ -535,11 +564,14 @@ def _without_a_twin(rows: list, deletes: set[str]) -> set[str]:
         row.source_path
         for row in rows
         if row.source_path in deletes
-        and not any(_same_picture(row, kept) for kept in staying[row.group_id])
+        and not any(
+            _same_picture(row, kept) and _has_the_clips(row, kept, clips or {}, deletes)
+            for kept in staying[row.group_id]
+        )
     }
 
 
-def _one_of_each_picture(rows: list, unproven: set[str]) -> set[str]:
+def _one_of_each_picture(rows: list, unproven: set[str], clips: dict[str, list]) -> set[str]:
     """Paths in ``unproven`` without those that equal another one of them.
 
     None equals a file that stays, so all would stay, also two with the same bytes.
@@ -549,7 +581,10 @@ def _one_of_each_picture(rows: list, unproven: set[str]) -> set[str]:
         (row for row in rows if row.source_path in unproven),
         key=lambda row: (not row.shot_date, -row.score, row.source_path),
     ):
-        if not any(_same_picture(row, kept) for kept in staying[row.group_id]):
+        if not any(
+            _same_picture(row, kept) and _has_the_clips(row, kept, clips, ())
+            for kept in staying[row.group_id]
+        ):
             staying[row.group_id].append(row)
     return {row.source_path for group in staying.values() for row in group}
 
@@ -563,7 +598,9 @@ def doubt_unproven_copies(
 
     ``EXACT`` rests on reduced grey pictures and mean colours. Two colourings of
     one old photo pass that, and so does a file saved again at a lower quality:
-    the kept one may be the worse. At ``"low"`` a row is never marked and its group
+    the kept one may be the worse. A Live Photo whose clip is not also beside the file
+    that stays is not proven either, same bytes or not: the clip would be lost, or left
+    without its photo. At ``"low"`` a row is never marked and its group
     is one that needs a look. Nothing is doubted when the user lets similar photos be
     marked (B8 off at "medium"): an unproven copy is at least a similar photo."""
     if not rules.b8 and confirm_below == "medium":
@@ -572,11 +609,14 @@ def doubt_unproven_copies(
     # "Keep best" offers exact copies also when the scan may mark none (B3 off).
     rules = replace(rules, b3=True)
     base, _ = _aggressive_sets(rows, keepers, confirm_below=confirm_below, rules=rules)
-    unproven = _one_of_each_picture(rows, _without_a_twin(rows, base))
+    clips = _clips_beside(rows)
+    unproven = _one_of_each_picture(rows, _without_a_twin(rows, base, clips), clips)
     originals = {row.source_path: row for row in rows if row.source_path not in base}
     for row in rows:
         original = originals.get(getattr(row, "duplicate_of", None))
-        if row.source_path in keepers and original and not _same_picture(original, row):
+        if row.source_path in keepers and original and not (
+            _same_picture(original, row) and _has_the_clips(original, row, clips, base)
+        ):
             unproven.add(row.source_path)
     doubted = [r for r in rows if r.source_path in unproven and r.action == "EXACT"]
     for row in doubted:
@@ -614,7 +654,8 @@ def identical_to_keeper(
 
     ``keepers`` includes the keeper of every picture in a burst. A group that
     needs a look is left out: its original is the file the review compares
-    against. So is a Live video beside its photo, which only B6 may decide."""
+    against. So is a Live video beside its photo, which only B6 may decide, and a photo
+    whose clip is not also beside the file that stays."""
     originals = [
         row
         for row in rows
@@ -624,6 +665,7 @@ def identical_to_keeper(
         return set()
     needs_look = groups_needing_look(rows, confirm_below)
     live_videos = live_photo_stills(rows)
+    clips = _clips_beside(rows)
     kept_by_group: dict[str, list] = defaultdict(list)
     for row in rows:
         if row.group_id is not None and row.source_path in keepers:
@@ -634,7 +676,9 @@ def identical_to_keeper(
         if row.source_path not in live_videos
         and row.group_id not in needs_look
         and any(
-            _same_picture(row, kept) and _dated_or_same_bytes(row, kept)
+            _same_picture(row, kept)
+            and _dated_or_same_bytes(row, kept)
+            and _has_the_clips(row, kept, clips, ())
             for kept in kept_by_group.get(row.group_id, ())
         )
     }
@@ -652,7 +696,7 @@ def reduced_copy_candidates(rows: list) -> list[tuple]:
     Left out are videos, RAW files, and a photo with its own Live video, whose
     motion the kept file may lack."""
     keepers, _ = _protected_rows(rows, top_score_path_per_group(rows))
-    live_photos = {photo for photos in live_photo_stills(rows).values() for photo in photos}
+    live_photos = _clips_beside(rows)
     kept_by_group: dict[str, list] = defaultdict(list)
     for row in rows:
         if (
@@ -708,7 +752,7 @@ def same_pixels_candidates(rows: list, *, confirm_below: str) -> list[tuple]:
     let it mark files of a group that it leaves to the user without."""
     if confirm_below != "high":
         return []
-    live_photos = {photo for photos in live_photo_stills(rows).values() for photo in photos}
+    live_photos = _clips_beside(rows)
     pictures: dict[str, list] = defaultdict(list)
     for row in rows:
         if row.group_id is not None and row.score is not None:

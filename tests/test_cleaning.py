@@ -13,6 +13,7 @@ import time
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
+from PIL import Image
 import pytest
 
 from app.web.main import create_app
@@ -20,7 +21,7 @@ from core.app_service import cleaning
 from core.app_service.cancel_token import _CancelToken
 from core.app_service.dtos import ScanConfig
 from core.app_service.execute_service import execute_decisions
-from core.app_service.review_service import set_decisions, set_locks
+from core.app_service.review_service import load_review, set_decisions, set_locks
 from core.app_service.scan_runner import run_pipeline
 from core.services.auto_select import SMALLER_COPY_REASON, copies_of_kept
 from infrastructure import copies_facts, delete_service, deleted_places
@@ -28,8 +29,12 @@ from infrastructure.copies_facts import SAME_FILE, SAME_PHOTO, SMALLER, Copy
 from infrastructure.deleted_places import BIN, GONE, NAS_BIN, DriveBin, drive_bin
 from scanner.dedup import ManifestRow
 from scanner.manifest import write_manifest
+from tests.test_jpeg_live_identity import CID, _apple_note, _cid_entry
+from tests.test_movie_digest import MEDIA, _box, _movie, _packet
 from tests.test_other_shot import _photo
+from tests.test_picture_digest import XMP_HEAD, _segment
 from tests.test_scan_runner import _SpyBus
+from tests.test_written import _data, _keys
 
 
 class Shelf:
@@ -139,6 +144,84 @@ def test_a_scan_names_the_file_that_stays(tmp_path):
     ]
     assert found["looked_at"] == 3
     assert found["scanned"]["folders"] == [str(tmp_path)]
+
+
+def _simple_scan(folder: Path, **options) -> str:
+    out = folder / "list.sqlite"
+    run_pipeline(
+        ScanConfig(sources={"src": folder}, output_path=out,
+                   **{"auto_select_enabled": True, "auto_select_aggressive_delete": True, **options}),
+        _CancelToken(), _SpyBus(),
+    )
+    return str(out)
+
+
+def _live_photo(folder: Path, clip: bytes | None, *, by_name: bool = False) -> None:
+    """A photo with noise of its own, equal in every folder, and its Live video."""
+    folder.mkdir()
+    exif = Image.Exif()
+    exif[0x010F] = "Apple"
+    exif[0x8769] = {0x9003: "2024:06:12 20:38:00"} | ({} if by_name else {0x927C: _apple_note([_cid_entry()])})
+    picture = Image.effect_mandelbrot((640, 480), (-2.0, -1.2, 0.8, 1.2), 60).convert("RGB")
+    picture.save(folder / "IMG_1.jpg", "JPEG", quality=95, exif=exif.tobytes())
+    if clip is not None:
+        (folder / "IMG_1.mov").write_bytes(clip)
+
+
+def _clip(title: str = "", media: bytes = MEDIA, *, by_name: bool = False) -> bytes:
+    notes = [] if by_name else [("com.apple.quicktime.content.identifier", _data(CID))]
+    if title:
+        notes.append(("com.apple.quicktime.title", _data(title)))
+    return _movie(media, more=_box(b"meta", _keys(*notes)) if notes else b"")
+
+
+@pytest.mark.parametrize("auto_select", [True, False], ids=["auto-select on", "auto-select off"])
+@pytest.mark.parametrize(("kept_clip", "own_clip", "by_name", "goes"), [
+    pytest.param(_clip(), _clip(), False, True, id="the same clip"),
+    pytest.param(_clip(), _clip("first steps"), False, False, id="a clip with a title"),
+    pytest.param(_clip(), _clip(media=MEDIA + b"more of it"), False, False, id="a longer clip"),
+    pytest.param(None, _clip(), False, False, id="the kept photo has no clip"),
+    pytest.param(None, _clip(by_name=True), True, False, id="no clip, paired by the name"),
+])
+def test_a_live_photo_goes_only_when_its_clip_stays_too(tmp_path, kept_clip, own_clip, by_name, goes, auto_select):
+    """Catches: the photo is a byte copy, so it goes, and the only copy of its clip goes
+    with it or is left alone in its folder."""
+    _live_photo(tmp_path / "a", kept_clip, by_name=by_name)
+    _live_photo(tmp_path / "b", own_clip, by_name=by_name)
+    out = _simple_scan(tmp_path, auto_select_enabled=auto_select)
+    (group,) = load_review(out)["groups"]
+    rows = {Path(item["file_path"]).relative_to(tmp_path).as_posix(): item for item in group["items"]}
+    marked = {name for name, item in rows.items() if item["user_decision"] == "delete"}
+    offered = {
+        Path(one.copy.file_path).relative_to(tmp_path).as_posix()
+        for pair in (cleaning.find(out) or ([],))[0] for one in pair.with_clips
+    }
+    suggested = {name for name, item in rows.items() if item["suggestion"] == "delete"}
+    if goes:
+        assert len(suggested) == 1
+        assert marked == offered == ({f"{Path(*suggested).parent}/IMG_1.{end}" for end in ("jpg", "mov")} if auto_select else set())
+    else:
+        assert (marked, offered, suggested) == (set(), set(), set())
+        assert group["question"], "the user is asked to look"
+
+
+def test_a_copy_stays_when_the_user_has_deleted_the_file_that_proved_it(tmp_path, bin_folder):
+    """Two equal files hold the stars, the best file does not. One of the two proves the
+    other, and the user deletes that one himself between the scan and the clearing."""
+    for name, text in (("a.jpg", 'photoshop:Headline="a day out"'), ("b.jpg", 'xmp:Rating="5"')):
+        _photo(tmp_path / name, 1)
+        data = (tmp_path / name).read_bytes()
+        (tmp_path / name).write_bytes(data[:2] + _segment(0xE1, XMP_HEAD + _packet(text)) + data[2:])
+    shutil.copy(tmp_path / "b.jpg", tmp_path / "c.jpg")
+    out = _simple_scan(tmp_path)
+    ((pair,), _) = cleaning.find(out)
+    copy, proof = Path(pair.copy.file_path), Path(pair.stays.file_path)
+    assert {copy.name, proof.name} == {"b.jpg", "c.jpg"}
+    proof.unlink()
+    cleaning.clear(out, [str(tmp_path)], cleaning.Progress(out, 1), [str(copy)], ())
+    assert cleaning.overview(out)["last"]["left"] == {"staying_file_gone": 1}
+    assert copy.exists() and not list(bin_folder.iterdir())
+    assert cleaning.find(out)[0] == []
 
 
 def test_a_list_whose_scan_did_not_look_for_copies_offers_nothing(tmp_path):
