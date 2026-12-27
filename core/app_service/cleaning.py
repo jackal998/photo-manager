@@ -21,8 +21,8 @@ from core.app_service.review_service import set_decisions
 from core.models import PhotoRecord
 from infrastructure.app_data import app_data_root
 from infrastructure.copies_facts import (
-    SMALLER,
     Copy,
+    end_of_copies,
     open_to_read,
     read_cleared,
     read_copies,
@@ -44,6 +44,7 @@ ALREADY_GONE = "already_gone"
 NOT_ALLOWED = "not_allowed"
 STOPPED = "stopped"
 DECIDED = "decided"  # by the user, while it was clearing
+NO_RECORD = "no_record"  # in core/app_service/deleted_files.py
 LIST_CHANGED = "list_changed"
 # These need a new scan. Until then the file is not offered again.
 _FINAL = frozenset({STAYING_FILE_GONE, FILE_CHANGED, ALREADY_GONE})
@@ -104,7 +105,7 @@ def _pairs(
         is_kept = path in kept and path in here
         if path not in going and not is_kept:
             continue
-        end = _file_that_stays(path, copies, going)
+        end = end_of_copies(path, copies, going)
         stays = here.get(end[0]) if end else None
         if stays is not None and not _is_leaving(stays):
             found.append(Pair(here[path], stays, end[1], is_kept))
@@ -122,19 +123,6 @@ def _is_offered(record: PhotoRecord, copy: Copy) -> bool:
 
 def _is_leaving(record: PhotoRecord) -> bool:
     return record.user_decision == "delete" and not record.is_locked
-
-
-def _file_that_stays(path: str, copies: dict[str, Copy], going: set[str]) -> tuple[str, str] | None:
-    """The end of the chain, and why: a file may be a copy of one that is itself a smaller copy."""
-    why, seen = copies[path].why, {path}
-    path = copies[path].of
-    while path in going:
-        if path in seen:
-            return None
-        seen.add(path)
-        why = SMALLER if SMALLER in (why, copies[path].why) else why
-        path = copies[path].of
-    return path, why
 
 
 def _clips_of_staying_photos(list_path: str, leaving: set[str]) -> set[str]:
@@ -420,12 +408,18 @@ class _Clearing:
             after_each=self._after,
             should_stop=self._progress.stop.is_set,
             suggested=batch,
+            stays={path: (self._going[path].stays.file_path, self._going[path].why) for path in batch},
         )
         for path in result["missing"]:
             self._note(path, ALREADY_GONE)
-        by_user = {service.ROW_LOCKED_AFTER_GATE, service.ROW_OUTCOME_CHANGED, service.ROW_DECISION_CHANGED}
+        known = {
+            service.ROW_LOCKED_AFTER_GATE: DECIDED,
+            service.ROW_OUTCOME_CHANGED: DECIDED,
+            service.ROW_DECISION_CHANGED: DECIDED,
+            service.ROW_NOT_RECORDED: NO_RECORD,
+        }
         for path, reason in result["failed"]:
-            self._note(path, DECIDED if reason in by_user else NOT_ALLOWED)
+            self._note(path, known.get(reason, NOT_ALLOWED))
         self._take_marks_away(result["missing"])
 
     def _reason_to_leave(self, path: str) -> str | None:
@@ -484,7 +478,7 @@ class _Clearing:
     def _what_happened(self) -> dict[str, Any]:
         """``places`` holds all that went since the scan, the rest is about this time only."""
         before = read_cleared(self._list_path) or {}
-        left = Counter(reason if reason in _FINAL | {DECIDED} else NOT_ALLOWED for reason in self._reasons.values())
+        left = Counter(reason if reason in _FINAL | {DECIDED, NO_RECORD} else NOT_ALLOWED for reason in self._reasons.values())
         left[STOPPED] = len(self._going) - len(self._gone) - len(self._reasons)
         places = {drive: dict(place) for drive, place in before.get("places", {}).items()}
         for path in self._gone:

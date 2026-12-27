@@ -56,7 +56,7 @@ class Shelf:
             source_hash=hashlib.sha256(file.read_bytes()).hexdigest(),
             mtime=datetime.fromtimestamp(file.stat().st_mtime).isoformat(),
             phash=None, hamming_distance=None, duplicate_of=None, reason="", group_id="g",
-            file_size_bytes=len(name) * 10, score=0.5 if is_copy else 0.9,
+            file_size_bytes=file.stat().st_size, score=0.5 if is_copy else 0.9,
             content_identifier="live" if "live" in name else None,
         )
 

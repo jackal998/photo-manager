@@ -155,6 +155,7 @@ export const ENGLISH = {
   "web.simple.not_5": "You stopped before it was their turn",
   "web.simple.not_6": "You left out {name}",
   "web.simple.not_7": "You chose something else for it in the meantime",
+  "web.simple.not_8": "The app could not write down what it would delete, so it left this one alone",
   "web.simple.not_again": "Try {n} files again…",
   "web.simple.not_on": "Go on with {n} files…",
   "web.simple.start_n_one": "1 place chosen",

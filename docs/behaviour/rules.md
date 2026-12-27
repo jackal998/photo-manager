@@ -130,6 +130,13 @@ code decides it, and which test or scenario pins it.
 - **Pins:** `tests/test_web_execute_service.py::TestExecuteRecycleDefault::test_default_sends_delete_to_recycle_not_unlink`, `tests/test_web_execute_routes.py::TestExecuteRecycleDefault::test_body_without_recycle_key_recycles_each_file`, `tests/test_outcome_chokepoint.py::TestBE15FileDeletedButOutcomeWriteFails::test_deleted_file_with_failed_outcome_write_is_success_and_db_write_failed`, `tests/test_outcome_chokepoint.py::TestRecordDeleted::test_record_deleted_marks_the_row_deleted_and_clears_its_lock`, `frontend/src/store/useAppStore.test.ts::"executeDecisions sends recycle: true by default"`
 - **Status:** pinned
 
+### R-DELETE-2 — No file goes before it is written down, and that record is only ever added to
+
+- **Rule:** Before Execute or the simple cleanup deletes a file, a line with its path, size, content hash and dates, the kind of copy and the file that stays is in `history/deleted-files.jsonl` in the data folder of the app, and the disk has confirmed it. When it cannot be written, the file stays, and the page says why. What became of the file is added after it. A line without that means the app stopped in between. When the list does not know a file that stays, the record names none. No search, no other list and no clean-up of old files touches the record. The format is in [`docs/deleted-files.md`](../deleted-files.md).
+- **Owning code:** `core/app_service/deleted_files.py::DeletedFiles`, `core/app_service/execute_service.py::execute_decisions`
+- **Pins:** `tests/test_deleted_files.py::test_the_line_is_on_the_disk_before_the_file_goes`, `tests/test_deleted_files.py::test_a_file_stays_when_it_cannot_be_written_down`, `tests/test_deleted_files.py::test_what_did_not_go_is_told_from_what_did`, `tests/test_deleted_files.py::test_a_crash_leaves_a_line_and_the_next_run_can_go_on`, `tests/test_deleted_files.py::test_the_full_window_names_the_file_that_stays_only_when_it_is_known`, `tests/test_deleted_files.py::test_the_hash_is_that_of_the_file_that_went`, `tests/test_deleted_files.py::test_a_reader_finds_the_file_that_is_there_now`, `tests/test_deleted_files.py::test_the_cleanup_of_old_files_leaves_it_alone`
+- **Status:** pinned
+
 ## SCAN
 
 ### R-SCAN-1 — A new scan source row includes subfolders by default
@@ -420,7 +427,7 @@ code decides it, and which test or scenario pins it.
 ### R-CLEAN-1 — The simple way offers only files that the scan compared with the file that stays
 
 - **Rule:** A scan with auto-select and its delete marks writes down for every sure copy which file it was compared with, and why it is a copy: every byte is the same, the picture is the same, or it is a smaller version of it. Only such files are offered in the simple cleanup, each shown beside the file that stays. The clip of a Live Photo goes only with its photo: while a photo beside it stays, the clip is not offered. A file larger than the Recycle Bin of its disk is not offered either, because Windows deletes it for good. When the file that stays is itself a copy that goes, the one at the end of the chain is shown; a chain without an end offers nothing. A file whose mark the user took away, that is locked, or whose group the user decided is not offered. A mark that the user set in the full window is counted there and is never deleted from here. A list whose scan did not look for copies has no result. Photos that only look alike all stay.
-- **Owning code:** `core/services/auto_select.py::copies_of_kept`, `infrastructure/copies_facts.py::read_copies`, `core/app_service/cleaning.py::find`
+- **Owning code:** `core/services/auto_select.py::copies_of_kept`, `infrastructure/copies_facts.py::read_copies`, `core/app_service/cleaning.py::find`, `infrastructure/copies_facts.py::end_of_copies`
 - **Pins:** `tests/test_cleaning.py::test_a_scan_names_the_file_that_stays`, `tests/test_cleaning.py::test_a_list_whose_scan_did_not_look_for_copies_offers_nothing`, `tests/test_cleaning.py::test_the_copy_of_a_smaller_copy_shows_the_file_that_really_stays`, `tests/test_cleaning.py::test_what_the_user_said_in_the_full_view_stands`, `tests/test_cleaning.py::test_a_file_the_user_marked_by_hand_is_only_counted`, `tests/test_cleaning.py::test_two_files_that_name_each_other_both_stay`, `tests/test_cleaning.py::test_a_clip_stays_while_its_photo_stays`, `tests/test_cleaning.py::test_a_clip_of_two_photos_stays_with_the_one_that_was_kept`, `tests/test_cleaning.py::test_a_file_too_large_for_the_bin_is_not_offered`, `qa/web/scenarios/s91_simple_cleaning.py`
 - **Status:** pinned
 

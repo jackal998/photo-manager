@@ -971,6 +971,7 @@ web:
     # Why the clip of a Live Photo is in that list.
     reason:
       clip_photo_not_deleted: "A photo of this Live Photo stays, so its clip was kept too."
+      not_recorded: "The app could not write down what it would delete, so it left the file alone."
       clip_photo_not_recorded: "The photo of this Live Photo was deleted, but the list could not be updated. The next Execute will delete the clip."
     # Dialog chrome (web audit fix 5 — was hardcoded English).
     # "— Review" restored from Qt's execute_dialog.title (copy audit E6): the
@@ -1639,6 +1640,7 @@ web:
     not_5: "You stopped before it was their turn"
     not_6: "You left out {name}"
     not_7: "You chose something else for it in the meantime"
+    not_8: "The app could not write down what it would delete, so it left this one alone"
     not_again: "Try {n} files again…"
     not_on: "Go on with {n} files…"
     start_n_one: "1 place chosen"

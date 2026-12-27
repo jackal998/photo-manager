@@ -56,6 +56,17 @@ something untrue. Fixed, each with a test:
 
 Clearing 3,000 files takes 10 s, about 3 ms each, with files on a local disk.
 
+## No name is lost with a copy
+
+Measured by the local session on the real list: no picture, date or place is lost with a copy, but
+names and folders are, and for 2,256 photos the folder of a copy that goes says something that the
+other folder does not. Which name is "better" is not decided by the app. Every file that goes is
+written down instead, with the one that stays (`R-DELETE-2`, `docs/deleted-files.md`). It costs no
+time that can be measured: 3,000 files in 9.7 s, as before.
+
+What people wrote into a file, such as a rating or a caption, can still differ between the two.
+That becomes a rule of the scan, in a pull request of its own.
+
 ## Open
 
 - A NAS whose recycle bin was turned off but that still has its old `#recycle` folder is told as one

@@ -22,11 +22,12 @@ import os
 import shutil
 import sqlite3
 from pathlib import Path
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from typing import Any
 
 from loguru import logger
 
+from core.app_service.deleted_files import DeletedFiles
 from core.app_service.live_clips import ClipsOfExecute
 from core.app_service.lock_gate import (
     LockVerdict,
@@ -45,6 +46,7 @@ from infrastructure.manifest_repository import DecisionWrite, DeleteSession, Man
 ROW_LOCKED_AFTER_GATE = "locked after the gate: not deleted, lock kept"
 ROW_OUTCOME_CHANGED = "dismissed or handled after the gate: not deleted"
 ROW_DECISION_CHANGED = "no longer marked delete: not deleted"
+ROW_NOT_RECORDED = "not_recorded"
 
 
 def _require_manifest(manifest_path: str) -> None:
@@ -277,6 +279,7 @@ def execute_decisions(
     after_each: Callable[[str, bool], None] | None = None,
     should_stop: Callable[[], bool] = lambda: False,
     suggested: Collection[str] = (),
+    stays: Mapping[str, tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Execute all decided rows in the manifest.
 
@@ -307,6 +310,8 @@ def execute_decisions(
             that follow as they are; they are in no list of the answer.
         suggested: Files that go without a delete mark in the list: the user agreed to
             them elsewhere. A mark written before would outlive a stop or a crash.
+        stays: For the record of deleted files: the file that stays in place of each, and
+            why the first is a copy. None takes what the scan wrote down.
 
     Returns:
         Dict with keys: success_paths, failed, ignored, missing, log_path,
@@ -381,18 +386,24 @@ def execute_decisions(
     db_write_failed: list[str] = []
     # R-REVIEW-7: a clip goes after the photos of its Live Photo, and only with them.
     clips = ClipsOfExecute(manifest_path, [*safe_delete_paths, *failed])
+    order = clips.after_their_photos(safe_delete_paths)
 
     def told(paths: Iterable[str]) -> Iterable[str]:
-        """``paths``, with ``after_each`` called once the loop is done with each."""
+        """``paths``; the record and ``after_each`` hear of each when the loop is done with it."""
         for path in paths:
             if should_stop():
                 return
             yield path
+            is_deleted = bool(success_paths) and success_paths[-1] == path
+            record.ended(path, None if is_deleted else failed.get(path, "missing"))
             if after_each is not None:
-                after_each(path, bool(success_paths) and success_paths[-1] == path)
+                after_each(path, is_deleted)
 
-    with repo.delete_session(manifest_path, verb="execute_delete") as session:
-        for path in told(clips.after_their_photos(safe_delete_paths)):
+    with (
+        repo.delete_session(manifest_path, verb="execute_delete") as session,
+        DeletedFiles(manifest_path, order, stays) as record,
+    ):
+        for path in told(order):
             if not os.path.exists(path):
                 missing[path] = None
                 logger.warning("File not found, skipping delete: {}", path)
@@ -407,6 +418,8 @@ def execute_decisions(
             )
             if skip_reason is None and reason_to_leave is not None:
                 skip_reason = reason_to_leave(path)
+            if skip_reason is None and not record.is_written(path):
+                skip_reason = ROW_NOT_RECORDED
             if skip_reason is not None:
                 failed[path] = skip_reason
                 logger.warning("Skipped delete of {}: {}", path, skip_reason)

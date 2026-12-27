@@ -6,7 +6,7 @@ from the list: two screenshots that differ in the clock look the same there.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
@@ -72,6 +72,20 @@ def read_copies(list_path: str) -> dict[str, Copy] | None:
             return None
         rows = conn.execute("SELECT path, of, why, is_marked FROM copies").fetchall()
     return {path: Copy(path, of, why, bool(marked)) for path, of, why, marked in rows}
+
+
+def end_of_copies(path: str, copies: Mapping[str, Copy], leaving: Collection[str]) -> tuple[str, str] | None:
+    """The file that stays in place of ``path``, and why: a file may be a copy of one that is
+    itself a copy that goes. None when no such file is known."""
+    why, seen = copies[path].why, {path}
+    path = copies[path].of
+    while path in leaving:
+        if path in seen or path not in copies:
+            return None
+        seen.add(path)
+        why = SMALLER if SMALLER in (why, copies[path].why) else why
+        path = copies[path].of
+    return path, why
 
 
 def read_kept(list_path: Path | str) -> set[str]:
