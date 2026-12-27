@@ -53,15 +53,17 @@ def test_one_dot_that_differs(tmp_path):
 
 
 def test_the_same_values_shown_in_another_way(photo, tmp_path):
-    """An app that drops or adds a colour profile, the Adobe RGB mark, or the rotation."""
+    """An app that drops or adds a colour profile, a colour space, or the rotation."""
     profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
-    turned, adobe = Image.Exif(), Image.Exif()
+    turned, adobe, unnamed = Image.Exif(), Image.Exif(), Image.Exif()
+    unnamed[0x8769] = {0xA001: 65535}
     turned[0x0112] = 6
     adobe[0x8769] = {0xA005: {1: "R03"}}
     others = [
         _again(tmp_path / "profile.jpg", icc_profile=profile),
         _again(tmp_path / "turned.jpg", turned),
         _again(tmp_path / "adobe.jpg", adobe),
+        _again(tmp_path / "unnamed.jpg", unnamed),
     ]
     with Image.open(others[2]) as image:
         assert image.getexif().get_ifd(0xA005)[1] == "R03", "the mark was not written"
@@ -70,11 +72,37 @@ def test_the_same_values_shown_in_another_way(photo, tmp_path):
         assert not show_the_same(other, photo), other.name
 
 
-def test_a_copy_that_holds_a_motion_clip(photo, tmp_path):
-    copy = _again(tmp_path / "c.jpg")
-    copy.write_bytes(copy.read_bytes() + b"\0\0\0\x18ftypmp42")
+def test_the_same_look_named_in_another_way(photo, tmp_path):
+    """No colour space means sRGB, and no orientation means upright."""
+    plain = Image.Exif()
+    plain[0x0112] = 1
+    plain[0x8769] = {0xA001: 1}
+    copy = _again(tmp_path / "c.jpg", plain)
+    assert show_the_same(photo, copy) and show_the_same(copy, photo)
+
+
+def _xmp(properties: str) -> bytes:
+    return (
+        '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+        f'<rdf:Description {properties}/></rdf:RDF></x:xmpmeta>'
+    ).encode()
+
+
+@pytest.mark.parametrize("more", [
+    {"xmp": _xmp('xmlns:G="http://ns.google.com/photos/1.0/panorama/" G:ProjectionType="equirectangular"')},
+    {"xmp": _xmp('xmlns:c="http://ns.adobe.com/camera-raw-settings/1.0/" c:Exposure2012="+1.00"')},
+    {"extra": b"\xff\xe1\x00\x29http://ns.adobe.com/xmp/extension/\0abcd"},
+], ids=["a 360 degree photo", "edits of Lightroom", "a second picture in XMP"])
+def test_what_only_one_file_holds_beside_the_picture(photo, tmp_path, more):
+    """Catches: the photo that opens as a 360 degree view goes for a flat one."""
+    copy = _again(tmp_path / "c.jpg", **more)
     assert not show_the_same(photo, copy)
     assert show_the_same(copy, photo), "the kept file may hold more"
+
+
+def test_a_title_is_no_loss(photo, tmp_path):
+    copy = _again(tmp_path / "c.jpg", xmp=_xmp('xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="3"'))
+    assert show_the_same(photo, copy)
 
 
 def test_files_that_cannot_be_compared(photo, tmp_path):

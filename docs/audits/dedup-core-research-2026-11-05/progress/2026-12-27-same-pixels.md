@@ -6,8 +6,9 @@ and cannot prove it, so the group asks for a look.
 ## What was built
 
 The scan decodes such a pair and compares every pixel. Only equal pixels pass, with the same
-way of storing them, the same orientation and the same colour profile. The kept file must
-hold every date, place and maker note of the other. Then it does not matter which of the
+way of storing them, the same orientation and the same colours. The kept file must hold
+every date, place and maker note of the other, and all that hangs on the picture, such as
+the mark of a 360 degree photo. Then it does not matter which of the
 two came first: nothing is lost with either.
 
 On the real list of 40,241 files, replayed from the stored facts of the scan:
