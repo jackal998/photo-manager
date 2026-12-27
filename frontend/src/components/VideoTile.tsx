@@ -38,6 +38,8 @@ export interface VideoTileProps {
   row: FileRow;
   /** Fill the space given and show the whole picture; the name stands elsewhere. */
   isWhole?: boolean;
+  /** Words for the play sign; it is then a button that the keyboard reaches. */
+  playLabel?: string;
   "data-testid"?: string;
 }
 
@@ -48,6 +50,7 @@ export interface VideoTileProps {
 export function VideoTile({
   row,
   isWhole = false,
+  playLabel,
   "data-testid": testId,
 }: VideoTileProps): React.ReactElement {
   const { register, unregister } = useGroupMedia();
@@ -163,12 +166,18 @@ export function VideoTile({
               onError={() => setPosterFailed(true)}
             />
           )}
-          <span
-            className="text-white text-3xl opacity-80 pointer-events-none"
-            aria-label="Play video"
-          >
-            ▶
-          </span>
+          {playLabel === undefined ? (
+            <span
+              className="text-white text-3xl opacity-80 pointer-events-none"
+              aria-label="Play video"
+            >
+              ▶
+            </span>
+          ) : (
+            <button type="button" className="bt relative">
+              ▶ {playLabel}
+            </button>
+          )}
         </div>
       ) : videoFailed ? (
         // Terminal failure state — both original and transcode streams failed.

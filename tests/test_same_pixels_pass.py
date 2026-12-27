@@ -98,6 +98,7 @@ class TestWhatIsWrittenDown:
         call_same_pixels(original, better)
         assert (better.action, better.match_confidence) == ("", None)
         assert (original.action, original.reason) == ("REVIEW_DUPLICATE", SAME_PIXELS_REASON)
+        assert (better.copy_of, original.copy_of) == (None, "/better.jpg")
 
     def test_a_copy_leaves_the_kept_file_as_it_is(self):
         kept, copy = replace(KEPT, reason="unique"), replace(COPY)

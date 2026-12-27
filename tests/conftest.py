@@ -256,7 +256,7 @@ def pw_empty_state_page():  # type: ignore[return]  # -> Page | None via skip
        (factory mode) on 127.0.0.1:<port>.
     3. Polls ``GET /api/health`` for up to 8 s; skips with a clear message
        if the server never comes up.
-    4. Launches Chromium headless via sync_playwright; navigates to ``/``.
+    4. Launches Chromium headless via sync_playwright; navigates to ``/?all``.
     5. Waits for ``[data-testid='main-status-bar']`` (the always-present
        footer element) to confirm the React shell has hydrated.
     6. Yields the ``Page`` for probe tests to inspect.
@@ -357,8 +357,8 @@ def pw_empty_state_page():  # type: ignore[return]  # -> Page | None via skip
         context = browser.new_context(base_url=base_url)
         page = context.new_page()
 
-        # Navigate and wait for the app shell to hydrate.
-        page.goto("/")
+        # Navigate and wait for the app shell to hydrate. "/" opens the simple cleanup.
+        page.goto("/?all")
         try:
             page.wait_for_selector("[data-testid='main-status-bar']", timeout=15_000)
             # Also wait for main-empty-state, which renders in the same

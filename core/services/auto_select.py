@@ -35,6 +35,7 @@ from typing import Collection, Iterable
 
 from core.services.auto_select_rules import LEGACY_RULES, RuleToggles
 from core.services.live_photo import content_identifier, live_photo_stills
+from infrastructure.copies_facts import SAME_FILE, SAME_PHOTO, SMALLER, Copy
 from scanner.facts import held_by
 from scanner.media import RAW_EXTENSIONS, is_video
 
@@ -631,6 +632,35 @@ def call_same_pixels(copy: object, kept: object) -> None:
         kept.action = "" if kept.shot_date else copy.action
         kept.reason, kept.match_confidence = "", None
     copy.action, copy.reason, copy.match_confidence = "REVIEW_DUPLICATE", SAME_PIXELS_REASON, "medium"
+    copy.copy_of = kept.source_path
+
+
+def copies_of_kept(rows: list, deletes: Collection[str]) -> list[Copy]:
+    """Each file that is a sure copy, with the file that it is one of.
+
+    That is every file in ``deletes`` that equals one that stays, and every file that a
+    look at both pictures named (``copy_of``), which the scan only suggests."""
+    staying: dict[str, list] = defaultdict(list)
+    for row in rows:
+        if row.group_id is not None and row.source_path not in deletes:
+            staying[row.group_id].append(row)
+    found = []
+    for row in rows:
+        if row.source_path in deletes:
+            twins = [kept for kept in staying[row.group_id] if _same_picture(row, kept)]
+            if twins:
+                kept = min(twins, key=lambda one: _twin_order(row, one))
+                same = row.source_hash and row.source_hash == kept.source_hash
+                found.append(Copy(row.source_path, kept.source_path, SAME_FILE if same else SAME_PHOTO))
+        elif row.copy_of and row.reason in _LOOKED_AT_REASONS:
+            why = SMALLER if row.reason == SMALLER_COPY_REASON else SAME_PHOTO
+            found.append(Copy(row.source_path, row.copy_of, why, is_marked=False))
+    return found
+
+
+def _twin_order(row: object, kept: object) -> tuple:
+    """The same bytes first, then a file that is not itself suggested to go, then the best."""
+    return (kept.source_hash != row.source_hash, bool(kept.copy_of), -(kept.score or 0), kept.source_path)
 
 
 def _delete_blocker(

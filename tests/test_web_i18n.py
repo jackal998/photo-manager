@@ -10,6 +10,7 @@ Each test guards a specific failure mode:
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
+import pytest
 
 from app.web.main import create_app
 
@@ -187,26 +188,31 @@ def test_patch_settings_accepts_ui_locale(tmp_path) -> None:
     assert resp.status_code != 400, f"ui.locale was rejected by the allowlist: {resp.json()}"
 
 
-def test_decide_view_falls_back_to_the_same_english() -> None:
-    """The texts in the code of "Decide one by one" equal web.decide in en.yml, and the few
-    of the list that it says too equal theirs.
-
-    Real failure mode: a text is corrected in one place only, and the view says
-    something else for as long as (or whenever) the catalog is not loaded."""
+def _english_in_code(area: str) -> dict[str, str]:
     import json
-    import re
     from pathlib import Path
+    import re
 
-    source = Path(__file__).parents[1] / "frontend/src/lib/decide/english.ts"
+    source = Path(__file__).parents[1] / f"frontend/src/lib/{area}/english.ts"
     pairs = re.findall(
         r'^\s*("web\.[^"]+"):\s*("(?:[^"\\]|\\.)*"),$',
         source.read_text(encoding="utf-8"),
         re.MULTILINE,
     )
-    in_code = {json.loads(key): json.loads(value) for key, value in pairs}
+    return {json.loads(key): json.loads(value) for key, value in pairs}
+
+
+@pytest.mark.parametrize("area", ["decide", "simple"])
+def test_the_code_falls_back_to_the_same_english(area: str) -> None:
+    """The texts in the code of "Decide one by one" and of the simple way equal those in
+    en.yml, and the few of the list that they say too equal theirs.
+
+    Real failure mode: a text is corrected in one place only, and the view says
+    something else for as long as (or whenever) the catalog is not loaded."""
+    in_code = _english_in_code(area)
     in_catalog = {
         key: value
         for key, value in _client().get("/api/i18n/en").json()["strings"].items()
-        if key.startswith("web.decide.") or key in in_code
+        if key.startswith(f"web.{area}.") or key in in_code
     }
     assert in_code == in_catalog

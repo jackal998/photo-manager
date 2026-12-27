@@ -1583,8 +1583,13 @@ def decide_and_write(
         keepers = stamped
         non_keepers = deletes or None
 
-    from core.services.auto_select import call_other_shots_similar
+    from core.services.auto_select import call_other_shots_similar, copies_of_kept
 
+    copies = (
+        copies_of_kept(rows, non_keepers or ())
+        if config.auto_select_enabled and config.auto_select_aggressive_delete
+        else None
+    )
     other_shots = call_other_shots_similar(rows, non_keepers or ())
     if other_shots:
         bus.log(
@@ -1636,6 +1641,8 @@ def decide_and_write(
             non_keepers_for_delete=non_keepers,
             grouping=grouping,
             two_shots=two_shots,
+            copies=copies,
+            folders=[str(folder) for folder in config.sources.values()],
         )
 
     # --- 4.8: which photos the review need not ask about, as something moved in them ---

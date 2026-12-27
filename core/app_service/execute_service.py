@@ -22,11 +22,12 @@ import os
 import shutil
 import sqlite3
 from pathlib import Path
-from collections.abc import Collection
+from collections.abc import Callable, Collection, Iterable, Mapping
 from typing import Any
 
 from loguru import logger
 
+from core.app_service.deleted_files import DeletedFiles
 from core.app_service.live_clips import ClipsOfExecute
 from core.app_service.lock_gate import (
     LockVerdict,
@@ -45,6 +46,7 @@ from infrastructure.manifest_repository import DecisionWrite, DeleteSession, Man
 ROW_LOCKED_AFTER_GATE = "locked after the gate: not deleted, lock kept"
 ROW_OUTCOME_CHANGED = "dismissed or handled after the gate: not deleted"
 ROW_DECISION_CHANGED = "no longer marked delete: not deleted"
+ROW_NOT_RECORDED = "not_recorded"
 
 
 def _require_manifest(manifest_path: str) -> None:
@@ -83,6 +85,7 @@ def _under_roots(paths: Collection[str], allowed_roots: list[str], verb: str) ->
 def _load_decided_rows(
     manifest_path: str,
     scope_paths: list[str] | None,
+    suggested: Collection[str] = (),
 ) -> tuple[list[str], list[str], list[str], list[str]]:
     """Return (delete_paths, ignore_paths, locked_delete_paths, locked_ignore_paths).
 
@@ -102,6 +105,7 @@ def _load_decided_rows(
         manifest_path: Absolute path to the manifest sqlite.
         scope_paths: Optional whitelist of paths to restrict the query to.
             None means all decided rows.
+        suggested: Paths without a decision that count as decided 'delete'.
 
     Returns:
         Four lists:
@@ -124,7 +128,7 @@ def _load_decided_rows(
                 GROUP BY group_id
                 HAVING COUNT(*) >= 2
             ) reviewed ON m.group_id = reviewed.group_id
-            WHERE m.outcome = '' AND m.user_decision IN ('delete', 'ignore')
+            WHERE m.outcome = '' AND COALESCE(m.user_decision, '') IN ('delete', 'ignore', '')
             """
         ).fetchall()
     finally:
@@ -140,7 +144,7 @@ def _load_decided_rows(
     for source_path, user_decision, is_locked_val in rows:
         if scope_set is not None and source_path not in scope_set:
             continue
-        if user_decision == "delete":
+        if user_decision == "delete" or (not user_decision and source_path in suggested):
             if is_locked_val:
                 locked_delete_paths.append(source_path)
             else:
@@ -225,7 +229,7 @@ def _transition_outcome(
 
 
 def _recheck_reason(
-    session: DeleteSession, path: str, confirmed: frozenset[str]
+    session: DeleteSession, path: str, confirmed: frozenset[str], suggested: Collection[str] = ()
 ) -> str | None:
     """Why ``path`` must not be deleted now, or None when it may be (A9, D6).
 
@@ -234,7 +238,7 @@ def _recheck_reason(
     is one the user has since given another decision (#1028).
     """
     states = session.row_states(path)
-    if all(decision != "delete" for _, _, decision in states):
+    if not any(decision == "delete" or (not decision and path in suggested) for _, _, decision in states):
         return ROW_DECISION_CHANGED
     for is_locked, outcome, _ in states:
         if outcome != "":
@@ -271,6 +275,11 @@ def execute_decisions(
     confirmed_locked: Collection[str] = (),
     allowed_roots: list[str] | None = None,
     shown_state: int | None = None,
+    reason_to_leave: Callable[[str], str | None] | None = None,
+    after_each: Callable[[str, bool], None] | None = None,
+    should_stop: Callable[[], bool] = lambda: False,
+    suggested: Collection[str] = (),
+    stays: Mapping[str, tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Execute all decided rows in the manifest.
 
@@ -293,6 +302,16 @@ def execute_decisions(
         shown_state: ``review_view.list_state`` of the list the user agreed to.
             When the manifest holds another one (another window marked a file, a
             save failed), nothing is deleted. None skips the check.
+        reason_to_leave: Asked for each file right before it would be deleted. A text
+            leaves the file alone and is its reason in ``failed``.
+        after_each: Told of each file to delete when it is done with, and whether it
+            was deleted.
+        should_stop: Asked before each file to delete. True leaves this one and all
+            that follow as they are; they are in no list of the answer.
+        suggested: Files that go without a delete mark in the list: the user agreed to
+            them elsewhere. A mark written before would outlive a stop or a crash.
+        stays: For the record of deleted files: the file that stays in place of each, and
+            why the first is a copy. None takes what the scan wrote down.
 
     Returns:
         Dict with keys: success_paths, failed, ignored, missing, log_path,
@@ -315,7 +334,7 @@ def execute_decisions(
         ignore_paths,
         locked_delete_paths,
         locked_ignore_paths,
-    ) = _load_decided_rows(manifest_path, scope_paths)
+    ) = _load_decided_rows(manifest_path, scope_paths, frozenset(suggested))
 
     # --- Path-safety filter (#985: BEFORE the lock gate) -----------------
     # Check every candidate source_path against allowed_roots BEFORE the lock
@@ -367,9 +386,24 @@ def execute_decisions(
     db_write_failed: list[str] = []
     # R-REVIEW-7: a clip goes after the photos of its Live Photo, and only with them.
     clips = ClipsOfExecute(manifest_path, [*safe_delete_paths, *failed])
+    order = clips.after_their_photos(safe_delete_paths)
 
-    with repo.delete_session(manifest_path, verb="execute_delete") as session:
-        for path in clips.after_their_photos(safe_delete_paths):
+    def told(paths: Iterable[str]) -> Iterable[str]:
+        """``paths``; the record and ``after_each`` hear of each when the loop is done with it."""
+        for path in paths:
+            if should_stop():
+                return
+            yield path
+            is_deleted = bool(success_paths) and success_paths[-1] == path
+            record.ended(path, None if is_deleted else failed.get(path, "missing"))
+            if after_each is not None:
+                after_each(path, is_deleted)
+
+    with (
+        repo.delete_session(manifest_path, verb="execute_delete") as session,
+        DeletedFiles(manifest_path, order, stays) as record,
+    ):
+        for path in told(order):
             if not os.path.exists(path):
                 missing[path] = None
                 logger.warning("File not found, skipping delete: {}", path)
@@ -379,9 +413,13 @@ def execute_decisions(
 
             # A9 (D6): re-check the row's lock, outcome and decision right before its
             # file call. A row changed after the gate is left alone and reported.
-            skip_reason = _recheck_reason(session, path, confirmed) or clips.reason_to_stay(
+            skip_reason = _recheck_reason(session, path, confirmed, suggested) or clips.reason_to_stay(
                 path, failed, missing, db_write_failed
             )
+            if skip_reason is None and reason_to_leave is not None:
+                skip_reason = reason_to_leave(path)
+            if skip_reason is None and not record.is_written(path):
+                skip_reason = ROW_NOT_RECORDED
             if skip_reason is not None:
                 failed[path] = skip_reason
                 logger.warning("Skipped delete of {}: {}", path, skip_reason)

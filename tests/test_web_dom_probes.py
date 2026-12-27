@@ -539,7 +539,7 @@ def test_shell_testids_present(pw_empty_state_page: "object") -> None:  # type: 
     """Verify that all required shell testids render in the no-manifest empty state.
 
     Uses the session-scoped ``pw_empty_state_page`` fixture which launches a
-    real uvicorn server, opens Chromium headless, and navigates to ``/``.
+    real uvicorn server, opens Chromium headless, and navigates to ``/?all``.
 
     Failure message lists the *missing* testids so the engineer knows exactly
     which element is absent, rather than having to dig through a long set diff.

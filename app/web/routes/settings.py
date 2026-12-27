@@ -67,11 +67,21 @@ _WEB_SETTINGS_KEYS: tuple[str, ...] = (
     # The keys panel of "Decide one by one" opens by itself once; the view sets
     # this when the user closes it. The server never reads it.
     "ui.decide_view.keys_seen",
+    # The places ticked last time in the simple way, and the folders added there:
+    # {"chosen": [path, ...], "added": [path, ...]}. Only the page reads it.
+    "simple.places",
 )
 
 def _validate_switch(value: object) -> None:
     if not isinstance(value, bool):
         raise ValueError("expected true or false")
+
+
+def _validate_places(value: object) -> None:
+    if not isinstance(value, dict) or set(value) != {"chosen", "added"}:
+        raise ValueError("expected chosen and added")
+    if not all(isinstance(paths, list) and all(isinstance(p, str) for p in paths) for paths in value.values()):
+        raise ValueError("expected lists of paths")
 
 
 # Served in place of None when the key has never been written. The cloud-
@@ -90,6 +100,7 @@ _WEB_SETTINGS_VALIDATORS: dict[str, Callable[[object], None]] = {
     "scan.auto_select.rules": validate_rule_toggles,
     "scan.burst_grouping": validate_burst_grouping,
     "ui.decide_view.keys_seen": _validate_switch,
+    "simple.places": _validate_places,
 }
 
 

@@ -188,6 +188,24 @@ is metric gaming, not engineering — see the testing rules in
 Launch with `run.bat`; the window that opens is the app. Everything below
 happens inside it.
 
+### The short way — clear the copies
+
+The app opens on this page. It needs no settings.
+
+1. Tick where to look (Pictures is ticked) and press **Start looking**.
+2. The page says how much space you can free and how many files can go. Only
+   proven copies are counted, and one of each stays. Photos that merely look
+   alike all stay. Nothing is deleted yet.
+3. *(Optional)* **See what would go** shows what goes beside what stays. Press
+   **Keep this one too** for any you want to keep.
+4. Press **Clear N files…** and confirm. The question says for each drive where
+   the files go: a network drive or a USB stick may have no Recycle Bin.
+5. Empty the Recycle Bin when you are happy with the result. Only then is the
+   space free.
+
+**All tools**, at the top right, opens the full window that the steps below
+describe. **‹ Simple cleanup** in its menu bar leads back.
+
 ### Step 1 — Scan sources
 
 The toolbar's **Scan** button — or **File › Scan Sources…** — opens the scan
