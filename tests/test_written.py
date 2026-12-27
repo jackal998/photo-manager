@@ -5,8 +5,10 @@ exiftool, ffmpeg and Pillow wrote.
 """
 from __future__ import annotations
 
+import hashlib
 import io
 import struct
+import time
 import zlib
 from pathlib import Path
 
@@ -28,7 +30,7 @@ SPACES = {
     "Iptc4xmpExt": "http://iptc.org/std/Iptc4xmpExt/2008-02-29/", "mwg-rs": "http://www.metadataworkinggroup.com/schemas/regions/",
     "stArea": "http://ns.adobe.com/xmp/sType/Area#", "MP": "http://ns.microsoft.com/photo/1.2/",
     "MPRI": "http://ns.microsoft.com/photo/1.2/t/RegionInfo#", "MPReg": "http://ns.microsoft.com/photo/1.2/t/Region#",
-    "xmpNote": "http://ns.adobe.com/xmp/note/",
+    "xmpNote": "http://ns.adobe.com/xmp/note/", "Iptc4xmpCore": "http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/",
 }
 
 
@@ -70,8 +72,9 @@ def bag(name: str, *values: str, kind: str = "Bag") -> str:
     return f"<{name}><rdf:{kind}>{entries}</rdf:{kind}></{name}>"
 
 
-def iptc(*fields: tuple[int, str]) -> bytes:
-    block = b"".join(b"\x1c\x02" + struct.pack(">BH", number, len(text.encode())) + text.encode() for number, text in fields)
+def iptc(*fields: tuple[int, str | bytes]) -> bytes:
+    texts = [(number, text.encode() if isinstance(text, str) else text) for number, text in fields]
+    block = b"".join(b"\x1c\x02" + struct.pack(">BH", number, len(text)) + text for number, text in texts)
     return jpeg(_segment(0xED, PHOTOSHOP + _resource(0x0404, block)))
 
 
@@ -91,7 +94,26 @@ def faces(*people: tuple[str, float]) -> str:
     )
 
 
+def region(name: str, x: float, more: str = "") -> str:
+    """One of the regions the IPTC defines."""
+    named = bag("Iptc4xmpExt:Name", name, kind="Alt") if name else ""
+    return (
+        f'<Iptc4xmpExt:ImageRegion><rdf:Bag><rdf:li rdf:parseType="Resource">{named}<Iptc4xmpExt:RegionBoundary '
+        f'Iptc4xmpExt:rbShape="rectangle" Iptc4xmpExt:rbX="{x}" Iptc4xmpExt:rbY="0.3" Iptc4xmpExt:rbW="0.2" Iptc4xmpExt:rbH="0.2"/>'
+        f"{more}</rdf:li></rdf:Bag></Iptc4xmpExt:ImageRegion>"
+    )
+
+
+def round_face(name: str, size: float) -> str:
+    return (
+        f'<mwg-rs:Regions><mwg-rs:RegionList><rdf:Bag><rdf:li mwg-rs:Name="{name}"><mwg-rs:Area stArea:x="0.5" '
+        f'stArea:y="0.4" stArea:d="{size}"/></rdf:li></rdf:Bag></mwg-rs:RegionList></mwg-rs:Regions>'
+    )
+
+
 AUTUMN = "京都 的 秋天"
+# An EXIF block without a field for the picture; the part on the thumbnail has a caption.
+THUMBNAIL = b"Exif\0\0" + struct.pack(">2sHIHIHHHIII", b"MM", 42, 8, 0, 14, 1, 270, 2, 7, 32, 0) + b"autumn\0"
 
 
 @pytest.mark.parametrize("files", [
@@ -109,9 +131,14 @@ AUTUMN = "京都 的 秋天"
     [exif({33432: "(c) Anna"}), iptc((116, "(c) Anna")), xmp(bag("dc:rights", "(c) Anna", kind="Alt"))],
     [xmp(faces(("Anna", 0.5), ("", 0.9))), xmp(
         "<MP:RegionInfo><rdf:Description><MPRI:Regions><rdf:Bag><rdf:li MPReg:Rectangle='0.4, 0.3, 0.2, 0.2' "
-        "MPReg:PersonDisplayName='Anna'/></rdf:Bag></MPRI:Regions></rdf:Description></MP:RegionInfo>")],
+        "MPReg:PersonDisplayName='Anna'/></rdf:Bag></MPRI:Regions></rdf:Description></MP:RegionInfo>"),
+     xmp(region("Anna", 0.4))],
+    [exif({}, {42038: "autumn"}), exif({270: "autumn"}), exif({270: b"\xff\xfe" + "autumn".encode("utf-16-le")}),
+     exif({270: "autumn".encode("utf-16-le")}), exif({}, {37510: b"UNICODE\0\xfe\xff" + "autumn".encode("utf-16-be")})],
+    [iptc((122, "Anna")), xmp("<photoshop:CaptionWriter>Anna</photoshop:CaptionWriter>")],
+    [iptc((115, "an agency")), xmp("<photoshop:Source>an agency</photoshop:Source>")],
 ], ids=["five stars", "three stars", "a caption", "a comment in the other byte order", "keywords", "a keyword below another",
-        "two authors", "the owner", "a face"])
+        "two authors", "the owner", "a face", "a title in UTF-16", "who wrote the caption", "the source"])
 def test_the_same_in_another_field_is_not_lost(files):
     """Catches: a copy that Explorer, Lightroom or digiKam wrote in its own fields never goes."""
     found = [_facts(data) for data in files]
@@ -133,15 +160,25 @@ def test_the_same_in_another_field_is_not_lost(files):
     exif({}, {37510: b"ASCII\0\0\0a comment"}),
     exif({}, {37510: b"\0" * 8 + b"a comment"}),
     exif({}, {42032: "Anna"}),
+    exif({}, {42039: "Anna"}), exif({}, {42040: "Anna"}), exif({269: "autumn"}), exif({285: "autumn"}), exif({50898: "autumn"}),
+    exif({}, {65000: "Anna"}),
+    exif({700: b"<x:xmpmeta/>"}), exif({33723: b"\x1c\x02\x78\0\1a"}), exif({34377: b"8BIM"}),
+    jpeg(_segment(0xE1, THUMBNAIL)),
     exif({315: "Anna"}),
     exif({33432: "Anna\0Bob"}),
     iptc((5, "autumn")), iptc((105, "autumn")), iptc((15, "TRV")), iptc((20, "travel")), iptc((110, "an agency")),
+    iptc((85, "a photographer")), iptc((118, "a phone number")), iptc((121, "autumn")), iptc((230, "autumn")), iptc((255, "trip")),
     xmp("<photoshop:Headline>autumn</photoshop:Headline>"),
     xmp("<photoshop:Credit>an agency</photoshop:Credit>"),
     xmp("<tiff:Artist>Anna</tiff:Artist>"),
     xmp(bag("xmpRights:UsageTerms", "ask first", kind="Alt")),
     xmp(bag("Iptc4xmpExt:PersonInImage", "Anna")),
     xmp(bag("Iptc4xmpExt:Event", "a wedding", kind="Alt")),
+    xmp(bag("Iptc4xmpExt:OrganisationInImageName", "a club")),
+    xmp("<Iptc4xmpCore:CreatorContactInfo Iptc4xmpCore:CiAdrRegion='Tyrol'/>"),
+    xmp(region("", 0.4, bag("dc:description", "autumn", kind="Alt"))),
+    xmp(region("", 0.4, bag("Iptc4xmpExt:PersonInImage", "Anna"))),
+    xmp(faces(("", 0.5)).replace('mwg-rs:Type="Face"', 'mwg-rs:Type="Face" mwg-rs:Description="autumn"')),
     xmp(faces(("Anna", 0.5))),
     jpeg(_segment(0xFE, b"a comment")),
 ])
@@ -158,9 +195,14 @@ def test_what_somebody_wrote_is_lost_with_the_file(file):
     (xmp(bag("dc:creator", "Anna", kind="Seq")), xmp(bag("dc:subject", "Anna"))),
     (xmp(faces(("Anna", 0.5))), xmp(bag("Iptc4xmpExt:PersonInImage", "Anna"))),
     (xmp(faces(("Anna", 0.5), ("Bob", 0.2))), xmp(faces(("Anna", 0.2), ("Bob", 0.5)))),
+    (xmp(region("Anna", 0.4)), xmp(region("Anna", 0.1))),
+    (xmp(round_face("Anna", 0.1)), xmp(round_face("Anna", 0.3))),
+    (jpeg(_segment(0xFE, "dog in 2012".encode("utf-16-le"))), jpeg(_segment(0xFE, "god in 2210".encode("utf-16-le")))),
+    (iptc((120, "あ".encode("shift_jis"))), iptc((120, "ｅ".encode("shift_jis")))),
     (xmp("<digiKam:PickLabel>3</digiKam:PickLabel>"), xmp("<digiKam:ColorLabel>3</digiKam:ColorLabel>")),
     (exif({270: "a" * 200 + "b"}), exif({270: "a" * 200 + "c"})),
 ], ids=["another rating", "one keyword less", "who made it is no keyword", "a name without its face", "the names changed places",
+        "another place in the picture", "another size", "the same letters in UTF-16", "half a letter looks like a space",
         "a pick is no colour", "a long text that ends otherwise"])
 def test_something_else_does_not_stand_in_for_it(going, kept):
     assert not held_by(_facts(kept), _facts(going))
@@ -182,10 +224,42 @@ def test_nothing_was_written(file):
     assert _facts(file) == frozenset()
 
 
-def test_a_text_that_cannot_be_read_leaves_no_fingerprint():
+@pytest.mark.parametrize("fields", [
+    [(270, 2, 20, 9_999)],
+    [(tag, 2, 60, 8) for tag in (269, 270, 285, 315, 33432)],
+], ids=["cut off", "all in the same bytes"])
+def test_a_text_that_cannot_be_read_leaves_no_fingerprint(fields):
     """What is lost with the file is then not known. The picture still counts as one."""
-    block = struct.pack(">2sHIH", b"MM", 42, 8, 1) + struct.pack(">HHII", 270, 2, 20, 9_999) + bytes(4)
+    block = struct.pack(">2sHIH", b"MM", 42, 8, len(fields)) + b"".join(struct.pack(">HHII", *field) for field in fields) + bytes(4)
     assert _read(jpeg(_segment(0xE1, b"Exif\0\0" + block))) is None
+
+
+def _with_blocks(kind: str, *blocks: bytes) -> bytes:
+    if kind == "JPEG":
+        return jpeg(*(_segment(0xE1, block) for block in blocks))
+    data = _saved(Image.new("RGB", (8, 8)), kind, **({"exif": blocks[-1]} if kind == "WEBP" else {}))
+    if kind == "WEBP":  # the file says that it holds none
+        return data[:20] + bytes((data[20] & ~8,)) + data[21:]
+    return data[:33] + b"".join(_chunk(b"eXIf", block[6:]) for block in blocks) + data[33:]
+
+
+@pytest.mark.parametrize("kind", ["JPEG", "PNG", "WEBP"])
+def test_an_exif_block_that_is_not_read_must_be_in_both(kind):
+    """Catches: Keep best deletes the small copy that holds the rating in its second block."""
+    camera, rated = Image.Exif(), Image.Exif()
+    camera[271], rated[18246] = "Maker", 5
+    kept = _facts(_with_blocks(kind, camera.tobytes(), camera.tobytes()))
+    for blocks in ((camera, rated), (camera, rated, camera), (rated, camera)):
+        going, same = (_facts(_with_blocks(kind, *(block.tobytes() for block in blocks))) for _ in "ab")
+        assert held_by(same, going)
+        if kind != "WEBP" or blocks[-1] is rated:  # there only one is written
+            assert not held_by(kept, going)
+
+
+def test_a_file_with_very_many_places_has_no_fingerprint():
+    """Keywords may be many. Dates and places are compared one by one."""
+    assert len(_facts(xmp(bag("dc:subject", *map(str, range(500)))))) == 500
+    assert _read(xmp(bag("Iptc4xmpExt:LocationShownCity", *map(str, range(101))))) is None
 
 
 def test_a_note_that_the_rest_stands_elsewhere_counts():
@@ -198,6 +272,9 @@ def test_a_note_that_the_rest_stands_elsewhere_counts():
     (_chunk(b"zTXt", b"Author\0\0" + zlib.compress(b"Anna")), {("creator", "Anna")}),
     (_chunk(b"iTXt", b"Comment\0\0\0\0\0" + AUTUMN.encode()), {("words", AUTUMN)}),
     (_chunk(b"iTXt", b"Copyright\0\1\0\0\0" + zlib.compress(b"Anna")), {("rights", "Anna")}),
+    (_chunk(b"zTXt", b"Comment\0\0" + zlib.compress(b"a" * 70_000)),
+     {("words", hashlib.sha256(b"\0" + zlib.compress(b"a" * 70_000)).hexdigest())}),
+    (_chunk(b"zTXt", b"Comment\0\0damaged"), {("words", hashlib.sha256(b"\0damaged").hexdigest())}),
     (_chunk(b"tEXt", b"Software\0a program"), set()),
     (_chunk(b"tEXt", b"date:modify\x002024-01-01"), set()),
 ])
@@ -218,6 +295,15 @@ def test_a_raw_file_says_the_same_as_a_photo():
 
 def _data(text: str | bytes, kind: int = 1) -> bytes:
     return _box(b"data", struct.pack(">II", kind, 0), text if isinstance(text, bytes) else text.encode())
+
+
+def _named(name: str, value: bytes) -> bytes:
+    """A note with a name of its own, as iTunes and Music apps write it."""
+    return _box(b"----", _box(b"mean", bytes(4), b"com.example"), _box(b"name", bytes(4), name.encode()), value)
+
+
+def _list(*entries: bytes) -> bytes:
+    return _box(b"meta", bytes(4), _box(b"hdlr", bytes(24)), _box(b"ilst", *entries))
 
 
 def _keys(*entries: tuple[str, bytes]) -> bytes:
@@ -245,8 +331,17 @@ def _xtra(name: str, kind: int, *values: bytes) -> bytes:
      {("rating", 5.0), ("keyword", "trip"), ("keyword", "Kyoto")}),
     ({"place": _box(b"titl", bytes(4), b"\x15\xc7", AUTUMN.encode() + b"\0") + _box(b"kywd", bytes(4), b"\x15\xc7\x02", b"\x05trip\0\x06Kyoto\0")},
      {("words", AUTUMN), ("keyword", "trip"), ("keyword", "Kyoto")}),
+    ({"place": _list(_box(b"auth", _data("Anna")), _box(b"perf", _data("Bob")), _box(b"\xa9pub", _data("Eve")), _box(b"sdes", _data("autumn")),
+                     _named("RATING", _data("80")), _named("Lyrics", _data("la la")))},
+     {("creator", "Anna"), ("person", "Bob"), ("creator", "Eve"), ("words", "autumn"), ("rating", 4.0), ("words", "la la")}),
+    ({"place": _list(_box(b"rate", _data("100")))}, {("rating", 5.0)}),
+    ({"place": _box(b"\xa9com", _data("Anna"))}, {("creator", "Anna")}),
+    ({"place": _box(b"urat", bytes(7), b"\4") + _box(b"titl", bytes(4), b"\x15\xc7\xfe\xff", AUTUMN.encode("utf-16-be") + b"\0\0")},
+     {("rating", 4.0), ("words", AUTUMN)}),
+    ({"place": _box(b"titl", b"\1\0\0\0", b"autumn")}, {("words", hashlib.sha256(b"\1\0\0\0autumn").hexdigest())}),
     ({"place": _packet('xmp:Rating="4"', 'photoshop:Headline="autumn"')}, {("rating", 4.0), ("words", "autumn")}),
-], ids=["QuickTime", "iTunes and ffmpeg", "an iPhone", "Windows Explorer", "a mobile phone", "the XMP text of a photo"])
+], ids=["QuickTime", "iTunes and ffmpeg", "an iPhone", "Windows Explorer", "a mobile phone", "a list with other names", "a list with a rating", "a box in the box", "a phone with a rating",
+        "a version nobody knows", "the XMP text of a photo"])
 def test_what_somebody_wrote_into_a_video_is_lost_with_it(notes, found):
     full, bare = _digest(_movie(date=0, **notes)), _digest(_movie(date=0))
     assert full.content == bare.content
@@ -264,9 +359,33 @@ def test_two_boxes_of_notes_are_both_read():
     struct.pack(">I4s", 999, b"\xa9nam") + b"cut off",
     _box(b"\xa9nam", struct.pack(">HH", 99, 0) + b"autumn"),
     _box(b"Xtra", struct.pack(">II", 60, 5) + b"Title" + struct.pack(">IIH", 1, 4, 8) + bytes(40)),
-], ids=["a damaged box", "a text that is too long", "a damaged value"])
+    _box(b"Xtra", struct.pack(">II", 20, 5) + b"Title" + struct.pack(">IIH", 1, 26, 8) + bytes(40)),
+    bytes(4) + _box(b"\xa9nam", struct.pack(">HH", 6, 0) + b"autumn"),
+], ids=["a damaged box", "a text that is too long", "a damaged value", "a value longer than its entry", "a text behind the end"])
 def test_a_video_whose_notes_cannot_be_read_has_no_fingerprint(notes):
     assert _digest(_movie(place=notes)) is None
+
+
+def test_notes_in_notes_in_notes_are_not_followed_for_ever():
+    notes = _box(b"\xa9nam", struct.pack(">HH", 6, 0) + b"autumn")
+    for _ in range(300):
+        notes = _box(b"meta", bytes(4), _box(b"hdlr", bytes(24)), notes)
+    assert _digest(_movie(place=notes)) is None
+
+
+@pytest.mark.parametrize("size", [1, 4])
+def test_the_time_to_read_grows_only_with_the_file(size):
+    """Catches: a file of one megabyte that keeps a scan busy for a minute."""
+    count = size * 5_000
+    long_name = _box(b"keys", struct.pack(">II", 0, 1), _box(b"mdta", b"a" * count * 8))
+    movie = _movie(date=0, more=_box(b"meta", _box(b"hdlr", bytes(24)), long_name, _box(b"ilst", struct.pack(">II", 8, 1) * count)))
+    text = _chunk(b"zTXt", b"Comment\0\0" + zlib.compress(b"a " * 32_000, 9))
+    picture = _saved(Image.new("RGB", (8, 8)), "PNG")
+    picture = picture[:-12] + text * count + picture[-12:]
+    start = time.perf_counter()
+    assert _digest(movie) is not None
+    assert picture_digest(picture) is not None
+    assert time.perf_counter() - start < 2
 
 
 # --- A whole scan ----------------------------------------------------------

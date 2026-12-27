@@ -2,8 +2,9 @@
 
 A fingerprint says that two files show the same picture whatever their metadata
 says. Before one of them goes, every date and every place in it, and all that people
-wrote into it (:mod:`scanner.written`), must also be in the one that stays. "Has a date, has a place" is not enough: a phone may hand out a copy
-whose coordinates are zero, and a tool may write a date into one file only.
+wrote into it (:mod:`scanner.written`), must also be in the one that stays. "Has a date,
+has a place" is not enough: a phone may hand out a copy whose coordinates are zero, and a
+tool may write a date into one file only.
 
 What may be lost is named here (when a file was last changed, and the like). Every
 other field with a date or a place in its name counts. A value this module cannot
@@ -28,7 +29,7 @@ Fact = tuple[str, "float | str"]
 
 # A file names a few dates and places, and some dozen keywords. Comparing many thousands
 # would take minutes.
-FACTS_MAX = 1000
+PLACES_MAX, FACTS_MAX = 100, 1000
 
 
 class Fingerprint(NamedTuple):
@@ -38,6 +39,12 @@ class Fingerprint(NamedTuple):
     facts: frozenset[Fact]
 
 
+def fingerprint(content: bytes, facts: set[Fact]) -> Fingerprint:
+    if len(facts) > FACTS_MAX or sum(kind in _PLACES for kind, _ in facts) > PLACES_MAX:
+        raise ValueError("too many facts")
+    return Fingerprint(content, frozenset(facts))
+
+
 EXIF_DATES = frozenset({36867, 36868})
 # Latitude, longitude, and the day the satellites gave.
 EXIF_PLACE = frozenset({2, 4, 29})
@@ -45,6 +52,7 @@ EXIF_PLACE = frozenset({2, 4, 29})
 _PLACE_TOLERANCE = 0.0005
 # One tool writes local time, the next one UTC: zones are quarters of an hour apart.
 _MEASURED = frozenset({"date", "lat", "lon"})  # all others must be equal
+_PLACES = _MEASURED | {"text"}
 _ZONE, _ZONE_MAX, _ROUNDING = 900, 14 * 3600, 2
 _DATE = re.compile(r"(\d{4})[-:/.](\d\d)[-:/.](\d\d)[T ](\d\d):(\d\d)(?::(\d\d))?")
 _NOTHING = re.compile(r"[\s\0:0/.TZ+-]*")

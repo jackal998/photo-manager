@@ -19,7 +19,7 @@ from bisect import bisect_right
 from collections.abc import Callable, Iterator
 from itertools import accumulate
 
-from scanner.facts import FACTS_MAX, Fact, Fingerprint, video_facts
+from scanner.facts import Fact, Fingerprint, fingerprint, video_facts
 from scanner.picture_digest import xmp_all_facts
 from scanner.written import movie_written
 
@@ -105,13 +105,11 @@ class MovieDigest:
             notes = [*((_NOTES, bytes(body)) for body in self._notes), *notes]
             facts = {fact for kind, body in notes for fact in movie_written(kind, body)}
             facts.update(_noted(b"".join(body for _, body in notes), created))
-            if len(facts) > FACTS_MAX:
-                raise ValueError("too many facts")
+            return fingerprint(self._data.digest(), facts)
         except Exception:  # pylint: disable=broad-exception-caught  # noqa: BLE001
             # Deliberately broad, as in ``picture_digest``. The fingerprint is an
             # extra: a damaged video keeps its SHA-256 and stays in the scan.
             return None
-        return Fingerprint(self._data.digest(), frozenset(facts))
 
     def _read_head(self, view: memoryview) -> memoryview:
         wanted = 16 if self._head[:4] == b"\0\0\0\1" else 8
