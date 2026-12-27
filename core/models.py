@@ -78,6 +78,9 @@ class PhotoRecord:
     content_group_id: str | None = None
     # SHA-256 of the file's bytes; None when the scan could not read the file.
     source_hash: str | None = None
+    # The ``source_hash`` of every photo that this one is another shot than, as a comparison
+    # of the pictures found (scanner/two_shots.py).
+    other_shots: frozenset[str] = frozenset()
     # Apple ContentIdentifier: a Live Photo's still and video carry the same one.
     content_identifier: str | None = None
     # A video whose photo (same folder, same ContentIdentifier) was skipped: the photo

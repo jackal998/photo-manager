@@ -19,6 +19,7 @@ from datetime import datetime
 from typing import Any
 
 from core.services.auto_select import best_copy_plan, row_confidence_level
+from core.services import group_question
 from core.services.group_question import has_other_moments, is_settled_by, least_sure, open_files
 from scanner.dedup import BURST_PREFIX
 from scanner.media import is_video as _is_video
@@ -306,6 +307,21 @@ def _live_captures(items: list[Any]) -> set[str]:
     return {capture for capture, video in kinds if video and (capture, False) in kinds}
 
 
+def _live_clips(items: list[Any], captures: set[str]) -> set[str]:
+    """The videos of these Live Photos. They go with their photo."""
+    return {
+        record.file_path
+        for record in (items if captures else ())
+        if record.content_identifier in captures and _is_video(record.file_path)
+    }
+
+
+def pairs_in_question(items: list[Any]) -> list[tuple[Any, Any]]:
+    """``group_question.pairs_in_question`` for a group as the review shows it."""
+    deletes = {path for path, what in _suggestions(items).items() if what == "delete"}
+    return group_question.pairs_in_question(items, deletes, _live_clips(items, _live_captures(items)))
+
+
 def file_state(record: Any) -> dict[str, Any]:
     """The mark and the lock of one file, as a window shows them."""
     return {
@@ -358,11 +374,7 @@ def serialize_groups(groups: list[Any]) -> list[dict[str, Any]]:
         ref_gone = _measured_ref_gone(ref)
         live_captures = _live_captures(items_list)
         deletes = {path for path, what in suggestions.items() if what == "delete"}
-        live_clips = {
-            record.file_path
-            for record in (items_list if live_captures else ())
-            if record.content_identifier in live_captures and _is_video(record.file_path)
-        }
+        live_clips = _live_clips(items_list, live_captures)
 
         file_rows = [
             _build_file_row(
