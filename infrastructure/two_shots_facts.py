@@ -98,6 +98,16 @@ class TwoShotsMemory:
 
     def _open(self) -> sqlite3.Connection:
         self._path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            return self._connected()
+        except sqlite3.OperationalError:  # in use by another scan, or the disk is full
+            raise
+        except sqlite3.DatabaseError as error:
+            logger.warning("The answers of earlier scans are damaged and start anew: {}", error)
+            self._path.unlink()
+            return self._connected()
+
+    def _connected(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self._path)
         try:
             conn.execute(_CREATE_ANSWERS)

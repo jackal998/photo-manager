@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
+import tempfile
+import time
 
 from PIL import Image, ImageEnhance
 import pytest
@@ -16,10 +18,13 @@ from core.app_service.cancel_token import _CancelToken
 from core.app_service.dtos import ScanConfig
 from core.app_service.review_view import serialize_groups
 from core.app_service.scan_runner import run_pipeline
+from core.app_service.two_shots_pass import find_two_shots, open_questions
 from core.models import PhotoGroup
 from infrastructure.list_settings import GROUPING_WAYS, LOOK_ALIKES_AND_BURSTS
 from infrastructure.manifest_repository import ManifestRepository
 from infrastructure.two_shots_facts import TwoShotsMemory
+from scanner.dedup import ManifestRow
+from scanner.manifest import write_manifest
 from tests.test_scan_runner import _SpyBus
 from qa.web._two_shots import scene
 
@@ -126,8 +131,61 @@ def test_a_photo_that_cannot_be_read_now_is_asked_about_and_tried_again(photos, 
     assert _groups(photos)[0]["question"] is None
 
 
+def test_a_failure_of_this_step_does_not_cost_the_scan(photos, monkeypatch):
+    """The temporary folder is full or closed to the app; the list goes elsewhere."""
+    def full(*args, **kwargs):
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", full)
+    assert _scan(photos).finished_paths == [str(_list(photos))]
+    assert _groups(photos)[0]["question"] is not None
+
+
 def test_a_damaged_file_of_answers_does_not_stop_the_scan(photos, app_data):
     app_data.mkdir()
     (app_data / "two_shots.sqlite").write_bytes(b"no database" * 200)
     _scan(photos)
     assert _groups(photos)[0]["question"] is None
+    assert list(TwoShotsMemory().read().values()) == [True]  # it is a good file again
+
+
+def _list_of(folder: Path, *groups: list[str]) -> Path:
+    """A list with these groups of similar photos without a date. The files do not exist."""
+    rows = [
+        ManifestRow(
+            source_path=str(folder / name), source_label="s", source_hash=name, phash=None,
+            action="REVIEW_DUPLICATE" if place else "", hamming_distance=None, duplicate_of=None, reason="",
+            group_id=f"g{number}", score=0.9 - place / 1000, file_size_bytes=1,
+            match_confidence="medium" if place else None, mtime="2026-04-01T10:00:00",
+        )
+        for number, names in enumerate(groups)
+        for place, name in enumerate(names)
+    ]
+    write_manifest(rows, folder / "made.sqlite")
+    return folder / "made.sqlite"
+
+
+def test_a_large_group_is_left_to_the_user_at_once(tmp_path):
+    """Frames of a video, or photos from a messenger: hundreds may look alike."""
+    started = time.monotonic()
+    large = [f"{number}.jpg" for number in range(150)]
+    assert open_questions(_list_of(tmp_path, large)) == []
+    assert time.monotonic() - started < 5
+    assert len(open_questions(_list_of(tmp_path, large[:4]))) == 1
+
+
+@pytest.mark.parametrize("other", ["b.dng", "b.tif", "b.mp4"])
+def test_a_group_with_a_file_that_was_not_measured_is_not_compared(tmp_path, other):
+    assert open_questions(_list_of(tmp_path, ["a.jpg", other])) == []
+
+
+def test_after_cancel_no_other_photo_is_opened(tmp_path, monkeypatch):
+    questions = open_questions(_list_of(tmp_path, *([f"{n}a.jpg", f"{n}b.jpg"] for n in range(40))))
+    assert len(questions) == 40
+    cancel, compared = _CancelToken(), []
+    monkeypatch.setattr(two_shots_pass, "Photo", lambda path: path)
+    monkeypatch.setattr(
+        two_shots_pass, "are_two_shots", lambda one, other: compared.append(one) or cancel.request() or True
+    )
+    find_two_shots(questions, cancelled=cancel)
+    assert 1 <= len(compared) <= two_shots_pass._WORKERS

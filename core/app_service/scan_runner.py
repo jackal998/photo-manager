@@ -23,7 +23,7 @@ from core.app_service.cancel_token import _CancelToken, _SharedCancelFlag
 from core.app_service.dtos import ScanConfig
 from core.app_service.events import ScanProgressBus
 from core.app_service.thumbnail_handover import KeepThumbnail, hand_over_thumbnails
-from core.app_service.two_shots_pass import Memory, find_two_shots
+from core.app_service.two_shots_pass import Memory, find_two_shots, open_questions
 from scanner.grey_store import GreyBytes, GreySigStore, StoredGreySig
 from scanner.thumb_store import ThumbBytes, ThumbStore
 
@@ -1656,13 +1656,19 @@ def _find_two_shots(
         return set()
     tracker = _StageTracker(STAGE_TWO_SHOTS)
     _emit_stage(bus, tracker, 0, 0, force=True)
-    with tempfile.TemporaryDirectory(prefix="photo-manager-list-", ignore_cleanup_errors=True) as folder:
-        draft = Path(folder) / "list.sqlite"
-        write_list(draft)
+    try:
+        with tempfile.TemporaryDirectory(prefix="photo-manager-list-", ignore_cleanup_errors=True) as folder:
+            draft = Path(folder) / "list.sqlite"
+            write_list(draft)
+            questions = open_questions(draft)
         found = find_two_shots(
-            draft, answers, cancel_token,
+            questions, answers, cancel_token,
             lambda done, total: _emit_stage(bus, tracker, done, total),
         )
+    except Exception as error:  # noqa: BLE001  (hours of scanning must not be lost for this)
+        logger.exception("Two shots: not compared: {}", error)
+        bus.log("Two shots: the similar photos could not be compared; the review asks about them.")
+        return set()
     if found.groups:
         bus.log(
             f"Two shots: something moved between the photos of {found.settled:,} of"

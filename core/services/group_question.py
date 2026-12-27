@@ -134,15 +134,15 @@ def pairs_in_question(
 ) -> list[tuple[Any, Any]]:
     """The pairs of files that must all be two shots for this group to ask nothing.
 
-    Empty when nothing is open, when the suggestion answers it all, and when no comparison
-    can: for a file that the scan calls a copy, or that is alone with its question."""
+    Empty when nothing is open, and when no comparison ends the question: a copy that "Keep
+    best" would mark, or that the scan calls one, or a file that is alone with it."""
     open_levels = open_files(records, deletes, live_clips)
-    if not open_levels or is_settled_by(deletes, open_levels):
+    if any(path in deletes for path in open_levels):
         return []
     beside = _staying(records, deletes, live_clips)
     pairs: list[tuple[Any, Any]] = []
     for record in records:
-        if record.file_path not in open_levels or record.file_path in deletes:
+        if record.file_path not in open_levels:
             continue
         others = list(_same_moment(record, beside[record.content_group_id]))
         if record.action == "EXACT" or not others:

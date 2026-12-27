@@ -192,6 +192,16 @@ def test_two_shots_do_not_change_what_keep_best_marks():
         assert [row["suggestion"] for row in group["items"]] == ["keep", None, "delete"]
 
 
+def test_a_group_with_a_copy_to_mark_is_left_to_the_user():
+    """Its question stays whatever moved. Without this, a comparison would only put the
+    group on the screen where one Enter marks the copies of a page."""
+    copy = _similar("s.jpg", None, reason=SMALLER_COPY_REASON, match_confidence="medium")
+    unsure = _similar("b.jpg", None)
+    [group] = serialize_groups([PhotoGroup(group_number=1, items=[BEST, unsure, copy])])
+    assert [row["suggestion"] for row in group["items"]] == ["keep", None, "delete"]
+    assert pairs_in_question([BEST, unsure, copy], {copy.file_path}) == []
+
+
 def test_only_pairs_that_the_dates_leave_open_are_compared():
     dated, undated = _similar("b.jpg", LATER), _similar("c.jpg", None)
     pairs = pairs_in_question([BEST, dated, undated], ())

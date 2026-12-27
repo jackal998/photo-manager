@@ -27,7 +27,7 @@ from pathlib import Path
 import numpy as np
 from loguru import logger
 from numpy.lib.stride_tricks import sliding_window_view
-from PIL import Image
+from PIL import Image, ImageChops
 from scipy.ndimage import affine_transform, gaussian_filter, maximum_filter, uniform_filter
 
 import scanner.hasher  # noqa: F401  (makes Pillow able to open HEIC)
@@ -48,6 +48,7 @@ _STILL_MAX = 0.5  # share of the detailed blocks that are the same in place
 _LONG, _COARSE, _STILL_LONG = 1024, 128, 512
 _HALF, _REACH = 12, 8  # half a part, and how far around it is looked for
 _SIDE = 2 * _HALF + 1
+_AT_ITS_END = [255 if value >= 250 or value <= 5 else 0 for value in range(256)]
 
 
 class _CannotTell(Exception):
@@ -73,12 +74,14 @@ class Photo:
         """Raises what Pillow raises when the file cannot be read or decoded."""
         with Image.open(path) as image:
             turn_upright(image)
-            picture = image.convert("RGB")
-        colours = np.asarray(picture)
-        full = ((colours >= 250) | (colours <= 5)).any(2)
-        self.grey = picture.convert("L")
-        whole = _Picture(self.grey, Image.fromarray(full.astype("u1") * 255))
-        scale = _LONG / max(picture.size)
+            # A photo of a new phone has 50 to 200 million pixels: no copy that is not needed.
+            picture = image if image.mode == "RGB" else image.convert("RGB")
+            self.grey = picture.convert("L")
+            full = picture.getchannel("R").point(_AT_ITS_END)
+            for colour in "GB":
+                full = ImageChops.lighter(full, picture.getchannel(colour).point(_AT_ITS_END))
+        whole = _Picture(self.grey, full)
+        scale = _LONG / max(self.grey.size)
         self.reduced = whole if scale >= 1 else whole.scaled(scale)
 
 
