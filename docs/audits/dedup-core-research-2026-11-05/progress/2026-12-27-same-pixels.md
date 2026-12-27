@@ -11,13 +11,14 @@ every date, place and maker note of the other, and all that hangs on the picture
 the mark of a 360 degree photo. Then it does not matter which of the
 two came first: nothing is lost with either.
 
-On the real list of 40,241 files, replayed from the stored facts of the scan:
+On the real list of 40,241 files, replayed from the stored facts of the scan. A replay opens no
+photo, so the hints on 152 smaller copies were added from the list of the real scan:
 
 | | before | after |
 |---|---|---|
 | groups to look at, stricter way / wider way | 618 / 589 | 618 / 589 |
-| of these settled by the suggestion | 0 | 10 |
-| suggested deletes | 10,208 | 10,218 |
+| of these settled by the suggestion | 144 / 134 | 154 / 144 |
+| suggested deletes | 10,360 | 10,370 |
 | suggestions that are gone | | 0 |
 
 The step asks about 60 pairs and takes about 2 seconds of the scan.
