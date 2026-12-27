@@ -28,6 +28,7 @@ UI and the automatic version triggered here:
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import replace
 from itertools import groupby, pairwise
 import math
 import os
@@ -568,6 +569,8 @@ def doubt_unproven_copies(
     if not rules.b8 and confirm_below == "medium":
         return set()
     keepers = top_score_path_per_group(rows)
+    # "Keep best" offers exact copies also when the scan may mark none (B3 off).
+    rules = replace(rules, b3=True)
     base, _ = _aggressive_sets(rows, keepers, confirm_below=confirm_below, rules=rules)
     unproven = _one_of_each_picture(rows, _without_a_twin(rows, base))
     originals = {row.source_path: row for row in rows if row.source_path not in base}

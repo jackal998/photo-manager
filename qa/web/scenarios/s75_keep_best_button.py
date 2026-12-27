@@ -28,15 +28,13 @@ button, none of which a unit test can settle:
   4. **It never leaves a group without a file (R-REVIEW-8).** With the best copy marked
      for delete and locked, the button writes nothing, and the status bar says why.
 
-Fixture: qa/sandbox/near-duplicates/ (5 JPEGs, one group), the fixture of
-s72/s73/s74, with the q80 file replaced by a byte copy of the q88 one: Keep best
-marks only copies (R-REVIEW-9), and this scenario needs two of them.
+Fixture: qa/web/_two_copies.py (5 JPEGs, one group). Keep best marks only copies of the
+kept file (R-REVIEW-9), and this scenario needs two of them.
 """
 from __future__ import annotations
 
 import json
 import os
-import shutil
 import tempfile
 import urllib.error
 import urllib.parse
@@ -44,6 +42,7 @@ import urllib.request
 from pathlib import Path
 
 from qa.web._pw import PWContext
+from qa.web._two_copies import COPIES, KEPT, write_two_copies
 from qa.web._invariants import run_scan, set_row_decision
 from qa.web.testid_constants import (
     MAIN_LANG_TOGGLE,
@@ -56,21 +55,7 @@ from qa.web.testid_constants import (
     row_lock_testid,
 )
 
-_REPO = Path(__file__).resolve().parents[3]
-_NEAR_DUPS_DIR = str(_REPO / "qa" / "sandbox" / "near-duplicates")
-
-_EXPECTED_KEEPER = "neardup_00_q95.jpg"
-# Only a copy goes (R-REVIEW-9). A similar file or the reference is never a write
-# target — so it is never a row whose lock could be "skipped", and picking it as the
-# locked victim would make this scenario green for the wrong reason.
-_COPY = "EXACT"
-
-
-def _with_two_copies(tmpdir: str) -> str:
-    folder = Path(tmpdir) / "pictures"
-    shutil.copytree(_NEAR_DUPS_DIR, folder)
-    shutil.copyfile(folder / "neardup_01_q88.jpg", folder / "neardup_02_q80.jpg")
-    return str(folder)
+_EXPECTED_KEEPER = KEPT
 
 
 def _get_manifest(base_url: str, db_path: str) -> dict:
@@ -218,7 +203,7 @@ def run(*, base_url: str) -> None:
             # Plain scan — auto-select OFF, every row starts undecided/unlocked.
             run_scan(
                 page,
-                sources=[_with_two_copies(tmpdir)],
+                sources=[write_two_copies(tmpdir)],
                 output_path=db_path,
                 scan_timeout=120_000,
             )
@@ -236,19 +221,9 @@ def run(*, base_url: str) -> None:
                 )
 
             # The locked victim must be a row the write WOULD otherwise touch —
-            # a positively-classified duplicate that is not the keeper. Chosen
-            # from the manifest rather than hardcoded: which variant classifies
-            # as the ref tier is platform-dependent (s57 D3 / s72).
-            duplicates = sorted(
-                name
-                for name, row in pre.items()
-                if name != _EXPECTED_KEEPER and row["action"] == _COPY
-            )
-            print(f"probe_status: s75 duplicate non-keepers = {duplicates}")
-            assert len(duplicates) >= 2, (
-                "s75 needs at least two duplicate non-keepers — one to lock and "
-                f"one to be marked for deletion. Got {duplicates}."
-            )
+            # one of the two copies: one to lock and one to be marked for deletion.
+            duplicates = sorted(COPIES)
+            assert set(duplicates) < set(pre)
             locked_victim = duplicates[0]
             expect_deleted = duplicates[1:]
 

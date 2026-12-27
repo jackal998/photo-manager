@@ -4,8 +4,7 @@ WEB-ONLY. There is no Qt driver: the desktop client was removed in #646. What on
 live run settles is that the window, the server and the list file agree after each
 press: the marks are read from the SQLite file, not from the page.
 
-Fixture: three groups of four files, made here: a picture, two copies of it saved
-again, and a small one that is only similar, so every group needs a look.
+Fixture: three groups of four files, made here: a picture, two copies of it, and a small one that is only similar, so every group needs a look.
 
 With "Needs your look" on:
   1. "Keep all" on the first group: it leaves, the count goes down, no file is marked,
@@ -54,7 +53,7 @@ from qa.web.testid_constants import (
 )
 
 # Keep best marks 1 and 2, which the scan calls copies, and lets 3 stay (R-REVIEW-9).
-_COPIES = ((0, 512, 95), (1, 512, 92), (2, 512, 90), (3, 256, 60))  # (number, width, JPEG quality)
+_MADE = ((0, 512, 95), (3, 256, 60))  # (number, width, JPEG quality)
 
 
 def _make_folder(tmpdir: str) -> str:
@@ -67,9 +66,11 @@ def _make_folder(tmpdir: str) -> str:
         for y in range(0, 384, 64):
             for x in range(0, 512, 64):
                 draw.rectangle([x, y, x + 63, y + 63], fill=tuple(rng.randrange(256) for _ in range(3)))
-        for number, width, quality in _COPIES:
+        for number, width, quality in _MADE:
             copy = image.resize((width, width * 3 // 4))
             copy.save(folder / f"p{picture}_{number}.jpg", "JPEG", quality=quality)
+        for number in (1, 2):
+            shutil.copyfile(folder / f"p{picture}_0.jpg", folder / f"p{picture}_{number}.jpg")
     return str(folder)
 
 
