@@ -609,6 +609,37 @@ class TestAutoSelectPipeline:
         assert rows[str(copy)]["user_decision"] == ""
         assert rows[str(copy)]["similarity"] <= 99
 
+    @pytest.mark.parametrize("photo_name", ["a_photo.jpg", "c_photo.jpg"])
+    @pytest.mark.parametrize("changed", [False, True])
+    def test_the_same_picture_in_another_file_is_named_and_never_marked(self, tmp_path, changed, photo_name):
+        """Whichever of the two the scan takes for the original, the camera's file is
+        the one that stays. One that shows another amount stays an open question."""
+        from core.app_service.cancel_token import _CancelToken
+        from core.app_service.scan_runner import run_pipeline
+        from core.services.auto_select import SAME_PIXELS_REASON
+        from core.services.auto_select_rules import DEFAULT_RULES
+        from qa.web._small_copy import write_same_pixels
+
+        src = tmp_path / "src"
+        src.mkdir()
+        photo, saved = write_same_pixels(src, changed=changed)
+        photo = photo.rename(src / photo_name)
+        out = tmp_path / "manifest.sqlite"
+
+        run_pipeline(self._aggressive_config(src, out, DEFAULT_RULES), _CancelToken(), _SpyBus())
+
+        with contextlib.closing(sqlite3.connect(out)) as db:
+            db.row_factory = sqlite3.Row
+            rows = {r["source_path"]: dict(r) for r in db.execute("SELECT * FROM migration_manifest")}
+        assert rows[str(saved)]["group_id"] == rows[str(photo)]["group_id"] is not None, rows
+        assert {r["user_decision"] for r in rows.values()} == {""}
+        if changed:
+            assert "low" in {r["match_confidence"] for r in rows.values()}, rows
+            assert SAME_PIXELS_REASON not in {r["reason"] for r in rows.values()}
+        else:
+            assert (rows[str(photo)]["action"], rows[str(saved)]["action"]) == ("KEEP", "REVIEW_DUPLICATE"), rows
+            assert rows[str(saved)]["reason"] == SAME_PIXELS_REASON
+
     @pytest.mark.parametrize("kept_name", ["a_kept.jpg", "c_kept.jpg"])
     @pytest.mark.parametrize("kind", ["colour", "quality"])
     def test_a_lookalike_that_is_no_copy_stays(self, tmp_path, kind, kept_name):

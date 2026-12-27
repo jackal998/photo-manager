@@ -1445,6 +1445,7 @@ def decide_and_write(
     from contextlib import redirect_stdout
 
     from core.app_service.similarity_pass import apply_similarity_to_rows
+    from core.app_service.same_pixels_pass import name_same_pixels
     from core.app_service.small_copy_pass import name_reduced_copies
     from scanner.dedup import classify
     from scanner.manifest import print_summary, write_manifest
@@ -1531,6 +1532,20 @@ def decide_and_write(
                 f"{len(doubted):,} file(s) look the same as a kept file but are not proven"
                 " to be; they stay for you to decide."
             )
+        looked_at, again, sure = name_same_pixels(
+            rows,
+            confirm_below=confirm_below,
+            cancelled=cancel_token,
+            starting=lambda count: bus.log(f"Comparing {count:,} photos with the kept file pixel by pixel…"),
+        ) if read_photos else (0, set(), set())
+        if looked_at:
+            bus.log(f"  {len(again):,} of {looked_at:,} show the very same picture; they stay for you to decide.")
+        if cancel_token():
+            logger.warning("Scan cancelled by user during auto-select pass")
+            bus.failed("Scan cancelled.")
+            return
+        # Such a copy does not hold back the stamp of the better file, like a doubted one.
+        doubted = (doubted | again) - sure
         look_groups = groups_needing_look(rows, confirm_below)
         stamped, deletes = plan_auto_select(
             rows,

@@ -88,6 +88,8 @@ _JPEG_XMP = (0xE1, b"http://ns.adobe.com/xap/1.0/\0")
 _JPEG_PHOTOSHOP = (0xED, b"Photoshop 3.0\0")
 # The list of the pictures behind the first one, and the values for the HDR layer there.
 _JPEG_ATTACHED = ((0xE2, b"MPF\0"), (0xE2, b"urn:iso:std:iso:ts:21496"))
+# How the values are packed: the frame, its tables, and the restart interval.
+_JPEG_PACKING = frozenset({"picture", *(f"segment {marker:x}" for marker in (0xC0, 0xC1, 0xC2, 0xC4, 0xDB, 0xDD))})
 _PNG_TEXTS = (b"tEXt", b"zTXt", b"iTXt")
 # The keywords of the PNG standard. A program may keep a whole document under its own.
 _PNG_KEYWORDS = frozenset({
@@ -166,6 +168,19 @@ def picture_digest(data: bytes, opened: Image.Image | None = None) -> Fingerprin
         # Deliberately broad, as for the thumbnail. The fingerprint is an extra: a
         # damaged file keeps its hashes, and without one it stays for the user.
         return None
+
+
+def beside_the_jpeg(data: bytes, opened: Image.Image) -> frozenset[tuple[str, bytes]]:
+    """What counts in the fingerprint of a JPEG besides the picture itself: the colour
+    profile, how it is shown, the mark of a 360 degree photo, edits kept in XMP, any part
+    this reader does not know. The facts are left out. Raises on a damaged file."""
+    found = set()
+    for name, part in chain(_shown_as(opened), _parts(data)):
+        if name == "picture" and bytes(part).find(b"\xff\xd9") != len(part) - 2:
+            raise ValueError("no certain end")  # what hangs behind it is then no fact
+        if name != _FACT and name not in _JPEG_PACKING and not (name == "segment e0" and part[4:9] == b"JFIF\0"):
+            found.add((name, bytes(part)))
+    return frozenset(found)
 
 
 def _exif_facts(data: bytes, opened: Image.Image | None) -> Iterator[Part]:
