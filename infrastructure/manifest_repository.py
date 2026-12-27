@@ -1500,6 +1500,10 @@ class ManifestRepository:
         (``group_id IS NULL``) are skipped — they have no peers to score
         against. Live Photo MOV passengers receive score=NULL by the
         scorer's own rule and that NULL is written back.
+
+        The scan ranks a file that holds more of what people wrote first among equal
+        pictures (``core.services.auto_select.prefer_what_people_wrote``). That needs the
+        fingerprints, which the list does not have, so this forgets it.
         """
         from collections import defaultdict
         from scanner.dedup import ManifestRow

@@ -180,13 +180,13 @@ class TestJpeg:
         assert found is not None
         assert found.facts == frozenset()
 
-    def test_a_damaged_field_that_is_no_date_does_no_harm(self, scanned):
+    def test_a_damaged_field_that_says_nothing_does_no_harm(self, scanned):
         block = struct.pack(">2sHIH", b"MM", 42, 8, 1) + struct.pack(">HHII", 0x8769, 4, 1, 26) + bytes(4)
-        block += struct.pack(">HHHII", 1, 0x9286, 7, 20, 9_999) + bytes(4)
+        block += struct.pack(">HHHII", 1, 0x9291, 2, 20, 9_999) + bytes(4)
         assert scanned(self._with(_segment(0xE1, b"Exif\0\0" + block)), "jpeg") is not None
 
     def test_a_file_with_thousands_of_places_has_none(self, scanned):
-        many = "".join(f"<rdf:li>place {n}</rdf:li>" for n in range(101))
+        many = "".join(f"<rdf:li>place {n}</rdf:li>" for n in range(1001))
         packet = _xmp().replace(b"/></rdf:RDF>", (
             '><e:LocationShown xmlns:e="http://iptc.org/std/Iptc4xmpExt/2008-02-29/"><rdf:Bag>'
             + many + "</rdf:Bag></e:LocationShown></rdf:Description></rdf:RDF>"
@@ -205,8 +205,8 @@ class TestJpeg:
             for packet in (EDITED, rewritten.replace(b'"4"', b'"5"'), EDITED.replace(b"1.50", b"0.50"))
         )
         assert one is not None
-        assert one == two
-        assert one != other
+        assert one.content == two.content
+        assert one.content != other.content
 
     def test_what_follows_the_picture_counts(self, scanned):
         """A motion clip, or the second picture of an MPO. The size test of the
@@ -369,9 +369,9 @@ class TestPngAndWebp:
         plain = scanned(_saved(_photo(), "PNG"), "png")
         assert plain is not None
         note.add_itxt("XML:com.adobe.xmp", RATED.decode())
-        assert scanned(_saved(_photo(), "PNG", pnginfo=note), "png") == plain
+        assert scanned(_saved(_photo(), "PNG", pnginfo=note), "png").content == plain.content
         note.add_text("mxfile", "a whole drawing")
-        assert scanned(_saved(_photo(), "PNG", pnginfo=note), "png") != plain
+        assert scanned(_saved(_photo(), "PNG", pnginfo=note), "png").content != plain.content
 
     def test_a_date_pillow_does_not_report_counts_as_picture(self):
         """Two EXIF blocks in a PNG: the last one is read. A WebP block its header does
@@ -424,8 +424,8 @@ class TestPngAndWebp:
         assert scanned(one, "webp") is not None
         assert scanned(one, "webp") == scanned(two, "webp")
         rated, edited = (_saved(_photo(), "WEBP", lossless=True, exif=_exif("a"), xmp=x) for x in (RATED, EDITED))
-        assert scanned(one, "webp") == scanned(rated, "webp")
-        assert scanned(one, "webp") != scanned(edited, "webp")
+        assert scanned(one, "webp").content == scanned(rated, "webp").content
+        assert scanned(one, "webp").content != scanned(edited, "webp").content
         assert scanned(one + b"clip" * 9, "webp") not in (None, scanned(one, "webp"))
         block = _exif("b", date="2020:05:01 10:00:00").ljust(300, b"\0")
         second_block = bytearray(one + b"EXIF" + struct.pack("<I", 300) + block)
@@ -466,7 +466,7 @@ class TestHeic:
         assert scanned(_heic(_photo(4), exif=_exif("a")), "heic") != plain
         with_xmp = [picture_digest(_heic(_photo(), exif=_exif("a"), xmp=x)) for x in (RATED, _xmp('xmp:Rating="1"'), EDITED)]
         assert None not in with_xmp
-        assert with_xmp[0] == with_xmp[1] != with_xmp[2]
+        assert with_xmp[0].content == with_xmp[1].content != with_xmp[2].content
         assert picture_digest(_heic(_photo(), xmp=RATED + b" " * (1 << 20))) is None
 
     def test_the_date_of_a_second_picture_counts(self):
@@ -604,7 +604,7 @@ class TestRaw:
     ], ids=["date", "software", "xmp", "signature"])
     def test_only_the_metadata_may_differ(self, data):
         assert self.PLAIN is not None
-        assert picture_digest(data) == self.PLAIN
+        assert picture_digest(data).content == self.PLAIN.content
 
     @pytest.mark.parametrize("data", [
         _raw(sensor=SENSOR[:-1] + b"\0"),
