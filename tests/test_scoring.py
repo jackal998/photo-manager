@@ -197,87 +197,67 @@ class TestExifCompletenessScore:
 
 
 class TestDateProvenanceScore:
-    def test_real_exif_date_scores_one(self):
-        """shot_date is set and differs from mtime → 1.0 (genuine EXIF)."""
-        row = _row(
-            "/x/a.jpg",
-            shot_date="2024-06-15T10:30:00",
-            mtime="2025-01-01T12:00:00",
-        )
-        assert _score_date_provenance(row) == 1.0
+    def test_a_date_that_differs_from_the_file_time_counts_in_full(self):
+        for mtime in ("2024-06-15T10:30:02", "2025-01-01T12:00:00", "not a date", None):
+            row = _row("/x/a.jpg", shot_date="2024-06-15T10:30:00", mtime=mtime)
+            assert _score_date_provenance(row, [row]) == 1.0, mtime
 
     def test_no_shot_date_scores_zero(self):
         row = _row("/x/a.jpg", shot_date=None, mtime="2025-01-01T12:00:00")
-        assert _score_date_provenance(row) == 0.0
+        assert _score_date_provenance(row, [row]) == 0.0
 
-    def test_shot_date_matches_mtime_scores_suspicious(self):
-        """When shot_date == mtime exactly, it's likely mtime-derived
-        (file copy inherited filesystem timestamp). Score 0.3 reflects
-        the suspicion without zeroing it out completely."""
-        row = _row(
-            "/x/a.jpg",
-            shot_date="2024-06-15T10:30:00",
-            mtime="2024-06-15T10:30:00",
-        )
-        assert _score_date_provenance(row) == 0.3
+    @pytest.mark.parametrize(("others", "expected"), [
+        (["2024-06-15T10:30:00"], 1.0),
+        (["2024-06-15T02:30:00"], 1.0),  # the same moment in UTC
+        (["2024-06-15T16:00:01"], 1.0),  # five and a half hours, rounded to another second
+        (["2024-06-15T02:30:00", None], 1.0),  # a third copy without a date changes nothing
+        (["2024-06-15T02:30:00", "2024-06-15T10:29:20"], 1.0),  # an earlier frame of one burst
+        ([], 0.3),
+        ([None], 0.3),  # this may be an edit of the undated original
+        (["2019-05-04T09:12:33"], 0.3),
+        (["2024-06-15T08:47:12"], 0.3),  # an edit saved on the same day
+        (["2024-06-15T10:29:20"], 0.3),  # an edit saved at once
+        (["2024-06-15T02:30:00", "2019-05-04T09:12:33"], 0.3),  # an edit and its copy in an album
+        (["2025-01-01T12:00:00"], 0.3),
+        (["not a date"], 0.3),
+    ])
+    def test_a_date_equal_to_the_file_time_needs_another_copy_to_confirm_it(self, others, expected):
+        """A camera writes its file as it takes the photo, and an app dates an edit as it
+        saves it. Another copy of the picture tells which."""
+        row = _row("/x/a.jpg", shot_date="2024-06-15T10:30:00", mtime="2024-06-15T10:30:01")
+        copies = [_row(f"/x/{i}.jpg", shot_date=date, mtime="2025-03-03T03:03:03") for i, date in enumerate(others)]
+        assert _score_date_provenance(row, [*copies, row]) == expected
 
-    def test_close_match_within_tolerance_scores_suspicious(self):
-        """Tolerance is 2 seconds — a 1-second delta still flags as
-        mtime-derived (filesystem-write second-precision rounding)."""
-        row = _row(
-            "/x/a.jpg",
-            shot_date="2024-06-15T10:30:01",
-            mtime="2024-06-15T10:30:00",
-        )
-        assert _score_date_provenance(row) == 0.3
+    def test_an_edit_stored_twice_does_not_confirm_itself(self):
+        twice = [_row(f"/{i}/edit.jpg", shot_date="2024-06-15T10:30:00", mtime="2024-06-15T10:30:00") for i in range(2)]
+        assert [_score_date_provenance(row, twice) for row in twice] == [0.3, 0.3]
 
-    def test_exceeds_tolerance_scores_real(self):
-        row = _row(
-            "/x/a.jpg",
-            shot_date="2024-06-15T10:30:05",
-            mtime="2024-06-15T10:30:00",
+    def test_the_cameras_file_ranks_above_the_one_an_online_album_saved_again(self):
+        """The album wrote the photo again: fewer bytes, its date in UTC, and one tag more."""
+        original = _row(
+            "/pictures/IMG_0001.jpg", shot_date="2024-06-15T18:30:00", mtime="2024-06-15T18:30:00",
+            pixel_width=4000, pixel_height=3000, file_size_bytes=3_000_000, exif_tag_count=10,
         )
-        assert _score_date_provenance(row) == 1.0
+        saved_again = _row(
+            "/album/IMG_0001.jpg", shot_date="2024-06-15T10:30:00", mtime="2024-06-15T18:30:00",
+            pixel_width=4000, pixel_height=3000, file_size_bytes=2_000_000, exif_tag_count=11,
+        )
+        scores = score_group([original, saved_again])
+        assert scores[original.source_path] > scores[saved_again.source_path]
 
-    def test_no_mtime_still_scores_real(self):
-        """Old manifests may have shot_date but no mtime — give benefit
-        of the doubt and score 1.0."""
-        row = _row("/x/a.jpg", shot_date="2024-06-15T10:30:00", mtime=None)
-        assert _score_date_provenance(row) == 1.0
-
-    def test_malformed_date_strings_recover_gracefully(self):
-        """Defensive: a corrupted shot_date / mtime should not crash the
-        whole scoring pipeline. Falls through to the 'real' score."""
-        row = _row(
-            "/x/a.jpg",
-            shot_date="not-a-date",
-            mtime="2024-06-15T10:30:00",
+    @pytest.mark.parametrize("original_date", ["2019-05-04T09:12:33", None], ids=["dated", "undated"])
+    def test_an_edit_dated_when_it_was_saved_does_not_rank_above_the_original(self, original_date):
+        """The original was copied to another disk later, so its file time says nothing."""
+        original = _row(
+            "/pictures/IMG_1.jpg", shot_date=original_date, mtime="2023-01-01T00:00:00",
+            pixel_width=4000, pixel_height=3000, file_size_bytes=3_000_000, exif_tag_count=4,
         )
-        assert _score_date_provenance(row) == 1.0
-
-    def test_whole_hour_tz_offset_treated_as_real_exif(self):
-        """#467 — when shot_date and mtime differ by a whole-hour
-        multiple (camera-local-tz-stripped vs scanner-local-tz),
-        treat the diff as a tz-mismatch artefact and score 1.0.
-        Forward-defensive: today the result is 1.0 anyway via the
-        diff > 2 fall-through, but the explicit hour-multiple check
-        guards against future widening of the 2s gate."""
-        # Camera-JST shot scanned on a UTC box: shot_date is naive
-        # camera-local (12:00:00), mtime is naive scanner-local
-        # (03:00:00 — same instant in UTC, 9-hour delta).
-        row = _row(
-            "/x/a.jpg",
-            shot_date="2024-06-15T12:00:00",
-            mtime="2024-06-15T03:00:00",
+        edit = _row(
+            "/pictures/EDIT_1.jpg", shot_date="2024-06-15T10:30:00", mtime="2024-06-15T10:30:00",
+            pixel_width=4000, pixel_height=3000, file_size_bytes=2_000_000, exif_tag_count=4,
         )
-        assert _score_date_provenance(row) == 1.0
-        # Edge: diff just below an hour-multiple boundary (within ±2s).
-        row2 = _row(
-            "/x/a.jpg",
-            shot_date="2024-06-15T11:59:58",
-            mtime="2024-06-15T03:00:00",
-        )
-        assert _score_date_provenance(row2) == 1.0
+        scores = score_group([original, edit])
+        assert scores[original.source_path] > scores[edit.source_path]
 
 
 # ── Tier 2 dimension 5: GPS ────────────────────────────────────────────────
