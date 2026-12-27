@@ -427,9 +427,9 @@ def prefer_what_people_wrote(rows: list) -> int:
     once and before anything reads it: the scan, "Keep best" and the list all name the file
     with the highest one. A best one that the scan had called the original becomes the copy.
     Files of different pictures or qualities keep their order. When each of the two holds
-    something that the other lacks, nothing changes. Nor does it when the best one is a photo
-    with a Live video that the other one has not got beside it: the video would be left
-    without its photo."""
+    something that the other lacks, nothing changes. Nor does it when a file of this picture
+    is a photo with a Live video and the one that would stay has not got the same clip beside
+    it: the video would be left without its photo."""
     groups: dict[str, list] = defaultdict(list)
     for row in rows:
         if row.group_id is not None and row.score is not None:
@@ -441,58 +441,46 @@ def prefer_what_people_wrote(rows: list) -> int:
         alike: dict[tuple, list] = defaultdict(list)
         for row in order:
             if row.picture_digest is not None:
-                alike[row.content_group_id, row.picture_digest.content].append(row)
-        moved = 0
+                kind = _is_raw_path(row.source_path)  # a RAW that stays protects a JPEG (#824)
+                alike[row.content_group_id, kind, row.picture_digest.content].append(row)
+        better = {}  # by the path of the file that gives way
         for files in alike.values():
-            best = files[0]
-            for row in files:
-                if _holds_more(row, best, clips):
-                    best = row
+            best = _fullest(files, clips)
             if best is not files[0]:
-                order.remove(best)
-                order.insert(order.index(files[0]), best)
-                if best.action == "EXACT" != files[0].action:
-                    _exchange_verdicts(best, files[0], order)
-                moved += 1
-        if moved:
-            _score_in_order(order)
-        changed += moved
+                better[files[0].source_path] = best
+                _take_over(best, files[0])
+        if better:
+            for row in group:
+                if row.duplicate_of in better and row is not better[row.duplicate_of]:
+                    row.duplicate_of = better[row.duplicate_of].source_path
+            moved = {row.source_path for row in better.values()}
+            _score_in_order([
+                one
+                for row in order if row.source_path not in moved
+                for one in ([better[row.source_path], row] if row.source_path in better else [row])
+            ])
+        changed += len(better)
     return changed
 
 
-# What the scan said about a file as a copy of another one.
-_VERDICT = ("action", "reason", "match_confidence", "hamming_distance", "duplicate_of", "other_shot")
-
-
-def _exchange_verdicts(best: object, first: object, group: list) -> None:
-    """``best`` was a copy and ``first`` was not. They hold the same picture, so what the
-    scan said about the one is true of the other: now ``first`` is the copy."""
-    for name in _VERDICT:
-        one, other = getattr(best, name), getattr(first, name)
-        setattr(best, name, other)
-        setattr(first, name, one)
-    for row in group:
-        if row.duplicate_of == first.source_path:
-            row.duplicate_of = best.source_path
-    first.reason = f"the same picture as {os.path.basename(best.source_path)}, which holds more"
-
-
-def _score_in_order(order: list) -> None:
-    """Raise scores by next to nothing until they rank the files as ``order`` does."""
-    for row, after in reversed(list(pairwise(order))):
-        if (-row.score, row.source_path) > (-after.score, after.source_path):
-            row.score = math.nextafter(after.score, math.inf)
-
-
-def _holds_more(row: object, best: object, clips: dict[str, list]) -> bool:
-    return (
-        adds_a_text(row.picture_digest.facts, best.picture_digest.facts)
-        and _same_picture(best, row)
-        and all(
-            any(_same_picture(clip, other) for other in clips.get(row.source_path, ()))
-            for clip in clips.get(best.source_path, ())
-        )
-    )
+def _fullest(files: list, clips: dict[str, list]) -> object:
+    """The one of ``files`` that is to stay; they show one picture, the best comes first."""
+    first = best = files[0]
+    if len({row.picture_digest.facts for row in files}) < 2:
+        return first
+    needed = [clip for row in files for clip in clips.get(row.source_path, ())]
+    for row in files:
+        if (
+            adds_a_text(row.picture_digest.facts, best.picture_digest.facts)
+            and _same_picture(best, row)
+            and _same_picture(first, row)
+            and all(
+                any(_same_picture(clip, own) for own in clips.get(row.source_path, ()))
+                for clip in needed
+            )
+        ):
+            best = row
+    return best
 
 
 def _clips_beside(rows: list) -> dict[str, list]:
@@ -503,6 +491,30 @@ def _clips_beside(rows: list) -> dict[str, list]:
         for photo in photos:
             clips[photo].append(by_path[video])
     return clips
+
+
+# What the scan said about a file as a copy of another one.
+_VERDICT = ("action", "reason", "match_confidence", "hamming_distance", "duplicate_of", "other_shot")
+
+
+def _take_over(best: object, first: object) -> None:
+    """When ``best`` was a copy and ``first`` an original, exchange what the scan said about
+    them: they show one picture, and now ``first`` is the copy. An original without a date
+    stays one, as it goes only for the same bytes (:func:`_dated_or_same_bytes`)."""
+    if best.action != "EXACT" or first.action in _DUPLICATE_ACTIONS or not first.shot_date:
+        return
+    for name in _VERDICT:
+        one, other = getattr(best, name), getattr(first, name)
+        setattr(best, name, other)
+        setattr(first, name, one)
+    first.reason = f"the same picture as {os.path.basename(best.source_path)}, which holds more"
+
+
+def _score_in_order(order: list) -> None:
+    """Raise scores by next to nothing until they rank the files as ``order`` does."""
+    for row, after in reversed(list(pairwise(order))):
+        if (-row.score, row.source_path) > (-after.score, after.source_path):
+            row.score = math.nextafter(after.score, math.inf)
 
 
 def _dated_or_same_bytes(row: object, keeper: object) -> bool:
