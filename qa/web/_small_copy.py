@@ -2,8 +2,8 @@
 
 With ``changed`` the copy shows another amount in the pale small print: one digit
 differs, and every
-perceptual check still calls the two alike. :func:`write_saved_again` writes a copy of
-the same size instead. Used by ``tests/test_small_copy.py``,
+perceptual check still calls the two alike. :func:`write_same_pixels` writes a
+file with the same picture instead. Used by ``tests/test_small_copy.py``,
 ``tests/test_scan_runner.py`` and web scenario s57.
 """
 from __future__ import annotations
@@ -47,14 +47,13 @@ def write_small_copy(folder: Path, *, changed: bool = False) -> tuple[Path, Path
     return photo, copy
 
 
-def write_saved_again(folder: Path, *, changed: bool = False) -> tuple[Path, Path]:
-    """Write a photo and the same photo saved again by an app: as large, stronger
-    compressed, with the date but without the camera. Return ``(photo, saved)``."""
+def write_same_pixels(folder: Path, *, changed: bool = False) -> tuple[Path, Path]:
+    """Write a photo and what an online album makes of it: the same picture, packed in
+    another way, with the date but without the camera. Return ``(photo, saved)``."""
     photo, saved = folder / "a_photo.jpg", folder / "b_saved.jpg"
     receipt().save(photo, "JPEG", quality=95, exif=camera_exif().tobytes())
-    with Image.open(photo) as image:
-        again = receipt("1,800") if changed else image.convert("RGB")
     exif = Image.Exif()
     exif.get_ifd(0x8769)[0x9003] = _DATE
-    again.save(saved, "JPEG", quality=85, exif=exif.tobytes())
+    # Pillow cannot repack a JPEG without compressing it again, so both come from one picture.
+    receipt("1,800" if changed else "1,300").save(saved, "JPEG", quality=95, exif=exif.tobytes(), optimize=True)
     return photo, saved

@@ -66,7 +66,6 @@ _VIDEO_KEY_SPEAKS = re.compile(rb"date|gps|location|city|country|province", re.I
 _VIDEO_KEYS_READ = re.compile(rb"com\.apple\.quicktime\.(creationdate|location\.(ISO6709|accuracy\.horizontal))")
 # The box ``loci``: language, name, role, then the two coordinates in 1/65536 degrees.
 _VIDEO_BINARY_PLACE = re.compile(rb"loci\0{4}..[^\0]{0,250}\0.(.{4})(.{4})", re.DOTALL)
-_NOTE = re.compile(r"note: [0-9a-f]{64}")
 _SINCE_1904 = datetime(1904, 1, 1)
 _EPOCH = datetime(1970, 1, 1)
 
@@ -74,11 +73,6 @@ _EPOCH = datetime(1970, 1, 1)
 def held_by(kept: Iterable[Fact], going: Iterable[Fact]) -> bool:
     """True when every fact of the file that goes is in the one that is kept."""
     return all(any(_same(fact, other) for other in kept) for fact in going)
-
-
-def is_note(fact: Fact) -> bool:
-    """True for the camera maker's own block, of which only a hash is known."""
-    return fact[0] == "text" and _NOTE.fullmatch(str(fact[1])) is not None
 
 
 def _same(one: Fact, other: Fact) -> bool:

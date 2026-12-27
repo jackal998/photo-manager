@@ -19,7 +19,7 @@ from PIL import Image, ImageChops
 from core.app_service.cancel_token import _CancelToken
 from core.app_service.dtos import ScanConfig
 from core.app_service.scan_runner import run_pipeline
-from core.services.auto_select import SAVED_AGAIN_REASON, call_other_shots_similar
+from core.services.auto_select import call_other_shots_similar
 from qa.web._lookalikes import _portrait
 from scanner.dedup import HashResult, ManifestRow
 from scanner.other_shot import is_other_shot
@@ -94,10 +94,7 @@ def test_another_shot_is_similar_and_never_marked(tmp_path, second, mode):
 def test_a_copy_with_another_date_stays_exact(tmp_path, copy):
     _photo(tmp_path / "a.jpg", 1)
     _photo(tmp_path / "b.jpg", 1, **{"quality": 90, **copy})
-    rows = _scan(tmp_path).values()
-    assert not [r for r in rows if "another moment" in r["reason"]]
-    # A copy that brings no date of its own can be proven to be a later save.
-    assert [r for r in rows if r["action"] == "EXACT" or r["reason"] == SAVED_AGAIN_REASON]
+    assert "EXACT" in {r["action"] for r in _scan(tmp_path).values()}
 
 
 def test_equal_picture_data_outranks_the_dates(tmp_path):
