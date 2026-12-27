@@ -14,7 +14,12 @@ import pytest
 from core.app_service.review_view import serialize_groups
 from core.models import PhotoGroup, PhotoRecord
 from core.services.auto_select import SMALLER_COPY_REASON
-from core.services.group_question import has_other_moments, is_settled_by, least_sure, open_files
+from core.services.group_question import (
+    has_other_moments,
+    least_sure,
+    open_files,
+    pairs_in_question,
+)
 
 NOON = datetime(2026, 4, 1, 12, 0, 0)
 LATER = NOON + timedelta(seconds=7)
@@ -156,3 +161,50 @@ def test_a_file_that_stays_with_its_question_is_never_taken_unseen(taken):
 def test_a_group_without_a_question_has_nothing_to_settle():
     assert _settles(BEST, _file("b.jpg", LATER, "EXACT", match_confidence="high")) is False
     assert _settles(BEST, _similar("b.jpg", LATER)) is False
+
+
+def _two(name: str, *others: str, action: str = "REVIEW_DUPLICATE", **over) -> PhotoRecord:
+    """A file without a date that a comparison found to be another shot than ``others``."""
+    return _file(name, None, action, source_hash=name, other_shots=frozenset(others), **over)
+
+
+KEPT = replace(BEST, source_hash="a.jpg")
+
+
+def test_two_shots_ask_nothing_only_when_every_file_beside_them_is_another_one():
+    third = _file("c.jpg", LATER, source_hash="c.jpg")
+    assert _said(KEPT, third, _two("b.jpg", "a.jpg", "c.jpg")) == (None, True)
+    assert _said(KEPT, third, _two("b.jpg", "a.jpg")) == ("medium", True)
+    assert _said(KEPT, _two("b.jpg", "c.jpg")) == ("medium", False)
+
+
+def test_a_file_that_the_scan_calls_a_copy_is_asked_about_whatever_moved():
+    copy = _two("b.jpg", "a.jpg", action="EXACT", match_confidence="low")
+    assert _said(KEPT, copy)[0] == "low"
+    assert pairs_in_question([KEPT, copy], ()) == []
+
+
+def test_two_shots_do_not_change_what_keep_best_marks():
+    """A third file, a copy of the second shot, goes or stays as it would without them."""
+    copy = _file("c.jpg", None, "EXACT", source_hash="c.jpg", match_confidence="high")
+    for second in (_two("b.jpg", "a.jpg"), _two("b.jpg")):
+        [group] = serialize_groups([PhotoGroup(group_number=1, items=[KEPT, second, copy])])
+        assert [row["suggestion"] for row in group["items"]] == ["keep", None, "delete"]
+
+
+def test_a_group_with_a_copy_to_mark_is_left_to_the_user():
+    """Its question stays whatever moved. Without this, a comparison would only put the
+    group on the screen where one Enter marks the copies of a page."""
+    copy = _similar("s.jpg", None, reason=SMALLER_COPY_REASON, match_confidence="medium")
+    unsure = _similar("b.jpg", None)
+    [group] = serialize_groups([PhotoGroup(group_number=1, items=[BEST, unsure, copy])])
+    assert [row["suggestion"] for row in group["items"]] == ["keep", None, "delete"]
+    assert pairs_in_question([BEST, unsure, copy], {copy.file_path}) == []
+
+
+def test_only_pairs_that_the_dates_leave_open_are_compared():
+    dated, undated = _similar("b.jpg", LATER), _similar("c.jpg", None)
+    pairs = pairs_in_question([BEST, dated, undated], ())
+    assert {frozenset((one.file_path[3], other.file_path[3])) for one, other in pairs} == {
+        frozenset("ac"), frozenset("bc"),
+    }

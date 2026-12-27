@@ -60,6 +60,7 @@ describe("ScanProgress", () => {
       CLASSIFY: "Classifying duplicates",
       SCORE: "Scoring keepers",
       SIMILARITY: "Comparing pictures",
+      TWO_SHOTS: "Telling similar photos apart",
       WRITE: "Writing manifest",
     };
     for (const [stageName, label] of Object.entries(expected)) {

@@ -558,3 +558,7 @@ scenarios:
     playwright_module: qa.web.scenarios.s88_decide_many
     status: done
     notes: "WEB-ONLY. No Qt driver: the desktop client was removed in #646. Eighteen groups in a list file written by the scenario; the SQLite file is read after every step. (1) With 'Needs your look' on, the line above the list counts the 17 groups the suggestion settles. (2) The first page has 12 groups at 1440x900 and 8 at 1280x720, all inside the window, no picture with a long side below 150 px, and the odd groups come first with their sign. (3) Enter does nothing until the page was in view for a second; then it marks and locks the page in one request and leaves the group that was taken out. (4) U takes the page back in the file and on the screen. (5) The closer look saves nothing. (6) After the last page the summary has the numbers, and 'Go on one by one' opens the group that was taken out."
+  - scenario: s90_two_shots
+    playwright_module: qa.web.scenarios.s90_two_shots
+    status: done
+    notes: "WEB-ONLY. No Qt driver: the desktop client was removed in #646. A real scan of two made-up pairs, auto-select with delete marks on. (1) The pair in which the camera moved is under 'Similar photos'. (2) The photo with a brighter edit needs a look. (3) The scan marks neither. (4) A second scan, which reads the kept answers, gives the same."

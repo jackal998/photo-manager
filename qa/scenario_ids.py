@@ -377,6 +377,9 @@ ALL_SCENARIOS = [
     # WEB-ONLY — a page of groups accepted at once: what fits on a page, the second it has
     # to be in view, one group taken out, one Undo for the page, and the summary.
     "s88_decide_many",
+    # WEB-ONLY — a real scan tells two presses of the shutter from an edit: the first pair
+    # is under "Similar photos", the other needs a look, and none is marked.
+    "s90_two_shots",
 ]
 
 # Scenario ids that exist ONLY as qa/web/ Playwright drivers — the removed
@@ -406,4 +409,5 @@ WEB_ONLY_SCENARIOS: frozenset[str] = frozenset({
     "s86_similar_photos",
     "s87_ways_of_grouping",
     "s88_decide_many",
+    "s90_two_shots",
 })
