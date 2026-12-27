@@ -16,6 +16,7 @@ import pytest
 from PIL import Image
 
 from core.app_service.review_service import load_review
+from infrastructure.copies_facts import read_copies
 from scanner.facts import Fingerprint, held_by
 from scanner.picture_digest import picture_digest
 from tests.test_movie_digest import _box, _digest, _movie, _packet
@@ -438,3 +439,7 @@ def test_the_file_with_the_rating_stays_and_the_other_one_goes(tmp_path: Path, r
     (group,) = load_review(str(tmp_path / "manifest.sqlite"))["groups"]
     suggested = {row["suggestion"]: Path(row["file_path"]).name for row in group["items"]}
     assert suggested == {"keep": Path(rated).name, "delete": other}
+    copies = read_copies(str(tmp_path / "manifest.sqlite")) or {}  # what the simple cleanup shows
+    assert {Path(copy.path).name: Path(copy.of).name for copy in copies.values()} == (
+        {other: Path(rated).name} if marking else {}
+    )

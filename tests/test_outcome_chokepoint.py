@@ -280,8 +280,8 @@ class TestStalePlanCannotWriteLockedRow:
         ])
         real_load = execute_module._load_decided_rows
 
-        def _stale_plan(manifest_path, scope_paths):
-            deletes, ignores, locked_d, locked_i = real_load(manifest_path, scope_paths)
+        def _stale_plan(*asked):
+            deletes, ignores, locked_d, locked_i = real_load(*asked)
             return deletes + locked_d, ignores + locked_i, [], []  # plan saw no locks
 
         monkeypatch.setattr(execute_module, "_load_decided_rows", _stale_plan)

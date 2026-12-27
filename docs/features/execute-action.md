@@ -13,6 +13,7 @@ Entries for the **Execute Action** area of the feature inventory. The index and 
     - takes the clip of a Live Photo straight after its photos, and leaves it when one of them was not deleted, or when it is the last clip and a copy of the photo stays ([R-REVIEW-7](../behaviour/rules.md)).
     - finalizes every **Skip** row as `outcome='ignored'`. Those files stay on disk.
     - refuses any Delete path outside the scan's allowed roots and reports it as failed with reason `outside_allowed_roots`. The list file itself may lie in any folder once it has been opened.
+    - writes each file into the record of deleted files before it goes, with the file that stays when the scan knows it (`R-DELETE-2`, [`docs/deleted-files.md`](../deleted-files.md)). When that fails, the file stays and is listed with the reason.
     - writes an audit CSV `delete_<timestamp>.csv` under `%LOCALAPPDATA%\PhotoManager\delete_logs`. The web path writes `0` in its GroupNumber column.
     - returns the reloaded groups.
 

@@ -1410,6 +1410,58 @@ def grid_video_tile_testid(group_id: str, basename: str) -> str:
     return f"grid-video-tile-{group_id}-{basename}"
 
 
+# ---------------------------------------------------------------------------
+# The simple way (components/simple). A step is in ``data-step`` of SIMPLE_VIEW.
+# ---------------------------------------------------------------------------
+
+MENU_SIMPLE = "menu-simple"
+"""First in the menu bar of the full screen: back to the simple way."""
+
+SIMPLE_VIEW = "simple-view"
+SIMPLE_ALL_TOOLS = "simple-all-tools"
+SIMPLE_HEADING = "simple-heading"
+SIMPLE_NOTE = "simple-note"
+SIMPLE_BACK = "simple-back"
+
+SIMPLE_PLACE = "simple-place"
+"""One tile for each place, with its folder in ``data-path``."""
+SIMPLE_PLACE_ADD = "simple-place-add"
+SIMPLE_START = "simple-start"
+
+SIMPLE_BAR = "simple-bar"
+SIMPLE_STOP = "simple-stop"
+SIMPLE_STOP_NO = "simple-stop-no"
+SIMPLE_STOP_YES = "simple-stop-yes"
+
+SIMPLE_CLEAR = "simple-clear"
+SIMPLE_SEE = "simple-see"
+SIMPLE_KIND = "simple-kind"
+"""One box for each kind of copy, named in ``data-kind``."""
+SIMPLE_AGAIN = "simple-again"
+SIMPLE_OTHER = "simple-other"
+
+SIMPLE_TAB = "simple-tab"
+"""One for each tab, named in ``data-tab``."""
+SIMPLE_PAIR = "simple-pair"
+"""One card for each pair, with the file that would go in ``data-path``."""
+SIMPLE_KEEP = "simple-keep"
+SIMPLE_KEPT = "simple-kept"
+SIMPLE_PREVIOUS = "simple-previous"
+SIMPLE_NEXT = "simple-next"
+SIMPLE_SUM = "simple-sum"
+SIMPLE_LARGE = "simple-large"
+SIMPLE_LARGE_KEEP = "simple-large-keep"
+
+SIMPLE_QUESTION = "simple-question"
+SIMPLE_NOT_NOW = "simple-not-now"
+SIMPLE_YES = "simple-yes"
+SIMPLE_GONE_TICK = "simple-gone-tick"
+
+SIMPLE_GO_ON = "simple-go-on"
+SIMPLE_OPEN_BIN = "simple-open-bin"
+SIMPLE_SIMILAR = "simple-similar"
+
+
 def grid_image_tile_testid(group_id: str, basename: str) -> str:
     """Return the ``data-testid`` value for an ImageTile inside GroupGrid.
 

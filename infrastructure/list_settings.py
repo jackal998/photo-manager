@@ -61,11 +61,15 @@ def write_grouping(conn: sqlite3.Connection, way: str) -> None:
     """Change the way in use; no row of the list changes."""
     if way not in GROUPING_WAYS:
         raise ValueError(f"Unknown way of grouping {way!r}. Known: {GROUPING_WAYS}")
+    write_value(conn, "grouping", way)
+
+
+def write_value(conn: sqlite3.Connection, key: str, value: str) -> None:
     ensure_list_settings(conn)
     conn.execute(
-        "INSERT INTO list_settings (key, value) VALUES ('grouping', ?) "
+        "INSERT INTO list_settings (key, value) VALUES (?, ?) "
         "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-        (way,),
+        (key, value),
     )
 
 

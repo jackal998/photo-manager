@@ -44,7 +44,8 @@ def name_reduced_copies(
 
     with ThreadPoolExecutor(_WORKERS) as pool:
         verdicts = list(pool.map(confirmed, candidates))
-    for (copy, _), same in zip(candidates, verdicts, strict=True):
+    for (copy, kept), same in zip(candidates, verdicts, strict=True):
         if same:
             copy.reason = REASON
+            copy.copy_of = kept.source_path
     return len(candidates), sum(verdicts)

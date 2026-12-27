@@ -32,7 +32,7 @@ const CONNECTION_WATCHDOG_MS = 90_000;
 // Shown in the scan dialog when the watchdog fires. Honest about the decoupled
 // backend: the scan runs on a server-side thread independent of this stream, so
 // it may still be completing even though the browser lost the progress feed.
-const CONNECTION_LOST_MSG =
+export const CONNECTION_LOST_MSG =
   "Lost connection to the scanner. The scan may still be running on the " +
   "server — reopen Scan to check the result.";
 

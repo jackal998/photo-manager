@@ -9,6 +9,7 @@ from pathlib import Path
 
 from infrastructure import decision_log
 from infrastructure.list_settings import write_grouping
+from infrastructure.copies_facts import Copy, read_kept, write_copies
 from infrastructure.two_shots_facts import write_two_shots
 from scanner.dedup import ManifestRow
 from scanner.look_alikes import look_alike_groups_of_scan
@@ -84,6 +85,8 @@ def write_manifest(
     non_keepers_for_delete: "set[str] | None" = None,
     grouping: str | None = None,
     two_shots: Collection[tuple[str, str]] = (),
+    copies: Collection[Copy] | None = None,
+    folders: Collection[str] = (),
 ) -> None:
     """Create (or overwrite) the SQLite manifest at ``output``.
 
@@ -128,12 +131,17 @@ def write_manifest(
             (``infrastructure/list_settings.py``). ``None``: the default one.
         two_shots: The pairs of photos that are two shots, by their SHA-256
             (``infrastructure/two_shots_facts.py``).
+        copies: The files that are sure copies (``infrastructure/copies_facts.py``).
+            Those that the user kept in the list before this one are kept again.
+            None when the scan did not look for copies.
+        folders: Where the scan looked; written down with ``copies``.
     """
     output.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = output.with_name(output.name + ".tmp.sqlite")
     # WP-D — the decision log outlives a rescan. Read it from the existing
     # output BEFORE the sidecar sweep below, so uncommitted WAL rows are seen.
     carried_log = decision_log.read_carried_rows(output)
+    kept_copies = read_kept(output) if copies is not None else set()
     # Sweep both:
     #   1. Stale TEMP from a previously-killed run — would block sqlite3.connect
     #      on Windows (file lock) and corrupt the new write otherwise.
@@ -241,6 +249,10 @@ def write_manifest(
             write_grouping(conn, grouping)
         if two_shots:
             write_two_shots(conn, two_shots)
+        if copies is not None:
+            write_copies(conn, copies, kept_copies, folders)
+        if kept_copies:
+            _keep_again(conn, kept_copies)
         conn.commit()
         # Force WAL checkpoint so the temp DB has no live sidecars when
         # the connection closes — keeps the rename single-file atomic.
@@ -251,6 +263,17 @@ def write_manifest(
     # Connection is fully closed here. ``os.replace`` is atomic on POSIX
     # and on Windows (Python 3.3+) when the destination exists.
     os.replace(tmp_path, output)
+
+
+def _keep_again(conn: sqlite3.Connection, paths: Collection[str]) -> None:
+    """No mark, and a lock: what the user said about these files before the new scan."""
+    from infrastructure.manifest_repository import migrate_manifest_schema
+
+    migrate_manifest_schema(conn)
+    conn.executemany(
+        "UPDATE migration_manifest SET user_decision = '', is_locked = 1 WHERE source_path = ?",
+        [(path,) for path in paths],
+    )
 
 
 def print_summary(rows: list[ManifestRow], skipped: int = 0) -> None:

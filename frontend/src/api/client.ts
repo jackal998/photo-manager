@@ -31,6 +31,7 @@ import type {
   SettingsMap,
   WebScanRequest,
 } from "./types";
+import type { Clearing, Overview, Places } from "@/lib/simple/types";
 
 const BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? "";
 
@@ -394,6 +395,52 @@ export { type I18nResponse } from "./types";
 
 export async function getI18n(locale: string): Promise<I18nResponse> {
   return getJson<I18nResponse>("/api/i18n/" + locale);
+}
+
+// ---------------------------------------------------------------------------
+// /api/cleaning — the simple way (app/web/routes/cleaning.py)
+// ---------------------------------------------------------------------------
+
+export async function getPlaces(): Promise<Places> {
+  return getJson<Places>("/api/cleaning/places");
+}
+
+/** Without a path: the list that the simple way itself makes. */
+export async function getCleaning(listPath?: string): Promise<{ found: Overview | null }> {
+  const query = listPath === undefined ? "" : `?list_path=${encodeURIComponent(listPath)}`;
+  return getJson<{ found: Overview | null }>(`/api/cleaning${query}`);
+}
+
+export async function keepCopy(listPath: string, path: string, keep: boolean): Promise<void> {
+  await postJson("/api/cleaning/keep", { list_path: listPath, path, keep });
+}
+
+/** What the user agreed to: the copies, how many files that is with the clips of Live
+ * Photos, and the drives without a bin. When the list is not like that, nothing goes. */
+export async function startClearing(
+  listPath: string,
+  paths: string[],
+  files: number,
+  goneDrives: string[]
+): Promise<void> {
+  await postJson("/api/cleaning/clear", {
+    list_path: listPath,
+    paths,
+    files,
+    for_good: goneDrives,
+  });
+}
+
+export async function getClearing(): Promise<Clearing> {
+  return getJson<Clearing>("/api/cleaning/progress");
+}
+
+export async function stopClearing(): Promise<void> {
+  await postJson("/api/cleaning/stop", {});
+}
+
+export async function openRecycleBin(): Promise<void> {
+  await postJson("/api/cleaning/open-bin", {});
 }
 
 // ---------------------------------------------------------------------------

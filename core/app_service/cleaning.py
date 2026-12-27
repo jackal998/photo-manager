@@ -1,0 +1,529 @@
+"""Clearing the sure copies of a list in one go: the simple way through the app.
+
+Only files that the scan has proven to be a copy take part (infrastructure/copies_facts.py),
+each with the file that stays in its place. A mark the user set in the full view is not
+one of them, and a copy goes only while the other file is still there.
+"""
+
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from collections.abc import Callable, Collection
+from contextlib import closing
+from dataclasses import dataclass, field, replace
+import os
+from pathlib import Path
+import threading
+from typing import Any
+
+from core.app_service.gc_pause import no_garbage_collection
+from core.app_service.review_service import set_decisions
+from core.models import PhotoRecord
+from infrastructure.app_data import app_data_root
+from infrastructure.copies_facts import (
+    Copy,
+    end_of_copies,
+    open_to_read,
+    read_cleared,
+    read_copies,
+    read_kept,
+    read_scanned,
+    write_cleared,
+    write_kept,
+)
+from infrastructure.deleted_places import BIN, GONE, DriveBin, drive_bins, drive_of
+from infrastructure.list_settings import DEFAULT_GROUPING
+from infrastructure.manifest_repository import DecisionWrite, ManifestRepository
+from scanner.hasher import compute_sha256
+from scanner.media import is_video
+
+# Why a file that was to go is still there. The window has the words for them.
+STAYING_FILE_GONE = "staying_file_gone"
+FILE_CHANGED = "file_changed"
+ALREADY_GONE = "already_gone"
+NOT_ALLOWED = "not_allowed"
+STOPPED = "stopped"
+DECIDED = "decided"  # by the user, while it was clearing
+AWAY = "away"  # with its folder: a drive or a network place that does not answer
+NO_RECORD = "no_record"  # in core/app_service/deleted_files.py
+LIST_CHANGED = "list_changed"
+# These need a new scan. Until then the file is not offered again.
+_FINAL = frozenset({STAYING_FILE_GONE, FILE_CHANGED, ALREADY_GONE})
+
+
+def own_list() -> str:
+    """The one place for the list of the simple way: the user is not asked for one."""
+    return str(app_data_root() / "cleaning.sqlite")
+
+
+@dataclass(frozen=True)
+class Pair:
+    """A copy and the file that stays in its place."""
+
+    copy: PhotoRecord
+    stays: PhotoRecord
+    why: str
+    is_kept: bool = False
+    # The videos of a Live Photo, when its photo is ``copy``: they go and stay with it.
+    clips: tuple[Pair, ...] = ()
+
+    @property
+    def with_clips(self) -> tuple[Pair, ...]:
+        return (self, *self.clips)
+
+
+# ------------------------------------------------------------------ which files
+
+
+@no_garbage_collection()
+def find(list_path: str) -> tuple[list[Pair], list[PhotoRecord]] | None:
+    """The pairs, and all files of the list that are in a group. None for a list whose scan
+    did not look for copies.
+
+    Always in the wide way of grouping: a stricter one can leave a copy alone, away from
+    the file that stays."""
+    copies = read_copies(list_path)
+    if copies is None:
+        return None
+    records = list(ManifestRepository().load(list_path, DEFAULT_GROUPING))
+    done = set((read_cleared(list_path) or {}).get("refused", ()))
+    copies = {path: copy for path, copy in copies.items() if path not in done}
+    here = {record.file_path: record for record in records}
+    going = {path for path, copy in copies.items() if path in here and _is_offered(here[path], copy)}
+    kept = read_kept(list_path)
+    pairs = _pairs(here, copies, kept, going)
+    leaving = {pair.copy.file_path for pair in pairs if not pair.is_kept}
+    if clips := _clips_of_staying_photos(list_path, leaving):
+        pairs = _pairs(here, copies, kept, going - clips)
+    return _clips_with_photos(pairs), records
+
+
+def _pairs(
+    here: dict[str, PhotoRecord], copies: dict[str, Copy], kept: Collection[str], going: set[str]
+) -> list[Pair]:
+    found = []
+    for path in copies:
+        is_kept = path in kept and path in here
+        if path not in going and not is_kept:
+            continue
+        end = end_of_copies(path, copies, going)
+        stays = here.get(end[0]) if end else None
+        if stays is not None and not _is_leaving(stays):
+            found.append(Pair(here[path], stays, end[1], is_kept))
+    return found
+
+
+def _is_offered(record: PhotoRecord, copy: Copy) -> bool:
+    """A mark that the user took away, or an answer to keep the file, stands."""
+    if record.is_locked:
+        return False
+    if record.user_decision == "delete":
+        return True
+    return not copy.is_marked and not record.user_decision and not record.group_handled
+
+
+def _is_leaving(record: PhotoRecord) -> bool:
+    return record.user_decision == "delete" and not record.is_locked
+
+
+def _clips_of_staying_photos(list_path: str, leaving: set[str]) -> set[str]:
+    """Those of ``leaving`` that are clips of a photo beside them that stays (R-REVIEW-7)."""
+    if not any(is_video(path) for path in leaving):
+        return set()
+    sql = "SELECT source_path, content_identifier FROM migration_manifest " \
+          "WHERE content_identifier != '' AND outcome != 'deleted'"
+    with closing(open_to_read(list_path)) as conn:
+        live = [(path, (one, os.path.normcase(os.path.dirname(path)))) for path, one in conn.execute(sql)]
+    staying = {capture for path, capture in live if path not in leaving and not is_video(path)}
+    return {path for path, capture in live if path in leaving and is_video(path) and capture in staying}
+
+
+def _clips_with_photos(pairs: list[Pair]) -> list[Pair]:
+    clips: dict[tuple, list[Pair]] = defaultdict(list)
+    photos: dict[tuple, Pair] = {}
+    for pair in pairs:
+        live = _live_photo(pair)
+        if live is None:
+            continue
+        if is_video(pair.copy.file_path):
+            clips[live].append(pair)
+        else:
+            photos.setdefault(live, pair)
+    together = {pair.copy.file_path for live in photos for pair in clips[live]}
+    return [
+        replace(pair, clips=tuple(clips[live])) if (live := _live_photo(pair)) and photos.get(live) is pair else pair
+        for pair in pairs
+        if pair.copy.file_path not in together
+    ]
+
+
+def _live_photo(pair: Pair) -> tuple | None:
+    """The same for a photo and its clip in one folder, both kept or both not."""
+    copy = pair.copy
+    return (copy.content_identifier, copy.folder_path, pair.is_kept) if copy.content_identifier else None
+
+
+# ------------------------------------------------------------------ what is shown
+
+
+def _for_the_bins(pairs: list[Pair]) -> tuple[list[Pair], dict[str, DriveBin]]:
+    """Without those with a file larger than the Recycle Bin of its drive, which Windows
+    would delete for good; and the bin of each drive."""
+    bins = drive_bins(sorted({drive_of(one.copy.file_path) for pair in pairs for one in pair.with_clips}))
+
+    def fits(record: PhotoRecord) -> bool:
+        found = bins[drive_of(record.file_path)]
+        return found.kind != BIN or found.size is None or _size(record) <= found.size
+
+    return [pair for pair in pairs if all(fits(one.copy) for one in pair.with_clips)], bins
+
+
+def overview(list_path: str) -> dict[str, Any] | None:
+    """All that the window needs. It adds up the numbers itself, so that they follow
+    "keep this one too" at once. None as in :func:`find`."""
+    found = find(list_path)
+    if found is None:
+        return None
+    pairs, records = found
+    pairs, bins = _for_the_bins(pairs)
+    copies = {one.copy.file_path for pair in pairs for one in pair.with_clips}
+    groups: dict[int, list[PhotoRecord]] = defaultdict(list)
+    for record in records:
+        if record.file_path not in copies and not is_video(record.file_path):
+            groups[record.group_number].append(record)
+    alike = [photo for photos in groups.values() if len(photos) > 1 for photo in photos]
+    unsure = sum(photo.action == "EXACT" and photo.match_confidence == "low" for photo in alike)
+    return {
+        "list_path": list_path,
+        "scanned": read_scanned(list_path),
+        **_counts(list_path),
+        "alike": len(alike) - unsure,
+        "unsure": unsure,
+        "other_marks": sum(_is_leaving(r) and r.file_path not in copies for r in records),
+        "pairs": [_shown(pair) for pair in pairs],
+        "drives": {drive: {"kind": found.kind, "size": found.size} for drive, found in bins.items()},
+        "last": read_cleared(list_path),
+    }
+
+
+def _counts(list_path: str) -> dict[str, int]:
+    sql = "SELECT COUNT(*), COALESCE(SUM(outcome = 'deleted'), 0) FROM migration_manifest"
+    with closing(open_to_read(list_path)) as conn:
+        looked_at, deleted = conn.execute(sql).fetchone()
+    return {"looked_at": looked_at, "deleted": deleted}
+
+
+def _shown(pair: Pair) -> dict[str, Any]:
+    return {
+        "copy": _file(pair.copy),
+        "stays": _file(pair.stays),
+        "why": pair.why,
+        "kept": pair.is_kept,
+        "drive": drive_of(pair.copy.file_path),
+        "clips": [_size(clip.copy) for clip in pair.clips],
+    }
+
+
+def _file(record: PhotoRecord) -> dict[str, Any]:
+    return {
+        "path": record.file_path,
+        "bytes": _size(record),
+        "width": record.pixel_width,
+        "height": record.pixel_height,
+        "date": record.shot_date.date().isoformat() if record.shot_date else None,
+        "video": is_video(record.file_path),
+    }
+
+
+def _size(record: PhotoRecord) -> int:
+    return record.file_size_bytes or 0
+
+
+# --------------------------------------------------------------- keep this one too
+
+
+def keep_too(list_path: str, path: str, keep: bool) -> None:
+    """Keep the copy ``path`` as well, or take that back; the clip of a Live Photo with it.
+
+    A lock says the same in the full view."""
+    pairs, _ = find(list_path) or ([], [])
+    pair = next((one for one in pairs if one.copy.file_path == path), None)
+    if pair is None:
+        raise KeyError(path)
+    copies = read_copies(list_path) or {}
+    paths = [one.copy.file_path for one in pair.with_clips]
+    marks = {one: "" if keep or not copies[one].is_marked else "delete" for one in paths}
+    write_kept(list_path, paths, keep)
+    set_decisions(list_path, marks, confirmed_locked=paths, lock_after=dict.fromkeys(paths, keep))
+
+
+# ------------------------------------------------------------------------ clearing
+
+
+@dataclass
+class Progress:
+    """How far a clearing is. Written by its thread, read by the others."""
+
+    list_path: str
+    total: int
+    done: int = 0
+    bytes: int = 0
+    is_running: bool = True
+    error: str | None = None
+    stop: threading.Event = field(default_factory=threading.Event)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "running": self.is_running,
+            "list_path": self.list_path,
+            "total": self.total,
+            "done": self.done,
+            "bytes": self.bytes,
+            "error": self.error,
+        }
+
+
+def reason_to_leave(pair: Pair) -> str | None:
+    """Looks at both files right before one goes. None: the copy is really there."""
+    try:
+        stays = os.stat(pair.stays.file_path)
+        if not _is_unchanged(pair.stays, stays):
+            return STAYING_FILE_GONE
+    except OSError:
+        return _not_there(pair.stays.file_path, STAYING_FILE_GONE)
+    try:
+        copy = os.stat(pair.copy.file_path)
+    except OSError:
+        return _not_there(pair.copy.file_path, ALREADY_GONE)
+    # Two names of one file, as with a network drive that has a letter too: no copy at all.
+    if os.path.samestat(copy, stays):
+        return STAYING_FILE_GONE
+    try:
+        return None if _is_unchanged(pair.copy, copy) else FILE_CHANGED
+    except OSError:
+        return FILE_CHANGED
+
+
+def _not_there(path: str, reason: str) -> str:
+    """``reason`` only when that is sure."""
+    return reason if os.path.isdir(os.path.dirname(path)) else AWAY
+
+
+def _is_unchanged(record: PhotoRecord, now: os.stat_result) -> bool:
+    """Since the scan read it. A file with another date is read again: a sync tool may only
+    have touched it, and an edited one can have the size it had."""
+    if now.st_size != _size(record):
+        return False
+    if record.modified_date is not None and abs(record.modified_date.timestamp() - now.st_mtime) < 1:
+        return True
+    return bool(record.source_hash) and compute_sha256(Path(record.file_path)) == record.source_hash
+
+
+def clear(
+    list_path: str,
+    allowed_roots: list[str],
+    progress: Progress,
+    paths: Collection[str],
+    for_good: Collection[str] = (),
+    look: Callable[[Pair], str | None] = reason_to_leave,
+) -> None:
+    """Send the copies ``paths`` to the Recycle Bin, each while its file that stays is there,
+    and write down what became of them.
+
+    ``paths``, ``progress.total`` (their number, with the clips) and ``for_good`` (the drives
+    without a bin) are what the user agreed to. When the list or a drive is not like that
+    any more, nothing goes. The work is done by ``execute_decisions``, so locks, the clips
+    of Live Photos, the log and the list are treated as in the full view."""
+    try:
+        _Clearing(list_path, allowed_roots, progress, look).run(set(paths), set(for_good))
+    except Exception as error:
+        progress.error = str(error) or type(error).__name__
+        raise
+    finally:
+        progress.is_running = False
+
+
+class _Clearing:
+    """One run of :func:`clear`. It writes no delete mark: one that outlives the run would
+    be carried out by the next Execute, which does not look at the file that stays."""
+
+    def __init__(
+        self,
+        list_path: str,
+        allowed_roots: list[str],
+        progress: Progress,
+        look: Callable[[Pair], str | None],
+    ) -> None:
+        self._list_path = list_path
+        self._roots = allowed_roots
+        self._progress = progress
+        self._look = look
+        self._scanned = read_scanned(list_path)
+        self._files: dict[str, Pair] = {}
+        self._going: dict[str, Pair] = {}
+        self._bins: dict[str, DriveBin] = {}
+        self._gone: list[str] = []
+        self._reasons: dict[str, str] = {}
+        self._ids: dict[str, int] = {}
+        self._clips: dict[tuple, list[str]] = defaultdict(list)
+
+    def run(self, paths: set[str], for_good: set[str]) -> None:
+        self._plan(paths, for_good)
+        # What cannot come back goes last: who stops early keeps it.
+        batches = [
+            [path for path in self._going if (self._bins[drive_of(path)].kind == GONE) == is_gone]
+            for is_gone in (False, True)
+        ]
+        try:
+            for batch in batches:
+                if batch and not self._progress.stop.is_set():
+                    self._clear(batch)
+        finally:
+            if self._is_same_list():
+                write_cleared(self._list_path, self._what_happened())
+        if not self._is_same_list():
+            raise ValueError(LIST_CHANGED)
+
+    def _plan(self, paths: set[str], for_good: set[str]) -> None:
+        pairs, self._bins = _for_the_bins((find(self._list_path) or ([], []))[0])
+        offered = [pair for pair in pairs if not pair.is_kept]
+        agreed = [pair for pair in offered if pair.copy.file_path in paths]
+        self._files = {one.copy.file_path: one for pair in offered for one in pair.with_clips}
+        self._going = {one.copy.file_path: one for pair in agreed for one in pair.with_clips}
+        for path, pair in self._going.items():
+            if is_video(path) and (live := _live_photo(pair)):
+                self._clips[live].append(path)
+        used = {drive_of(path) for path in self._going}
+        left = {drive_of(path) for path in self._files if path not in self._going}
+        if (
+            len(agreed) != len(paths)
+            or len(self._going) != self._progress.total
+            or used & left
+            or any(self._bins[drive].kind == GONE for drive in used - for_good)
+        ):
+            raise ValueError(LIST_CHANGED)
+
+    def _clear(self, batch: list[str]) -> None:
+        from core.app_service import execute_service as service
+
+        is_same, states = self._is_same_list(), self._states()
+        for path in batch:
+            reason = self._said_since(self._going[path], states) if is_same else LIST_CHANGED
+            if reason is not None:
+                self._note(path, reason)  # with its clips: alone they would go
+        batch = [path for path in batch if path not in self._reasons]
+        if not batch:
+            return
+        result = service.execute_decisions(
+            self._list_path,
+            scope_paths=batch,
+            allowed_roots=self._roots,
+            reason_to_leave=self._reason_to_leave,
+            after_each=self._after,
+            should_stop=self._progress.stop.is_set,
+            suggested=batch,
+            stays={path: (self._going[path].stays.file_path, self._going[path].why) for path in batch},
+        )
+        for path in set(result["missing"]) - set(self._gone):  # a damaged list can name one twice
+            self._note(path, _not_there(path, ALREADY_GONE))
+        known = {
+            service.ROW_LOCKED_AFTER_GATE: DECIDED,
+            service.ROW_OUTCOME_CHANGED: DECIDED,
+            service.ROW_DECISION_CHANGED: DECIDED,
+            service.ROW_NOT_RECORDED: NO_RECORD,
+        }
+        for path, reason in result["failed"]:
+            self._note(path, known.get(reason, NOT_ALLOWED))
+        self._take_marks_away([path for path in result["missing"] if self._reasons.get(path) == ALREADY_GONE])
+
+    def _with_clips(self, path: str) -> list[str]:
+        """By what the files say: a clip of two photos is in the pair of only one of them."""
+        live = None if is_video(path) else _live_photo(self._going[path])
+        return [path, *(self._clips.get(live, ()) if live else ())]
+
+    def _reason_to_leave(self, path: str) -> str | None:
+        if path in self._reasons:  # a clip, with its photo
+            return self._reasons[path]
+        pair = self._going[path]
+        ids = [self._ids[one.file_path] for one in (pair.copy, pair.stays)]
+        if self._is_same_list():
+            reason = self._said_since(pair, self._states(ids)) or self._look(pair)
+        else:
+            self._progress.stop.set()
+            reason = LIST_CHANGED
+        self._note(path, reason)
+        if reason in _FINAL:
+            self._take_marks_away(self._with_clips(path))
+        return reason
+
+    def _note(self, path: str, reason: str | None) -> None:
+        """Why ``path`` stays, and its clips with it."""
+        if reason is not None:
+            for one in self._with_clips(path):
+                self._reasons.setdefault(one, reason)
+
+    def _after(self, path: str, is_deleted: bool) -> None:
+        self._progress.done += 1
+        if is_deleted:
+            self._gone.append(path)
+            self._progress.bytes += _size(self._going[path].copy)
+
+    def _states(self, ids: Collection[int] = ()) -> dict[str, tuple]:
+        """What the list says now, of these rows or of all. By number: there is no index of the
+        paths, and a list can have 100,000."""
+        sql = "SELECT source_path, id, outcome, COALESCE(user_decision, ''), is_locked, group_handled " \
+              "FROM migration_manifest"
+        if ids:
+            sql += f" WHERE id IN ({', '.join('?' * len(ids))})"
+        with closing(open_to_read(self._list_path)) as conn:
+            rows = {path: (row_id, *row) for path, row_id, *row in conn.execute(sql, tuple(ids))}
+        if not ids:
+            self._ids = {path: row[0] for path, row in rows.items()}
+        return rows
+
+    def _said_since(self, pair: Pair, states: dict[str, tuple]) -> str | None:
+        """What the user said in the full view about one of the two files since the question."""
+        copy, stays = pair.copy.file_path, pair.stays.file_path
+        if copy not in states or stays not in states:
+            return LIST_CHANGED
+        _, outcome, decision, is_locked, _ = states[stays]
+        if outcome == "deleted" or (decision == "delete" and not is_locked):
+            return DECIDED
+        _, outcome, decision, is_locked, is_handled = states[copy]
+        changed = bool(outcome or is_locked) or decision == "ignore" or (
+            not decision and (pair.copy.user_decision == "delete" or bool(is_handled))
+        )
+        return DECIDED if changed else None
+
+    def _is_same_list(self) -> bool:
+        return read_scanned(self._list_path) == self._scanned
+
+    def _take_marks_away(self, paths: list[str]) -> None:
+        """The mark of the scan on a file that is no copy any more."""
+        with ManifestRepository().write_txn(self._list_path, verb="not_a_copy_any_more", source="system") as txn:
+            locked = txn.locked_paths(outcome="")
+            marked = [path for path in txn.in_review(paths, "delete") if path not in locked]
+            txn.write_decisions([DecisionWrite(path, "") for path in marked], confirmed=())
+
+    def _what_happened(self) -> dict[str, Any]:
+        """``places`` holds all that went since the scan, the rest is about this time only."""
+        before = read_cleared(self._list_path) or {}
+        left = Counter(reason if reason in _FINAL | {DECIDED, NO_RECORD, AWAY} else NOT_ALLOWED for reason in self._reasons.values())
+        left[STOPPED] = len(self._going) - len(self._gone) - len(self._reasons)
+        places = {drive: dict(place) for drive, place in before.get("places", {}).items()}
+        for path in self._gone:
+            drive = drive_of(path)
+            found = self._bins[drive]
+            place = places.setdefault(drive, {"kind": found.kind, "size": found.size, "bytes": 0})
+            place["bytes"] += _size(self._going[path].copy)
+        return {
+            "files": len(self._gone),
+            "bytes": sum(_size(self._going[path].copy) for path in self._gone),
+            "places": places,
+            "left": {reason: count for reason, count in left.items() if count},
+            "left_drives": dict(Counter(drive_of(path) for path in self._files if path not in self._going)),
+            "refused": [
+                *before.get("refused", ()),
+                *(path for path, reason in self._reasons.items() if reason in _FINAL),
+            ],
+        }

@@ -24,7 +24,8 @@ export interface ExecuteResultSummaryProps {
   failed: [string, string][];
 }
 
-/** The words for why a clip was left (core/app_service/live_clips.py); others as they are. */
+/** The words for the reasons of the app itself (core/app_service/live_clips.py,
+ * execute_service.py); those of Windows as they are. */
 function reasonText(reason: string, t: ReturnType<typeof useT>): string {
   switch (reason) {
     case "clip_photo_not_deleted":
@@ -36,6 +37,11 @@ function reasonText(reason: string, t: ReturnType<typeof useT>): string {
       return t(
         "web.execute_dialog.reason.clip_photo_not_recorded",
         "The photo of this Live Photo was deleted, but the list could not be updated. The next Execute will delete the clip."
+      );
+    case "not_recorded":
+      return t(
+        "web.execute_dialog.reason.not_recorded",
+        "The app could not write down what it would delete, so it left the file alone."
       );
     default:
       return reason;

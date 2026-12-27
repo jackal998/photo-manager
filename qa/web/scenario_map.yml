@@ -562,3 +562,7 @@ scenarios:
     playwright_module: qa.web.scenarios.s90_two_shots
     status: done
     notes: "WEB-ONLY. No Qt driver: the desktop client was removed in #646. A real scan of two made-up pairs, auto-select with delete marks on. (1) The pair in which the camera moved is under 'Similar photos'. (2) The photo with a brighter edit needs a look. (3) The scan marks neither. (4) A second scan, which reads the kept answers, gives the same."
+  - scenario: s91_simple_cleaning
+    playwright_module: qa.web.scenarios.s91_simple_cleaning
+    status: done
+    notes: "WEB-ONLY. No Qt driver: the desktop client was removed in #646. A real search of 20 made-up photos, started from the first page. (1) The result names 9 copies of three kinds and 2 photos that look alike. (2) 'Keep this one too' leaves the pair in its place and every number says 8. (3) 'Not now' has the focus and deletes nothing. (4) After the yes exactly the 8 files shown are gone from the disk. (5) The page loaded again opens on that result, and so does the way back from 'All tools'."

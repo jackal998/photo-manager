@@ -42,6 +42,7 @@ VERBS = frozenset({
     "skip_now",
     "restore",
     "prune",
+    "not_a_copy_any_more",
     "scan_auto_select",
     "reconcile_skip_directory",
 })

@@ -282,6 +282,8 @@ export interface SettingsMap {
   "scan.auto_select.rules"?: Partial<Record<string, unknown>> | null;
   /** The keys panel of "Decide one by one" has opened by itself once. */
   "ui.decide_view.keys_seen"?: boolean | null;
+  /** The places of the simple way, as the user left them. */
+  "simple.places"?: { chosen: string[]; added: string[] } | null;
   /** GROUPING 20: how a new list opens; any other value is refused with 422. */
   "scan.burst_grouping"?: BurstGrouping | null;
 }
