@@ -30,7 +30,7 @@ from loguru import logger
 
 from core.app_service.deleted_files import DeletedFiles
 from core.app_service.bin_room import NO_BIN, NO_ROOM
-from core.app_service.execute_places import PlacesOfExecute, size_on_disk
+from core.app_service.execute_places import Places, PlacesOfExecute, size_on_disk
 from core.app_service.live_clips import ClipsOfExecute, is_gone
 from core.app_service.lock_gate import (
     LockedRowsError,
@@ -309,7 +309,7 @@ def execute_decisions(
     should_stop: Callable[[], bool] = lambda: False,
     stays: Mapping[str, tuple[str, str]] | None = None,
     for_good: Collection[str] = (),
-    last_look: Callable[[str], str | None] | None = None,
+    places: Places | None = None,
 ) -> dict[str, Any]:
     """Execute all decided rows in the manifest.
 
@@ -345,9 +345,8 @@ def execute_decisions(
             agreed that files are gone for good. On any other drive a file goes only into
             a bin that is there and has room for it, and else stays with its mark; its
             reason in ``failed`` is one of core/app_service/bin_room.py.
-        last_look: Like ``reason_to_leave``, but asked once the file is written down. Only its
-            row is read again after that, right before it goes.
-            For a caller that knows the bins itself: then they are not looked at here.
+        places: For a caller that knows the drives and their bins itself: then they are not
+            looked at here.
 
     Returns:
         Dict with keys: success_paths, failed, ignored, missing, log_path,
@@ -433,11 +432,14 @@ def execute_decisions(
     # R-REVIEW-7: a clip goes after the photos of its Live Photo, and only with them.
     clips = ClipsOfExecute(manifest_path, [*safe_delete_paths, *failed])
     order = clips.after_their_photos(safe_delete_paths)
-    places = PlacesOfExecute(order, clips, size_on_disk, for_good) if recycle and last_look is None else None
-    if places is not None:
-        last_look = places.last_look
+    if recycle and places is None:
+        places = PlacesOfExecute(order, clips, size_on_disk, for_good)
+
+    def is_staying(path: str) -> bool:
+        return places is not None and places.reason_known(path) is not None
+
     # The record holds only what is really tried.
-    tried = [path for path in order if places is None or path not in places.staying]
+    tried = [path for path in order if not is_staying(path)]
 
     def told(paths: Iterable[str]) -> Iterable[str]:
         """``paths``; the record and ``after_each`` hear of each when the loop is done with it."""
@@ -472,11 +474,16 @@ def execute_decisions(
     with (
         stopping_at_an_error(),
         repo.delete_session(manifest_path, verb="execute_delete") as session,
-        DeletedFiles(manifest_path, tried, stays) as record,
+        DeletedFiles(manifest_path, tried, stays, is_staying) as record,
     ):
         has_begun = True
         for path in told(order):
-            if not os.path.exists(path):
+            # First, as each look at a drive that is away can take long.
+            skip_reason = places.reason_known(path) if places is not None else None
+            if skip_reason is None and not os.path.exists(path) and places is not None:
+                skip_reason = places.reason_not_there(path)
+            # Looked at again: the drive may have been away for a moment only.
+            if skip_reason is None and not os.path.exists(path):
                 missing[path] = None
                 logger.warning("File not found, skipping delete: {}", path)
                 # Do NOT write outcome='deleted' for missing files — they
@@ -486,8 +493,8 @@ def execute_decisions(
             # A9 (D6): re-check the row's lock, outcome and decision right before its
             # file call. A row changed after the gate is left alone and reported.
             skip_reason = (
-                _recheck_reason(session, path, confirmed)
-                or (places.reason_known(path) if places is not None else None)
+                skip_reason
+                or _recheck_reason(session, path, confirmed)
                 or clips.reason_to_stay(path, failed, missing)
             )
             if skip_reason is None and reason_to_leave is not None:
@@ -497,8 +504,8 @@ def execute_decisions(
             # Writing it down can read a whole video from a slow drive, and Windows can take
             # seconds to say how full a bin is. What the user did in that time counts too, so
             # the row, which is read at once, comes last.
-            if skip_reason is None and last_look is not None:
-                skip_reason = last_look(path)
+            if skip_reason is None and places is not None:
+                skip_reason = places.last_look(path)
             if skip_reason is None:
                 skip_reason = _recheck_reason(session, path, confirmed)
             if skip_reason is not None:

@@ -20,7 +20,7 @@ from core.app_service import bin_room, execute_places, execute_service
 from core.app_service.execute_service import execute_decisions, look_before_execute
 from core.app_service.review_service import saved_list_state
 from infrastructure import delete_service, deleted_places
-from infrastructure.deleted_places import BIN, GONE, NAS_BIN, DriveBin
+from infrastructure.deleted_places import AWAY, BIN, GONE, NAS_BIN, DriveBin
 from scanner.dedup import ManifestRow
 from scanner.manifest import write_manifest
 
@@ -43,6 +43,7 @@ class Drives:
         monkeypatch.setattr(delete_service, "send2trash", lambda path: shutil.move(path, self.bin))
         monkeypatch.setattr(bin_room, "_LOOK_EVERY_S", 0)
         monkeypatch.setattr(bin_room, "_PAUSE_PER_LOOK", 0)
+        monkeypatch.setattr(bin_room, "_AGAIN_AFTER_S", 0, raising=False)
 
     def drive_of(self, path: str) -> str:
         return Path(path).relative_to(self.folder).parts[0]
@@ -75,6 +76,11 @@ class Drives:
 
     def asked(self) -> dict:
         return look_before_execute(self.path, None, [str(self.folder)])["drives"]
+
+    def unplug(self, drive: str) -> None:
+        """Its files are not there any more, and it says nothing."""
+        (self.folder / drive).rename(self.folder / f"unplugged {drive}")
+        self.bins[drive] = DriveBin(AWAY)
 
     def when_gone(self, name: str, change) -> None:
         """``change`` happens right after this file went."""
@@ -273,6 +279,51 @@ def test_a_drive_that_does_not_answer_keeps_its_files_also_when_it_is_named(clie
     assert drives.on_disk() == {"D/kept.jpg", "NAS/1.jpg", "NAS/2.jpg"}
 
 
+@pytest.mark.parametrize("since", ["the start", "the first file"])
+def test_the_files_of_a_drive_that_is_really_away_are_not_called_missing(drives, monkeypatch, since):
+    """Catches: "Files Not Found", says the window, about a whole NAS that is only switched off."""
+    drives.write("NAS/1.jpg", "NAS/2.jpg", "NAS/3.jpg", "D/z.jpg")
+    if since == "the start":
+        drives.unplug("NAS")
+    else:
+        drives.when_gone("1.jpg", lambda: drives.unplug("NAS"))
+    asked = []
+    real = deleted_places.os.path.exists
+    monkeypatch.setattr(execute_service.os.path, "exists", lambda path: asked.append(str(path)) or real(path))
+    answer = execute_decisions(drives.path, allowed_roots=[str(drives.folder)])
+    left = {"NAS/1.jpg", "NAS/2.jpg", "NAS/3.jpg"} - ({"NAS/1.jpg"} if since != "the start" else set())
+    assert {Path(path).relative_to(drives.folder).as_posix(): why for path, why in answer["failed"]} == dict.fromkeys(left, "away")
+    assert answer["missing"] == []
+    assert not (drives.folder / "D/z.jpg").exists(), "the other drive goes on"
+    assert sum(Path(path).name in ("2.jpg", "3.jpg") for path in asked) <= 1, "each look at a drive that is away can take long"
+
+
+def test_a_folder_that_somebody_deleted_does_not_end_its_drive(drives):
+    """Catches: one folder is gone since the scan, and nothing on the whole disk can go any more."""
+    drives.write("D/1.jpg", "D/2.jpg")
+    with closing(sqlite3.connect(drives.path)) as conn, conn:
+        old = str(drives.folder / "D/1.jpg")
+        conn.execute("UPDATE migration_manifest SET source_path = ? WHERE source_path = ?",
+                     (str(drives.folder / "D/deleted folder/1.jpg"), old))
+    answer = execute_decisions(drives.path, allowed_roots=[str(drives.folder)])
+    assert (len(answer["missing"]), answer["failed"]) == (1, [])
+    assert not (drives.folder / "D/2.jpg").exists()
+
+
+def test_a_drive_that_answers_late_once_goes_on(drives, monkeypatch):
+    """Catches: the NAS writes something for four seconds, and thousands of files wait for the next Execute."""
+    monkeypatch.setattr(deleted_places, "_PATIENCE_S", 0.1)
+    drives.write("NAS/1.jpg", "NAS/2.jpg")
+    late = [0.3]
+
+    def slow_once(drive):
+        time.sleep(late.pop() if late else 0)
+        return drives.bins[drive]
+
+    drives.when_gone("1.jpg", lambda: monkeypatch.setattr(deleted_places, "drive_bin", slow_once))
+    assert drives.execute() == {}
+
+
 def test_a_drive_that_does_not_answer_while_files_go_keeps_them(drives, monkeypatch):
     """Catches: no answer is taken for "go on". And each of the next files waits for it again."""
     monkeypatch.setattr(deleted_places, "_PATIENCE_S", 0.2)
@@ -285,7 +336,7 @@ def test_a_drive_that_does_not_answer_while_files_go_keeps_them(drives, monkeypa
 
     drives.when_gone("1.jpg", lambda: monkeypatch.setattr(deleted_places, "drive_bin", silent))
     assert set(drives.execute().values()) == {"away"}
-    assert len(drives.on_disk()) == 4 and len(asked) == 1
+    assert len(drives.on_disk()) == 4 and len(asked) == 2, "one second try, and then it is over"
 
 
 def test_the_clip_of_a_photo_that_stays_for_its_bin_stays_too(drives):

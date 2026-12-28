@@ -17,6 +17,7 @@ import threading
 from typing import Any
 
 from core.app_service.bin_room import NO_BIN, NO_ROOM, AgreedBins
+from core.app_service.execute_places import size_on_disk
 from core.app_service.gc_pause import no_garbage_collection
 from core.app_service.review_service import set_decisions
 from core.models import PhotoRecord
@@ -489,14 +490,14 @@ class _Clearing:
             scope_paths=batch,
             allowed_roots=self._roots,
             reason_to_leave=self._reason_to_leave,
-            last_look=self._last_look,
+            places=self,
             after_each=self._after,
             should_stop=self._progress.stop.is_set,
             stays={path: (self._going[path].stays.file_path, self._going[path].why) for path in batch},
         )
         for path in set(result["missing"]) - self._gone:  # a damaged list can name one twice
             self._note(path, _not_there(path, ALREADY_GONE))
-        known = {
+        known = {code: code for code in (AWAY, NO_ROOM, NO_BIN)} | {
             service.ROW_LOCKED_AFTER_GATE: DECIDED,
             service.ROW_OUTCOME_CHANGED: DECIDED,
             service.ROW_DECISION_CHANGED: DECIDED,
@@ -515,16 +516,10 @@ class _Clearing:
         return [path, *(self._clips.get(live, ()) if live else ())]
 
     def _reason_to_leave(self, path: str) -> str | None:
-        if path in self._reasons:  # a clip, with its photo
-            return self._reasons[path]
         pair = self._going[path]
         ids = [self._ids[one.file_path] for one in (pair.copy, pair.stays)]
         if self._is_same_list():
-            reason = (
-                self._said_since(pair, self._states(ids))
-                or self._agreed.is_over(drive_of(path), path)
-                or self._look(pair)
-            )
+            reason = self._said_since(pair, self._states(ids)) or self._look(pair)
         else:
             self._progress.stop.set()
             reason = LIST_CHANGED
@@ -533,9 +528,20 @@ class _Clearing:
             self._take_marks_away(self._with_clips(path))
         return reason
 
-    def _last_look(self, path: str) -> str | None:
-        """Whether it still goes where the user agreed to. A photo takes the room of its clips."""
-        together = {one: _size(self._going[one].copy) for one in self._with_clips(path)}
+    def reason_known(self, path: str) -> str | None:
+        """As the next two in core/app_service/execute_places.py::Places."""
+        # A clip stays with its photo.
+        self._note(path, self._agreed.is_over(drive_of(path), path))
+        return self._reasons.get(path)
+
+    def reason_not_there(self, path: str) -> str | None:
+        reason = self._agreed.reason_not_there(drive_of(path))
+        self._note(path, reason)
+        return reason
+
+    def last_look(self, path: str) -> str | None:
+        """A photo takes the room of its clips."""
+        together = {one: size_on_disk(one) for one in self._with_clips(path)}
         reason = self._agreed.reason_to_stay(drive_of(path), path, together)
         self._note(path, reason)
         return reason

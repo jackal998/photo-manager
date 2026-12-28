@@ -26,6 +26,8 @@ _LOOK_EVERY_S = 5.0
 _PAUSE_PER_LOOK = 20
 # So many looks in a row without an answer end it. Until then our own count goes on.
 _UNANSWERED = 3
+# A NAS can be busy for a moment, or has to wake up. Then it is asked once more.
+_AGAIN_AFTER_S = 2.0
 
 
 class BinRoom:
@@ -116,6 +118,23 @@ class AgreedBins:
             return self._over[drive]
         return NO_ROOM if self.room.is_full(drive) and path not in self._has_room else None
 
+    def reason_not_there(self, drive: str) -> str | None:
+        """AWAY when a file cannot be found because its drive is away; None when the drive answers."""
+        return AWAY if self._bin_now(drive).kind == AWAY else None
+
+    def _bin_now(self, drive: str) -> DriveBin:
+        """A drive that does not answer now is not asked again in this run: each file would wait
+        for it."""
+        if self._over.get(drive) == AWAY:
+            return DriveBin(AWAY)
+        found = drive_bins([drive])[drive]
+        if found.kind == AWAY:
+            time.sleep(_AGAIN_AFTER_S)
+            found = drive_bins([drive])[drive]
+        if found.kind == AWAY:
+            self._over[drive] = AWAY
+        return found
+
     def reason_to_stay(self, drive: str, path: str, together: Mapping[str, int]) -> str | None:
         """Asked right before ``path`` goes, after all that takes time: None when it goes where the user
         agreed to. ``together``: the bytes of the files that go with it or stay with it, and
@@ -127,9 +146,10 @@ class AgreedBins:
         if has_room:
             self._has_room.update(needs)
         if drive not in self._for_good:
-            found = drive_bins([drive])[drive]  # last: the look above can take long
-            if found.kind in (AWAY, GONE):
-                self._over[drive] = AWAY if found.kind == AWAY else NO_BIN
+            found = self._bin_now(drive)  # last: the look above can take long
+            if found.kind == GONE:
+                self._over[drive] = NO_BIN
+            if drive in self._over:
                 return self._over[drive]
             if found.holds is not None and together[path] > found.holds:
                 return NO_ROOM
