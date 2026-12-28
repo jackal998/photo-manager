@@ -7,6 +7,7 @@ So no more goes in than fits, and what others put in meanwhile is looked at agai
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable, Mapping
 import time
 
@@ -15,6 +16,8 @@ from infrastructure.deleted_places import bin_rooms
 # Asking Windows takes longer the more a bin holds, so it gets at most this part of the time.
 _LOOK_EVERY_S = 5.0
 _PAUSE_PER_LOOK = 20
+# So many looks in a row without an answer end it. Until then our own count goes on.
+_UNANSWERED = 3
 
 
 class BinRoom:
@@ -23,8 +26,13 @@ class BinRoom:
 
     def __init__(self, drives: Iterable[str]) -> None:
         self._full: set[str] = set()
+        self._unanswered: Counter[str] = Counter()
         self._next_look = 0.0
-        self._left = self._look(sorted(drives))
+        names = sorted(drives)
+        found = self._look(names)
+        if None in found.values():  # once more: a busy computer can be late
+            found = self._look(names)
+        self._left = {drive: found.get(drive) or 0 for drive in names}
 
     def holds(self, bytes_by_drive: Mapping[str, int]) -> bool:
         return all(size <= self._left.get(drive, size) for drive, size in bytes_by_drive.items())
@@ -34,21 +42,28 @@ class BinRoom:
         if drive not in self._left:
             return True
         if drive not in self._full and time.monotonic() >= self._next_look:
-            now = self._look(sorted(self._left))
-            # Never more than was left by our own count: what went in last may not be in the
-            # answer of Windows yet.
-            self._left = {drive: min(left, now[drive]) for drive, left in self._left.items()}
+            found = self._look(sorted(self._left))
+            self._left = {drive: self._left_after(drive, left, found) for drive, left in self._left.items()}
         if drive in self._full or size > self._left[drive]:
             self._full.add(drive)
             return False
         self._left[drive] -= size
         return True
 
-    def _look(self, drives: list[str]) -> dict[str, int]:
+    def _left_after(self, drive: str, left: int, found: Mapping[str, int | None]) -> int:
+        """Never more than was left by our own count: what went in last may not be in the answer
+        of Windows yet."""
+        room = found.get(drive, 0)  # not in the answer: the bin was turned off since
+        self._unanswered[drive] = self._unanswered[drive] + 1 if room is None else 0
+        if room is None:
+            return left if self._unanswered[drive] < _UNANSWERED else 0
+        return min(left, room)
+
+    def _look(self, drives: list[str]) -> dict[str, int | None]:
         started = time.monotonic()
         found = bin_rooms(drives)
-        # No room where nobody can say, and where the bin was turned off since.
-        rooms = {drive: found.get(drive) or 0 for drive in drives}
         now = time.monotonic()
-        self._next_look = now + max(_LOOK_EVERY_S, _PAUSE_PER_LOOK * (now - started))
-        return rooms
+        # Soon again without an answer: what others put in meanwhile is not seen.
+        pause = 0 if None in found.values() else _PAUSE_PER_LOOK * (now - started)
+        self._next_look = now + max(_LOOK_EVERY_S, pause)
+        return found

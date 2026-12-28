@@ -715,6 +715,25 @@ def test_what_has_no_room_stays_and_goes_once_the_bin_is_empty(make, small_bin):
     assert [place["bytes"] for place in last["places"].values()] == [50], "what the user has emptied is not in the bin"
 
 
+@pytest.mark.parametrize(("answers", "gone"), [
+    pytest.param([None, 0, 0, 0], 3, id="late at the start"),
+    pytest.param([0, None, None, 0], 3, id="late for a while"),
+    pytest.param([0, None, None, None], 2, id="silent for good"),
+    pytest.param([None, None], 0, id="silent at the start"),
+])
+def test_one_missing_answer_of_windows_does_not_end_the_clearing(make, small_bin, monkeypatch, answers, gone):
+    """Catches: a busy computer answers late once, and thousands of files are left with a wrong reason."""
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(BIN, 10_000))
+    shelf, said = make(THREE), iter(answers)
+    monkeypatch.setattr(deleted_places, "bin_used", lambda drive: next(said, 0))
+    if gone:
+        assert shelf.clear()["files"] == gone
+    else:
+        with pytest.raises(ValueError, match="no_room"):
+            shelf.clear()
+    assert len(shelf.on_disk()) == 4 - gone
+
+
 def test_a_larger_bin_is_told_right_at_the_end(make, small_bin, monkeypatch):
     """Catches: the page hides that files are in the bin, as it goes by the size of the first time."""
     shelf = make(THREE)
@@ -931,6 +950,8 @@ def test_windows_knows_the_bin_of_its_own_disk(monkeypatch):
     assert deleted_places._bin_settings(drive) is not None
     monkeypatch.setattr(deleted_places, "drive_bin", drive_bin)
     monkeypatch.setattr(deleted_places, "bin_used", bin_used)
+    monkeypatch.setattr(deleted_places, "_PATIENCE_S", 120)  # not a test of how busy the computer is
+    monkeypatch.setattr(deleted_places, "_BIN_PATIENCE_S", 120)
     room = deleted_places.bin_rooms([drive])[drive]  # as the app asks: from a thread
     assert room is not None and room <= drive_bin(drive).holds
 
