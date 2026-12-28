@@ -51,7 +51,7 @@ export function ClearQuestion({ result }: { result: Overview }) {
   const question = useMemo(() => questionOf(result, rooms ?? {}), [result, rooms]);
   const yes = agreed(question, ticked);
   const { mode, waiting, unknown } = question;
-  const isLooking = rooms === null;
+  const isLooking = rooms === null || result.rest !== null;
 
   // Back from the window of the Recycle Bin: there may be room now.
   const isShort = waiting.length + unknown.length > 0;
@@ -62,14 +62,9 @@ export function ClearQuestion({ result }: { result: Overview }) {
     return () => window.removeEventListener("focus", look);
   }, [isAsking, isShort, followBins]);
 
-  const close = () => {
-    setTicked(NONE);
-    ask(false);
-  };
-  const start = () => {
-    setTicked(NONE);
-    void clear(yes);
-  };
+  // However it was closed: the next question starts without a tick.
+  if (!isAsking && ticked !== NONE) setTicked(NONE);
+  const close = () => ask(false);
 
   const one = { n: question.files };
   const title = {
@@ -119,7 +114,7 @@ export function ClearQuestion({ result }: { result: Overview }) {
             className="bt red"
             data-testid={SIMPLE_YES}
             disabled={yes.files === 0 || isLooking}
-            onClick={start}
+            onClick={() => void clear(yes)}
           >
             <Glyph name="go" size={16} />
             {isLooking || question.files === 0 ? say("conf_bin_yes") : button}

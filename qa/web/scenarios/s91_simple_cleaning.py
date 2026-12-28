@@ -18,6 +18,9 @@ of one place.
      way back leads here again.
   7. The list is put back to how it is when the app is killed in the middle of that clearing
      (the server of the scenarios cannot be killed). The page then opens on "interrupted".
+  8. A longer list comes in two pieces. While the browser holds the second one back, the page
+     has the numbers of the whole list and the first examples, and the question cannot be
+     answered. When it is here, no number has changed and every pair can be looked at.
 """
 from __future__ import annotations
 
@@ -37,6 +40,7 @@ from qa.web.testid_constants import (
     MAIN_STATUS_BAR,
     MENU_SIMPLE,
     SIMPLE_ALL_TOOLS,
+    SIMPLE_BACK,
     SIMPLE_CLEAR,
     SIMPLE_HEADING,
     SIMPLE_KEEP,
@@ -45,6 +49,7 @@ from qa.web.testid_constants import (
     SIMPLE_NO_ROOM,
     SIMPLE_NOT_NOW,
     SIMPLE_OPEN_BIN,
+    SIMPLE_OTHER,
     SIMPLE_PAIR,
     SIMPLE_QUESTION,
     SIMPLE_SEE,
@@ -56,6 +61,8 @@ from qa.web.testid_constants import (
 
 # "/" opens the full screen in the scenarios (PWContext.new_page); this one wants the other.
 _SIMPLE = "/?simple"
+# More pairs than the first answer brings.
+MORE = 20
 
 
 def _choose(base_url: str, folder: Path) -> None:
@@ -139,6 +146,51 @@ def _as_if_killed(base_url: str, going: set[str]) -> None:
     write_cleared(list_path, last | {"files": 0, "bytes": 0, "left": left, "going": dict.fromkeys(going, 1000)})
 
 
+def _a_list_in_two_pieces(page: Page, photos: Path) -> None:
+    source = sorted(photos.rglob("*.jpg"))[0]
+    (photos / "more").mkdir()
+    for number in range(MORE):
+        shutil.copy2(source, photos / "more" / f"again {number}.jpg")
+    held: list[Route] = []
+    is_open = False
+
+    def hold(route: Route) -> None:
+        if is_open:
+            route.continue_()
+        else:
+            held.append(route)
+
+    page.get_by_test_id(SIMPLE_OTHER).click()
+    page.route(re.compile(r"/api/cleaning\?part=(all|question)"), hold)
+    page.get_by_test_id(SIMPLE_START).click()
+    _expect_step(page, "found", timeout=60_000)
+    clear = page.get_by_test_id(SIMPLE_CLEAR)
+    expect(clear).to_contain_text(f"{MORE} files")
+    first_screen = page.get_by_test_id(SIMPLE_VIEW).inner_text()
+
+    clear.click()
+    page.wait_for_timeout(300)
+    expect(page.get_by_test_id(SIMPLE_YES)).to_be_disabled()
+    page.keyboard.press("Escape")
+    page.get_by_test_id(SIMPLE_SEE).click()
+    expect(page.get_by_test_id(SIMPLE_PAIR)).to_have_count(6)
+    expect(page.get_by_test_id(SIMPLE_SUM)).to_contain_text(f"{MORE} files")
+    page.get_by_test_id(SIMPLE_BACK).click()
+
+    print(f"probe_status: s91 held back {[route.request.url.split('?')[1][:13] for route in held]}")
+    assert held, "the rest of the list was never asked for"
+    is_open = True
+    for route in held:
+        route.continue_()
+    clear.click()
+    expect(page.get_by_test_id(SIMPLE_YES)).to_be_enabled()
+    expect(page.get_by_test_id(SIMPLE_QUESTION)).to_contain_text(f"{MORE} files")
+    page.keyboard.press("Escape")
+    assert page.get_by_test_id(SIMPLE_VIEW).inner_text() == first_screen, "a number changed"
+    page.get_by_test_id(SIMPLE_SEE).click()
+    assert len(_going(page)) == MORE
+
+
 def run(*, base_url: str) -> None:
     """Search, look, keep one, agree, and compare what is left on the disk."""
     tmpdir = Path(tempfile.mkdtemp(prefix="qa_s91_"))
@@ -189,5 +241,7 @@ def run(*, base_url: str) -> None:
             _expect_step(page, "done")
             expect(page.get_by_test_id(SIMPLE_HEADING)).to_contain_text(f"interrupted. {COPIES - 1} files")
             expect(page.get_by_text("The clearing was interrupted before these were done")).to_be_visible()
+
+            _a_list_in_two_pieces(page, photos)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { TextKey } from "@/lib/simple/english";
 import { size, splitPath } from "@/lib/simple/format";
-import { examples, KIND_TEXTS, ofKind, PAGE } from "@/lib/simple/looking";
+import { examplesOf, KIND_TEXTS, ofKind, PAGE } from "@/lib/simple/looking";
 import { filesOf, totalsOf } from "@/lib/simple/numbers";
 import { KINDS, type Overview, type Pair, type PhotoFile } from "@/lib/simple/types";
 import { useSimple, type Tab } from "@/store/simple";
@@ -93,13 +93,13 @@ function PairCard({ pair, onEnlarge }: PairCardProps) {
   );
 }
 
-/** The files of a tab, as they are when it opens: a pair that is kept stays in its place. */
+/** The files of a tab, as they are when it opens: a pair that is kept stays in its place.
+ * Only the examples begin before all pairs are here; elsewhere the others would push in between. */
 function pathsOf(tab: Tab, result: Overview, keptNow: readonly string[]): string[] {
   const going = result.pairs.filter((pair) => !pair.kept);
   const paths = (pairs: readonly Pair[]) => pairs.map((pair) => pair.copy.path);
-  if (tab === "examples") {
-    return paths(examples(result.pairs, result.scanned.at ?? "").filter((pair) => !pair.kept));
-  }
+  if (tab === "examples") return paths(examplesOf(result));
+  if (result.rest !== null) return [];
   if (tab !== "kept") return paths(ofKind(going, tab));
   const kept = paths(result.pairs.filter((pair) => pair.kept));
   return [...kept].sort((a, b) => keptNow.indexOf(b) - keptNow.indexOf(a));
@@ -114,16 +114,21 @@ export function LookStep({ result }: { result: Overview }) {
   const isAsking = useSimple((s) => s.isAsking);
   const listPath = result.list_path;
 
-  const [order, setOrder] = useState({ tab: null as Tab | null, list: "", paths: [] as string[] });
+  const isWhole = result.rest === null;
+  const [order, setOrder] = useState({ tab: null as Tab | null, list: "", paths: [] as string[], isWhole });
   const [page, setPage] = useState(0);
   const [large, setLarge] = useState<number | null>(null);
   const grid = useRef<HTMLDivElement>(null);
   const tabs = useRef<HTMLDivElement>(null);
 
   if (order.tab !== tab || order.list !== listPath) {
-    setOrder({ tab, list: listPath, paths: pathsOf(tab, result, useSimple.getState().keptNow) });
+    setOrder({ tab, list: listPath, paths: pathsOf(tab, result, useSimple.getState().keptNow), isWhole });
     setPage(0);
     setLarge(null);
+  } else if (isWhole && !order.isWhole) {
+    // The other pairs are here: they come after those that the user sees already.
+    const paths = new Set([...order.paths, ...pathsOf(tab, result, useSimple.getState().keptNow)]);
+    setOrder({ ...order, paths: [...paths], isWhole });
   }
 
   const totals = useMemo(() => totalsOf(result), [result]);
@@ -188,6 +193,7 @@ export function LookStep({ result }: { result: Overview }) {
     if (tab === "kept") {
       return totals.kept === 0 ? say("see_keep_0") : say("see_keep_p", { n: totals.kept });
     }
+    if (!isWhole) return say("wait");
     return say("see_kind_p", {
       a: filesBefore(page * PAGE) + 1,
       b: filesBefore((page + 1) * PAGE),

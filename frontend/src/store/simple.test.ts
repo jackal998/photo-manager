@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderHook } from "@testing-library/react";
 
 import { CONNECTION_LOST_MSG } from "@/hooks/useScanSSE";
+import { totalsOf } from "@/lib/simple/numbers";
 import { overview, pair, PLACES } from "@/lib/simple/testFixtures";
 import type { Overview } from "@/lib/simple/types";
 
@@ -85,6 +86,112 @@ describe("opening", () => {
   });
 });
 
+describe("a long list, which comes in two pieces", () => {
+  const REST = { videos: 0, kept: 0, kinds: { same_file: { files: 1, bytes: 1000 } } };
+  /** Only the first pair of `whole`, and the sums of the others. */
+  const firstOf = (whole: Overview): Overview => ({ ...whole, pairs: whole.pairs.slice(0, 1), examples: [0], rest: REST });
+  const asked = () => api.getCleaning.mock.calls.map(([, part]) => part);
+  let bring: (whole: Overview | null) => void;
+  const later = () => new Promise((resolve) => (bring = (whole) => resolve({ found: whole })));
+
+  beforeEach(() => {
+    api.getCleaning.mockImplementation((_path, part) =>
+      part === "all"
+        ? later()
+        : Promise.resolve({ found: part === "question" ? found : found && firstOf(found) })
+    );
+  });
+  afterEach(async () => {
+    api.getCleaning.mockResolvedValue({ found: null });
+    bring(null); // nothing waits any more
+    await vi.waitFor(() => expect(state().result?.rest ?? null).toBeNull());
+  });
+
+  it("opens on the first piece, with the numbers of the whole list, and fetches the rest", async () => {
+    await state().open();
+    expect(state().step).toBe("found");
+    expect(state().result?.pairs).toHaveLength(1);
+    const before = totalsOf(state().result!);
+    bring(found);
+    await vi.waitFor(() => expect(state().result).toEqual(found));
+    expect(totalsOf(state().result!)).toEqual(before);
+    expect(before.files).toBe(2);
+  });
+
+  it("asks nothing, and clears nothing, before the whole list is here", async () => {
+    await state().open();
+    let answer: () => void = () => undefined;
+    api.getCleaning.mockImplementation((_path, part) =>
+      part === "question" ? new Promise((resolve) => (answer = () => resolve({ found }))) : later()
+    );
+    state().ask(true);
+    await state().clear(yes(1, { paths: [pathOf(0)] }));
+    expect(api.startClearing).not.toHaveBeenCalled();
+    expect(state()).toMatchObject({ isAsking: true, rooms: null });
+    await vi.waitFor(() => expect(asked()).toContain("question"));
+    answer();
+    await vi.waitFor(() => expect(state().rooms).toEqual({}));
+    expect(state().result).toEqual(found);
+  });
+
+  it("asks about the list as it is when the user asks", async () => {
+    await state().open();
+    bring(found);
+    await vi.waitFor(() => expect(state().result?.rest).toBeNull());
+    found = overview([pair("only this one is left.jpg")]);
+    state().ask(true);
+    await vi.waitFor(() => expect(state().rooms).toEqual({}));
+    expect(state().result).toEqual(found);
+  });
+
+  it("closes the question when nothing is left to clear, or the list cannot be read", async () => {
+    await state().open();
+    const list = found;
+    found = overview([]);
+    state().ask(true);
+    await vi.waitFor(() => expect(state().isAsking).toBe(false));
+    expect(state()).toMatchObject({ step: "nothing", note: { key: "run_changed" } });
+    useSimple.setState({ result: list, step: "found" });
+    api.getCleaning.mockRejectedValue(new Error("locked database"));
+    state().ask(true);
+    await vi.waitFor(() => expect(state().isAsking).toBe(false));
+    expect(state()).toMatchObject({ step: "found", note: { key: "run_failed" } });
+  });
+
+  it("does not let the rest that comes late bring back what the user kept meanwhile", async () => {
+    await state().open();
+    await vi.waitFor(() => expect(asked()).toContain("all"));
+    const old = structuredClone(found!);
+    const late = bring;
+    await state().keepToo(state().result!.pairs[0], true);
+    found = { ...old, pairs: [{ ...old.pairs[0], kept: true }, old.pairs[1]] };
+    late(old);
+    await vi.waitFor(() => expect(bring).not.toBe(late));
+    expect(state().result?.pairs[0].kept).toBe(true);
+    bring(found);
+    await vi.waitFor(() => expect(state().result).toEqual(found));
+  });
+
+  it("fetches the rest again when that failed", async () => {
+    vi.useFakeTimers();
+    try {
+      let tries = 0;
+      api.getCleaning.mockImplementation(async (_path, part) => {
+        if (part !== "all") return { found: firstOf(found!) };
+        tries += 1;
+        if (tries === 1) throw new Error("locked database");
+        return { found };
+      });
+      await state().open();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(state().result).toEqual(found);
+      expect(tries).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("the search", () => {
   let stop: () => void;
   beforeEach(async () => {
@@ -154,12 +261,14 @@ describe("the room in the Recycle Bin", () => {
     state().ask(true);
     expect(state().rooms).toBeNull();
     await vi.waitFor(() => expect(state().rooms).toEqual({ "D:": 4000 }));
+    expect(api.getCleaning.mock.lastCall).toEqual([OWN, "question"]);
   });
 
   it("reads the list again when a bin was turned off since", async () => {
     found = overview([pair("a.jpg")], { drives: D });
     await state().open();
-    found = overview([pair("a.jpg")], { drives: { "D:": { kind: "gone", size: null } } });
+    const off = overview([pair("a.jpg")], { drives: { "D:": { kind: "gone", size: null } } });
+    api.getCleaning.mockResolvedValueOnce({ found }).mockResolvedValueOnce({ found: off });
     api.getBinRoom.mockResolvedValueOnce({});
     state().ask(true);
     await vi.waitFor(() => expect(state().rooms).toEqual({}));
@@ -433,6 +542,19 @@ describe("clearing", () => {
 });
 
 describe("the full screen", () => {
+  it("leaves no old number on the page: what was marked there is not in the list any more", async () => {
+    await state().open();
+    let answer: () => void = () => undefined;
+    useSimple.setState({ view: "all" });
+    api.getCleaning.mockReturnValue(new Promise((resolve) => (answer = () => resolve({ found: overview([pair("b.jpg")]) }))));
+    state().toSimple();
+    expect(state()).toMatchObject({ view: "simple", isOld: true });
+    await vi.waitFor(() => expect(api.getCleaning).toHaveBeenCalledTimes(2));
+    answer();
+    await vi.waitFor(() => expect(state().isOld).toBe(false));
+    expect(state().result?.pairs).toHaveLength(1);
+  });
+
   it("reads the list only when it does not show it yet", async () => {
     const loadManifest = vi.fn(async (path: string) =>
       useAppStore.setState((app) => ({ manifest: { ...app.manifest, path } }))

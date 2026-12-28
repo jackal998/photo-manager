@@ -23,16 +23,27 @@ import {
 } from "@/testids";
 import { SimpleView } from "./SimpleView";
 
-const api = vi.hoisted(() => ({ keepCopy: vi.fn(async () => undefined), getBinRoom: vi.fn() }));
+const api = vi.hoisted(() => ({
+  keepCopy: vi.fn(async () => undefined),
+  getBinRoom: vi.fn(),
+  getCleaning: vi.fn(),
+}));
 vi.mock("@/api/client", async (original) => ({ ...(await original<object>()), ...api }));
 
 const atFirst = useSimple.getState();
 const clear = vi.fn();
 
 function show(result: Overview, over: Partial<typeof atFirst>) {
+  api.getCleaning.mockResolvedValue({ found: result });
   useSimple.setState({ ...atFirst, places: PLACES, result, clear, ...over }, true);
   render(<SimpleView />);
 }
+
+/** The question waits until the list and the bins were looked at. */
+const press = async (testId: string) => {
+  await vi.waitFor(() => expect(screen.getByTestId(testId)).toBeEnabled());
+  fireEvent.click(screen.getByTestId(testId));
+};
 
 const kept = () => screen.getAllByTestId(SIMPLE_PAIR).map((card) => card.dataset.kept);
 
@@ -42,12 +53,12 @@ describe("the question", () => {
   const onStick = pair("x.jpg", { copy: file("X:\\x.jpg"), drive: "X:" });
   const drives = { "D:": { kind: "bin", size: null }, "X:": { kind: "gone", size: null } } as const;
 
-  it("deletes for good only what the user ticked", () => {
+  it("deletes for good only what the user ticked", async () => {
     show(overview([pair("a.jpg"), onStick], { drives }), { step: "found" });
     fireEvent.click(screen.getByTestId(SIMPLE_CLEAR));
     // Enter on a held key, or a hurried one, changes nothing.
     expect(screen.getByTestId(SIMPLE_NOT_NOW)).toHaveFocus();
-    fireEvent.click(screen.getByTestId(SIMPLE_YES));
+    await press(SIMPLE_YES);
     expect(clear).toHaveBeenLastCalledWith({ files: 1, paths: ["D:\\sent\\a.jpg"], forGood: 0, goneDrives: [] });
 
     fireEvent.click(screen.getByTestId(SIMPLE_GONE_TICK));
@@ -79,12 +90,24 @@ describe("the question", () => {
     expect(screen.queryByTestId(SIMPLE_NO_ROOM)).toBeNull();
   });
 
-  it("forgets the ticks when it is closed", () => {
+  it("forgets the ticks when it is closed", async () => {
     show(overview([onStick], { drives }), { step: "found", isAsking: true, rooms: {} });
     fireEvent.click(screen.getByTestId(SIMPLE_GONE_TICK));
     fireEvent.click(screen.getByTestId(SIMPLE_NOT_NOW));
     fireEvent.click(screen.getByTestId(SIMPLE_CLEAR));
-    expect(screen.getByTestId(SIMPLE_GONE_TICK)).not.toBeChecked();
+    expect(await screen.findByTestId(SIMPLE_GONE_TICK)).not.toBeChecked();
+  });
+});
+
+describe("the question that closes by itself", () => {
+  it("does not bring its ticks into the next one", async () => {
+    const onStick = pair("x.jpg", { copy: file("X:\\x.jpg"), drive: "X:" });
+    show(overview([onStick], { drives: { "X:": { kind: "gone", size: null } } }), { step: "found" });
+    fireEvent.click(screen.getByTestId(SIMPLE_CLEAR));
+    fireEvent.click(await screen.findByTestId(SIMPLE_GONE_TICK));
+    act(() => useSimple.getState().ask(false));
+    fireEvent.click(screen.getByTestId(SIMPLE_CLEAR));
+    expect(await screen.findByTestId(SIMPLE_GONE_TICK)).not.toBeChecked();
   });
 });
 
@@ -126,6 +149,32 @@ describe("the page of pairs", () => {
     expect(screen.getByTestId(SIMPLE_CLEAR)).toHaveTextContent("Clear 7 files");
   });
 
+  it("begins with the first examples, and leaves them in their place when the others arrive", async () => {
+    const some = {
+      ...eight,
+      pairs: [eight.pairs[5], eight.pairs[2]],
+      examples: [0, 1],
+      rest: { videos: 0, kept: 0, kinds: { same_file: { files: 6, bytes: 6000 } } },
+    };
+    show(some, { step: "look", tab: "examples" });
+    const names = () => screen.queryAllByTestId(SIMPLE_PAIR).map((card) => card.dataset.path?.slice(-5));
+    expect(names()).toEqual(["5.jpg", "2.jpg"]);
+    expect(screen.getByTestId(SIMPLE_SUM)).toHaveTextContent("8 files would go");
+    act(() => useSimple.setState({ result: { ...eight, examples: [5, 2, 0, 1, 3, 4, 6, 7] } }));
+    expect(names()).toEqual(["5.jpg", "2.jpg", "0.jpg", "1.jpg", "3.jpg", "4.jpg"]);
+    expect(screen.getByTestId(SIMPLE_SUM)).toHaveTextContent("8 files would go");
+  });
+
+  it("does not show a part of the files of a kind as if it were all", () => {
+    const rest = { videos: 0, kept: 0, kinds: { same_file: { files: 7, bytes: 7000 } } };
+    show({ ...eight, pairs: [eight.pairs[5]], examples: [0], rest }, { step: "look", tab: "same_file" });
+    expect(screen.queryAllByTestId(SIMPLE_PAIR)).toEqual([]);
+    expect(screen.getByText("One moment…")).toBeInTheDocument();
+    expect(screen.queryByText(/of 1/)).toBeNull();
+    act(() => useSimple.setState({ result: eight }));
+    expect(screen.getAllByTestId(SIMPLE_PAIR)).toHaveLength(6);
+  });
+
   it("turns the page, and puts the focus on its first picture", () => {
     show(eight, { step: "look", tab: "same_file" });
     fireEvent.click(screen.getByTestId(SIMPLE_NEXT));
@@ -143,6 +192,15 @@ describe("the page of pairs", () => {
     expect(useSimple.getState().step).toBe("look");
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(useSimple.getState().step).toBe("found");
+  });
+});
+
+describe("another window changed the list", () => {
+  it("shows the new numbers when the user comes to this one", async () => {
+    show(overview([pair("a.jpg"), pair("b.jpg")]), { step: "found" });
+    api.getCleaning.mockResolvedValue({ found: overview([pair("b.jpg")]) });
+    await act(async () => void fireEvent.focus(window));
+    await vi.waitFor(() => expect(screen.getByTestId(SIMPLE_CLEAR)).toHaveTextContent("Clear 1 file"));
   });
 });
 

@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 
 import { size } from "@/lib/simple/format";
-import { examples, KIND_TEXTS } from "@/lib/simple/looking";
+import { examplesOf, KIND_TEXTS } from "@/lib/simple/looking";
 import { totalsOf } from "@/lib/simple/numbers";
 import { KINDS, type Overview, type PhotoFile } from "@/lib/simple/types";
 import { useSimple } from "@/store/simple";
@@ -79,10 +79,7 @@ export function FoundStep({ result }: { result: Overview }) {
   const ask = useSimple((s) => s.ask);
   const lookAt = useSimple((s) => s.lookAt);
   const totals = useMemo(() => totalsOf(result), [result]);
-  const order = useMemo(
-    () => examples(result.pairs, result.scanned.at ?? ""),
-    [result.pairs, result.scanned.at]
-  );
+  const order = useMemo(() => examplesOf(result), [result]);
 
   // The DOM order is the order of Tab: the main button is reached first.
   return (
@@ -140,7 +137,7 @@ export function FoundStep({ result }: { result: Overview }) {
             <h2 className="h2">{say("kind_h")}</h2>
             <div className="kds">
               {KINDS.map((kind) => {
-                const sample = order.find((pair) => pair.why === kind && !pair.kept);
+                const sample = order.find((pair) => pair.why === kind);
                 if (sample === undefined) return null;
                 const { name, about } = KIND_TEXTS[kind];
                 const { files, bytes } = totals.kinds[kind];

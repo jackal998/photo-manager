@@ -8,11 +8,11 @@ import { create } from "zustand";
 import * as api from "@/api/client";
 import type { Params } from "@/lib/simple/format";
 import type { TextKey } from "@/lib/simple/english";
-import { homeOf } from "@/lib/simple/numbers";
+import { homeOf, totalsOf } from "@/lib/simple/numbers";
 import { choiceOf, firstChoice, outerPlaces } from "@/lib/simple/places";
 import { newSearch, noteStage, type SearchProgress } from "@/lib/simple/progress";
 import { questionOf, type Agreed, type Rooms } from "@/lib/simple/question";
-import type { ChosenPlaces, Clearing, Kind, Overview, Pair, Places } from "@/lib/simple/types";
+import type { ChosenPlaces, Clearing, Kind, Overview, Pair, Part, Places } from "@/lib/simple/types";
 import { CONNECTION_LOST_MSG } from "@/hooks/useScanSSE";
 import { useAppStore } from "./useAppStore";
 
@@ -37,6 +37,8 @@ const POLL_MS = 400;
 const BIN_POLL_MS = 2000;
 /** To confirm "Empty Recycle Bin", and for Windows to do it. */
 const BIN_POLLS = 45;
+/** The rest of the pairs could not be read: the list may be in use. */
+const REST_AGAIN_MS = 1000;
 /** The app answers again within this time, or it is not there any more. One question is no
  *  proof: the computer may have slept since the last answer. */
 const ANSWERS_WITHIN_MS = 10_000;
@@ -50,7 +52,10 @@ interface SimpleState {
   tab: Tab;
   places: Places | null;
   choice: ChosenPlaces;
+  /** With the numbers of all pairs from the first moment; the long list of pairs follows. */
   result: Overview | null;
+  /** The page is shown again, and its numbers may be old until the list is read. */
+  isOld: boolean;
   /** The full screen does not show this result yet. */
   isNewForAll: boolean;
   search: SearchProgress | null;
@@ -66,7 +71,10 @@ interface SimpleState {
   note: Note | null;
 
   open(): Promise<void>;
-  refresh(): Promise<void>;
+  /** Show the list as it is now. "all": it leaves no pair out, not even for a moment. */
+  refresh(part?: Part): Promise<void>;
+  /** The pairs that the first answer left out. While the user is asked, the question reads them. */
+  readRest(): Promise<void>;
   toAll(options?: { similar: boolean }): Promise<void>;
   toSimple(): void;
   goTo(step: Step): void;
@@ -113,27 +121,75 @@ const withKept = (result: Overview, path: string, kept: boolean): Overview => ({
 export const useSimple = create<SimpleState>()((set, get) => {
   // One after the other: the last answer about a file must be the last one saved.
   let saving: Promise<void> = Promise.resolve();
-  let answers = 0;
   let notSaved = 0;
   let looks = 0;
   let follows = 0;
+  let returns = 0;
+  let isReadingRest = false;
   let readingPlaces: Promise<void> | null = null;
 
   /** The list of the full screen, when its scan looked for copies; otherwise the own one. */
-  async function readResult(): Promise<Overview | null> {
+  async function readResult(part?: Part): Promise<Overview | null> {
     const { path } = useAppStore.getState().manifest;
-    const shown = path === null ? null : (await api.getCleaning(path)).found;
-    return shown ?? (await api.getCleaning()).found;
+    const shown = path === null ? null : (await api.getCleaning(path, part)).found;
+    return shown ?? (await api.getCleaning(undefined, part)).found;
   }
 
-  /** As above, with all that the user kept, also while it was read. */
-  async function readSaved(): Promise<Overview | null> {
+  /** Read, and apply the answer; but read again when the user, or another answer, has changed
+   *  the result meanwhile. So an old answer never takes the place of a newer one. */
+  async function update(read: () => Promise<Overview | null>, apply: (now: Overview | null) => void): Promise<void> {
     for (;;) {
       await saving;
-      const before = answers;
-      const result = await readResult();
-      if (answers === before) return result;
+      const { result } = get();
+      const now = await read();
+      if (get().result === result) return apply(now);
     }
+  }
+
+  /** All numbers at once, on the step where the user is as long as that has something to show. */
+  function show(result: Overview | null, isSearchOver = false): void {
+    const { result: before, step } = get();
+    const { files, kept } = result === null ? { files: 0, kept: 0 } : totalsOf(result);
+    const isOther =
+      result?.list_path !== before?.list_path || result?.scanned.at !== before?.scanned.at;
+    const stays =
+      step === "clearing" ||
+      (step === "looking" && !isSearchOver) ||
+      (!isOther &&
+        (step === "start" || (step === "look" && files + kept > 0) || (step === "done" && result?.last != null)));
+    set({ result, step: stays ? step : homeOf(result) });
+  }
+
+  /** The numbers of the page may be old: it shows none until the list is read. */
+  async function readAgain(): Promise<void> {
+    returns += 1;
+    const at = returns;
+    set({ isOld: true });
+    await get().refresh();
+    if (at === returns) set({ isOld: false });
+  }
+
+  /** The complete list as it is now, and every drive of it: what the question is about.
+   *  False when the question is closed by then, or there is nothing to ask. */
+  async function readForQuestion(look: number): Promise<boolean> {
+    const { result: before } = get();
+    const giveUp = (note: Note): boolean => {
+      get().ask(false);
+      set({ note });
+      return false;
+    };
+    let now: Overview | null = null;
+    try {
+      const read = async () => (await api.getCleaning(before?.list_path, "question")).found;
+      await update(read, (found) => {
+        now = found;
+        if (look === looks) show(found);
+      });
+    } catch (error) {
+      return look === looks && giveUp({ key: "run_failed", params: { error: textOf(error) } });
+    }
+    if (look !== looks) return false;
+    return now !== null && totalsOf(now).files > 0 ? true : giveUp({ key: "run_changed" });
   }
 
   /** Again only when it failed. */
@@ -206,6 +262,7 @@ export const useSimple = create<SimpleState>()((set, get) => {
     places: null,
     choice: { chosen: [], added: [] },
     result: null,
+    isOld: false,
     isNewForAll: false,
     search: null,
     isStopping: false,
@@ -237,21 +294,35 @@ export const useSimple = create<SimpleState>()((set, get) => {
       }
     },
 
-    async refresh() {
+    async refresh(part) {
       if (useAppStore.getState().scan.status === "running") {
         set({ step: "looking" });
         return;
       }
-      const { result: before, step } = get();
-      const result = await readSaved().catch(() => before);
-      const home = homeOf(result);
-      const isOther =
-        result?.list_path !== before?.list_path || result?.scanned.at !== before?.scanned.at;
-      const stays =
-        !isOther &&
-        (step === "start" ||
-          (step === "look" && result !== null && result.pairs.length > 0) || (step === "done" && result?.last != null));
-      set({ result, step: stays ? step : home });
+      // A search that ended while the full screen was shown.
+      const isSearchOver = get().step === "looking";
+      // Without an answer the last numbers stay: there are no others.
+      await update(() => readResult(part), (now) => {
+        // The question has read the list later than this.
+        if (!get().isAsking) show(now, isSearchOver);
+      }).catch(() => undefined);
+    },
+
+    async readRest() {
+      if (isReadingRest) return;
+      isReadingRest = true;
+      const isWanted = () => get().result?.rest != null && !get().isAsking;
+      while (isWanted()) {
+        try {
+          await saving;
+          const { result } = get();
+          const { found } = await api.getCleaning(result?.list_path, "all");
+          if (get().result === result && isWanted()) show(found);
+        } catch {
+          await wait(REST_AGAIN_MS);
+        }
+      }
+      isReadingRest = false;
     },
 
     async toAll(options) {
@@ -267,16 +338,21 @@ export const useSimple = create<SimpleState>()((set, get) => {
     },
 
     toSimple() {
+      if (get().step === "wait") {
+        set({ view: "simple" });
+        void get().open();
+        return;
+      }
       set({ view: "simple" });
-      if (get().step === "wait") void get().open();
-      else void get().refresh();
+      void readAgain();
     },
 
     goTo: (step) => set({ step, note: null }),
 
     goHome: () => {
-      const { result } = get();
+      const { result, step } = get();
       set({ step: homeOf(result), note: null });
+      if (step === "start") void readAgain(); // the user may have been there for long
     },
 
     lookAt: (tab) => set({ step: "look", tab, note: null }),
@@ -350,7 +426,6 @@ export const useSimple = create<SimpleState>()((set, get) => {
         unsaved: get().unsaved + 1,
         note: null,
       });
-      answers += 1;
       saving = saving.then(() =>
         api.keepCopy(result.list_path, path, keep).catch((error: unknown) => {
           notSaved += 1;
@@ -365,8 +440,11 @@ export const useSimple = create<SimpleState>()((set, get) => {
     },
 
     ask(isAsking) {
+      looks += 1;
+      const look = looks;
       set({ isAsking, rooms: null });
-      if (isAsking) void get().lookAtBins();
+      if (isAsking) void readForQuestion(look).then((isOpen) => (isOpen ? get().lookAtBins() : undefined));
+      else void get().readRest();
     },
 
     async lookAtBins() {
@@ -381,10 +459,7 @@ export const useSimple = create<SimpleState>()((set, get) => {
       if (look !== looks) return;
       if (rooms !== null && drives.some((drive) => !(drive in rooms))) {
         // A bin was turned off since: then the question is another one.
-        const { result: before } = get();
-        const result = await readSaved().catch(() => null);
-        if (look !== looks) return;
-        if (result !== null && result.list_path === before?.list_path) set({ result });
+        if (!(await readForQuestion(look))) return;
       }
       set({ rooms: rooms ?? {} });
     },
@@ -405,7 +480,8 @@ export const useSimple = create<SimpleState>()((set, get) => {
 
     async clear({ files, paths, goneDrives }) {
       const { result } = get();
-      if (result === null) return;
+      // Never on a part of the list.
+      if (result === null || result.rest !== null) return;
       set({
         isAsking: false,
         isStopping: false,
@@ -436,6 +512,10 @@ export const useSimple = create<SimpleState>()((set, get) => {
       api.stopClearing().catch(() => set({ isStopping: false }));
     },
   };
+});
+
+useSimple.subscribe(({ result, readRest }, before) => {
+  if (result !== before.result && result?.rest != null) void readRest();
 });
 
 /** Follow the search that the store of the app runs. Returns the way to end that. */

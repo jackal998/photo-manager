@@ -22,6 +22,10 @@ from typing import Any
 
 import yaml
 
+# The page shows nothing before its texts are there. The one written in C reads the same,
+# nine times as fast; it comes with PyYAML on Windows.
+_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 
 def _flatten(data: Any, prefix: str = "") -> dict[str, str]:
     """Flatten a nested dict into dotted-key form.
@@ -110,7 +114,7 @@ class Translator:
             code = path.stem
             try:
                 with path.open("r", encoding="utf-8") as f:
-                    data = yaml.safe_load(f) or {}
+                    data = yaml.load(f, Loader=_LOADER) or {}
             except (OSError, yaml.YAMLError):
                 continue
             display = code
@@ -126,7 +130,7 @@ class Translator:
         if not path.exists():
             return {}
         with path.open("r", encoding="utf-8") as f:
-            raw = yaml.safe_load(f) or {}
+            raw = yaml.load(f, Loader=_LOADER) or {}
         if not isinstance(raw, dict):
             raise ValueError(
                 f"Translation file {path} must be a YAML mapping at the root, "

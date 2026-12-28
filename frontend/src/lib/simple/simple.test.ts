@@ -3,13 +3,13 @@
 import { describe, expect, it } from "vitest";
 
 import { listOf, searchedAt, size, timeLeft } from "./format";
-import { examples, ofKind, PAGE } from "./looking";
+import { examplesOf, ofKind } from "./looking";
 import { homeOf, totalsOf } from "./numbers";
 import { allPlaces, choiceOf, firstChoice, holderOf, outerPlaces } from "./places";
 import { newSearch, noteStage, readOf, secondsLeft, steadyTime } from "./progress";
 import { agreed, questionOf } from "./question";
 import { file, GB, overview, pair, PLACES, say } from "./testFixtures";
-import type { Drive, Kind, Pair } from "./types";
+import type { Drive, Overview } from "./types";
 
 describe("numbers", () => {
   it("counts the clip of a Live Photo with its photo, and leaves out what the user keeps", () => {
@@ -22,6 +22,25 @@ describe("numbers", () => {
     );
     expect(totals).toMatchObject({ files: 3, bytes: 1570, videos: 2, kept: 1, stay: 97 });
     expect(totals.kinds.same_file).toEqual({ files: 2, bytes: 1500 });
+  });
+
+  it("says the same while only some of the pairs are here, also after one of them was kept", () => {
+    const pairs = [
+      pair("live.heic", { clips: [500] }),
+      pair("film.mp4", { copy: file("D:\\film.mp4", { video: true, bytes: 70 }), why: "same_photo" }),
+      pair("b.jpg"),
+      pair("kept.jpg", { kept: true }),
+    ];
+    const rest: Overview["rest"] = {
+      videos: 1,
+      kept: 1,
+      kinds: { same_photo: { files: 1, bytes: 70 }, same_file: { files: 1, bytes: 1000 } },
+    };
+    const some = [pairs[0]];
+    expect(totalsOf(overview(some, { rest }))).toEqual(totalsOf(overview(pairs)));
+    const keep = (these: typeof pairs) => these.map((one, at) => (at === 0 ? { ...one, kept: true } : one));
+    expect(totalsOf(overview(keep(some), { rest }))).toEqual(totalsOf(overview(keep(pairs))));
+    expect(homeOf(overview(keep(some), { rest }))).toBe("found");
   });
 
   it("opens on what is still open", () => {
@@ -99,17 +118,10 @@ describe("the question", () => {
 });
 
 describe("the page of pairs", () => {
-  const many = (why: Kind, count: number): Pair[] =>
-    Array.from({ length: count }, (_, at) => pair(`${why}_${at}.jpg`, { why }));
-
-  it("shows three of each kind, every pair once, and the same again for the same search", () => {
-    const pairs = [...many("same_file", 20), ...many("same_photo", 4)];
-    const order = examples(pairs, "2026-12-27T14:05:00");
-    const kinds = order.slice(0, PAGE).map((one) => one.why).sort();
-    expect(kinds).toEqual(["same_file", "same_file", "same_file", "same_photo", "same_photo", "same_photo"]);
-    expect(new Set(order.map((one) => one.copy.path)).size).toBe(24);
-    expect(order).toHaveLength(24);
-    expect(examples(pairs, "2026-12-27T14:05:00")).toEqual(order);
+  it("shows the examples in the order of the server, without what the user keeps", () => {
+    const pairs = [pair("a.jpg"), pair("b.jpg", { kept: true }), pair("c.jpg")];
+    const names = examplesOf({ pairs, examples: [2, 1, 0] }).map((one) => one.copy.path.split("\\").pop());
+    expect(names).toEqual(["c.jpg", "a.jpg"]);
   });
 
   it("shows the files of a kind by name as a person counts", () => {

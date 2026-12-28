@@ -19,6 +19,13 @@ function onlyOnce(event: KeyboardEvent) {
   if (event.repeat && isPress && !(event.target instanceof HTMLInputElement)) event.preventDefault();
 }
 
+function readWhereNumbersAre() {
+  const { step, result, isAsking, refresh } = useSimple.getState();
+  const hasNumbers = step === "found" || step === "nothing" || step === "look" || step === "done";
+  // With all pairs here, none of them goes away for a moment.
+  if (hasNumbers && !isAsking) void refresh(result?.rest === null ? "all" : "first");
+}
+
 function CurrentStep({ isTextReady }: { isTextReady: boolean }) {
   const step = useSimple((s) => s.step);
   const result = useSimple((s) => s.result);
@@ -35,11 +42,23 @@ function CurrentStep({ isTextReady }: { isTextReady: boolean }) {
 export function SimpleView({ isTextReady = true }: { isTextReady?: boolean }) {
   const step = useSimple((s) => s.step);
   const result = useSimple((s) => s.result);
+  const isOld = useSimple((s) => s.isOld);
   useEffect(() => {
     if (useSimple.getState().step === "wait") void useSimple.getState().open();
+    // Another window may have changed the list.
+    window.addEventListener("focus", readWhereNumbersAre);
+    return () => window.removeEventListener("focus", readWhereNumbersAre);
   }, []);
+  // Old numbers are not seen, but the heading can have the focus.
   return (
-    <div className="simple" data-testid={SIMPLE_VIEW} data-step={step} onKeyDownCapture={onlyOnce}>
+    <div
+      className="simple"
+      data-testid={SIMPLE_VIEW}
+      data-step={step}
+      aria-busy={isOld}
+      style={isOld ? { opacity: 0, pointerEvents: "none" } : undefined}
+      onKeyDownCapture={onlyOnce}
+    >
       <CurrentStep isTextReady={isTextReady} />
       {result !== null && <ClearQuestion result={result} />}
     </div>
