@@ -657,6 +657,10 @@ whose result carries a non-empty `failed` list (#742), each row showing the
 decoded winerror reason (infrastructure/winerror_reasons.py) when available —
 web parity with the desktop's execute_dialog.files_failed_* QMessageBox."""
 
+EXECUTE_RESULT_STAYED = "execute-result-stayed"
+"""The files that an Execute left where they are because of their Recycle Bin:
+no room, no bin, or a drive that does not answer. They keep their mark."""
+
 # ---------------------------------------------------------------------------
 # Lock-conflict confirmation dialog
 # ---------------------------------------------------------------------------

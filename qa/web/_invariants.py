@@ -630,7 +630,9 @@ def _await_write(
     from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
     def _matches(response: "Response") -> bool:
-        return url_fragment in response.url and response.request.method == method
+        # Not /api/execute/question for /api/execute: that one only asks.
+        path = response.url.split("?")[0]
+        return path.endswith(url_fragment) and response.request.method == method
 
     with page.expect_response(_matches, timeout=timeout_ms) as response_info:
         yield

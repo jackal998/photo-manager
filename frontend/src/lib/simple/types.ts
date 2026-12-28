@@ -44,6 +44,7 @@ export type Reason =
   | "away"
   | "no_record"
   | "no_room"
+  | "no_bin"
   | "interrupted"
   | "stopped";
 

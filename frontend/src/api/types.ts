@@ -303,12 +303,18 @@ export interface I18nResponse {
 // Mirrors app/web/models.py and app/web/routes/execute.py exactly.
 // ---------------------------------------------------------------------------
 
+// POST /api/execute/question
+
+export type ExecuteQuestionRequest = Pick<ExecuteRequest, "manifest_path" | "scope_paths">;
+
 // POST /api/execute
 
 export interface ExecuteRequest {
   manifest_path: string;
   scope_paths?: string[] | null;
-  recycle?: boolean;
+  /** The drives where the user agreed that files are gone for good. Elsewhere a file goes
+   *  only into a recycle bin, or stays. */
+  for_good?: string[];
   /** A8: locked rows the user confirmed by name. Never a boolean force. */
   confirmed_locked?: string[];
   /** lib/listState.ts of the list shown. Another list in the file: 409 list_changed. */

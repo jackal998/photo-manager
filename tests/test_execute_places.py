@@ -201,6 +201,23 @@ def test_a_file_that_has_grown_since_the_scan_counts_as_it_is_now(drives):
     assert drives.execute() == {"D/a.mov": "no_room"}
 
 
+def test_a_bin_made_smaller_meanwhile_takes_no_file_that_is_larger(drives, monkeypatch):
+    """Catches: Windows deletes a file that is larger than the bin for good at once."""
+    monkeypatch.setattr(bin_room, "_LOOK_EVERY_S", 60)
+    drives.bins["D"] = DriveBin(BIN, 1000)
+    drives.write("D/1.jpg", "D/2.mov", "D/3.jpg", **{"2": 500})
+    drives.when_gone("1.jpg", lambda: drives.bins.update(D=DriveBin(BIN, 200)))
+    assert drives.execute() == {"D/2.mov": "no_room"}
+
+
+def test_a_photo_goes_when_its_clip_is_gone_already(drives):
+    drives.bins["D"] = DriveBin(BIN, 60)
+    drives.write("D/live.jpg", "D/live.mov")
+    (drives.folder / "D/live.mov").unlink()
+    assert drives.execute() == {}
+    assert drives.on_disk() == {"D/kept.jpg"}
+
+
 def test_a_bin_that_another_program_fills_meanwhile_takes_nothing_more(drives):
     drives.bins["D"] = DriveBin(BIN, 200)
     drives.write("D/1.jpg", "D/2.jpg")

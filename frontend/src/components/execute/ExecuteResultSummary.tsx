@@ -11,6 +11,7 @@
 
 import { useT } from "@/i18n/useT";
 import { EXECUTE_RESULT_MISSING, EXECUTE_RESULT_FAILED } from "@/testids";
+import { StayedFiles, staysForItsBin } from "./StayedFiles";
 
 export interface ExecuteResultSummaryProps {
   /** Paths that no longer existed on disk when Execute ran. */
@@ -50,13 +51,15 @@ function reasonText(reason: string, t: ReturnType<typeof useT>): string {
 
 export function ExecuteResultSummary({
   missing,
-  failed,
+  failed: left,
 }: ExecuteResultSummaryProps) {
   const t = useT();
-  if (missing.length === 0 && failed.length === 0) return null;
+  if (missing.length === 0 && left.length === 0) return null;
+  const failed = left.filter((file) => !staysForItsBin(file));
 
   return (
     <div className="mt-2 flex flex-col gap-2 text-sm">
+      <StayedFiles files={left.filter(staysForItsBin)} />
       {missing.length > 0 && (
         <div
           data-testid={EXECUTE_RESULT_MISSING}

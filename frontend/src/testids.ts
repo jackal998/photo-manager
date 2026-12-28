@@ -182,6 +182,7 @@ export const EXECUTE_REMOVE_CONFIRM_YES = "execute-remove-confirm-yes";
 export const EXECUTE_REMOVE_CONFIRM_NO = "execute-remove-confirm-no";
 export const EXECUTE_RESULT_MISSING = "execute-result-missing";
 export const EXECUTE_RESULT_FAILED = "execute-result-failed";
+export const EXECUTE_RESULT_STAYED = "execute-result-stayed";
 export const LOCK_CONFIRM_DIALOG = "lock-confirm-dialog";
 export const LOCK_CONFIRM_BTN_UNLOCK_APPLY = "lock-confirm-btn-unlock-apply";
 export const LOCK_CONFIRM_BTN_UNLOCKED_ONLY = "lock-confirm-btn-unlocked-only";

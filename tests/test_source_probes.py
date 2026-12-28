@@ -575,6 +575,10 @@ _PLAIN_TRANSPORT_ALLOWLIST: dict[str, tuple[str, str]] = {
         "/api/save",
         "checkpoints the WAL and copies the file; writes no decision, outcome or lock",
     ),
+    "postExecuteQuestion": (
+        "/api/execute/question",
+        "only looks where the files would go; the POST carries the chosen paths",
+    ),
     "postReveal": ("/api/reveal", "opens the file manager; writes nothing"),
     "postGrouping": (
         "/api/grouping",

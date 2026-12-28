@@ -162,6 +162,7 @@ export const ENGLISH = {
   "web.simple.not_9": "Its drive or folder did not answer. Try again when it is there",
   "web.simple.not_10": "There was no room for them in the Recycle Bin. Empty it when you need nothing in it any more, then go on",
   "web.simple.not_11": "The clearing was interrupted before these were done",
+  "web.simple.not_12": "Its drive has no recycle bin, or it is turned off by now. There it would have been gone for good, so it was left alone",
   "web.simple.not_again": "Try {n} files again…",
   "web.simple.not_on": "Go on with {n} files…",
   "web.simple.start_n_one": "1 place chosen",

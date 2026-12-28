@@ -17,11 +17,9 @@
 //                     toast up. Wording as "decision".
 //
 // Body copy is context-sensitive:
-//   op === "execute"  → "About to DELETE N locked files (Recycle Bin)"
-//                       (IMMEDIATE danger — deletion is via send2trash, not
-//                       permanent; #wording-audit corrected the earlier
-//                       "permanently DELETED" claim to match
-//                       DeleteConfirmDialog's accurate recycle-bin wording).
+//   op === "execute"  → "About to DELETE N locked files"
+//                       (IMMEDIATE danger; where they go was said in the
+//                       question before: DeleteConfirmDialog, R-EXEC-5).
 //                       Skip-only rows get a "skipped, left on disk" copy and
 //                       a mixed set names both fates (#972).
 //   op === "remove"   → "N locked files will be skipped or force-unlocked"
@@ -345,7 +343,7 @@ export function LockConfirmDialog() {
       ? executeMixed
         ? t(
             "web.lock_confirm.body_execute_mixed",
-            "{deleteN} locked {deleteWord} will be deleted (sent to the Recycle Bin), and {skipN} locked {skipWord} will be skipped (left on disk, dropped from this review). Unlock and proceed, or leave the locked files out.",
+            "{deleteN} locked {deleteWord} will be deleted, and {skipN} locked {skipWord} will be skipped (left on disk, dropped from this review). Unlock and proceed, or leave the locked files out.",
             { deleteN: fates?.deleteN ?? 0, deleteWord, skipN: fates?.skipN ?? 0, skipWord }
           )
         : executeSkipOnly
@@ -356,7 +354,7 @@ export function LockConfirmDialog() {
             )
           : t(
               "web.lock_confirm.body_execute",
-              "{n} locked {fileWord} {isWord} about to be deleted (sent to the Recycle Bin). Unlock and proceed, or leave the locked files out.",
+              "{n} locked {fileWord} {isWord} about to be deleted. Unlock and proceed, or leave the locked files out.",
               { n, fileWord, isWord }
             )
       : op === "remove"

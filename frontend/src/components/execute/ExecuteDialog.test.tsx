@@ -28,15 +28,43 @@ import {
   EXECUTE_ALL_DELETE_BANNER,
   EXECUTE_HIDDEN_DESTRUCTIVE_BANNER,
   EXECUTE_ALL_DELETE_CONFIRM,
+  EXECUTE_ALL_DELETE_CONFIRM_NO,
   EXECUTE_ALL_DELETE_CONFIRM_YES,
   EXECUTE_TYPE_FILTER,
   EXECUTE_TREE,
   EXECUTE_PREVIEW_PANE,
   EXECUTE_RESULT_MISSING,
   EXECUTE_RESULT_FAILED,
+  EXECUTE_RESULT_STAYED,
+  SIMPLE_GONE_TICK,
+  SIMPLE_NO_ROOM,
   executeAllDeleteJumpTestid,
 } from "@/testids";
 import type { Group } from "@/api/types";
+import { postExecuteQuestion } from "@/api/client";
+import type { ExecuteDrive } from "@/lib/simple/question";
+import { listState } from "@/lib/listState";
+
+vi.mock("@/api/client", async (original) => ({
+  ...(await original<typeof import("@/api/client")>()),
+  postExecuteQuestion: vi.fn(),
+}));
+
+const NOTHING: ExecuteDrive = { kind: "bin", files: 0, bytes: 0, waiting_files: 0, waiting_bytes: 0, is_known: true };
+const drive = (about: Partial<ExecuteDrive>): ExecuteDrive => ({ ...NOTHING, ...about });
+
+/** What the server says of the places where the files go. */
+const answers = (drives: Record<string, ExecuteDrive>) =>
+  vi.mocked(postExecuteQuestion).mockResolvedValue({ drives });
+
+/** Press, and wait until the app has looked where the files go. */
+const press = (testId: string) =>
+  act(async () => {
+    fireEvent.click(screen.getByTestId(testId));
+  });
+
+/** The answer is about the list as it is now, and no other. */
+const agreed = () => listState(useAppStore.getState().manifest.groups);
 
 // ---------------------------------------------------------------------------
 // Test fixtures
@@ -201,6 +229,7 @@ describe("ExecuteDialog", () => {
 
   beforeEach(() => {
     resetStore();
+    answers({ "": drive({ files: 1, bytes: 1024 }) });
     restoreRect = stubOffsetHeight();
   });
 
@@ -343,7 +372,7 @@ describe("ExecuteDialog", () => {
   });
 
   // 6. Execute button calls store.executeDecisions()
-  it("Execute button calls store.executeDecisions()", () => {
+  it("Execute button calls store.executeDecisions()", async () => {
     const executeDecisionsMock = vi.fn().mockResolvedValue(undefined);
     useAppStore.setState({
       executeDecisions: executeDecisionsMock,
@@ -354,17 +383,15 @@ describe("ExecuteDialog", () => {
     });
     render(<ExecuteDialog />);
 
-    act(() => {
-      fireEvent.click(screen.getByTestId(EXECUTE_BTN_EXECUTE));
-    });
+    await press(EXECUTE_BTN_EXECUTE);
 
     expect(executeDecisionsMock).toHaveBeenCalledOnce();
-    expect(executeDecisionsMock).toHaveBeenCalledWith();
+    expect(executeDecisionsMock).toHaveBeenCalledWith({ agreed: agreed() });
   });
 
   // 7. Execute-selected scopes to selected file path
   // Uses an "ignore"-decided row so the all-delete gate doesn't fire.
-  it("clicking a row then Execute-selected calls executeDecisions with scopePaths", () => {
+  it("clicking a row then Execute-selected calls executeDecisions with scopePaths", async () => {
     const executeDecisionsMock = vi.fn().mockResolvedValue(undefined);
     useAppStore.setState({
       executeDecisions: executeDecisionsMock,
@@ -380,9 +407,7 @@ describe("ExecuteDialog", () => {
       fireEvent.click(screen.getByTestId("execute-row-1-dup.jpg"));
     });
 
-    act(() => {
-      fireEvent.click(screen.getByTestId(EXECUTE_BTN_EXECUTE_SELECTED));
-    });
+    await press(EXECUTE_BTN_EXECUTE_SELECTED);
 
     expect(executeDecisionsMock).toHaveBeenCalledOnce();
     expect(executeDecisionsMock).toHaveBeenCalledWith({
@@ -393,7 +418,7 @@ describe("ExecuteDialog", () => {
   // 7a-i (#697). Ctrl+click builds a multi-selection; Execute-selected scopes
   // to ALL selected rows. ref (delete) + dup (ignore) is a mixed scope, so the
   // all-delete gate stays closed and executeDecisions fires directly.
-  it("Ctrl+click selects multiple rows; Execute-selected scopes to all of them", () => {
+  it("Ctrl+click selects multiple rows; Execute-selected scopes to all of them", async () => {
     const executeDecisionsMock = vi.fn().mockResolvedValue(undefined);
     useAppStore.setState({ executeDecisions: executeDecisionsMock } as never);
 
@@ -421,19 +446,18 @@ describe("ExecuteDialog", () => {
       "true"
     );
 
-    act(() => {
-      fireEvent.click(screen.getByTestId(EXECUTE_BTN_EXECUTE_SELECTED));
-    });
+    await press(EXECUTE_BTN_EXECUTE_SELECTED);
 
     expect(executeDecisionsMock).toHaveBeenCalledOnce();
     expect(executeDecisionsMock).toHaveBeenCalledWith({
       scopePaths: ["/photos/ref.jpg", "/photos/dup.jpg"],
+      agreed: agreed(),
     });
   });
 
   // 7a-ii (#697). A PLAIN click REPLACES the selection (not additive) — the
   // invariant s51/s64 depend on: click A then plain-click B ⇒ only B selected.
-  it("a plain click replaces the selection rather than adding to it", () => {
+  it("a plain click replaces the selection rather than adding to it", async () => {
     const executeDecisionsMock = vi.fn().mockResolvedValue(undefined);
     useAppStore.setState({ executeDecisions: executeDecisionsMock } as never);
 
@@ -458,9 +482,7 @@ describe("ExecuteDialog", () => {
       "true"
     );
 
-    act(() => {
-      fireEvent.click(screen.getByTestId(EXECUTE_BTN_EXECUTE_SELECTED));
-    });
+    await press(EXECUTE_BTN_EXECUTE_SELECTED);
     expect(executeDecisionsMock).toHaveBeenCalledWith({
       scopePaths: ["/photos/dup.jpg"],
     });
@@ -498,7 +520,7 @@ describe("ExecuteDialog", () => {
   });
 
   // 7b. Execute-selected on a delete-only row shows DeleteConfirmDialog gate first.
-  it("Execute-selected on a delete-only row shows the delete-confirm gate", () => {
+  it("Execute-selected on a delete-only row shows the delete-confirm gate", async () => {
     const executeDecisionsMock = vi.fn().mockResolvedValue(undefined);
     useAppStore.setState({
       executeDecisions: executeDecisionsMock,
@@ -514,9 +536,7 @@ describe("ExecuteDialog", () => {
       fireEvent.click(screen.getByTestId("execute-row-1-ref.jpg"));
     });
 
-    act(() => {
-      fireEvent.click(screen.getByTestId(EXECUTE_BTN_EXECUTE_SELECTED));
-    });
+    await press(EXECUTE_BTN_EXECUTE_SELECTED);
 
     // DeleteConfirmDialog should have appeared; executeDecisions not yet called.
     expect(
@@ -624,6 +644,37 @@ describe("ExecuteDialog", () => {
     expect(section).toHaveTextContent("/photos/locked.mp4");
     expect(section).toHaveTextContent("file is in use by another process");
     expect(screen.queryByTestId(EXECUTE_RESULT_MISSING)).not.toBeInTheDocument();
+  });
+
+  it("says why files stay for their bin, apart from those that could not be deleted", () => {
+    openDialog([MIXED_GROUP]);
+    useAppStore.setState((s) => ({
+      execute: {
+        ...s.execute,
+        executeResult: {
+          success_paths: [],
+          failed: [
+            ["/photos/large.mov", "no_room"],
+            ["/stick/a.jpg", "no_bin"],
+            ["/nas/b.jpg", "away"],
+            ["/photos/locked.mp4", "file is in use by another process"],
+          ],
+          ignored: [],
+          missing: [],
+          db_write_failed: [],
+          log_path: null,
+          groups: [],
+        },
+      },
+    }));
+    render(<ExecuteDialog />);
+    const stayed = screen.getByTestId(EXECUTE_RESULT_STAYED);
+    expect(stayed).toHaveTextContent("Not deleted: 3. They stay where they are and keep their mark.");
+    for (const text of ["did not fit", "/photos/large.mov", "no recycle bin", "/stick/a.jpg", "did not answer", "/nas/b.jpg"]) {
+      expect(stayed).toHaveTextContent(text);
+    }
+    expect(stayed).not.toHaveTextContent(/no_room|no_bin|away/);
+    expect(screen.getByTestId(EXECUTE_RESULT_FAILED)).not.toHaveTextContent("/stick/a.jpg");
   });
 
   it("renders neither result section when executeResult is null", () => {
@@ -802,6 +853,7 @@ describe("ExecuteDialog", () => {
     expect(executeDecisionsMock).toHaveBeenCalledOnce();
     expect(executeDecisionsMock).toHaveBeenCalledWith({
       scopePaths: ["/photos/ref.jpg"],
+      agreed: agreed(),
     });
   });
 
@@ -843,7 +895,7 @@ describe("ExecuteDialog", () => {
   // to slip through with no blocking confirm — only the passive banner.
   // -------------------------------------------------------------------------
 
-  it("mixed manifest: unscoped Execute blocks when ANY group is complete-delete, even though another group has keeps", () => {
+  it("mixed manifest: unscoped Execute blocks when ANY group is complete-delete, even though another group has keeps", async () => {
     const executeDecisionsMock = vi.fn().mockResolvedValue(undefined);
     useAppStore.setState({ executeDecisions: executeDecisionsMock } as never);
     act(() => {
@@ -854,9 +906,7 @@ describe("ExecuteDialog", () => {
     });
     render(<ExecuteDialog />);
 
-    act(() => {
-      fireEvent.click(screen.getByTestId(EXECUTE_BTN_EXECUTE));
-    });
+    await press(EXECUTE_BTN_EXECUTE);
 
     expect(screen.getByTestId(EXECUTE_ALL_DELETE_CONFIRM)).toBeInTheDocument();
     expect(executeDecisionsMock).not.toHaveBeenCalled();
@@ -896,7 +946,7 @@ describe("ExecuteDialog", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("scoped Execute commits ONLY the scoped group's decided rows under the 'all' filter", () => {
+  it("scoped Execute commits ONLY the scoped group's decided rows under the 'all' filter", async () => {
     const executeDecisionsMock = vi.fn().mockResolvedValue(undefined);
     useAppStore.setState({ executeDecisions: executeDecisionsMock } as never);
     act(() => {
@@ -906,9 +956,7 @@ describe("ExecuteDialog", () => {
     });
     render(<ExecuteDialog />);
 
-    act(() => {
-      fireEvent.click(screen.getByTestId(EXECUTE_BTN_EXECUTE));
-    });
+    await press(EXECUTE_BTN_EXECUTE);
 
     // No all-delete confirm (the in-scope group is mixed) → committed directly,
     // and scoped to exactly the group-1 decided paths.
@@ -918,10 +966,11 @@ describe("ExecuteDialog", () => {
     expect(executeDecisionsMock).toHaveBeenCalledOnce();
     expect(executeDecisionsMock).toHaveBeenCalledWith({
       scopePaths: ["/photos/ref.jpg", "/photos/dup.jpg"],
+      agreed: agreed(),
     });
   });
 
-  it("scoped Execute under 'all' filter does NOT confirm when the scoped group has undecided leftovers", () => {
+  it("scoped Execute under 'all' filter does NOT confirm when the scoped group has undecided leftovers", async () => {
     // Qt parity (#733): under the "all" filter the complete-group check runs
     // UNFILTERED over the dialog's groups, so undecided rows count AGAINST
     // "complete". Gating on decidedPaths instead would see only the delete
@@ -941,9 +990,7 @@ describe("ExecuteDialog", () => {
     });
     render(<ExecuteDialog />);
 
-    act(() => {
-      fireEvent.click(screen.getByTestId(EXECUTE_BTN_EXECUTE));
-    });
+    await press(EXECUTE_BTN_EXECUTE);
 
     expect(
       screen.queryByTestId(EXECUTE_ALL_DELETE_CONFIRM)
@@ -951,7 +998,96 @@ describe("ExecuteDialog", () => {
     expect(executeDecisionsMock).toHaveBeenCalledOnce();
     expect(executeDecisionsMock).toHaveBeenCalledWith({
       scopePaths: ["/photos/e.jpg"],
+      agreed: agreed(),
     });
+  });
+
+  // -------------------------------------------------------------------------
+  // Where the files go (R-EXEC-5): the same question as in the simple way.
+  // -------------------------------------------------------------------------
+
+  const execute = () => {
+    const mock = vi.fn().mockResolvedValue(undefined);
+    useAppStore.setState({ executeDecisions: mock } as never);
+    return mock;
+  };
+
+  it("deletes for good only on the drives the user ticked", async () => {
+    const mock = execute();
+    answers({
+      "C:": drive({ files: 1, bytes: 10 }),
+      "D:": drive({ kind: "gone", files: 2, bytes: 20 }),
+      "E:": drive({ kind: "gone", files: 1, bytes: 10 }),
+    });
+    openDialog([MIXED_GROUP]);
+    render(<ExecuteDialog />);
+    await press(EXECUTE_BTN_EXECUTE);
+    expect(mock).not.toHaveBeenCalled();
+    expect(screen.queryByText(/can be restored/)).not.toBeInTheDocument();
+    const ticks = screen.getAllByTestId(SIMPLE_GONE_TICK);
+    expect(ticks.map((tick) => (tick as HTMLInputElement).checked)).toEqual([false, false]);
+
+    fireEvent.click(ticks[0]);
+    expect(screen.getByTestId(EXECUTE_ALL_DELETE_CONFIRM_YES)).toHaveTextContent("2 of them for good");
+    await press(EXECUTE_ALL_DELETE_CONFIRM_YES);
+    expect(mock.mock.calls).toEqual([[{ agreed: agreed(), forGood: ["D:"] }]]);
+  });
+
+  it("a tick is for one question: the next one starts without it", async () => {
+    const mock = execute();
+    answers({ "D:": drive({ kind: "gone", files: 1, bytes: 20 }) });
+    openDialog([MIXED_GROUP]);
+    render(<ExecuteDialog />);
+    await press(EXECUTE_BTN_EXECUTE);
+    fireEvent.click(screen.getByTestId(SIMPLE_GONE_TICK));
+    await press(EXECUTE_ALL_DELETE_CONFIRM_NO);
+    await press(EXECUTE_BTN_EXECUTE);
+    expect(screen.getByTestId(SIMPLE_GONE_TICK)).not.toBeChecked();
+    expect(screen.getByTestId(EXECUTE_ALL_DELETE_CONFIRM_YES)).toBeDisabled();
+    expect(mock).not.toHaveBeenCalled();
+  });
+
+  it("says what does not fit, and looks again when the user has emptied the bin", async () => {
+    execute();
+    answers({ "C:": drive({ files: 1, bytes: 10, waiting_files: 3, waiting_bytes: 30 }) });
+    openDialog([ALL_DELETE_GROUP]);
+    render(<ExecuteDialog />);
+    await press(EXECUTE_BTN_EXECUTE);
+    expect(screen.getByTestId(SIMPLE_NO_ROOM)).toHaveTextContent("3 files do not fit");
+    answers({ "C:": drive({ files: 4, bytes: 40 }) });
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(screen.queryByTestId(SIMPLE_NO_ROOM)).not.toBeInTheDocument();
+    expect(screen.getByText(/can be restored/)).toBeInTheDocument();
+  });
+
+  it("a whole group is asked about at once, and nothing can go before the app has looked", async () => {
+    const mock = execute();
+    let found = (_: { drives: Record<string, ExecuteDrive> }) => {};
+    vi.mocked(postExecuteQuestion).mockReturnValue(new Promise((resolve) => (found = resolve)));
+    openDialog([ALL_DELETE_GROUP]);
+    render(<ExecuteDialog />);
+    await press(EXECUTE_BTN_EXECUTE);
+    expect(screen.getByTestId(EXECUTE_ALL_DELETE_CONFIRM_YES)).toBeDisabled();
+    expect(screen.getByText(/Looking how much room/)).toBeInTheDocument();
+
+    // The answer to a question that was closed starts nothing and opens nothing.
+    await press(EXECUTE_ALL_DELETE_CONFIRM_NO);
+    await act(async () => found({ drives: { "D:": drive({ kind: "gone", files: 2 }) } }));
+    expect(screen.queryByTestId(EXECUTE_ALL_DELETE_CONFIRM)).not.toBeInTheDocument();
+    expect(mock).not.toHaveBeenCalled();
+  });
+
+  it("deletes nothing when the app cannot say where the files go", async () => {
+    const mock = execute();
+    vi.mocked(postExecuteQuestion).mockRejectedValue(new Error("no answer"));
+    openDialog([MIXED_GROUP]);
+    render(<ExecuteDialog />);
+    await press(EXECUTE_BTN_EXECUTE);
+    expect(mock).not.toHaveBeenCalled();
+    expect(screen.getByText(/no answer/)).toBeInTheDocument();
+    expect(screen.getByTestId(EXECUTE_BTN_EXECUTE)).toBeEnabled();
   });
 
   // Pure narrowing logic (change C) — deterministic, no Select driving.

@@ -973,6 +973,12 @@ web:
       clip_photo_not_deleted: "A photo of this Live Photo stays, so its clip was kept too."
       not_recorded: "The app could not write down what it would delete, so it left the file alone."
       clip_photo_not_recorded: "The photo of this Live Photo was deleted, but the list could not be updated. The next Execute will delete the clip."
+    # Files that stay because of their Recycle Bin.
+    stayed:
+      title: "Not deleted: {n}. They stay where they are and keep their mark."
+      no_room: "They did not fit in the Recycle Bin. Empty it when you need nothing in it any more, then execute again."
+      no_bin: "Their drive has no recycle bin, or it is turned off by now. There they would have been gone for good, and you did not agree to that."
+      away: "Their drive did not answer. Try again when it is there."
     # Dialog chrome (web audit fix 5 — was hardcoded English).
     # "— Review" restored from Qt's execute_dialog.title (copy audit E6): the
     # dialog is a review gate before a destructive run, and the bare
@@ -1044,9 +1050,9 @@ web:
     title_decide_group: "Locked rows in this group"
     title_prune: "Locked singleton groups"
     title_restore: "Locked rows going back into review"
-    body_execute: "{n} locked {fileWord} {isWord} about to be deleted (sent to the Recycle Bin). Unlock and proceed, or leave the locked files out."
+    body_execute: "{n} locked {fileWord} {isWord} about to be deleted. Unlock and proceed, or leave the locked files out."
     body_execute_skip: "{n} locked {fileWord} {isWord} about to be skipped (left on disk, dropped from this review). Unlock and proceed, or leave the locked files out."
-    body_execute_mixed: "{deleteN} locked {deleteWord} will be deleted (sent to the Recycle Bin), and {skipN} locked {skipWord} will be skipped (left on disk, dropped from this review). Unlock and proceed, or leave the locked files out."
+    body_execute_mixed: "{deleteN} locked {deleteWord} will be deleted, and {skipN} locked {skipWord} will be skipped (left on disk, dropped from this review). Unlock and proceed, or leave the locked files out."
     body_remove: "{n} locked {fileWord} {isWord} about to be skipped (left on disk, dropped from this review). Unlock and skip, or skip the unlocked files only."
     body_decision: "Setting this decision would change {originalPathsLen} row(s); {n} {isWord} locked. Nothing is deleted yet — this only queues the decision. Unlock and set all, set only the unlocked rows, or cancel."
     body_decide_group: "Your decision about this group would change {n} locked {rowWord}. Nothing is deleted yet — this only sets the marks. Unlock and apply to all, apply to the unlocked rows only, or cancel."
@@ -1252,8 +1258,8 @@ web:
     title_groups: "Entire group(s) will be deleted"
     title_all: "Delete all files?"
     yes_delete_all: "Yes, delete all"
-    body_groups: "Group(s) {groups} will have EVERY file deleted ({n} {fileWord} will be deleted). Files will be sent to the Recycle Bin. Continue?"
-    body_all: "{n} {fileWord} will be deleted. This operation moves files to the recycle bin and cannot easily be undone in bulk. Are you sure?"
+    body_groups: "In group(s) {groups} EVERY file is marked for delete. {n} {fileWord} marked in all. Continue?"
+    body_all: "Marked for delete: {n} {fileWord}. Continue?"
     file_singular: "file"
     file_plural: "files"
     cancel: "Cancel"
@@ -1647,6 +1653,7 @@ web:
     not_9: "Its drive or folder did not answer. Try again when it is there"
     not_10: "There was no room for them in the Recycle Bin. Empty it when you need nothing in it any more, then go on"
     not_11: "The clearing was interrupted before these were done"
+    not_12: "Its drive has no recycle bin, or it is turned off by now. There it would have been gone for good, so it was left alone"
     not_again: "Try {n} files again…"
     not_on: "Go on with {n} files…"
     start_n_one: "1 place chosen"

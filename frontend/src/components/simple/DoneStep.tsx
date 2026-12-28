@@ -23,6 +23,7 @@ const REASONS: Record<Reason, TextKey> = {
   away: "not_9",
   no_room: "not_10",
   interrupted: "not_11",
+  no_bin: "not_12",
 };
 
 function LeftBox({ result, last }: { result: Overview; last: Cleared }) {
@@ -40,8 +41,8 @@ function LeftBox({ result, last }: { result: Overview; last: Cleared }) {
     })),
   ].sort((a, b) => b.files - a.files);
   if (rows.length === 0) return null;
-  const { stopped = 0, no_room = 0, interrupted = 0 } = last.left;
-  const hasRest = stopped + no_room + interrupted > 0 || Object.keys(last.left_drives).length > 0;
+  const { stopped = 0, no_room = 0, no_bin = 0, interrupted = 0 } = last.left;
+  const hasRest = stopped + no_room + no_bin + interrupted > 0 || Object.keys(last.left_drives).length > 0;
   return (
     <section className="bx" style={{ padding: "18px 24px" }}>
       <div className="flex items-center gap-3" style={{ marginBottom: 10 }}>
