@@ -200,10 +200,10 @@ def overview(list_path: str) -> dict[str, Any] | None:
     copies = {one.copy.file_path for pair in pairs for one in pair.with_clips}
     suggested = {path for path, copy in (read_copies(list_path) or {}).items() if not copy.is_marked}
     not_proven = {r.file_path for r in records if r.file_path in suggested and not _is_leaving(r)}
+    counted = copies | not_proven
     groups: dict[int, list[PhotoRecord]] = defaultdict(list)
     for record in records:
-        is_counted = record.file_path in copies | not_proven or _is_leaving(record)
-        if not is_counted and not is_video(record.file_path):
+        if record.file_path not in counted and not _is_leaving(record) and not is_video(record.file_path):
             groups[record.group_number].append(record)
     alike = [photo for photos in groups.values() if len(photos) > 1 for photo in photos]
     unsure = sum(photo.action == "EXACT" and photo.match_confidence == "low" for photo in alike)

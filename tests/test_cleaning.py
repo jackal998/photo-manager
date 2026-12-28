@@ -255,6 +255,29 @@ def test_a_list_whose_scan_did_not_look_for_copies_offers_nothing(tmp_path):
     assert cleaning.overview(str(tmp_path / "old.sqlite")) is None
 
 
+def test_the_numbers_of_a_large_list_take_no_longer_than_finding_its_pairs(tmp_path):
+    """Catches: with 12,000 copies the page came after 13 seconds instead of 1.3, because a step
+    for each file went through all copies."""
+    names = [(str(tmp_path / f"{at}.jpg"), str(tmp_path / f"{at} (1).jpg")) for at in range(10_000)]
+    rows = [
+        ManifestRow(source_path=path, source_label="s", action="EXACT" if path == copy else "", source_hash=stays,
+                    phash=None, hamming_distance=None, duplicate_of=None, reason="", group_id=stays,
+                    file_size_bytes=1, score=0.5)
+        for stays, copy in names for path in (stays, copy)
+    ]
+    out = tmp_path / "list.sqlite"
+    write_manifest(rows, out, keepers=set(), non_keepers_for_delete={copy for _, copy in names},
+                   copies=[Copy(copy, stays, SAME_FILE) for stays, copy in names], folders=[str(tmp_path)])
+
+    def seconds(read) -> float:
+        started = time.perf_counter()
+        read(str(out))
+        return time.perf_counter() - started
+
+    assert len(cleaning.overview(str(out))["pairs"]) == 10_000
+    assert min(seconds(cleaning.overview) for _ in range(2)) < 4 * min(seconds(cleaning.find) for _ in range(2))
+
+
 def test_a_list_from_a_scan_that_asked_for_less_proof_needs_a_new_search(tmp_path, monkeypatch):
     """Catches: a copy with 5 stars of its own went, because the list was written before ratings
     counted."""
