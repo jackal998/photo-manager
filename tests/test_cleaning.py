@@ -638,7 +638,7 @@ def test_a_long_list_does_not_make_each_file_slow(make, monkeypatch):
     monkeypatch.setattr(cleaning, "open_to_read", counted)
     shelf.clear()
     with sqlite3.connect(shelf.list) as conn:
-        plans = [conn.execute("EXPLAIN QUERY PLAN " + sql).fetchall() for sql in asked if "user_decision" in sql]
+        plans = [conn.execute("EXPLAIN QUERY PLAN " + sql).fetchall() for sql in asked if "COALESCE(user_decision, '')" in sql]
     whole = [plan for plan in plans if any(step[3].startswith("SCAN") for step in plan)]
     assert len(whole) == 1
     assert len(plans) == 6

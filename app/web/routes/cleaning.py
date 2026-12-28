@@ -8,11 +8,13 @@ delete at once.
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 import re
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from loguru import logger
 from pydantic import BaseModel
 
@@ -52,23 +54,24 @@ def get_places() -> dict[str, Any]:
 
 
 @router.get("/api/cleaning")
-def get_overview(request: Request, list_path: str = "") -> dict[str, Any]:
-    """What can be cleared in this list, by default the app's own.
+def get_overview(request: Request, list_path: str = "", part: cleaning.Part = "question") -> JSONResponse:
+    """What can be cleared in this list, by default the app's own; ``part`` says how much of it.
 
     ``{"found": null}`` when there is no such list, or its scan did not look for copies."""
     path = list_path or cleaning.own_list()
     if not Path(path).is_file():
-        return {"found": None}
+        return JSONResponse({"found": None})
     try:
-        found = cleaning.overview(path)
+        found = cleaning.overview(path, part)
     except Exception as error:  # noqa: BLE001  (a file that is no list, or a damaged one)
         logger.warning("The list cannot be read: {}", error)
-        return {"found": None}
+        return JSONResponse({"found": None})
     if found is not None:
-        folders = {str(Path(pair[side]["path"]).parent) for pair in found["pairs"] for side in ("copy", "stays")}
-        _merge_roots(request, sorted(folders))
+        folders = {os.path.dirname(pair[side]["path"]) for pair in found["pairs"] for side in ("copy", "stays")}
+        _merge_roots(request, sorted(str(Path(folder)) for folder in folders))
         request.app.state.opened_lists.add(list_key(path))
-    return {"found": found}
+    # Not the dictionary: FastAPI would look at each value of it, which takes longer than all else.
+    return JSONResponse({"found": found})
 
 
 @router.get("/api/cleaning/room")
