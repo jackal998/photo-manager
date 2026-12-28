@@ -30,6 +30,7 @@ Web-observable assertions:
      prints probe_status lines carrying the observed strings. Assertions
      (not just probes) because the failure mode is silent: an English
      string in a zh_TW session looks like working software.
+  6. First start: with no ui.locale a zh-TW browser gets 繁體中文, a French one English.
 
 Copy-audit ids covered by step 5: SC1 (Scan dialog was hardcoded English)
 and M1 (the menu entry read "Set Action by Regex", disagreeing with the
@@ -57,6 +58,8 @@ import json
 import urllib.error
 import urllib.parse
 import urllib.request
+
+from playwright.sync_api import expect
 
 from qa.web._pw import PWContext
 from qa.web.testid_constants import (
@@ -98,7 +101,7 @@ _COPY_ZH = {
 _ENGLISH_LEAKS_ZH = ("Start Scan", "Advanced settings", "Scan Sources")
 
 
-def _patch_locale(base_url: str, locale: str) -> None:
+def _patch_locale(base_url: str, locale: str | None) -> None:
     """PATCH /api/settings to set ui.locale=locale (used for restore step)."""
     url = f"{base_url.rstrip('/')}/api/settings"
     body = json.dumps({"updates": {"ui.locale": locale}}).encode()
@@ -285,6 +288,16 @@ def run(*, base_url: str) -> None:
                 f"After reload: expected main-execute-button={_EXECUTE_ZH!r} (persistence), "
                 f"got {execute_text_reload!r}"
             )
+
+            # ------------------------------------------------------------------
+            # Step 6: the first start, while nobody has chosen a language
+            # ------------------------------------------------------------------
+            _patch_locale(base_url, None)
+            for language, scan in (("zh-TW", _SCAN_ZH), ("fr-FR", _SCAN_EN)):
+                first = page.context.browser.new_context(base_url=base_url, locale=language).new_page()
+                first.goto("/?all")
+                expect(first.get_by_test_id(MAIN_SCAN_BUTTON)).to_have_text(scan)
+                first.context.close()
 
     finally:
         # ------------------------------------------------------------------

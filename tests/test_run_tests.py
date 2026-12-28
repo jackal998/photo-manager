@@ -1,6 +1,7 @@
 """The parallel test run must not lose a test file or a failure."""
 from __future__ import annotations
 
+import io
 from pathlib import Path
 import subprocess
 import sys
@@ -43,3 +44,16 @@ def test_a_failing_test_in_one_part_fails_the_run(tmp_path, monkeypatch, capfd):
 
     assert run_tests.main(["--workers", "2"]) == 1
     assert "FAILED: part 1" in capfd.readouterr().out
+
+
+def test_a_console_that_cannot_show_a_character_still_shows_the_failure(monkeypatch, tmp_path):
+    """Catches: the run ends in an error of its own, and nobody sees which test failed."""
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_a.py").write_text("def test_a():\n    assert '照片' == ''\n", encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text("[tool.coverage.run]\n", encoding="utf-8")
+    monkeypatch.setattr(run_tests, "_REPO", tmp_path)
+    shown = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(shown, encoding="cp1252"))
+    assert run_tests.main(["--workers", "1"]) == 1
+    sys.stdout.flush()
+    assert b"FAILED tests/test_a.py::test_a" in shown.getvalue()

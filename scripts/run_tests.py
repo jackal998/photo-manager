@@ -66,6 +66,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.workers < 1:
         parser.error("--workers must be at least 1")
+    # The console of Windows cannot show every character of a test's message.
+    sys.stdout.reconfigure(errors="replace")
 
     shares = split(test_files(), args.workers)
     with tempfile.TemporaryDirectory(prefix="pm-tests-", ignore_cleanup_errors=True) as tmp:
