@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import closing
+from datetime import date
 import json
 import sqlite3
 import struct
@@ -12,7 +13,8 @@ from PIL import Image
 import pytest
 
 from scripts.library_trial import page, simulate, traces
-from scripts.library_trial.search import Answer, Clue, Library, split_time
+from scripts.library_trial.search import Answer, Clue, Library
+from scripts.library_trial.when import When, split_time
 
 RED, GREEN, BLUE = (200, 30, 30), (30, 160, 40), (30, 60, 200)
 WIDTH = 4
@@ -90,7 +92,7 @@ def test_a_photo_the_user_answered_for_makes_room_for_one_not_seen_yet(tmp_path,
     library, names = _read(tmp_path / "store", photos, ColourModel())
     ranked = library.rank(Clue([np.array([1, 0, 0, 0], np.float32)]))
     number = {name: photo for photo, name in names.items()}
-    shown = {names[photo] for group in library.moments(ranked, 9, [number["a.jpg"]]) for photo in group}
+    shown = {names[photo] for group in library.moments(ranked, 9, [number["a.jpg"]])[0] for photo in group}
     assert shown == {"b.jpg", "c.jpg", "corner.jpg"}
 
 
@@ -161,14 +163,70 @@ def test_the_page_groups_photos_of_one_moment_and_refuses_other_hosts(tmp_path, 
         assert client.post("/api/search", json={}, headers={"Origin": "http://elsewhere.example"}).status_code == 403
 
 
-@pytest.mark.parametrize("text, words, times", [
-    ("實驗", "實驗", []), ("2012", "", [(20120000, 20129999)]), ("實驗袍 2012年5月", "實驗袍", [(20120500, 20120599)]),
-    ("2012-05-03", "", [(20120503, 20120503)]), ("2015 - 2012", "", [(20120000, 20159999)]),
-    ("民國 101 年", "", [(20120000, 20129999)]), ("民國101年", "", [(20120000, 20129999)]), ("2012-99", "2012-99", []),
-    ("1080p 50mm", "1080p 50mm", []),
+TODAY = date(2026, 3, 4)  # a Wednesday
+
+
+@pytest.mark.parametrize("text, words, span", [
+    ("2012", "", (20120000, 20129999)), ("實驗袍 2012年5月", "實驗袍", (20120500, 20120599)),
+    ("2012-05-03", "", (20120503, 20120503)), ("2012年5月3日的婚禮", "婚禮", (20120503, 20120503)),
+    ("2015 - 2012", "", (20120000, 20159999)), ("2012到2015年", "", (20120000, 20159999)),
+    ("民國 101 年", "", (20120000, 20129999)), ("民國101年", "", (20120000, 20129999)),
+    ("去年的聖誕節", "聖誕節", (20250000, 20259999)), ("beach last year", "beach", (20250000, 20259999)),
+    ("前年", "", (20240000, 20249999)), ("大前年", "", (20230000, 20239999)), ("三年前的車", "車", (20230000, 20239999)),
+    ("上個月", "", (20260200, 20260299)), ("上个月的发票", "发票", (20260200, 20260299)), ("3個月前", "", (20251200, 20251299)),
+    ("這個月", "", (20260300, 20260399)), ("昨天的會議", "會議", (20260303, 20260303)), ("2 days ago", "", (20260302, 20260302)),
+    ("上週", "", (20260223, 20260301)), ("本週", "", (20260302, 20260308)), ("最近兩年的旅行", "旅行", (20240304, 20260304)),
+    ("past 10 days", "", (20260222, 20260304)),
 ])
-def test_dates_in_a_clue_are_told_apart_from_its_words(text, words, times):
-    assert split_time(text) == (words, times)
+def test_the_time_in_a_clue_is_told_apart_from_its_words(text, words, span):
+    assert split_time(text, TODAY) == (words, When(times=[[span]]))
+
+
+@pytest.mark.parametrize("text", ["實驗", "1080p 50mm", "IMG_2012", "2012-99", "型號 2077", "101 年級", "月亮", "年輕人", "三天兩夜"])
+def test_words_that_only_look_like_a_time_stay_words(text):
+    assert split_time(text, TODAY) == (text, When())
+
+
+@pytest.mark.parametrize("text, words", [
+    ("最近的聚餐", "聚餐"), ("最近幾年的旅行", "旅行"), ("聚餐 最近", "聚餐"), ("recent dinners", "dinners"), ("最新", "")])
+def test_recent_asks_for_the_newest_and_not_for_a_picture_of_it(text, words):
+    assert split_time(text, TODAY) == (words, When(newest=True))
+
+
+def test_a_month_without_a_year_means_that_month_of_every_year():
+    words, when = split_time("12月的東京", TODAY)
+    assert words == "東京"
+    assert {(20191200, 20191299), (20251200, 20251299)} <= set(when.times[0])
+
+
+def test_recent_brings_the_last_times_a_thing_happened_and_not_whatever_is_new():
+    dice, width = np.random.default_rng(3), 64
+    dinner, other = dice.normal(size=width), dice.normal(size=(40, width))
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript(traces._SCHEMA)
+        for photo in range(1, 401):
+            # Every day has 4 photos; each tenth day is a dinner. Day 100 is the newest and no dinner.
+            day = (photo - 1) // 4 + 1
+            vector = (dinner if day % 10 == 5 else other[day % 40]) + 0.5 * dice.normal(size=width)
+            taken = None if day == 15 else f"2020-{1 + day // 28:02}-{1 + day % 28:02}T12:00:00"
+            db.execute("INSERT INTO photo VALUES (?, ?, ?, ?, 'all')",
+                       (photo, f"{photo}.jpg", taken, np.ones(12, np.float32).tobytes()))
+            db.execute("INSERT INTO trace VALUES (?, 0, 0, ?)", (photo, traces._packed(vector / np.linalg.norm(vector))))
+        library = Library(db, width)
+    found = library.rank(Clue([(dinner / np.linalg.norm(dinner)).astype(np.float32)], newest=True))
+    assert [(photo - 1) // 4 + 1 for photo in found[:8]] == [95] * 4 + [85] * 4
+    assert {(photo - 1) // 4 + 1 for photo in found[:12]} <= {95, 85, 75, 65}
+    # Without a topic it is simply the newest first.
+    assert {(photo - 1) // 4 + 1 for photo in library.rank(Clue(newest=True))[:4]} == {100}
+
+
+def test_every_photo_can_be_reached_page_by_page_and_none_comes_twice():
+    library, ranked, seen, start = _library_of_kinds(), None, [], 0
+    ranked = library.rank(Clue())
+    while start < len(ranked):
+        groups, start = library.moments(ranked, 30, start=start)
+        seen += [photo for group in groups for photo in group]
+    assert sorted(seen) == sorted(ranked)
 
 
 def test_a_year_and_a_folder_name_narrow_a_topic(tmp_path, photos):
@@ -182,7 +240,7 @@ def test_a_year_and_a_folder_name_narrow_a_topic(tmp_path, photos):
         library = Library(db, WIDTH)
         names = {row[0]: row[1].replace("\\", "/").rsplit("/", 1)[-1] for row in db.execute("SELECT id, path FROM photo")}
     red = np.array([1, 0, 0, 0], np.float32)
-    found = [names[photo] for photo in library.rank(Clue([red], times=[(20120000, 20129999)]))]
+    found = [names[photo] for photo in library.rank(Clue([red], times=[[(20120000, 20129999)]]))]
     assert found == ["a.jpg", "far.jpg"]
     assert names[library.rank(Clue(names=["old school"]))[0]] == "far.jpg"
 

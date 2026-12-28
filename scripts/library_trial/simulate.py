@@ -147,6 +147,31 @@ def _answer(clue, marked, shown, wanted, row_of, dice, slips) -> None:
         clue.answers.append(Answer(shown[min(wrong, key=lambda at: close[at])], "not"))
 
 
+def recent(library: Library, world: World, vector, check: bool) -> None:
+    """"Recent X": the photos lie in random days of photos alike; wanted are the last one to three days with X."""
+    dice = np.random.default_rng(1)
+    days, left = np.zeros(world.size, np.int64), np.ones(world.size, bool)
+    while left.any():
+        near = np.argsort(-(world.meaning @ world.meaning[dice.choice(np.flatnonzero(left))]))[:60]
+        rows = near[left[near]][: dice.integers(1, 13)]
+        days[rows], left[rows] = dice.integers(1, 3650), False
+    library.set_days(days)
+    words, found = sorted(world.words), {"not asked for": [], "asked for": []}
+    dice.shuffle(words)
+    half = len(words) // 2
+    for word in words[half:] if check else words[:half]:
+        rows = world.words[word]
+        of_word = np.unique(days[rows])[::-1]
+        if len(of_word) < 6:
+            continue
+        wanted = set(library.ids[rows[days[rows] >= of_word[dice.integers(3)]]].tolist())
+        for title, newest in (("not asked for", False), ("asked for", True)):
+            shown = library.rank(Clue([vector(word)], newest=newest), 0)[:SHOWN]
+            found[title].append(len(wanted.intersection(shown)) / min(len(wanted), SHOWN))
+    for title, shares in found.items():
+        print(f"recent, {title}: {np.mean(shares):.0%} of the last times in the first {SHOWN}, {len(shares)} words")
+
+
 def _unit(vectors: np.ndarray) -> np.ndarray:
     return vectors / np.maximum(np.linalg.norm(vectors, axis=1, keepdims=True), 1e-6)
 
@@ -174,6 +199,7 @@ def main() -> None:
         shares = np.array([play(library, wanted, vector, slips) for wanted in sets])
         print(f"slips {slips}: " + " ".join(f"{share:.0%}" for share in shares.mean(axis=0))
               + f", still under a quarter at the end {np.mean(shares[:, -1] < 0.25):.0%}", flush=True)
+    recent(library, world, vector, asked.check)
 
 
 if __name__ == "__main__":

@@ -15,9 +15,11 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.web.security import OriginHostGuard
-from scripts.library_trial.search import Answer, Clue, Library, split_time
+from scripts.library_trial.search import Answer, Clue, Library
+from scripts.library_trial.when import split_time
 
-_SHOWN = 60
+# Photos sent at once. The page asks for the next ones as the user comes near the end, down to the last.
+_SHOWN = 120
 
 
 class Said(BaseModel):
@@ -31,6 +33,7 @@ class Asked(BaseModel):
     hints: list[str] = Field([], max_length=12)
     answers: list[Said] = Field([], max_length=200)
     colour: str = Field("", max_length=10)
+    start: int = Field(0, ge=0)
 
 
 class Verdict(BaseModel):
@@ -56,24 +59,25 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
     @app.post("/api/search")
     def search(asked: Asked) -> dict:
         start = time.perf_counter()
-        times, names = [], []
+        times, names, newest = [], [], False
         for text in (asked.text, *asked.hints):
-            words, found = split_time(text)
-            times += found
+            words, when = split_time(text)
+            times += when.times
+            newest |= when.newest
             names += [words] if words else []
         with one_at_a_time:
-            clue = Clue([model.sentence(name) for name in names], names, times,
+            clue = Clue([model.sentence(name) for name in names], names, times, newest,
                         [Answer(said.photo, said.kind, said.shown) for said in asked.answers], asked.colour)
             ranked = library.rank(clue)
-            groups = library.moments(ranked, _SHOWN, [said.photo for said in asked.answers])
+            groups, then = library.moments(ranked, _SHOWN, [said.photo for said in asked.answers], asked.start)
             named = [int(library.named(name).sum()) for name in names]
             took = (time.perf_counter() - start) * 1000
-            if asked.text.strip():
+            if asked.text.strip() and not asked.start:
                 _note(folder / "answers.jsonl", asked)
         kinds = {photo: library.kind(photo) for group in groups for photo in group}
-        return {"groups": groups, "kinds": kinds, "ms": round(took), "left": len(ranked),
+        return {"groups": groups, "kinds": kinds, "next": then, "newest": newest, "ms": round(took), "left": len(ranked),
                 "named": [[name, count] for name, count in zip(names, named) if count],
-                "undated": library.undated() if times else 0}
+                "undated": library.undated() if times or newest else 0}
 
     @app.post("/api/verdict")
     def verdict(said: Verdict) -> dict:
@@ -129,11 +133,11 @@ def judge(folder: Path, library: Library, model) -> None:
     print(f"clues typed {len(last)}, with at least one right photo {len(clues)}")
     if not clues:
         return
-    sentences = [model.sentence(text) for text, _ in clues]
+    sentences = [model.sentence(split_time(text)[0] or text) for text, _ in clues]
     for title, weight in (("whole pictures only", 0.0), ("whole and parts, half", 0.5), ("best part only", 1.0)):
         first = []
         for (_, right), sentence in zip(clues, sentences):
-            groups = library.moments(library.rank(Clue([sentence]), weight), _SHOWN)
+            groups, _ = library.moments(library.rank(Clue([sentence]), weight), _SHOWN)
             first.append(next((n for n, group in enumerate(groups, 1) if right & set(group)), _SHOWN + 1))
         hits = sum(place <= 20 for place in first)
         print(f"{title}: a right photo in the first 20 for {hits} of {len(clues)} clues,"

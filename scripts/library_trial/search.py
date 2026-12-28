@@ -15,6 +15,7 @@ import sqlite3
 import numpy as np
 
 from scripts.library_trial.traces import COLOURS
+from scripts.library_trial.when import Span
 
 # How much the best part of a picture counts beside the whole of it.
 PART_WEIGHT = 0.5
@@ -25,16 +26,14 @@ _SAME_SLOPE, _SAME_START = 10.8, -6.9
 _NEAREST = 8.0
 _SLIP = 0.1  # so often the user picks something else than the nearest
 _NAME = 5.0
+# How likely a photo fits a clue, from how far it stands out. Only for "recent", where it is weighed
+# against how many newer days fit as well.
+_FIT_SLOPE, _FIT_START = 1.14, -4.9
 # A word that is in the path of most files, such as the name of the drive, says nothing.
 _NAME_SHARE = 0.5
 # Two pictures at least this near are shown as one.
 _SAME_MOMENT = 0.93
 _LOAD_ROWS = 20_000
-_YEAR = r"(?:(?:19|20)\d\d|民國\s?\d{1,3})"
-_DATE = re.compile(rf"({_YEAR})(?:年|[-/.])?(?:(\d{{1,2}})(?:月|[-/.])?(?:(\d{{1,2}})日?)?)?")
-_YEARS = re.compile(rf"({_YEAR})年?\s?[-~–到至]\s?({_YEAR})年?")
-
-
 @dataclass
 class Answer:
     """What the user said of a photo: "right", "nearest" of those ``shown``, or "not"."""
@@ -50,30 +49,10 @@ class Clue:
 
     sentences: Sequence[np.ndarray] = ()
     names: Sequence[str] = ()
-    times: Sequence[tuple[int, int]] = ()
+    times: Sequence[Sequence[Span]] = ()
+    newest: bool = False
     answers: Sequence[Answer] = ()
     colour: str = ""
-
-
-def split_time(text: str) -> tuple[str, list[tuple[int, int]]]:
-    """The words of a clue without its dates, and the dates as first and last day (20120503)."""
-    words, times = [], []
-    text = re.sub(r"民國\s*(\d+)(?:\s+年)?", r"民國\1", text)
-    text = re.sub(r"\s*([-~–到至])\s*(?=(?:19|20)\d\d|民國)", r"\1", text)
-    for word in text.split():
-        if both := _YEARS.fullmatch(word):
-            first, last = sorted(_year(year) for year in both.groups())
-            times.append((first * 10000, last * 10000 + 9999))
-        elif (one := _DATE.fullmatch(word)) and int(one[2] or 1) in range(1, 13) and int(one[3] or 1) in range(1, 32):
-            start = _year(one[1]) * 10000 + int(one[2] or 0) * 100 + int(one[3] or 0)
-            times.append((start, start + (0 if one[3] else 99 if one[2] else 9999)))
-        else:
-            words.append(word)
-    return " ".join(words), times
-
-
-def _year(text: str) -> int:
-    return int(text) if text.isdigit() else 1911 + int(re.sub(r"\D", "", text))
 
 
 class Library:
@@ -108,9 +87,12 @@ class Library:
         for answer in clue.answers:
             if answer.photo in self._row_of:
                 score += self._told(answer)
+        if clue.newest:
+            score = self._newest(score)
         order = np.argsort(-score, kind="stable")
-        for first, last in clue.times:
-            order = order[(self._days[order] >= first) & (self._days[order] <= last)]
+        for spans in clue.times:
+            days = self._days[order]
+            order = order[np.any([(days >= first) & (days <= last) for first, last in spans], axis=0)]
         return self.ids[order].tolist()
 
     def named(self, name: str) -> np.ndarray:
@@ -142,29 +124,51 @@ class Library:
             found[kind] = (len(own), twins)
         return found
 
+    def set_days(self, days: np.ndarray) -> None:
+        """Other days than the files have, for a simulation."""
+        self._days = days
+
     def undated(self) -> int:
         return int((self._days == 0).sum())
 
-    def moments(self, ranked: list[int], most: int, marked: Sequence[int] = ()) -> list[list[int]]:
-        """Up to ``most`` groups: the best photo, then those that look nearly the same.
+    def moments(self, ranked: list[int], most: int, marked: Sequence[int] = (), start: int = 0,
+                ) -> tuple[list[list[int]], int]:
+        """Up to ``most`` groups from the place ``start`` on, and the place where the next ones begin.
 
-        Photos in ``marked``, and those that look nearly the same as one of them, are left out: the
-        user has answered for them, and should see what is new.
+        A group is the best photo, then those that look nearly the same. Photos in ``marked``, and those
+        that look nearly the same as one of them, are left out: the user has answered for them.
         """
         leads = np.empty((most, self._mean.shape[1]), np.float32)
         answered = self._vectors(marked)
         groups: list[list[int]] = []
-        for photo in ranked[: most * 5 + 5 * len(marked)]:
+        for at in range(start, len(ranked)):
+            photo = ranked[at]
             vector = self._mean[self._row_of[photo]]
             if photo in marked or len(answered) and (answered @ vector).max() >= _SAME_MOMENT:
                 continue
             near = leads[: len(groups)] @ vector
             if len(near) and near.max() >= _SAME_MOMENT:
                 groups[int(near.argmax())].append(photo)
-            elif len(groups) < most:
+            elif len(groups) == most:
+                return groups, at
+            else:
                 leads[len(groups)] = vector
                 groups.append([photo])
-        return groups
+        return groups, len(ranked)
+
+    def _newest(self, score: np.ndarray) -> np.ndarray:
+        """"Recent" is no number of days: it means the last times this happened.
+
+        So a photo loses by the number of newer days that have a fitting photo. Photos without a date
+        count as older than all others.
+        """
+        fit = 1 / (1 + np.exp(-(_FIT_SLOPE * (score - score.mean()) / (score.std() + 1e-6) + _FIT_START)))
+        days, of = np.unique(self._days, return_inverse=True)
+        best = np.zeros(len(days))
+        np.maximum.at(best, of, fit)
+        newer = np.cumsum(best[::-1])[::-1] - best
+        # The day itself decides only between photos that are equal in everything else.
+        return np.log(fit) - np.log1p(newer[of]) + 1e-9 * of
 
     def _told(self, answer: Answer) -> np.ndarray:
         """For each photo, the logarithm of how likely this answer is if that photo is wanted."""

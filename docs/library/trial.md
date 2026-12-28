@@ -48,7 +48,7 @@ Think of something you really want to find. Begin with a topic, a vague one is f
 - "right, this kind" on a photo that is what you want
 - "nearest" when none is right: say which comes closest, as often as you like; every answer leads nearer
 - "not this", or "similar to this" for one photo alone
-- add a hint: a year or a span ("2012", "2012-2015", "民國101年"), what is to be seen ("white lab coat"), or a word
+- add a hint: a time ("2012", "2012-2015", "民國101年", "去年", "最近"), what is to be seen ("white lab coat"), or a word
   from the name of a folder, such as a school
 - open a photo and go on to the same day, month or year
 
@@ -129,6 +129,26 @@ Right photos in the first 20, on 400 sets that nothing was set on, with the same
 - "Not this" made no difference. It stays because it takes the photo away.
 - What this cannot show: series, screenshots, documents, and names of people or places. The photos are single
   ones from the web, and there are 3,700, not a whole library.
+
+### Time, places and words the model does not know
+
+Five clues of the owner failed on the real library: 和歌山, 四缸, 萬博, 最近的聚餐, 住日本. They are not five faults but
+three kinds of facts that were all left to the look of a picture. Each was tested on random clues, not on these:
+
+| Kind | Test | Result |
+|---|---|---|
+| Time ("recent", "last year", "3 days ago", "in May") | "recent" with 400 words nothing was set on; wanted are the last one to three days with that thing | 15% of them in the first 20 before, 30% now |
+| Places | the names of 31 countries, photos known to be from there | the look alone: 38% of the first 20 right |
+| Places with a topic | 300 random pairs of a country and a word | the sentence as a whole 21%; with the place known for 35% of the photos 35%, for 70% 48%, for all 63% |
+| Words | the same clue in plain words | 萬博 is not understood, 世界博覽會 at once; 住日本 is not, 日本的飯店房間 is |
+
+- **Time is done** (`when.py`). It is a small closed part of language, so it is read by rules. "Recent" is no number of
+  days: a photo loses by the number of newer days that have a fitting photo.
+- **Places** need the coordinates of the photos (3 of 10 photos and 7 of 10 videos have them) and a list of names such as
+  GeoNames. The weights hardly matter, knowing the place does. Not done, the list is not agreed.
+- **Words** need something that turns a clue into plain words before the search. Not done, needs a model.
+
+The page has no limit any more: it sends 120 photos at once and the next ones while the user scrolls, down to the last.
 
 ### Raw photos
 

@@ -51,27 +51,28 @@
 </header>
 <div id="note"></div>
 <main id="found"></main>
+<div id="end" style="height:1px"></div>
 <dialog id="big"><div id="frames"></div><p id="path"></p><div class="row" id="around"></div><button id="close" style="margin-top:10px"></button></dialog>
 <script>
 const WORDS = {
   zh: { title:"找照片試用", hint:"先打一個主題，模糊也可以，例如：實驗", go:"找", clear:"重新開始", colour:"主要顏色", right:"對，就是這種", nearest:"最接近", unlike:"不要這種", only:"只找類似的",
         more:"再加一句提示，縮小範圍，例如：2012、實驗袍、學校名", add:"加上",
-        alike:(n,kinds)=>`另有 ${n} 張很像的（${kinds}）`, told:(p,ms,all)=>`${all ? "共" : "剩"} ${p} 張照片和影片，最像的在前面，花了 ${ms} 毫秒`, about:p=>`共 ${p} 張照片和影片`, close:"關閉", other:"English",
-        named:n=>`資料夾或檔名有這個詞：${n} 張`, undated:n=>`另有 ${n} 張沒有日期，沒有列入`, found:"找到了", lost:"找不到，放棄", noted:"記下了，換下一個主題吧。",
+        alike:(n,kinds)=>`另有 ${n} 張很像的（${kinds}）`, told:(p,ms,all,last)=>`${all ? "共" : "剩"} ${p} 張照片和影片，${last ? "符合的裡面最近的在前面" : "最像的在前面"}，花了 ${ms} 毫秒`, about:p=>`共 ${p} 張照片和影片`, close:"關閉", other:"English",
+        named:n=>`資料夾或檔名有這個詞：${n} 張`, undated:(n,last)=>`${last ? "" : "另有 "}${n} 張沒有日期，${last ? "排在最後" : "沒有列入"}`, found:"找到了", lost:"找不到，放棄", noted:"記下了，換下一個主題吧。",
         day:"同一天", month:"同一個月", year:"同一年",
         start:"先打一個主題。有對的就按「對，就是這種」；都不對也沒關係，在最像的那張按「最接近」，每按一次就會往那邊靠。也可以再加一句提示。找到或放棄時按右邊的按鈕，就會記下來。",
         none:"沒有符合的。拿掉一個條件試試。", failed:"沒有成功，試用程式可能已經關閉。", open:"放大", drop:"拿掉", picture:"照片",
         colours:["紅","橙","黃","綠","青","藍","紫","粉紅","棕","黑","灰","白"] },
   en: { title:"Search trial", hint:"Start with a topic, a vague one is fine, for example: experiment", go:"Find", clear:"Start over", colour:"Main colour", right:"Right, this kind", nearest:"Nearest", unlike:"Not this", only:"Similar to this",
         more:"Add a hint to narrow it, for example: 2012, lab coat, name of a school", add:"Add",
-        alike:(n,kinds)=>`${n} more that look the same (${kinds})`, told:(p,ms,all)=>`${p} photos and videos${all ? "" : " left"}, the closest first, took ${ms} ms`, about:p=>`${p} photos and videos`, close:"Close", other:"中文",
-        named:n=>`in the name of a folder or file: ${n}`, undated:n=>`${n} without a date are left out`, found:"Found it", lost:"Not found, give up", noted:"Noted. On to the next topic.",
+        alike:(n,kinds)=>`${n} more that look the same (${kinds})`, told:(p,ms,all,last)=>`${p} photos and videos${all ? "" : " left"}, ${last ? "the latest that fit" : "the closest"} first, took ${ms} ms`, about:p=>`${p} photos and videos`, close:"Close", other:"中文",
+        named:n=>`in the name of a folder or file: ${n}`, undated:(n,last)=>`${n} without a date ${last ? "come last" : "are left out"}`, found:"Found it", lost:"Not found, give up", noted:"Noted. On to the next topic.",
         day:"Same day", month:"Same month", year:"Same year",
         start:"Start with a topic. If a photo is right, press “Right, this kind”. If none is, press “Nearest” on the one that comes closest; every answer brings you nearer. You can also add a hint. Press the button on the right when you found it or give up, and it is noted.",
         none:"Nothing fits. Take one condition out.", failed:"That did not work. The trial program may be closed.", open:"Larger", drop:"Take out", picture:"photo",
         colours:["red","orange","yellow","green","teal","blue","purple","pink","brown","black","grey","white"] } };
 const NAMES = WORDS.en.colours, PAINT = ["#d33a2c","#ee8a26","#f2cf3b","#4c9a49","#2fa7a0","#3470c4","#8353b5","#f09dbb","#8a5a35","#1d1b19","#949494","#ffffff"];
-const NOTHING = { groups:[], kinds:{}, named:[], undated:0, ms:null, left:0 }, $ = id => document.getElementById(id);
+const NOTHING = { groups:[], kinds:{}, next:0, newest:false, named:[], undated:0, ms:null, left:0 }, $ = id => document.getElementById(id);
 const fresh = (text = "") => ({ text, hints:[], answers:[], colour:"" });
 let words = WORDS[navigator.language.startsWith("zh") ? "zh" : "en"], photos = 0, turn = 0, seen = NOTHING, clue = fresh(), message = "";
 const steps = () => clue.hints.length + clue.answers.length + (clue.colour ? 1 : 0);
@@ -106,8 +107,8 @@ function draw() {
   $("chips").replaceChildren(...clue.hints.map((text, i) => chip(() => { clue.hints = without(clue.hints, i); find(); }, text)));
   $("found").replaceChildren(...seen.groups.map(([first, ...alike]) => card(first, alike)));
   $("note").textContent = message || (seen.groups.length ? "" : asked() && seen.ms !== null ? words.none : words.start);
-  $("told").textContent = seen.ms === null ? words.about(photos.toLocaleString()) : [words.told(seen.left.toLocaleString(), seen.ms, seen.left === photos),
-    ...seen.named.map(([name, n]) => `「${name}」${words.named(n.toLocaleString())}`), ...(seen.undated ? [words.undated(seen.undated.toLocaleString())] : [])].join("  ·  ");
+  $("told").textContent = seen.ms === null ? words.about(photos.toLocaleString()) : [words.told(seen.left.toLocaleString(), seen.ms, seen.left === photos, seen.newest),
+    ...seen.named.map(([name, n]) => `「${name}」${words.named(n.toLocaleString())}`), ...(seen.undated ? [words.undated(seen.undated.toLocaleString(), seen.newest)] : [])].join("  ·  ");
   $("picked").replaceChildren(...clue.answers.map((said, i) =>
     make("button", { className:said.kind, title:words.drop, ariaLabel:words.drop, onclick:() => { clue.answers = without(clue.answers, i); find(); } }, shot(said.photo))));
 }
@@ -119,9 +120,27 @@ async function find() {
     const answer = await post("/api/search", clue);
     if (!answer.ok) throw 0;
     const found = await answer.json();
-    if (mine === turn) { seen = found; draw(); }
+    if (mine === turn) { seen = found; draw(); near.unobserve($("end")); near.observe($("end")); }
   } catch { if (mine === turn) $("told").textContent = words.failed; }
 }
+// All photos can be reached: the next ones are there before the user comes to the end.
+let loading = false;
+async function more() {
+  if (loading || seen.ms === null || seen.next >= seen.left) return;
+  const mine = turn; loading = true;
+  try {
+    const answer = await post("/api/search", { ...clue, start:seen.next });
+    if (!answer.ok) throw 0;
+    const found = await answer.json();
+    if (mine === turn) {
+      seen.groups.push(...found.groups); Object.assign(seen.kinds, found.kinds); seen.next = found.next;
+      $("found").append(...found.groups.map(([first, ...alike]) => card(first, alike)));
+    }
+  } catch { if (mine === turn) $("told").textContent = words.failed; }
+  loading = false; near.unobserve($("end")); near.observe($("end"));  // tells again when the end is still near
+}
+const near = new IntersectionObserver(([end]) => { if (end.isIntersecting) more(); }, { rootMargin:"2500px" });
+near.observe($("end"));
 async function enlarge(id) {
   const facts = await (await fetch(`/api/photo/${id}`)).json(), day = (facts.taken || "").match(/^\d{4}\D?\d\d\D?\d\d/)?.[0].replace(/\D/g, "");
   $("frames").replaceChildren(...Array.from({ length:facts.moments }, (_, at) => shot(id, at)));
