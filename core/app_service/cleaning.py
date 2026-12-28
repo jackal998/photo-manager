@@ -418,6 +418,8 @@ class _Clearing:
 
     def run(self, paths: set[str], for_good: set[str]) -> None:
         self._plan(paths, for_good)
+        if not self._is_same_list():  # a new scan, while Windows was asked about the bins
+            raise ValueError(LIST_CHANGED)
         self._before = last_cleared(self._list_path) or {}
         going = {path: _size(pair.copy) for path, pair in self._going.items()}
         write_cleared(self._list_path, self._what_happened() | {"going": going})

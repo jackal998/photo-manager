@@ -37,8 +37,10 @@ const POLL_MS = 400;
 const BIN_POLL_MS = 2000;
 /** To confirm "Empty Recycle Bin", and for Windows to do it. */
 const BIN_POLLS = 45;
-/** The app answers again within this time, or it is not there any more. */
+/** The app answers again within this time, or it is not there any more. One question is no
+ *  proof: the computer may have slept since the last answer. */
 const ANSWERS_WITHIN_MS = 10_000;
+const MISSED_AT_LEAST = 4;
 
 interface SimpleState {
   view: "simple" | "all";
@@ -151,14 +153,17 @@ export const useSimple = create<SimpleState>()((set, get) => {
 
   async function follow(): Promise<void> {
     let answered = Date.now();
+    let missed = 0;
     for (;;) {
       try {
         const clearing = await api.getClearing();
         answered = Date.now();
+        missed = 0;
         set({ clearing });
         if (!clearing.running) return;
       } catch (error) {
-        if (Date.now() - answered > ANSWERS_WITHIN_MS) throw error;
+        missed += 1;
+        if (missed >= MISSED_AT_LEAST && Date.now() - answered > ANSWERS_WITHIN_MS) throw error;
       }
       await wait(POLL_MS);
     }
@@ -173,6 +178,8 @@ export const useSimple = create<SimpleState>()((set, get) => {
     const failure = get().clearing?.error ?? null;
     const read = await api.getCleaning(listPath).then(({ found }) => found, () => null);
     if (isInterrupted) {
+      const now = await api.getClearing().catch(() => null);
+      if (now?.running && now.list_path === listPath) return finishClearing(listPath); // it is back
       if (read?.last?.interrupted) return set({ result: read, isNewForAll: true, step: "done", note: null });
       // It had not begun, or the app is not there: what is known of a clearing is about the one before.
       const shown = read ?? get().result;

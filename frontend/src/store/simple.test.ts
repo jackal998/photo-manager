@@ -342,6 +342,35 @@ describe("clearing", () => {
     expect(state()).toMatchObject({ step: "done", result: found });
   });
 
+  it("goes on when the app is late after the computer has slept, or for longer", async () => {
+    vi.useFakeTimers();
+    try {
+      let isBack = false;
+      api.getClearing.mockResolvedValueOnce(ended({ running: true })).mockImplementation(async () => {
+        if (!isBack) throw new Error("refused");
+        return ended({ running: true, done: 5 });
+      });
+      // The list says "interrupted" for as long as a clearing runs.
+      api.getCleaning.mockImplementation(async () => {
+        isBack = true;
+        return { found: overview([], { last: { ...LAST, interrupted: true } }) };
+      });
+      const cleared = state().clear(yes(2));
+      await vi.advanceTimersByTimeAsync(0);
+      vi.setSystemTime(Date.now() + 3_600_000);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(api.getCleaning).toHaveBeenCalledTimes(1); // only when the page was opened
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(state()).toMatchObject({ step: "clearing", note: null, clearing: { done: 5 } });
+      api.getClearing.mockResolvedValue(ended());
+      await vi.advanceTimersByTimeAsync(1000);
+      await cleared;
+      expect(state().step).toBe("done");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not wait a minute for an app that is gone, when each question takes seconds to fail", async () => {
     vi.useFakeTimers();
     try {
@@ -351,7 +380,7 @@ describe("clearing", () => {
       });
       api.getCleaning.mockRejectedValue(new Error("refused"));
       const cleared = state().clear(yes(2));
-      await vi.advanceTimersByTimeAsync(13_000);
+      await vi.advanceTimersByTimeAsync(16_000);
       expect(state().note).toEqual({ key: "run_interrupted" });
       await cleared;
     } finally {

@@ -1647,7 +1647,7 @@ web:
     not_8: "The app could not write down what it would delete, so it left this one alone"
     not_9: "Its drive or folder did not answer. Try again when it is there"
     not_10: "There was no room for them in the Recycle Bin. Empty it when you need nothing in it any more, then go on"
-    not_11: "It was interrupted before it was their turn"
+    not_11: "The clearing was interrupted before these were done"
     not_again: "Try {n} files again…"
     not_on: "Go on with {n} files…"
     start_n_one: "1 place chosen"
