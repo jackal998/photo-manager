@@ -279,6 +279,38 @@ def test_a_folder_that_leads_somewhere_else_in_the_middle_keeps_its_files(drives
     assert drives.execute(for_good=["STICK"]) == dict.fromkeys(["D/pictures/b.jpg", "D/pictures/c.jpg"], "place_changed")
 
 
+def test_a_folder_that_somebody_puts_a_link_in_place_of_keeps_its_files(drives):
+    """Catches: only folders that were links at the start are looked at again."""
+    drives.write("D/1.jpg", "D/pictures/b.jpg")
+    shutil.copytree(drives.folder / "D/pictures", drives.folder / "STICK")
+
+    def swap():
+        (drives.folder / "D/pictures").rename(drives.folder / "D/before")
+        link(drives.folder / "D/pictures", drives.folder / "STICK")
+
+    drives.when_gone("1.jpg", swap)
+    assert drives.execute(for_good=["STICK"]) == {"D/pictures/b.jpg": "place_changed"}
+    assert (drives.folder / "STICK/b.jpg").exists()
+
+
+def test_a_folder_that_does_not_say_in_time_where_it_leads_is_not_called_another(drives, monkeypatch):
+    """Catches: "the folder leads to another drive", when a sleeping disk was only slow; and the
+    whole wait again for each of thousands of files."""
+    monkeypatch.setattr(deleted_places, "_PATIENCE_S", 0.1)
+    link(drives.folder / "D/pictures", drives.folder / "NAS")
+    names = [f"D/pictures/{n}.jpg" for n in range(1, 9)]
+    drives.write("D/0.jpg", *names)
+    looks = []
+
+    def silent(folder):
+        looks.append(folder)
+        time.sleep(0.5)
+
+    drives.when_gone("0.jpg", lambda: monkeypatch.setattr(deleted_places, "_place_of", silent))
+    assert drives.execute() == dict.fromkeys(names, "away")
+    assert len(looks) == 3
+
+
 def test_a_folder_that_leads_to_another_disk_is_found_also_while_the_first_has_no_bin(drives):
     """Catches: the bin of C: is turned off, and "gone for good" is said of a disk that has one."""
     link(drives.folder / "D/pictures", drives.folder / "E")

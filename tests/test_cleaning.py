@@ -17,7 +17,7 @@ from PIL import Image
 import pytest
 
 from app.web.main import create_app
-from core.app_service import bin_room, cleaning
+from core.app_service import bin_room, cleaning, path_safety
 from core.app_service.cancel_token import _CancelToken
 from core.app_service.dtos import ScanConfig
 from core.app_service.execute_service import execute_decisions
@@ -1198,6 +1198,17 @@ def test_the_way_through_the_routes(client, make):
         "running": False, "list_path": shelf.list, "total": 1, "done": 1, "bytes": 50, "error": None,
     }
     assert shelf.on_disk() == {"a.jpg", "b.jpg"}
+
+
+def test_a_clip_on_a_share_goes_with_its_photo_also_when_their_originals_are_apart(client, make, monkeypatch):
+    """Catches: only the folders of the photos are allowed, so the clip is left behind, with
+    words that are not true."""
+    shelf = make({"two/live.jpg": ("a/live.jpg", SAME_FILE), "two/live.mov": ("b/live.mov", SAME_FILE)})
+    monkeypatch.setattr(path_safety, "is_share", lambda path: True)
+    client.get("/api/cleaning", params={"list_path": shelf.list})
+    client.post("/api/cleaning/clear", json={**_yes(shelf, "two/live.jpg"), "files": 2})
+    assert _until_done(client)["done"] == 2
+    assert shelf.on_disk() == {"a/live.jpg", "b/live.mov"}
 
 
 def test_a_clearing_that_cannot_start_says_so(client, make):
