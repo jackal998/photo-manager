@@ -14,6 +14,7 @@ import {
   SIMPLE_KEPT,
   SIMPLE_LARGE,
   SIMPLE_NEXT,
+  SIMPLE_NO_ROOM,
   SIMPLE_NOT_NOW,
   SIMPLE_OPEN_BIN,
   SIMPLE_PAIR,
@@ -22,7 +23,7 @@ import {
 } from "@/testids";
 import { SimpleView } from "./SimpleView";
 
-const api = vi.hoisted(() => ({ keepCopy: vi.fn(async () => undefined) }));
+const api = vi.hoisted(() => ({ keepCopy: vi.fn(async () => undefined), getBinRoom: vi.fn() }));
 vi.mock("@/api/client", async (original) => ({ ...(await original<object>()), ...api }));
 
 const atFirst = useSimple.getState();
@@ -47,20 +48,39 @@ describe("the question", () => {
     // Enter on a held key, or a hurried one, changes nothing.
     expect(screen.getByTestId(SIMPLE_NOT_NOW)).toHaveFocus();
     fireEvent.click(screen.getByTestId(SIMPLE_YES));
-    expect(clear).toHaveBeenLastCalledWith({ files: 1, forGood: 0, goneDrives: [], leaveDrives: ["X:"] });
+    expect(clear).toHaveBeenLastCalledWith({ files: 1, paths: ["D:\\sent\\a.jpg"], forGood: 0, goneDrives: [] });
 
     fireEvent.click(screen.getByTestId(SIMPLE_GONE_TICK));
     fireEvent.click(screen.getByTestId(SIMPLE_YES));
-    expect(clear).toHaveBeenLastCalledWith({ files: 2, forGood: 1, goneDrives: ["X:"], leaveDrives: [] });
+    expect(clear).toHaveBeenLastCalledWith({
+      files: 2,
+      paths: ["D:\\sent\\a.jpg", "X:\\x.jpg"],
+      forGood: 1,
+      goneDrives: ["X:"],
+    });
   });
 
   it("cannot be answered with yes while nothing would go", () => {
-    show(overview([onStick], { drives }), { step: "found", isAsking: true });
+    show(overview([onStick], { drives }), { step: "found", isAsking: true, rooms: {} });
     expect(screen.getByTestId(SIMPLE_YES)).toBeDisabled();
   });
 
+  it("clears nothing while the bin is full, and all once the user has emptied it", async () => {
+    api.getBinRoom.mockResolvedValueOnce({ "D:": 0 }).mockResolvedValueOnce({ "D:": 9000 });
+    show(overview([pair("a.jpg")], { drives: { "D:": { kind: "bin", size: 9000 } } }), { step: "found" });
+    fireEvent.click(screen.getByTestId(SIMPLE_CLEAR));
+    // Nothing is promised, and nothing can be agreed to, before the bin was looked at.
+    expect(screen.getByTestId(SIMPLE_YES)).toBeDisabled();
+    expect(await screen.findByTestId(SIMPLE_NO_ROOM)).toHaveTextContent("1 file does not fit");
+    expect(screen.getByTestId(SIMPLE_YES)).toBeDisabled();
+    expect(screen.queryByText(/you can put them back/)).toBeNull();
+    await act(async () => void fireEvent.focus(window));
+    await vi.waitFor(() => expect(screen.getByTestId(SIMPLE_YES)).toBeEnabled());
+    expect(screen.queryByTestId(SIMPLE_NO_ROOM)).toBeNull();
+  });
+
   it("forgets the ticks when it is closed", () => {
-    show(overview([onStick], { drives }), { step: "found", isAsking: true });
+    show(overview([onStick], { drives }), { step: "found", isAsking: true, rooms: {} });
     fireEvent.click(screen.getByTestId(SIMPLE_GONE_TICK));
     fireEvent.click(screen.getByTestId(SIMPLE_NOT_NOW));
     fireEvent.click(screen.getByTestId(SIMPLE_CLEAR));
@@ -140,6 +160,12 @@ describe("the end", () => {
     const last = { ...cleared, places: { "D:": { kind: "bin", size: 600 * 1024, bytes: 1700 * 1024 } } } as const;
     show(overview([], { last }), { step: "done" });
     expect(screen.getByText(/600 KB/)).toBeInTheDocument();
+  });
+
+  it("leads on to what had no room in the bin", () => {
+    show(overview([pair("a.jpg")], { last: { ...cleared, left: { no_room: 1 } } }), { step: "done" });
+    expect(screen.getByText(/no room for them in the Recycle Bin/)).toBeInTheDocument();
+    expect(screen.getByTestId(SIMPLE_GO_ON)).toHaveTextContent("Go on with 1 file");
   });
 
   it("says why files are left, and offers the rest", () => {

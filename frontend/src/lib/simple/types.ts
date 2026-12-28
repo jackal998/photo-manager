@@ -23,6 +23,8 @@ export interface Pair {
   drive: string;
   /** Sizes of the videos of a Live Photo, which go and stay with it. */
   clips: number[];
+  /** Pairs with the same number go or stay together: photos that share a clip. */
+  unit: number | null;
 }
 
 export type BinKind = "bin" | "nas_bin" | "gone";
@@ -41,6 +43,7 @@ export type Reason =
   | "decided"
   | "away"
   | "no_record"
+  | "no_room"
   | "stopped";
 
 export interface Cleared {

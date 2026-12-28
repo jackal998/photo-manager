@@ -18,6 +18,7 @@ export function pair(name: string, over: Partial<Pair> = {}): Pair {
     kept: false,
     drive: "D:",
     clips: [],
+    unit: null,
     ...over,
   };
 }

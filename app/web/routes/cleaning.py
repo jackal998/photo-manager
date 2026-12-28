@@ -9,16 +9,17 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+import re
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from loguru import logger
 from pydantic import BaseModel
 
 from app.web.routes._path_guard import list_key, validate_manifest
 from app.web.routes.review import _merge_roots
 from core.app_service import cleaning
-from infrastructure import user_places
+from infrastructure import deleted_places, user_places
 
 router = APIRouter()
 
@@ -68,6 +69,14 @@ def get_overview(request: Request, list_path: str = "") -> dict[str, Any]:
         _merge_roots(request, sorted(folders))
         request.app.state.opened_lists.add(list_key(path))
     return {"found": found}
+
+
+@router.get("/api/cleaning/room")
+def get_room(drives: list[str] = Query(default=[])) -> dict[str, int | None]:  # noqa: B008
+    """How many bytes still fit in the Recycle Bin of each of these disks ("D:"), now; null when
+    nobody can say. A disk without a bin is not in the answer."""
+    # Only letters: a name of a network place would make Windows sign in there.
+    return deleted_places.bin_rooms([drive for drive in drives if re.fullmatch("[A-Z]:", drive)])
 
 
 @router.post("/api/cleaning/keep")

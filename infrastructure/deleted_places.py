@@ -2,12 +2,14 @@
 
 "It goes to the Recycle Bin" is only true for a disk of this computer. Windows has no
 bin for a network drive or a USB stick and deletes at once; a NAS may keep a bin of its
-own. And a bin has a size: when more goes in, Windows removes what lies in it longest.
+own. And a bin has a size: when more goes in, Windows may remove for good what lies in it
+longest, now or later; one file larger than the bin it deletes for good at once.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
+import ctypes
 from dataclasses import dataclass
 import os
 import shutil
@@ -31,12 +33,16 @@ _VOLUMES_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Vo
 
 # A network drive that is switched off keeps a question waiting for half a minute.
 _PATIENCE_S = 3.0
+# How much is in a bin takes Windows longer to say, the more files are in it.
+_BIN_PATIENCE_S = 20.0
 
 T = TypeVar("T")
 A = TypeVar("A")
 
 
-def ask_all(question: Callable[[A], T], drives: list[A], no_answer: Callable[[A], T]) -> list[T]:
+def ask_all(
+    question: Callable[[A], T], drives: list[A], no_answer: Callable[[A], T], patience: float | None = None
+) -> list[T]:
     """``question`` for each drive, all at the same time, for a few seconds at most."""
     answers: dict[int, T] = {}
     threads = [
@@ -45,7 +51,7 @@ def ask_all(question: Callable[[A], T], drives: list[A], no_answer: Callable[[A]
     ]
     for thread in threads:
         thread.start()
-    deadline = time.monotonic() + _PATIENCE_S
+    deadline = time.monotonic() + (_PATIENCE_S if patience is None else patience)
     for thread in threads:
         thread.join(max(0.0, deadline - time.monotonic()))
     known = dict(answers)
@@ -58,6 +64,11 @@ class DriveBin:
 
     kind: str
     size: int | None = None
+
+    @property
+    def holds(self) -> int | None:
+        """What the app lets it hold: Windows also counts what it writes about each file."""
+        return None if self.size is None else self.size - self.size // 100
 
 
 def drive_of(path: str) -> str:
@@ -83,14 +94,71 @@ def drive_bins(drives: list[str]) -> dict[str, DriveBin]:
     return dict(zip(drives, ask_all(drive_bin, drives, lambda drive: DriveBin(GONE)), strict=True))
 
 
+def bin_rooms(drives: list[str]) -> dict[str, int | None]:
+    """How many bytes still fit in the bin of each of these disks, or None when nobody can say
+    now. Without a disk that has no bin (any more) or one of unknown size."""
+    bins = dict(zip(drives, ask_all(drive_bin, drives, lambda drive: None), strict=True))
+    sizes = {drive: found.holds for drive, found in bins.items() if found and found.kind == BIN and found.holds}
+    used = bins_used(list(sizes), _BIN_PATIENCE_S)
+    rooms = {drive: None if (taken := used[drive]) is None else max(0, size - taken) for drive, size in sizes.items()}
+    return rooms | {drive: None for drive, found in bins.items() if found is None}
+
+
+def bins_used(drives: list[str], patience: float | None = None) -> dict[str, int | None]:
+    return dict(zip(drives, ask_all(bin_used, drives, lambda drive: None, patience), strict=True))
+
+
+class _BinInfo(ctypes.Structure):  # SHQUERYRBINFO
+    _fields_ = [("cbSize", ctypes.c_uint32), ("i64Size", ctypes.c_int64), ("i64NumItems", ctypes.c_int64)]
+
+
+def bin_used(drive: str) -> int | None:
+    """How many bytes are in the bin of this disk now, or None when that cannot be known."""
+    if sys.platform != "win32":
+        return 0
+    query = ctypes.windll.shell32.SHQueryRecycleBinW
+    query.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(_BinInfo)]
+    query.restype = ctypes.c_long
+    info = _BinInfo(cbSize=ctypes.sizeof(_BinInfo))
+    if query(drive + "\\", ctypes.byref(info)) == 0:
+        return info.i64Size
+    return used_by_its_notes(drive + "\\")
+
+
+def used_by_its_notes(disk: str) -> int | None:
+    """The same from the folder of the bin, for a disk of which Windows does not say it, as it
+    may be when something is wrong with the bin. Beside each deleted file, "$R...", lies
+    a note, "$I...", with its size in the second eight bytes. Some notes stay when the file
+    is long gone."""
+    try:
+        users = [entry.path for entry in os.scandir(os.path.join(disk, "$Recycle.Bin")) if entry.is_dir()]
+    except FileNotFoundError:
+        return 0 if os.path.isdir(disk) else None
+    except OSError:
+        return None
+    total = 0
+    for folder in users:
+        try:
+            names = {entry.name.upper() for entry in os.scandir(folder)}
+        except OSError:  # of another user
+            continue
+        for name in names:
+            if not name.startswith("$I") or f"$R{name[2:]}" not in names:
+                continue
+            try:
+                with open(os.path.join(folder, name), "rb") as file:
+                    total += int.from_bytes(file.read(16)[8:], "little")
+            except OSError:  # gone since
+                continue
+    return total
+
+
 def is_fixed(drive: str) -> bool:
     """A disk of this computer, and not one of the network, a stick or a card."""
     return drive_type(drive) == _DRIVE_FIXED
 
 
 def drive_type(drive: str) -> int:
-    import ctypes
-
     kernel32 = ctypes.windll.kernel32
     kernel32.GetDriveTypeW.argtypes = [ctypes.c_wchar_p]
     kernel32.GetDriveTypeW.restype = ctypes.c_uint
@@ -131,7 +199,6 @@ def _bin_settings(drive: str) -> dict[str, int] | None:
     """What Windows keeps about the bin of a disk: whether files skip it, and its size in MB.
     Empty for a disk that never had anything deleted: its bin is there. None when Windows
     does not know the disk."""
-    import ctypes
     import winreg
 
     name = ctypes.create_unicode_buffer(64)

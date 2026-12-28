@@ -297,6 +297,7 @@ export const SIMPLE_LARGE_KEEP = "simple-large-keep";
 export const SIMPLE_QUESTION = "simple-question";
 export const SIMPLE_NOT_NOW = "simple-not-now";
 export const SIMPLE_YES = "simple-yes";
+export const SIMPLE_NO_ROOM = "simple-no-room";
 export const SIMPLE_GONE_TICK = "simple-gone-tick";
 export const SIMPLE_GO_ON = "simple-go-on";
 export const SIMPLE_OPEN_BIN = "simple-open-bin";
