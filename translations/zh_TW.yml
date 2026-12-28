@@ -812,8 +812,15 @@ web:
   execute_dialog:
     files_not_found_title: "找不到檔案"
     files_failed_title: "刪除失敗"
-    # 原況照片的影片為什麼列在這裡。
+    # 刻意保留的檔案：沒有出錯。
+    files_kept_title: "保留的檔案"
+    # 檔案為什麼列在上面兩份名單裡。
     reason:
+      locked_meanwhile: "執行期間這個檔案被鎖定了，所以保留下來。"
+      handled_meanwhile: "執行期間這個檔案已從清單移除，所以保留下來。"
+      unmarked_meanwhile: "輪到這個檔案時，它已經不再標記為刪除，所以保留下來。"
+      outside_allowed_roots: "這個檔案不在這份清單的資料夾裡，所以沒有動它。"
+      skip_not_saved: "這個檔案原本要略過，但沒辦法存檔。檔案沒有被動過，也還在清單裡，請再按一次「執行」。"
       clip_photo_not_deleted: "這張原況照片還有照片留著，所以影片也一起保留。"
       not_recorded: "沒辦法先把要刪除的檔案記下來，所以沒有動它。"
       clip_photo_not_recorded: "這張原況照片的照片已刪除，但清單無法更新。下次執行時會刪除這段影片。"

@@ -1,16 +1,20 @@
-// ExecuteResultSummary — renders the Files-Not-Found / Files-Failed-to-Delete
-// split after an Execute completes (#742). Mirrors the desktop's two
+// ExecuteResultSummary — renders the Files-Not-Found / Files-Failed-to-Delete /
+// Files-Kept split after an Execute completes (#742, #1025). Mirrors the desktop's two
 // QMessageBox.warning dialogs (app/views/dialogs/execute_action_dialog.py
 // _on_execute, execute_dialog.files_not_found_* / files_failed_*) as inline
 // sections instead of blocking dialogs — the web keeps the execute dialog
 // open and lets the user review both lists alongside the (now-updated) tree.
 //
-// Renders nothing when both lists are empty (the common all-succeeded case).
+// Renders nothing when all lists are empty (the common all-succeeded case).
 // This is purely additive to the existing generic `executeError` alert,
 // which still covers whole-operation errors (e.g. a locked-paths 409).
 
 import { useT } from "@/i18n/useT";
-import { EXECUTE_RESULT_MISSING, EXECUTE_RESULT_FAILED } from "@/testids";
+import {
+  EXECUTE_RESULT_MISSING,
+  EXECUTE_RESULT_FAILED,
+  EXECUTE_RESULT_KEPT,
+} from "@/testids";
 
 export interface ExecuteResultSummaryProps {
   /** Paths that no longer existed on disk when Execute ran. */
@@ -19,15 +23,39 @@ export interface ExecuteResultSummaryProps {
    * Each element is a [path, reason] pair. `reason` is the decoded winerror
    * reason (infrastructure/winerror_reasons.py) when the OS error carried a
    * known code, else the raw exception message; or one of the
-   * keys that `reasonText` knows.
+   * codes that `reasonText` knows. Those of `KEPT` are shown apart.
    */
   failed: [string, string][];
 }
+
+/** The reasons for which a file stays on purpose: nothing went wrong, and there is
+ * nothing to try again. Every other file of `failed` is a failure. */
+const KEPT: ReadonlySet<string> = new Set([
+  "locked_meanwhile",
+  "handled_meanwhile",
+  "unmarked_meanwhile",
+  "clip_photo_not_deleted",
+]);
 
 /** The words for the reasons of the app itself (core/app_service/live_clips.py,
  * execute_service.py); those of Windows as they are. */
 function reasonText(reason: string, t: ReturnType<typeof useT>): string {
   switch (reason) {
+    case "locked_meanwhile":
+      return t(
+        "web.execute_dialog.reason.locked_meanwhile",
+        "It was locked while Execute was running, so it was kept."
+      );
+    case "handled_meanwhile":
+      return t(
+        "web.execute_dialog.reason.handled_meanwhile",
+        "It was taken out of the list while Execute was running, so it was kept."
+      );
+    case "unmarked_meanwhile":
+      return t(
+        "web.execute_dialog.reason.unmarked_meanwhile",
+        "It was no longer marked for delete when its turn came, so it was kept."
+      );
     case "clip_photo_not_deleted":
       return t(
         "web.execute_dialog.reason.clip_photo_not_deleted",
@@ -43,6 +71,16 @@ function reasonText(reason: string, t: ReturnType<typeof useT>): string {
         "web.execute_dialog.reason.not_recorded",
         "The app could not write down what it would delete, so it left the file alone."
       );
+    case "outside_allowed_roots":
+      return t(
+        "web.execute_dialog.reason.outside_allowed_roots",
+        "It is not in the folders of this list, so the app did not touch it."
+      );
+    case "skip_not_saved":
+      return t(
+        "web.execute_dialog.reason.skip_not_saved",
+        "It was to be skipped, but that could not be saved. The file is untouched and still in the list: press Execute again."
+      );
     default:
       return reason;
   }
@@ -54,6 +92,8 @@ export function ExecuteResultSummary({
 }: ExecuteResultSummaryProps) {
   const t = useT();
   if (missing.length === 0 && failed.length === 0) return null;
+  const kept = failed.filter(([, reason]) => KEPT.has(reason));
+  const notDeleted = failed.filter(([, reason]) => !KEPT.has(reason));
 
   return (
     <div className="mt-2 flex flex-col gap-2 text-sm">
@@ -81,7 +121,7 @@ export function ExecuteResultSummary({
           </ul>
         </div>
       )}
-      {failed.length > 0 && (
+      {notDeleted.length > 0 && (
         <div
           data-testid={EXECUTE_RESULT_FAILED}
           className="rounded border border-danger-warm/40 bg-delete-row p-2"
@@ -93,7 +133,24 @@ export function ExecuteResultSummary({
             )}
           </p>
           <ul className="mt-1 list-disc pl-5 text-danger-warm">
-            {failed.map(([path, reason]) => (
+            {notDeleted.map(([path, reason]) => (
+              <li key={path} className="break-all">
+                {path} — {reasonText(reason, t)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {kept.length > 0 && (
+        <div
+          data-testid={EXECUTE_RESULT_KEPT}
+          className="rounded-[8px] border border-hairline bg-panel px-[12px] py-[10px] text-ink"
+        >
+          <p className="text-[13px] font-medium leading-[1.5]">
+            {t("web.execute_dialog.files_kept_title", "Files Kept")}
+          </p>
+          <ul className="mt-1 list-disc pl-5 text-[13px] leading-[1.5]">
+            {kept.map(([path, reason]) => (
               <li key={path} className="break-all">
                 {path} — {reasonText(reason, t)}
               </li>

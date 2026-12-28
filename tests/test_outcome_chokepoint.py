@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 from contextlib import closing
+import csv
 import sqlite3
 from pathlib import Path
 
@@ -74,6 +75,12 @@ def _touch(tmp_path: Path, name: str) -> Path:
     path = files_dir / name
     path.write_bytes(b"x" * 64)
     return path
+
+
+def _csv_reasons(result: dict) -> dict[str, tuple[str, str]]:
+    """What the audit CSV of one Execute says: path -> (Success, Reason)."""
+    with open(result["log_path"], encoding="utf-8", newline="") as file:
+        return {row["FilePath"]: (row["Success"], row["Reason"]) for row in csv.DictReader(file)}
 
 
 def _delete_csvs() -> list[Path]:
@@ -318,7 +325,8 @@ class TestStalePlanCannotWriteLockedRow:
         result = execute_decisions(str(manifest), recycle=False)
 
         assert str(ignored_row) not in result["ignored"]
-        assert str(ignored_row) in [p for p, _reason in result["failed"]]
+        assert result["failed"] == [[str(ignored_row), "locked_meanwhile"]]
+        assert _csv_reasons(result)[str(ignored_row)][1].startswith("outcome write failed: ")
         assert _read_row(manifest, str(ignored_row))[:3] == ("", 0, 1)
 
 
@@ -562,6 +570,42 @@ class TestExecuteRowRecheck:
         assert _read_row(manifest, kept)[:3] == ("", 0, 0), "it stays in review"
         assert _read_decision(manifest, kept) == decision
         assert kept in [p for p, _reason in result["failed"]]
+
+    @pytest.mark.parametrize(
+        ("change", "code", "in_csv"),
+        [
+            (_set_locked, "locked_meanwhile", "locked after the gate: not deleted, lock kept"),
+            (
+                lambda manifest, path: _set_outcome(manifest, path, "ignored"),
+                "handled_meanwhile",
+                "dismissed or handled after the gate: not deleted",
+            ),
+            (
+                lambda manifest, path: _set_decision(manifest, path, ""),
+                "unmarked_meanwhile",
+                "no longer marked delete: not deleted",
+            ),
+        ],
+    )
+    def test_the_page_gets_a_code_and_the_csv_keeps_its_sentence(
+        self, tmp_path, recycle_step, change, code, in_csv
+    ):
+        """#1025: the page has its own words for a file kept on purpose, in the user's
+        language. The CSV of deleted files is read by people and stays as it was."""
+        manifest, row_a, row_b = _two_deletes(tmp_path)
+        paths = {str(row_a), str(row_b)}
+
+        def _change_the_other(path: str) -> None:
+            change(manifest, (paths - {path}).pop())
+
+        recycle_step.before = _change_the_other
+
+        result = execute_decisions(str(manifest), recycle=True)
+
+        deleted = recycle_step.calls[0]
+        kept = (paths - {deleted}).pop()
+        assert result["failed"] == [[kept, code]]
+        assert _csv_reasons(result) == {deleted: ("1", ""), kept: ("0", in_csv)}
 
     def test_row_named_but_unlocked_at_the_gate_then_locked_is_not_deleted(
         self, tmp_path, recycle_step

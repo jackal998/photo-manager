@@ -30,6 +30,7 @@ from loguru import logger
 from core.app_service.deleted_files import DeletedFiles
 from core.app_service.live_clips import ClipsOfExecute
 from core.app_service.lock_gate import (
+    LockedRowsError,
     LockVerdict,
     apply_gated_transition,
     refuse_gated_outcome,
@@ -40,13 +41,22 @@ from infrastructure.delete_service import DeleteService
 from infrastructure.logging import write_delete_log
 from infrastructure.manifest_repository import DecisionWrite, DeleteSession, ManifestRepository
 
-# A9 (D6): reasons for a delete row left alone by the pre-call re-check. They
-# go in the existing ``failed`` list, which already carries per-row reasons for
-# rows that were not deleted (e.g. outside_allowed_roots).
-ROW_LOCKED_AFTER_GATE = "locked after the gate: not deleted, lock kept"
-ROW_OUTCOME_CHANGED = "dismissed or handled after the gate: not deleted"
-ROW_DECISION_CHANGED = "no longer marked delete: not deleted"
+# Why a file of ``failed`` stays, as codes. The page has the words for them, and says which
+# of them are kept on purpose and no failure (ExecuteResultSummary.tsx). A9 (D6): the first
+# three are what the re-check right before a file call finds.
+ROW_LOCKED_AFTER_GATE = "locked_meanwhile"
+ROW_OUTCOME_CHANGED = "handled_meanwhile"
+ROW_DECISION_CHANGED = "unmarked_meanwhile"
 ROW_NOT_RECORDED = "not_recorded"
+ROW_OUTSIDE_ROOTS = "outside_allowed_roots"
+ROW_SKIP_NOT_SAVED = "skip_not_saved"
+
+# People read the files of what was deleted, which have no page to give them the words.
+_IN_THE_LOG = {
+    ROW_LOCKED_AFTER_GATE: "locked after the gate: not deleted, lock kept",
+    ROW_OUTCOME_CHANGED: "dismissed or handled after the gate: not deleted",
+    ROW_DECISION_CHANGED: "no longer marked delete: not deleted",
+}
 
 
 def _require_manifest(manifest_path: str) -> None:
@@ -291,7 +301,7 @@ def execute_decisions(
         allowed_roots: Trusted root directories.  Every candidate source_path
             is checked against this list before any deletion or ignore.  Rows
             whose resolved path escapes all roots are collected into the
-            returned ``failed`` list with reason 'outside_allowed_roots' and
+            returned ``failed`` list with ``ROW_OUTSIDE_ROOTS`` and
             are never deleted or ignored.  An empty list allows nothing; pass
             None to skip the check (internal callers that already validated).
         shown_state: ``review_view.list_state`` of the list the user agreed to.
@@ -342,7 +352,7 @@ def execute_decisions(
         locked_delete_paths, out_locked = _split_by_roots(
             locked_delete_paths, allowed_roots, "delete"
         )
-        refused = [(p, "outside_allowed_roots") for p in out_delete + out_locked]
+        refused = [(p, ROW_OUTSIDE_ROOTS) for p in out_delete + out_locked]
         # Out-of-root ignore rows are silently skipped (not added to refused).
         ignore_paths, _ = _split_by_roots(ignore_paths, allowed_roots, "ignore")
         locked_ignore_paths, _ = _split_by_roots(
@@ -388,7 +398,8 @@ def execute_decisions(
                 return
             yield path
             is_deleted = bool(success_paths) and success_paths[-1] == path
-            record.ended(path, None if is_deleted else failed.get(path, "missing"))
+            reason = failed.get(path, "missing")
+            record.ended(path, None if is_deleted else _IN_THE_LOG.get(reason, reason))
             if after_each is not None:
                 after_each(path, is_deleted)
 
@@ -449,6 +460,7 @@ def execute_decisions(
 
     # --- Batch ignore ---------------------------------------------------
     ignored: list[str] = []
+    skip_error: dict[str, str] = {}  # path -> what the log says
     if safe_ignore_paths:
         try:
             _transition_outcome(
@@ -460,16 +472,17 @@ def execute_decisions(
             # #985: the rows keep their lock and stay in review; report them
             # as failed instead of returning them as ignored.
             logger.warning("Failed to write ignored outcomes: {}", exc)
-            failed.update(
-                {p: f"outcome write failed: {exc}" for p in safe_ignore_paths}
-            )
+            locked = set(exc.locked_paths) if isinstance(exc, LockedRowsError) else set()
+            for path in safe_ignore_paths:
+                failed[path] = ROW_LOCKED_AFTER_GATE if path in locked else ROW_SKIP_NOT_SAVED
+                skip_error[path] = f"outcome write failed: {exc}"
 
     # --- Audit CSV ------------------------------------------------------
     # FIX 5: db_write_failed rows count as success=True (file deleted) with
     # a Reason indicating the DB write failed, so the audit trail is accurate.
     audit_rows: list[tuple[int, str, bool, str]] = (
         [(0, p, True, "") for p in success_paths]
-        + [(0, p, False, r) for p, r in failed.items()]
+        + [(0, p, False, skip_error.get(p) or _IN_THE_LOG.get(r, r)) for p, r in failed.items()]
         + [(0, p, True, "outcome write failed") for p in db_write_failed]
     )
     log_path: str | None = None

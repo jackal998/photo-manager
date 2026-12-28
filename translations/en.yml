@@ -968,8 +968,15 @@ web:
   execute_dialog:
     files_not_found_title: "Files Not Found"
     files_failed_title: "Files Failed to Delete"
-    # Why the clip of a Live Photo is in that list.
+    # Files that stay on purpose: nothing went wrong.
+    files_kept_title: "Files Kept"
+    # Why a file is in one of the last two lists.
     reason:
+      locked_meanwhile: "It was locked while Execute was running, so it was kept."
+      handled_meanwhile: "It was taken out of the list while Execute was running, so it was kept."
+      unmarked_meanwhile: "It was no longer marked for delete when its turn came, so it was kept."
+      outside_allowed_roots: "It is not in the folders of this list, so the app did not touch it."
+      skip_not_saved: "It was to be skipped, but that could not be saved. The file is untouched and still in the list: press Execute again."
       clip_photo_not_deleted: "A photo of this Live Photo stays, so its clip was kept too."
       not_recorded: "The app could not write down what it would delete, so it left the file alone."
       clip_photo_not_recorded: "The photo of this Live Photo was deleted, but the list could not be updated. The next Execute will delete the clip."
