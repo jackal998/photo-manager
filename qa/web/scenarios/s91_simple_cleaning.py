@@ -25,11 +25,13 @@ of one place.
      has the numbers of the whole list and the first examples, and the question cannot be
      answered. When it is here, no number has changed and every pair can be looked at.
  10. Another program holds the list while the page is loaded. The page says that it cannot be
-     read now, and shows the result by itself once it can.
+     read now, and shows the result by itself once it can. The question closes with the same
+     words, and on the way back from "All tools" the page says "One moment…" and is not empty.
 """
 from __future__ import annotations
 
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 import json
 import shutil
 import sqlite3
@@ -233,14 +235,36 @@ def _look_again_after_an_update(page: Page, base_url: str, photos: Path) -> None
     expect(page.get_by_test_id(SIMPLE_KEPT)).to_be_visible()
 
 
-def _a_list_in_use(page: Page, base_url: str) -> None:
+@contextmanager
+def _held(base_url: str) -> Iterator[None]:
+    """Another program holds the list."""
     with closing(sqlite3.connect(_own_list(base_url), isolation_level=None)) as other:
         other.execute("PRAGMA locking_mode = EXCLUSIVE")
         other.execute("BEGIN EXCLUSIVE")
+        yield
+
+
+def _a_list_in_use(page: Page, base_url: str) -> None:
+    with _held(base_url):
         page.reload()
-        _expect_step(page, "start", timeout=30_000)
+        _expect_step(page, "start", timeout=60_000)
         expect(page.get_by_test_id(SIMPLE_NOTE)).to_contain_text("cannot be read right now")
-    _expect_step(page, "found", timeout=30_000)
+    _expect_step(page, "found", timeout=60_000)
+    expect(page.get_by_test_id(SIMPLE_NOTE)).to_have_count(0)
+
+    with _held(base_url):
+        page.get_by_test_id(SIMPLE_CLEAR).click()
+        expect(page.get_by_test_id(SIMPLE_NOTE)).to_contain_text("cannot be read right now", timeout=60_000)
+        expect(page.get_by_test_id(SIMPLE_QUESTION)).to_have_count(0)
+    expect(page.get_by_test_id(SIMPLE_NOTE)).to_have_count(0, timeout=60_000)
+
+    page.get_by_test_id(SIMPLE_ALL_TOOLS).click()
+    expect(page.get_by_test_id(MAIN_STATUS_BAR)).to_contain_text("group")
+    with _held(base_url):
+        page.get_by_test_id(MENU_SIMPLE).click()
+        expect(page.get_by_text("One moment…")).to_be_visible()
+    expect(page.get_by_text("One moment…")).to_have_count(0, timeout=60_000)
+    _expect_step(page, "found", timeout=60_000)
     expect(page.get_by_test_id(SIMPLE_NOTE)).to_have_count(0)
     expect(page.get_by_test_id(SIMPLE_CLEAR)).to_contain_text(f"{MORE} files")
 
