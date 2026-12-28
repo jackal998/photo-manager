@@ -32,20 +32,17 @@ export function sayWith(
 const UNITS = ["KB", "MB", "GB", "TB"];
 
 /** As Windows counts: 153 GB, 9.6 GB, 310 KB. */
-export function size(bytes: number, round: (n: number) => number = Math.round): string {
+export function size(bytes: number): string {
   let value = bytes / 1024;
   let unit = 0;
-  while (round(value) >= 1024 && unit < UNITS.length - 1) {
+  while (Math.round(value) >= 1024 && unit < UNITS.length - 1) {
     value /= 1024;
     unit += 1;
   }
   if (bytes > 0 && unit === 0) value = Math.max(value, 1);
-  const shown = value >= 9.95 || unit === 0 ? round(value) : round(value * 10) / 10;
+  const shown = value >= 9.95 || unit === 0 ? Math.round(value) : Math.round(value * 10) / 10;
   return `${count(shown)} ${UNITS[unit]}`;
 }
-
-/** What can be put back is rounded down. */
-export const sizeAtMost = (bytes: number): string => size(bytes, Math.floor);
 
 function hoursAndMinutes(minutes: number, say: Say): string {
   const hours = Math.floor(minutes / 60);

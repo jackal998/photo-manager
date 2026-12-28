@@ -9,6 +9,8 @@ Fixture: qa/web/_simple_photos.py — 9 copies of three kinds, and two photos of
   2. The result names 9 files; nothing is deleted, and the look-alikes stay.
   3. "Keep this one too" on one pair: every number says 8, the pair stays in its place.
   4. The question says Recycle Bin; "Not now" has the focus and changes nothing.
+     With a full bin (the numbers of the bin are made up in the browser) it cannot be
+     answered with yes; back from the emptied bin it can.
   5. After the yes, exactly the 8 shown files are gone, the kept copy is not.
   6. The page loaded again opens on that result. "All tools" shows the same list, and the
      way back leads here again.
@@ -19,9 +21,10 @@ import json
 import shutil
 import tempfile
 from pathlib import Path
+import re
 import urllib.request
 
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Page, Route, expect
 
 from qa.web._pw import PWContext
 from qa.web._simple_photos import COPIES, write_photos
@@ -34,6 +37,7 @@ from qa.web.testid_constants import (
     SIMPLE_KEEP,
     SIMPLE_KIND,
     SIMPLE_NEXT,
+    SIMPLE_NO_ROOM,
     SIMPLE_NOT_NOW,
     SIMPLE_OPEN_BIN,
     SIMPLE_PAIR,
@@ -93,6 +97,33 @@ def _look(page: Page) -> set[str]:
     return going
 
 
+def _ask_with_a_full_bin(ctx: PWContext) -> None:
+    """In a page of its own: the clearing itself is about the real bin."""
+    page = ctx.new_page()
+    room = {"bytes": 0}
+    drives: list[str] = []
+
+    def overview(route: Route) -> None:
+        answer = route.fetch()
+        body = answer.json()
+        for drive, found in ((body["found"] or {}).get("drives") or {}).items():
+            found.update(kind="bin", size=10**12)
+            drives.append(drive)
+        route.fulfill(response=answer, json=body)
+
+    page.route(re.compile(r"/api/cleaning(\?|$)"), overview)
+    page.route(re.compile(r"/api/cleaning/room"), lambda route: route.fulfill(json=dict.fromkeys(drives, room["bytes"])))
+    page.goto(_SIMPLE)
+    page.get_by_test_id(SIMPLE_CLEAR).click()
+    expect(page.get_by_test_id(SIMPLE_NO_ROOM)).to_contain_text(f"{COPIES - 1} files")
+    expect(page.get_by_test_id(SIMPLE_YES)).to_be_disabled()
+    room["bytes"] = 10**12
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(page.get_by_test_id(SIMPLE_YES)).to_be_enabled()
+    expect(page.get_by_test_id(SIMPLE_NO_ROOM)).to_have_count(0)
+    page.close()
+
+
 def run(*, base_url: str) -> None:
     """Search, look, keep one, agree, and compare what is left on the disk."""
     tmpdir = Path(tempfile.mkdtemp(prefix="qa_s91_"))
@@ -112,6 +143,7 @@ def run(*, base_url: str) -> None:
             expect(page.get_by_text("2 photos that look alike")).to_be_visible()
 
             going = _look(page)
+            _ask_with_a_full_bin(ctx)
             page.get_by_test_id(SIMPLE_CLEAR).click()
             expect(page.get_by_test_id(SIMPLE_QUESTION)).to_contain_text("Recycle Bin")
             expect(page.get_by_test_id(SIMPLE_NOT_NOW)).to_be_focused()

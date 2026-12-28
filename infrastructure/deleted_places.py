@@ -31,12 +31,16 @@ _VOLUMES_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Vo
 
 # A network drive that is switched off keeps a question waiting for half a minute.
 _PATIENCE_S = 3.0
+# How much is in a bin takes Windows longer to say, the more files are in it.
+_BIN_PATIENCE_S = 20.0
 
 T = TypeVar("T")
 A = TypeVar("A")
 
 
-def ask_all(question: Callable[[A], T], drives: list[A], no_answer: Callable[[A], T]) -> list[T]:
+def ask_all(
+    question: Callable[[A], T], drives: list[A], no_answer: Callable[[A], T], patience: float | None = None
+) -> list[T]:
     """``question`` for each drive, all at the same time, for a few seconds at most."""
     answers: dict[int, T] = {}
     threads = [
@@ -45,7 +49,7 @@ def ask_all(question: Callable[[A], T], drives: list[A], no_answer: Callable[[A]
     ]
     for thread in threads:
         thread.start()
-    deadline = time.monotonic() + _PATIENCE_S
+    deadline = time.monotonic() + (_PATIENCE_S if patience is None else patience)
     for thread in threads:
         thread.join(max(0.0, deadline - time.monotonic()))
     known = dict(answers)
@@ -58,6 +62,11 @@ class DriveBin:
 
     kind: str
     size: int | None = None
+
+    @property
+    def holds(self) -> int | None:
+        """What the app lets it hold: Windows also counts what it writes about each file."""
+        return None if self.size is None else self.size - self.size // 100
 
 
 def drive_of(path: str) -> str:
@@ -81,6 +90,35 @@ def drive_bins(drives: list[str]) -> dict[str, DriveBin]:
     """The bin of each drive. One that does not answer is taken for one without a bin: then
     the user has to agree before anything there goes."""
     return dict(zip(drives, ask_all(drive_bin, drives, lambda drive: DriveBin(GONE)), strict=True))
+
+
+def bin_rooms(drives: list[str]) -> dict[str, int]:
+    """How many bytes still fit in the bin of each of these disks. Without those whose bin has
+    a size that is not known. 0 when the disk has no bin (any more), or when Windows does not
+    say how much is in it."""
+    bins = drive_bins(drives)
+    known = [drive for drive in drives if bins[drive].kind == BIN and bins[drive].holds is not None]
+    used = dict(zip(known, ask_all(bin_used, known, lambda drive: None, _BIN_PATIENCE_S), strict=True))
+    rooms = {drive: 0 for drive in drives if bins[drive].kind != BIN}
+    for drive in known:
+        rooms[drive] = max(0, (bins[drive].holds or 0) - used[drive]) if used[drive] is not None else 0
+    return rooms
+
+
+def bin_used(drive: str) -> int | None:
+    """How many bytes are in the bin of this disk now, or None when Windows does not say."""
+    if sys.platform != "win32":
+        return 0
+    import ctypes
+
+    class Info(ctypes.Structure):  # SHQUERYRBINFO
+        _fields_ = [("cbSize", ctypes.c_uint32), ("i64Size", ctypes.c_int64), ("i64NumItems", ctypes.c_int64)]
+
+    info = Info(cbSize=ctypes.sizeof(Info))
+    query = ctypes.windll.shell32.SHQueryRecycleBinW
+    query.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(Info)]
+    query.restype = ctypes.c_long
+    return info.i64Size if query(drive + "\\", ctypes.byref(info)) == 0 else None
 
 
 def is_fixed(drive: str) -> bool:

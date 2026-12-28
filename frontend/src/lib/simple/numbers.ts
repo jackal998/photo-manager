@@ -15,16 +15,15 @@ export interface Totals extends Sum {
   /** Files of the search that stay on the disk. */
   stay: number;
   kinds: Record<Kind, Sum>;
-  drives: Record<string, Sum>;
 }
 
 /** A Live Photo is a photo and its clips. */
 export const filesOf = (pair: Pair): number => 1 + pair.clips.length;
 
-const bytesOf = (pair: Pair): number =>
+export const bytesOf = (pair: Pair): number =>
   pair.clips.reduce((sum, clip) => sum + clip, pair.copy.bytes);
 
-const add = (sum: Sum | undefined, pair: Pair): Sum => ({
+export const addPair = (sum: Sum | undefined, pair: Pair): Sum => ({
   files: (sum?.files ?? 0) + filesOf(pair),
   bytes: (sum?.bytes ?? 0) + bytesOf(pair),
 });
@@ -33,7 +32,6 @@ export function totalsOf(result: Pick<Overview, "pairs" | "looked_at" | "deleted
   const kinds = Object.fromEntries(
     KINDS.map((kind) => [kind, { files: 0, bytes: 0 }])
   ) as Record<Kind, Sum>;
-  const drives: Record<string, Sum> = {};
   let all: Sum = { files: 0, bytes: 0 };
   let videos = 0;
   let kept = 0;
@@ -42,13 +40,12 @@ export function totalsOf(result: Pick<Overview, "pairs" | "looked_at" | "deleted
       kept += filesOf(pair);
       continue;
     }
-    all = add(all, pair);
-    kinds[pair.why] = add(kinds[pair.why], pair);
-    drives[pair.drive] = add(drives[pair.drive], pair);
+    all = addPair(all, pair);
+    kinds[pair.why] = addPair(kinds[pair.why], pair);
     videos += pair.clips.length + (pair.copy.video ? 1 : 0);
   }
   const stay = Math.max(0, result.looked_at - result.deleted - all.files);
-  return { ...all, videos, kept, stay, kinds, drives };
+  return { ...all, videos, kept, stay, kinds };
 }
 
 /** The step the app opens on. */

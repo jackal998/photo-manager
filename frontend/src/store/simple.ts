@@ -11,7 +11,7 @@ import type { TextKey } from "@/lib/simple/english";
 import { homeOf } from "@/lib/simple/numbers";
 import { choiceOf, firstChoice, outerPlaces } from "@/lib/simple/places";
 import { newSearch, noteStage, type SearchProgress } from "@/lib/simple/progress";
-import type { Agreed } from "@/lib/simple/question";
+import type { Agreed, Rooms } from "@/lib/simple/question";
 import type { ChosenPlaces, Clearing, Kind, Overview, Pair, Places } from "@/lib/simple/types";
 import { CONNECTION_LOST_MSG } from "@/hooks/useScanSSE";
 import { useAppStore } from "./useAppStore";
@@ -52,6 +52,8 @@ interface SimpleState {
   isStopping: boolean;
   clearing: Clearing | null;
   isAsking: boolean;
+  /** What still fits in the Recycle Bins; null until that is known for this question. */
+  rooms: Rooms | null;
   /** Paths the user kept since the page was opened, newest last. */
   keptNow: string[];
   /** Answers to "keep this one too" that are not in the list yet. */
@@ -71,6 +73,8 @@ interface SimpleState {
   stopSearch(): Promise<void>;
   keepToo(pair: Pair, keep: boolean): Promise<void>;
   ask(isAsking: boolean): void;
+  /** Look into the Recycle Bins, before the question and when the user has emptied one. */
+  lookAtBins(): Promise<void>;
   clear(agreed: Agreed): Promise<void>;
   stopClearing(): void;
 }
@@ -101,6 +105,7 @@ export const useSimple = create<SimpleState>()((set, get) => {
   let saving: Promise<void> = Promise.resolve();
   let answers = 0;
   let notSaved = 0;
+  let looks = 0;
   let readingPlaces: Promise<void> | null = null;
 
   /** The list of the full screen, when its scan looked for copies; otherwise the own one. */
@@ -189,6 +194,7 @@ export const useSimple = create<SimpleState>()((set, get) => {
     isStopping: false,
     clearing: null,
     isAsking: false,
+    rooms: null,
     keptNow: [],
     unsaved: 0,
     note: null,
@@ -337,15 +343,26 @@ export const useSimple = create<SimpleState>()((set, get) => {
       await saving;
     },
 
-    ask: (isAsking) => set({ isAsking }),
+    ask(isAsking) {
+      set({ isAsking, rooms: null });
+      if (isAsking) void get().lookAtBins();
+    },
 
-    async clear({ files, goneDrives, leaveDrives }) {
+    async lookAtBins() {
+      looks += 1;
+      const look = looks;
+      const drives = Object.entries(get().result?.drives ?? {})
+        .filter(([, { kind, size }]) => kind === "bin" && size !== null)
+        .map(([drive]) => drive);
+      if (drives.length === 0) return set({ rooms: {} });
+      // Without an answer the app says it at the start of the clearing: more than fits never goes.
+      const rooms = await api.getBinRoom(drives).catch(() => ({}));
+      if (look === looks) set({ rooms });
+    },
+
+    async clear({ files, paths, goneDrives }) {
       const { result } = get();
       if (result === null) return;
-      // What the page shows now, whatever is saved or fails until it starts.
-      const paths = result.pairs
-        .filter((pair) => !pair.kept && !leaveDrives.includes(pair.drive))
-        .map((pair) => pair.copy.path);
       set({
         isAsking: false,
         isStopping: false,

@@ -17,7 +17,7 @@ from PIL import Image
 import pytest
 
 from app.web.main import create_app
-from core.app_service import cleaning
+from core.app_service import bin_room, cleaning
 from core.app_service.cancel_token import _CancelToken
 from core.app_service.dtos import ScanConfig
 from core.app_service.execute_service import execute_decisions
@@ -26,7 +26,7 @@ from core.app_service.scan_runner import run_pipeline
 from core.services.auto_select import SMALLER_COPY_REASON, copies_of_kept
 from infrastructure import copies_facts, delete_service, deleted_places
 from infrastructure.copies_facts import SAME_FILE, SAME_PHOTO, SMALLER, Copy
-from infrastructure.deleted_places import BIN, GONE, NAS_BIN, DriveBin, drive_bin
+from infrastructure.deleted_places import BIN, GONE, NAS_BIN, DriveBin, bin_used, drive_bin
 from scanner.dedup import ManifestRow
 from scanner.manifest import write_manifest
 from tests.test_jpeg_live_identity import CID, _apple_note, _cid_entry
@@ -116,6 +116,7 @@ def bin_folder(tmp_path_factory, monkeypatch) -> Path:
     folder = tmp_path_factory.mktemp("bin")
     monkeypatch.setattr(delete_service, "send2trash", lambda path: shutil.move(path, folder))
     monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(BIN))
+    monkeypatch.setattr(deleted_places, "bin_used", lambda drive: sum(p.stat().st_size for p in folder.iterdir()))
     monkeypatch.setenv("PHOTO_MANAGER_DATA_DIR", str(tmp_path_factory.mktemp("data")))
     return folder
 
@@ -653,6 +654,100 @@ def test_what_cannot_come_back_goes_last_or_not_at_all(make, monkeypatch):
     assert shelf.on_disk() == {"a.jpg", "X0.jpg", "X1.jpg"}
 
 
+# ------------------------------------------------------------ the room in the bin
+
+
+@pytest.fixture
+def small_bin(monkeypatch, bin_folder):
+    """A bin of 160 bytes, and 50 of them are taken: two more files fit."""
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(BIN, 160))
+    monkeypatch.setattr(bin_room, "_LOOK_EVERY_S", 0)
+    monkeypatch.setattr(bin_room, "_PAUSE_PER_LOOK", 0)
+    (bin_folder / "thrown away last week.txt").write_bytes(b"x" * 50)
+    return bin_folder
+
+
+THREE = {f"{n}.jpg": ("a.jpg", SAME_FILE) for n in range(3)}
+
+
+def test_nothing_goes_when_more_was_agreed_to_than_fits_in_the_bin(make, small_bin):
+    """Catches: Windows makes room and deletes for good what the user threw away last week."""
+    shelf = make(THREE)
+    with pytest.raises(ValueError, match="list_changed"):
+        shelf.clear()
+    assert len(shelf.on_disk()) == 4
+
+
+def test_what_has_no_room_stays_and_goes_once_the_bin_is_empty(make, small_bin):
+    shelf = make(THREE)
+    last = shelf.clear("0.jpg", "1.jpg")
+    assert (last["files"], last["left"], last["left_drives"]) == (2, {"no_room": 1}, {})
+    assert shelf.on_disk() == {"a.jpg", "2.jpg"}
+    for file in small_bin.iterdir():
+        file.unlink()
+    last = shelf.clear("2.jpg")
+    assert (last["files"], last["left"]) == (1, {})
+
+
+@pytest.mark.parametrize("change", ["another program", "the bin is off"])
+def test_a_bin_that_fills_up_meanwhile_ends_the_clearing(make, small_bin, monkeypatch, change):
+    """Catches: the first files of this clearing are gone for good, though the page says they can come back."""
+    shelf = make({"0.jpg": ("a.jpg", SAME_FILE), "1.jpg": ("a.jpg", SAME_FILE)})
+
+    def look(pair):
+        if pair.copy.file_path.endswith("1.jpg"):
+            if change == "another program":
+                (small_bin / "by another program").write_bytes(b"x" * 20)
+            else:
+                monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(GONE))
+        return None
+
+    last = shelf.clear(look=look)
+    assert shelf.on_disk() == {"a.jpg", "1.jpg"}
+    assert (last["files"], last["left"]) == (1, {"no_room": 1})
+    assert set(shelf.going()) == {"1.jpg"}, "it is offered again"
+
+
+def test_a_live_photo_without_room_for_its_clip_stays_whole(make, small_bin, monkeypatch):
+    """Catches: the photo takes the last room, and its clip is left alone."""
+    shelf = make({"two/live.jpg": ("one/live.jpg", SAME_FILE), "two/live.mov": ("one/live.mov", SAME_FILE)})
+    photo, clip = (os.path.getsize(shelf.full(f"two/live.{end}")) for end in ("jpg", "mov"))
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(BIN, 60 + photo + clip))
+
+    def look(pair):
+        (small_bin / "by another program").write_bytes(b"x" * clip)
+
+    last = shelf.clear(look=look)
+    assert {"two/live.jpg", "two/live.mov"} <= shelf.on_disk()
+    assert last["left"] == {"no_room": 2}
+
+
+def test_a_clearing_does_not_ask_windows_about_the_bin_for_each_file(make, small_bin, monkeypatch):
+    """Catches: with 10,000 files in the bin, each of the next ones waits for a second."""
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(BIN, 10_000))
+    monkeypatch.setattr(bin_room, "_LOOK_EVERY_S", 60)
+    asked = []
+    monkeypatch.setattr(deleted_places, "bin_used", lambda drive: asked.append(drive) or 0)
+    make(THREE).clear()
+    assert len(asked) == 1
+
+
+def test_what_went_in_counts_until_windows_is_asked_again(monkeypatch):
+    monkeypatch.setattr(bin_room, "_LOOK_EVERY_S", 60)
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(BIN, 90))
+    monkeypatch.setattr(deleted_places, "bin_used", lambda drive: 0)
+    room = bin_room.BinRoom(["D:"])
+    assert [room.take("D:", size) for size in (50, 50, 10)] == [True, False, False], "after a no, no more"
+
+
+def test_the_room_in_a_bin(monkeypatch):
+    bins = {"C:": DriveBin(BIN, 1000), "D:": DriveBin(BIN, 1000), "E:": DriveBin(BIN, 1000), "F:": DriveBin(BIN), "S:": DriveBin(GONE)}
+    monkeypatch.setattr(deleted_places, "drive_bin", bins.__getitem__)
+    monkeypatch.setattr(deleted_places, "bin_used", {"C:": 400, "D:": 2000, "E:": None}.get)
+    # A hundredth is spared. D: is over full, of E: Windows says nothing, F: has no known size.
+    assert deleted_places.bin_rooms(list(bins)) == {"C:": 590, "D:": 0, "E:": 0, "S:": 0}
+
+
 # ---------------------------------------------------------------------- the routes
 
 
@@ -726,6 +821,13 @@ def test_while_it_clears_nothing_else_deletes_and_stop_ends_it(client, make, mon
     assert shelf.on_disk() == {"a.jpg"}
 
 
+def test_the_page_learns_the_room_only_of_disks(client, monkeypatch):
+    """Catches: another page makes Windows sign in to a server of its choice."""
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(BIN, 160))
+    drives = ["D:", "\\\\SERVER\\SHARE", "D:\\..", ""]
+    assert client.get("/api/cleaning/room", params={"drives": drives}).json() == {"D:": 159}
+
+
 def test_the_places_exist(client):
     places = client.get("/api/cleaning/places").json()
     assert places["list_path"].endswith("cleaning.sqlite")
@@ -769,6 +871,8 @@ def test_windows_knows_the_bin_of_its_own_disk():
     assert deleted_places.drive_type(drive) == 3
     assert not deleted_places._are_bins_off()
     assert deleted_places._bin_settings(drive) is not None
+    size = bin_used(drive)
+    assert size is not None and size >= 0
 
 
 def test_a_drive_that_does_not_answer_keeps_nobody_waiting(monkeypatch):

@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   keepCopy: vi.fn(),
   startClearing: vi.fn(),
   getClearing: vi.fn(),
+  getBinRoom: vi.fn(),
   stopClearing: vi.fn(),
   startScan: vi.fn(),
 }));
@@ -31,7 +32,7 @@ const LAST = { files: 2, bytes: 2000, places: {}, left: {}, left_drives: {} };
 const idle = { running: false };
 const OWN = overview([]).list_path;
 const ended = (over = {}) => ({ running: false, list_path: OWN, total: 2, done: 2, bytes: 1, error: null, ...over });
-const yes = (files: number, over = {}) => ({ files, forGood: 0, goneDrives: [], leaveDrives: [], ...over });
+const yes = (files: number, over = {}) => ({ files, paths: [], forGood: 0, goneDrives: [], ...over });
 const pathOf = (at: number) => found!.pairs[at].copy.path;
 
 const state = () => useSimple.getState();
@@ -135,6 +136,36 @@ describe("the search", () => {
   });
 });
 
+describe("the room in the Recycle Bin", () => {
+  const D = { "D:": { kind: "bin", size: 5000 } } as const;
+
+  it("is asked for each question anew, and only of drives whose bin has a known size", async () => {
+    found = overview([pair("a.jpg")], { drives: { ...D, "E:": { kind: "bin", size: null }, "X:": { kind: "gone", size: null } } });
+    await state().open();
+    api.getBinRoom.mockResolvedValueOnce({ "D:": 10 }).mockResolvedValueOnce({ "D:": 4000 });
+    state().ask(true);
+    expect(state().rooms).toBeNull();
+    await vi.waitFor(() => expect(state().rooms).toEqual({ "D:": 10 }));
+    expect(api.getBinRoom).toHaveBeenCalledWith(["D:"]);
+    state().ask(false);
+    state().ask(true);
+    expect(state().rooms).toBeNull();
+    await vi.waitFor(() => expect(state().rooms).toEqual({ "D:": 4000 }));
+  });
+
+  it("does not take an old answer that comes late", async () => {
+    found = overview([pair("a.jpg")], { drives: D });
+    await state().open();
+    let late = (_: object) => undefined as void;
+    api.getBinRoom.mockReturnValueOnce(new Promise((resolve) => (late = resolve))).mockResolvedValueOnce({ "D:": 1 });
+    const first = state().lookAtBins();
+    await state().lookAtBins();
+    late({ "D:": 4000 });
+    await first;
+    expect(state().rooms).toEqual({ "D:": 1 });
+  });
+});
+
 describe("a search that cannot start", () => {
   it("says that another window is looking", async () => {
     await state().open();
@@ -161,7 +192,7 @@ describe("keep this one too", () => {
     let save = () => undefined as void;
     api.keepCopy.mockReturnValue(new Promise<void>((resolve) => (save = resolve)));
     void state().keepToo(state().result!.pairs[0], true);
-    const cleared = state().clear(yes(1));
+    const cleared = state().clear(yes(1, { paths: [pathOf(1)] }));
     await Promise.resolve();
     expect(api.startClearing).not.toHaveBeenCalled();
     save();
@@ -292,7 +323,7 @@ describe("clearing", () => {
     await state().refresh();
     const agreedTo = [pathOf(0), pathOf(1)];
     found = overview([], { last: LAST });
-    await state().clear(yes(2, { forGood: 1, goneDrives: ["X:"], leaveDrives: ["Y:"] }));
+    await state().clear(yes(2, { paths: agreedTo, forGood: 1, goneDrives: ["X:"] }));
     expect(api.startClearing).toHaveBeenCalledWith(found.list_path, agreedTo, 2, ["X:"]);
     expect(state()).toMatchObject({ step: "done", note: null, isNewForAll: true });
   });

@@ -41,6 +41,7 @@ export type Reason =
   | "decided"
   | "away"
   | "no_record"
+  | "no_room"
   | "stopped";
 
 export interface Cleared {
