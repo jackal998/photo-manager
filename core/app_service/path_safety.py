@@ -10,7 +10,7 @@ resolve symlinks identically.
 from __future__ import annotations
 
 import os
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 import stat
 
@@ -124,6 +124,35 @@ def split_by_roots(paths: Iterable[str], allowed_roots: list[str]) -> tuple[list
     return inside, outside
 
 
+def _by_name(allowed_roots: list[str]) -> Callable[[str], bool]:
+    """Whether a folder is below one of the roots by its name alone. Asks no disk."""
+    roots = [_plain(root) for root in allowed_roots if root and root.strip()]
+
+    def is_below(folder: str) -> bool:
+        plain = _plain(folder)
+        return any(plain == root or plain.startswith(root.rstrip(os.sep) + os.sep) for root in roots)
+
+    return is_below
+
+
+def below_by_name(paths: Iterable[str], allowed_roots: list[str]) -> list[str]:
+    """Return the ``paths`` whose folder is below an allowed root by its name, in order. Asks no disk.
+
+    For what comes before the check of each file: a link can still lead out of the roots."""
+    is_below = _by_name(allowed_roots)
+    folders: dict[str, bool] = {}
+    found = []
+    for path in paths:
+        folder, name = os.path.split(path or "")
+        if not folder or name.strip(". ") == "" or "\0" in path:
+            continue
+        if folder not in folders:
+            folders[folder] = is_below(folder)
+        if folders[folder]:
+            found.append(path)
+    return found
+
+
 def files_under_roots(paths: list[str], allowed_roots: list[str]) -> list[str]:
     """Return the ``paths`` whose folder lies under an allowed root, in order.
 
@@ -134,17 +163,14 @@ def files_under_roots(paths: list[str], allowed_roots: list[str]) -> list[str]:
     marked here, and Execute, which checks every file, refuses to delete it.
     """
     folders: dict[str, bool] = {}
-    roots = [_plain(root) for root in allowed_roots if root and root.strip()]
+    is_below = _by_name(allowed_roots)
     kept = []
     for path in paths:
         folder, name = os.path.split(path or "")
         if not folder or name.strip() in ("", ".", ".."):
             continue
         if folder not in folders:
-            plain = _plain(folder)
-            folders[folder] = any(
-                plain == root or plain.startswith(root.rstrip(os.sep) + os.sep) for root in roots
-            ) or is_under_roots(folder, allowed_roots)
+            folders[folder] = is_below(folder) or is_under_roots(folder, allowed_roots)
         if folders[folder] and "\0" not in name:
             kept.append(path)
     return kept

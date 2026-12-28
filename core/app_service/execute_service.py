@@ -39,9 +39,9 @@ from core.app_service.lock_gate import (
     refuse_gated_outcome,
     verdict_from_named,
 )
-from core.app_service.path_safety import is_under_roots, split_by_roots
+from core.app_service.path_safety import below_by_name, is_under_roots, split_by_roots
 from infrastructure.delete_service import DeleteService
-from infrastructure.deleted_places import AWAY
+from infrastructure.deleted_places import AWAY, RealDrives
 from infrastructure.logging import write_delete_log
 from infrastructure.manifest_repository import DecisionWrite, DeleteSession, ManifestRepository
 
@@ -75,16 +75,17 @@ def _require_manifest(manifest_path: str) -> None:
 
 
 def _split_by_roots(
-    paths: list[str], allowed_roots: list[str], verb: str
+    paths: list[str], allowed_roots: list[str], verb: str, away: Collection[str] = ()
 ) -> tuple[list[str], list[str]]:
     """Split ``paths`` into (inside allowed_roots, outside). Logs each outside path.
 
-    Execute asks about every file, as it deletes them.
+    Execute asks about every file, as it deletes them. Those of ``away`` are inside by their
+    name, and stay.
     """
     inside: list[str] = []
     outside: list[str] = []
     for path in paths:
-        (inside if is_under_roots(path, allowed_roots) else outside).append(path)
+        (inside if path in away or is_under_roots(path, allowed_roots) else outside).append(path)
     _log_refused(outside, verb)
     return inside, outside
 
@@ -377,6 +378,15 @@ def execute_decisions(
         locked_ignore_paths,
     ) = _load_decided_rows(manifest_path, scope_paths)
 
+    # The drives come first: with one that is away, each other look at a file there can take
+    # half a minute. Only drives that belong to the folders of this list by name: a list from
+    # somewhere else must not make Windows sign in at a network place that it names.
+    marked = [*delete_paths, *locked_delete_paths, *ignore_paths, *locked_ignore_paths]
+    ours = marked if allowed_roots is None else below_by_name(marked, allowed_roots)
+    looks_at_drives = recycle and places is None
+    real = RealDrives(ours if looks_at_drives else ())
+    away = real.away(ours) if looks_at_drives else set()
+
     # --- Path-safety filter (#985: BEFORE the lock gate) -----------------
     # Check every candidate source_path against allowed_roots BEFORE the lock
     # gate and any filesystem operation. This prevents a crafted manifest from
@@ -386,15 +396,15 @@ def execute_decisions(
     # No root known yet ([]) allows nothing; only None skips the check.
     refused: list[tuple[str, str]] = []
     if allowed_roots is not None:
-        delete_paths, out_delete = _split_by_roots(delete_paths, allowed_roots, "delete")
+        delete_paths, out_delete = _split_by_roots(delete_paths, allowed_roots, "delete", away)
         locked_delete_paths, out_locked = _split_by_roots(
-            locked_delete_paths, allowed_roots, "delete"
+            locked_delete_paths, allowed_roots, "delete", away
         )
         refused = [(p, ROW_OUTSIDE_ROOTS) for p in out_delete + out_locked]
         # Out-of-root ignore rows are silently skipped (not added to refused).
-        ignore_paths, _ = _split_by_roots(ignore_paths, allowed_roots, "ignore")
+        ignore_paths, _ = _split_by_roots(ignore_paths, allowed_roots, "ignore", away)
         locked_ignore_paths, _ = _split_by_roots(
-            locked_ignore_paths, allowed_roots, "ignore"
+            locked_ignore_paths, allowed_roots, "ignore", away
         )
 
     # #985: nothing is unlocked up front. A locked row joins the batch and
@@ -432,8 +442,8 @@ def execute_decisions(
     # R-REVIEW-7: a clip goes after the photos of its Live Photo, and only with them.
     clips = ClipsOfExecute(manifest_path, [*safe_delete_paths, *failed])
     order = clips.after_their_photos(safe_delete_paths)
-    if recycle and places is None:
-        places = PlacesOfExecute(order, clips, size_on_disk, for_good)
+    if looks_at_drives:
+        places = PlacesOfExecute(order, real, clips, size_on_disk, for_good)
 
     def is_staying(path: str) -> bool:
         return places is not None and places.reason_known(path) is not None
@@ -600,7 +610,12 @@ def look_before_execute(
     _require_manifest(manifest_path)
     ManifestRepository().ensure_schema(manifest_path)
     paths, _, locked, _ = _load_decided_rows(manifest_path, scope_paths)
-    paths = _under_roots(paths + locked, allowed_roots, "a look at the drive")
+    paths += locked
+    ours = below_by_name(paths, allowed_roots)
+    real = RealDrives(ours)  # first, as in execute_decisions
+    away = real.away(ours)
+    inside = away.union(_under_roots([path for path in paths if path not in away], allowed_roots, "a look at the drive"))
+    paths = [path for path in paths if path in inside]
     conn = _connect(manifest_path)
     try:
         sizes = dict(conn.execute("SELECT source_path, COALESCE(file_size_bytes, 0) FROM migration_manifest"))
@@ -608,7 +623,7 @@ def look_before_execute(
         conn.close()
     clips = ClipsOfExecute(manifest_path, paths)
     places = PlacesOfExecute(
-        clips.after_their_photos(paths), clips, lambda path: sizes.get(path) or size_on_disk(path)
+        clips.after_their_photos(paths), real, clips, lambda path: sizes.get(path) or size_on_disk(path)
     )
     return {"drives": places.as_question(sizes)}
 

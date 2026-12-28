@@ -7,6 +7,7 @@ A folder stands for a drive here: "D", "NAS" and "STICK" below the folder of the
 from __future__ import annotations
 
 from contextlib import closing
+from datetime import datetime
 import os
 from pathlib import Path
 import shutil
@@ -19,13 +20,17 @@ import pytest
 from app.web.main import create_app
 from core.app_service import bin_room, execute_service
 from core.app_service.execute_service import execute_decisions, look_before_execute
-from core.app_service.review_service import saved_list_state
+from core.app_service.review_service import saved_list_state, set_decisions, set_locks
 from infrastructure import delete_service, deleted_places
 from infrastructure.deleted_places import AWAY, BIN, GONE, NAS_BIN, DriveBin
 from scanner.dedup import ManifestRow
 from scanner.manifest import write_manifest
 
 BINS = {"D": DriveBin(BIN), "NAS": DriveBin(NAS_BIN), "STICK": DriveBin(GONE)}
+
+
+def when(file: Path) -> str:
+    return datetime.fromtimestamp(file.stat().st_mtime).isoformat()
 
 
 class Drives:
@@ -64,7 +69,7 @@ class Drives:
             rows.append(ManifestRow(
                 source_path=str(file), source_label="s", action="", source_hash=name, phash=None,
                 hamming_distance=None, duplicate_of=None, reason="", group_id="g",
-                file_size_bytes=file.stat().st_size, score=0.5,
+                file_size_bytes=file.stat().st_size, score=0.5, creation_date=when(file), mtime=when(file),
                 content_identifier="live" if "live" in name else None,
             ))
         write_manifest(rows, Path(self.path), keepers=set(),
@@ -160,6 +165,50 @@ def test_the_question_is_about_the_chosen_files_inside_the_folders_only(client, 
     assert {drive: row["files"] for drive, row in asked.items()} == {"D": 2}
     one = {"manifest_path": drives.path, "scope_paths": [str(drives.folder / "D/a.jpg")]}
     assert client.post("/api/execute/question", json=one).json()["drives"]["D"]["files"] == 1
+
+
+@pytest.mark.parametrize("url", ["/api/execute/question", "/api/execute"])
+def test_no_path_on_a_drive_that_is_away_is_looked_at(client, drives, monkeypatch, url):
+    """Catches: the NAS is off, and the window waits for it once for each of 100 files."""
+    drives.write("D/a.jpg", *(f"NAS/{n}/{n}.jpg" for n in range(30)))
+    skipped, locked = (str(drives.folder / f"NAS/{n}/{n}.jpg") for n in (28, 29))
+    set_decisions(drives.path, {skipped: "ignore"})
+    set_locks(drives.path, {locked: True})
+    drives.bins["NAS"] = DriveBin(AWAY)
+    looked_at = []
+
+    def counted(real):
+        def look(path, *more, **named):
+            if "NAS" in Path(str(path)).parts:
+                looked_at.append(path)
+            return real(path, *more, **named)
+        return look
+
+    monkeypatch.setattr(os, "stat", counted(os.stat))
+    monkeypatch.setattr(os, "lstat", counted(os.lstat))
+    scope = [str(path) for path in drives.folder.rglob("*.jpg") if path.name != "kept.jpg"]
+    looked_at.clear()
+    body = {"manifest_path": drives.path, "scope_paths": scope, "confirmed_locked": [locked]}
+    answer = client.post(url, json=body)
+    assert answer.status_code == 200, answer.text
+    assert looked_at == []
+    if url == "/api/execute":
+        assert [reason for _, reason in answer.json()["failed"]] == ["away"] * 29
+        assert answer.json()["ignored"] == [skipped], "that touches no file"
+        assert not (drives.folder / "D/a.jpg").exists()
+    else:
+        assert {name: row["files"] for name, row in answer.json()["drives"].items()} == {"D": 1, "NAS": 29}
+
+
+@pytest.mark.parametrize("url", ["/api/execute/question", "/api/execute"])
+def test_only_drives_of_the_folders_of_the_list_are_asked(client, drives, monkeypatch, url):
+    """Catches: a list from somewhere else makes Windows sign in at a network place it names."""
+    drives.write("D/a.jpg", "NAS/n.jpg")
+    client.app.state.allowed_roots = [drives.folder / "D", Path(drives.path)]
+    asked = []
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: asked.append(drive) or drives.bins[drive])
+    assert client.post(url, json={"manifest_path": drives.path}).status_code == 200
+    assert set(asked) == {"D"}
 
 
 def test_a_bin_of_which_nobody_can_say_how_full_it_is_takes_nothing(drives, monkeypatch):

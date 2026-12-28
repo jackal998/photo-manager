@@ -110,8 +110,9 @@ class RealDrives:
         self._ask({named})
         return self._of_folder(os.path.dirname(path), named)
 
-    def kind_of(self, path: str) -> str:
-        return self.bins[self.of(path)].kind
+    def away(self, paths: Iterable[str]) -> set[str]:
+        """Those whose drive does not answer. Each look at one of them can take long."""
+        return {path for path in paths if self.bins[self.of(path)].kind == AWAY}
 
     def _ask(self, drives: set[str]) -> None:
         if new := sorted(drives - self.bins.keys()):

@@ -45,6 +45,7 @@ from app.web.models import (
     SaveResult,
 )
 from app.web.routes._path_guard import validate_manifest, validate_under_roots
+from core.app_service.path_safety import below_by_name
 
 router = APIRouter()
 
@@ -77,7 +78,11 @@ def _validate_execute_inputs(
 ) -> None:
     """Validate manifest + scope paths and confirm the manifest exists.
 
-    Every check here is a blocking ``resolve()``/``is_file()`` stat (a network
+    A scope path only chooses among the files of the list, and the service checks each of them
+    before it touches it. So one that is below a root by its name needs no look at the disk here:
+    on a NAS that is switched off each of these can take half a minute.
+
+    Every other check here is a blocking ``resolve()``/``is_file()`` stat (a network
     round-trip on NAS paths, and unbounded over ``scope_paths``), so
     ``post_execute`` runs this in the executor rather than on the event loop.
     Raises the same 400/403/404 ``HTTPException``s the inline checks did; they
@@ -85,7 +90,8 @@ def _validate_execute_inputs(
     """
     validate_manifest(manifest_path, allowed_roots, opened_lists)
     if scope_paths is not None:
-        for sp in scope_paths:
+        by_name = set(below_by_name(scope_paths, [str(root) for root in allowed_roots]))
+        for sp in (path for path in scope_paths if path not in by_name):
             validate_under_roots(sp, allowed_roots)
     if not Path(manifest_path).is_file():
         raise HTTPException(

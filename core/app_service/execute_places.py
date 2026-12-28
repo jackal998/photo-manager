@@ -34,12 +34,12 @@ class PlacesOfExecute:
     def __init__(
         self,
         order: Collection[str],
+        real: RealDrives,
         clips: ClipsOfExecute,
         size_of: Callable[[str], int],
         for_good: Collection[str] = (),
     ) -> None:
         self._clips = clips
-        real = RealDrives(order)
         self._drives = {path: real.of(path) for path in order}
         self._bins = {drive: real.bins[drive] for drive in set(self._drives.values())}
         self._agreed = AgreedBins(self._bins, for_good)
