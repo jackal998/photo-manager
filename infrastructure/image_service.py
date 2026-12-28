@@ -401,41 +401,43 @@ class _Turns:
     """Who may decode now: large pictures in the order they were asked for, then the newest
     small one, because those before it may have left the screen.
 
-    A HEIC photo takes several threads. When six were decoded at once, they held one another
-    up and the first came as late as the last. So no more start than half of the processor
-    can work on, and always one."""
+    Six photos decoded at once held one another up: the first came as late as the last. So no
+    more start than there is room for, and always one. The first large picture does not wait
+    for small ones: somebody has opened it."""
 
-    def __init__(self, threads: int) -> None:
-        self._free = threads
-        self._running = 0
+    def __init__(self, room: int) -> None:
+        self._room = room
         self._changed = threading.Condition()
+        self._running: list[tuple[bool, int]] = []
         self._waiting: list[tuple[bool, int]] = []
         self._numbers = itertools.count()
 
     @contextmanager
     def turn(self, *, is_large: bool, threads: int) -> Iterator[None]:
+        # Several threads of one photo gain little from the second half of a processor, which
+        # is not made of cores of its own.
+        me = (is_large, threads if threads == 1 else 2 * threads)
         with self._changed:
             number = next(self._numbers)
-            me = (is_large, -number if is_large else number)
-            self._waiting.append(me)
-            self._changed.wait_for(
-                lambda: max(self._waiting) == me and (threads <= self._free or not self._running)
-            )
-            self._waiting.remove(me)
-            self._take(threads)
+            place = (is_large, -number if is_large else number)
+            self._waiting.append(place)
+            self._changed.wait_for(lambda: max(self._waiting) == place and self._has_room(*me))
+            self._waiting.remove(place)
+            self._running.append(me)
+            self._changed.notify_all()
         try:
             yield
         finally:
             with self._changed:
-                self._take(-threads)
+                self._running.remove(me)
+                self._changed.notify_all()
 
-    def _take(self, threads: int) -> None:
-        self._free -= threads
-        self._running += 1 if threads > 0 else -1
-        self._changed.notify_all()
+    def _has_room(self, is_large: bool, needed: int) -> bool:
+        in_the_way = [takes for other, takes in self._running if other or not is_large]
+        return not in_the_way or sum(in_the_way) + needed <= self._room
 
 
-_HEIC_TURNS = _Turns((os.cpu_count() or 2) // 2)
+_HEIC_TURNS = _Turns(os.cpu_count() or 2)
 
 
 def _source_mtime_ns(path: str) -> int:

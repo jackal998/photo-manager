@@ -1363,7 +1363,7 @@ def _wait_until(is_so) -> None:
 
 def test_the_opened_photo_is_decoded_next_and_then_the_newest_small_one():
     """Catches: the photo that a person opens comes only after a page of others."""
-    turns, order, first_may_end = svc_mod._Turns(threads=4), [], threading.Event()
+    turns, order, first_may_end = svc_mod._Turns(room=8), [], threading.Event()
 
     def decode(name: str, is_large: bool) -> None:
         with turns.turn(is_large=is_large, threads=4):
@@ -1371,7 +1371,7 @@ def test_the_opened_photo_is_decoded_next_and_then_the_newest_small_one():
             if name == "first":
                 assert first_may_end.wait(10)
 
-    names = [("first", False), ("old", False), ("opened", True), ("read ahead", True), ("new", False)]
+    names = [("first", True), ("old", False), ("opened", True), ("read ahead", True), ("new", False)]
     threads = [threading.Thread(target=decode, args=one) for one in names]
     for at, thread in enumerate(threads):
         thread.start()
@@ -1384,7 +1384,7 @@ def test_the_opened_photo_is_decoded_next_and_then_the_newest_small_one():
 
 
 def test_photos_that_leave_room_for_one_another_are_decoded_together():
-    turns = svc_mod._Turns(threads=2)
+    turns = svc_mod._Turns(room=2)
     together = threading.Barrier(2, timeout=10)
 
     def decode() -> None:
@@ -1397,6 +1397,15 @@ def test_photos_that_leave_room_for_one_another_are_decoded_together():
     for thread in threads:
         thread.join(10)
     assert not together.broken
+
+
+def test_the_opened_photo_does_not_wait_for_a_small_one():
+    turns = svc_mod._Turns(room=4)
+    with turns.turn(is_large=False, threads=4):
+        opened = threading.Thread(target=lambda: turns.turn(is_large=True, threads=4).__enter__())
+        opened.start()
+        opened.join(10)
+        assert not opened.is_alive()
 
 
 def test_a_photo_nobody_waits_for_is_not_decoded_and_not_remembered_as_broken(tmp_path, monkeypatch):
