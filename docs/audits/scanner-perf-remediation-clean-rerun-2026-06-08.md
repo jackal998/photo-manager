@@ -173,7 +173,7 @@ own load.
 
 ## T6 — #587 OOM regression-gate (byproduct of T5)
 
-The T5 D+J probe is a ProRAW-cluster scan (D:\\Takeout-0508 has the
+The T5 D+J probe is a ProRAW-cluster scan (D:\\Takeout-sample has the
 100–130 MB DNGs from the original #587 repro). D:'s `peak_fill =
 64.6 %` of its 1 GiB per-device budget — well below the
 admit-one-over-budget ceiling. **OOM bound holds at the corrected

@@ -752,12 +752,12 @@ Three landmines that don't surface in unit tests but bite on real user data.
 
 ### Trailing-period folder names hide from Win32 GUI
 
-NTFS preserves folders ending in `.` or whitespace (e.g. `E.J.`), but the
+NTFS preserves folders ending in `.` or whitespace (e.g. `A.B.`), but the
 Win32 GUI layer hides those characters. Explorer, Open/Save dialogs, and most
-third-party tools see `E.J`. Python's `pathlib` (NT API) sees the real name.
+third-party tools see `A.B`. Python's `pathlib` (NT API) sees the real name.
 
-Behaviour diverges between (a) drag-and-drop / dialog `+ Add` (sees `E.J`,
-no match) and (b) recursive walking from a parent (sees `E.J.`, scans
+Behaviour diverges between (a) drag-and-drop / dialog `+ Add` (sees `A.B`,
+no match) and (b) recursive walking from a parent (sees `A.B.`, scans
 normally). Same library, two different observed file sets depending on entry
 point.
 
@@ -790,7 +790,7 @@ sidecar is in some other zip and lives under
 `Takeout/Google 相簿/<album>/` post-extraction. Without a placement step,
 every such video becomes an orphan.
 
-When the same basename has multiple loose copies (e.g. three `IMG_2063` files
+When the same basename has multiple loose copies (e.g. three `IMG_0106` files
 with different zip indices), they're DISTINCT videos that happen to share an
 iPhone counter. Place each one independently against a separate sidecar.
 
@@ -822,7 +822,7 @@ they may genuinely be a different photo someone else took.
 | 3360-file Takeout audit returned empty maps for every file | `stderr=subprocess.STDOUT` merges streams; once OS pipe buffer (~64 KB) fills, stderr bytes splice INTO stdout mid-string, producing invalid JSON | Separate stderr to its own pipe; drain it on a daemon thread; append captured stderr text at end of `execute()` for backward-compat. Verification needs a real ≥1000-file run — mocked unit tests cannot fill a pipe buffer |
 | Every sidecar in May-2026 Takeout silently missed | New format uses `<media>.<ext>.supplemental-metadata.json` (was plain `.json`); old matcher constructed candidates by appending `.json` to media filenames | Index by *implied media filename* (suffix stripped) instead of by sidecar filename; one anchored regex covers all 5 truncation variants and the `(N)` capture; legacy `.json` and modern suffixes collapse to the same key |
 | 66 dupe-uploaded photos became silent orphans even after the suffix-family fix | Google places `(N)` *inside* the new suffix (`IMG_X.HEIC.supplemental-metadata(1).json`), not on the basename — three PRs of unit tests, e2e fixtures, and parity tests all assumed the intuitive `IMG_X.HEIC(1).supplemental-metadata.json` placement | Capture `(\d+)` in the suffix-family regex and reattach it to the head; fixture authors must mirror the *real* third-party placement, not what they'd intuitively design |
-| `E.J./` album invisible to file-picker dialog yet found by recursive walk | Win32 GUI hides trailing `.` and whitespace in folder names; NTFS preserves them; Python's pathlib (NT API) sees the real name | Detect `path.name` ending in `.` or whitespace during walk; warn the user and offer rename — do NOT silently coerce |
-| 6 IMG_2063 case-collisions silently lost on extraction | `IMG_X.MOV` and `IMG_X.mov` cannot coexist in the same dir on case-insensitive NTFS; `Path.hardlink_to` raises `WinError 183`, `shutil.copy` silently overwrites | Detect same-dir paths differing only by case; quarantine to a sibling `_collisions/` dir for manual decision; never silently merge |
+| `A.B./` album invisible to file-picker dialog yet found by recursive walk | Win32 GUI hides trailing `.` and whitespace in folder names; NTFS preserves them; Python's pathlib (NT API) sees the real name | Detect `path.name` ending in `.` or whitespace during walk; warn the user and offer rename — do NOT silently coerce |
+| 6 IMG_0106 case-collisions silently lost on extraction | `IMG_X.MOV` and `IMG_X.mov` cannot coexist in the same dir on case-insensitive NTFS; `Path.hardlink_to` raises `WinError 183`, `shutil.copy` silently overwrites | Detect same-dir paths differing only by case; quarantine to a sibling `_collisions/` dir for manual decision; never silently merge |
 | Loose `<basename>-NNN.MOV` videos at archive root were orphaned post-extraction | Google extracts videos exceeding ~10 GB compressed zip segment as standalone files at the archive root; their JSON sidecars live in some other zip and end up under the album tree | Run a placement step pre-scan that walks loose files and finds matching sidecars; treat multiple loose copies sharing a basename as DISTINCT videos (they're different photos with the same iPhone counter) |
 | ~7.6% of post-sync photos had stale OTO disagreeing with DTO's embedded offset (TZ-shift hazard for OTO-prioritising readers) | Tier-4 UTC fallback wrote `DateTimeOriginal=...+00:00` but never touched the pre-existing `OffsetTimeOriginal=+08:00` from camera/GooglePhotoScan; two redundant tags drifted out of sync | When writing DTO, always also write `-OffsetTimeOriginal=<offset>` extracted from the dt string. Found by stratified-sample verification of production output (15% sample of 13,678 files) — the kind of cross-tag inconsistency that PASS/FAIL date checks miss; needs an explicit consistency counter |

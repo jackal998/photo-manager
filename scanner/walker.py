@@ -27,7 +27,7 @@ def _path_segments(path: "Path | str") -> list[str]:
     """Split ``path`` into its non-empty components on either separator.
 
     Pure string work — deliberately NOT ``PurePath``: manifest rows hold
-    Windows paths (``J:\\圖片\\…``) that a ``PurePosixPath`` would collapse
+    Windows paths (``J:\\photo-library\\…``) that a ``PurePosixPath`` would collapse
     into a single component, and the reconcile caller must parse them the
     same way on any platform.
     """
@@ -319,16 +319,16 @@ def _process_directory(files: list[Path], label: str) -> list[FileRecord]:
     Why exact-stem matching (not just clean_stem): production data
     contains pairs that share a clean_stem because Google Takeout adds
     ``(N)`` to disambiguate copies from different albums. A naive
-    clean_stem match conflates ``IMG_1856.HEIC`` with both
-    ``IMG_1856.MP4`` AND ``IMG_1856(1).MP4`` — non-deterministically
+    clean_stem match conflates ``IMG_0103.HEIC`` with both
+    ``IMG_0103.MP4`` AND ``IMG_0103(1).MP4`` — non-deterministically
     pairing the wrong files. Requiring ``number`` equality keeps the
     two underlying pairs separate.
 
     Why a cluster (not a single ``pair_partner``): production data also
     contains multi-companion clusters like
-    ``IMG_4278.HEIC + IMG_4278.MOV + IMG_4278.MP4`` (Google transcoded
+    ``IMG_0104.HEIC + IMG_0104.MOV + IMG_0104.MP4`` (Google transcoded
     the same Live Photo to both video formats) and
-    ``IMG_5332.HEIC + IMG_5332.MP4 + IMG_5332.jpg`` (a Live Photo with
+    ``IMG_0105.HEIC + IMG_0105.MP4 + IMG_0105.jpg`` (a Live Photo with
     an extra JPG variant). All three should land in one group; a
     single-partner field would orphan one of them.
 

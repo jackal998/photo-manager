@@ -493,7 +493,7 @@ class TestLivePhotoPair:
         )
 
     def test_multi_member_cluster_shares_one_group_id(self):
-        """``IMG_4278.HEIC + IMG_4278.MOV + IMG_4278.MP4`` — Google
+        """``IMG_0104.HEIC + IMG_0104.MOV + IMG_0104.MP4`` — Google
         transcoded one Live Photo to both video formats. The walker
         emits a 3-member ``pair_cluster`` on each file; ``_collect_pair_edges``
         unions them into a single component. All three must share one
@@ -501,14 +501,14 @@ class TestLivePhotoPair:
 
         Production case: a Google Takeout album folder of a Live Photo export.
         """
-        heic_path = Path("/iphone/IMG_4278.HEIC")
-        mov_path = Path("/iphone/IMG_4278.MOV")
-        mp4_path = Path("/iphone/IMG_4278.MP4")
+        heic_path = Path("/iphone/IMG_0104.HEIC")
+        mov_path = Path("/iphone/IMG_0104.MOV")
+        mp4_path = Path("/iphone/IMG_0104.MP4")
         cluster = (heic_path, mov_path, mp4_path)
 
         # GROUPING 10 (G4): the three share one ContentIdentifier, so the
         # cluster is a real capture rather than a name collision.
-        cid = "CID-4278"
+        cid = "CID-0104"
         heic = _hr(str(heic_path), sha256="h1", source_label="iphone",
                    file_type="heic", exif_date=_dt(), content_identifier=cid,
                    pair_cluster=tuple(p for p in cluster if p != heic_path))
@@ -525,7 +525,7 @@ class TestLivePhotoPair:
         # grouped, so the cluster attaches whole). It is NOT there to make the
         # triple ungrouped: the MOV<->MP4 video<->video "high" edge groups the
         # two videos even without a still (scan.md documents this open case).
-        copy_path = Path("/copy/IMG_4278.HEIC")
+        copy_path = Path("/copy/IMG_0104.HEIC")
         copy = _hr(str(copy_path), sha256="h1", source_label="iphone",
                    file_type="heic", exif_date=_dt())
 
@@ -581,16 +581,16 @@ class TestSameStemCaptureGate:
         """Two unrelated files that collide on stem+dir but are different
         images (far pHash) must NOT be unioned. Without the gate the pair edge
         merged them and the non-keeper could be aggressive-delete eligible."""
-        a = _hr("/merged/DSC_0015.jpg", sha256="aa", phash="ffffffff00000000",
+        a = _hr("/merged/DSC_0101.jpg", sha256="aa", phash="ffffffff00000000",
                 source_label="src", file_type="jpeg", exif_date=_dt(),
-                pair_cluster=(Path("/merged/DSC_0015.nef"),))
-        b = _hr("/merged/DSC_0015.nef", sha256="bb", phash="00000000ffffffff",
+                pair_cluster=(Path("/merged/DSC_0101.nef"),))
+        b = _hr("/merged/DSC_0101.nef", sha256="bb", phash="00000000ffffffff",
                 source_label="src", file_type="raw", exif_date=_dt(),
-                pair_cluster=(Path("/merged/DSC_0015.jpg"),))
+                pair_cluster=(Path("/merged/DSC_0101.jpg"),))
         rows = _rows(classify([a, b]))
         # Hamming(ffffffff00000000, 00000000ffffffff) = 64 >> threshold(10).
-        assert rows["/merged/DSC_0015.jpg"].group_id is None
-        assert rows["/merged/DSC_0015.nef"].group_id is None
+        assert rows["/merged/DSC_0101.jpg"].group_id is None
+        assert rows["/merged/DSC_0101.nef"].group_id is None
 
     def test_same_stem_raw_jpg_identical_phash_still_grouped(self):
         """A genuine RAW+JPG of one shot (identical pHash → complementary, so
@@ -1027,9 +1027,9 @@ class TestCaseSensitiveCollision:
 
     def test_case_only_filename_diff_keeps_both(self):
         """Both case variants survive when content hashes differ."""
-        upper = _hr(r"D:\Photos\IMG_2063.MOV", sha256="aaa", phash=None,
+        upper = _hr(r"D:\Photos\IMG_0106.MOV", sha256="aaa", phash=None,
                     file_type="mov", exif_date=_dt())
-        lower = _hr(r"D:\Photos\IMG_2063.mov", sha256="bbb", phash=None,
+        lower = _hr(r"D:\Photos\IMG_0106.mov", sha256="bbb", phash=None,
                     file_type="mov", exif_date=_dt())
         result = classify([upper, lower])
         assert len(result) == 2, (
@@ -1037,8 +1037,8 @@ class TestCaseSensitiveCollision:
             "them on Windows because pathlib equality is case-insensitive."
         )
         source_paths = {r.source_path for r in result}
-        assert r"D:\Photos\IMG_2063.MOV" in source_paths
-        assert r"D:\Photos\IMG_2063.mov" in source_paths
+        assert r"D:\Photos\IMG_0106.MOV" in source_paths
+        assert r"D:\Photos\IMG_0106.mov" in source_paths
 
     def test_case_only_diff_with_same_hash_dedups_normally(self):
         """When the hashes ARE identical, normal EXACT-duplicate dedup runs

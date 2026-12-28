@@ -91,8 +91,8 @@ def test_device_key_relative_path_is_empty_bucket():
 def _fake_resolver_nas_host(letter: str) -> str:
     """Test double: both H: and J: map to shares on \\NAS-HOST."""
     mapping = {
-        "H:": "\\\\Nas-Host\\home",
-        "J:": "\\\\Nas-Host\\J",
+        "H:": "\\\\Nas-Host\\share-a",
+        "J:": "\\\\Nas-Host\\share-b",
     }
     return mapping.get(letter, "")
 
@@ -120,11 +120,11 @@ def test_device_key_two_remote_letters_same_server_collapse(monkeypatch):
 def test_device_key_native_unc_same_server_collapse():
     """Native UNC paths on the same server collapse without needing a resolver.
 
-    \\\\NAS-HOST\\home\\x.jpg and \\\\NAS-HOST\\J\\y.jpg both key to
+    \\\\NAS-HOST\\share-a\\x.jpg and \\\\NAS-HOST\\share-b\\y.jpg both key to
     \\\\NAS-HOST regardless of which share they're under.
     """
-    key1 = dk.device_key("\\\\NAS-HOST\\home\\x.jpg")
-    key2 = dk.device_key("\\\\NAS-HOST\\J\\y.jpg")
+    key1 = dk.device_key("\\\\NAS-HOST\\share-a\\x.jpg")
+    key2 = dk.device_key("\\\\NAS-HOST\\share-b\\y.jpg")
 
     assert key1 == "\\\\NAS-HOST"
     assert key2 == "\\\\NAS-HOST"
@@ -178,7 +178,7 @@ def test_device_key_resolver_cache_hit(monkeypatch):
 
     def _counting_resolver(letter: str) -> str:
         call_count["n"] += 1
-        return "\\\\Nas-Host\\home"
+        return "\\\\Nas-Host\\share-a"
 
     key1 = dk.device_key("H:\\a.jpg", unc_resolver=_counting_resolver)
     key2 = dk.device_key("H:\\b.jpg", unc_resolver=_counting_resolver)
@@ -272,5 +272,5 @@ class TestDeviceKeyReexport:
         monkeypatch.setattr(dk, "is_remote_drive", lambda p: str(p).upper() == "J:")
         dk._unc_cache.clear()
         assert wm.device_key(
-            "J:\\nas\\a.jpg", unc_resolver=lambda l: "\\\\Nas-Host\\J"
+            "J:\\nas\\a.jpg", unc_resolver=lambda l: "\\\\Nas-Host\\share-b"
         ) == "\\\\NAS-HOST"

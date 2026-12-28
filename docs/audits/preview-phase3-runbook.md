@@ -1,5 +1,8 @@
 # Preview redesign (#622) Phase 3 — verification runbook
 
+> Folder, file and share names in this document are made-up stand-ins for the
+> real ones. Every measurement and conclusion is unchanged.
+
 > Instruments removed with #646 (Qt-client cutover): `scripts/preview_phase3_probe.py`
 > drove the Qt preview stack; `scripts/preview_phase3_analysis.py` (its Qt-free
 > analysis half, last carried at `782cac5`) and `tests/test_preview_phase3_probe.py`
@@ -309,12 +312,12 @@ artifacts are archived per [Where the artifacts land](#where-the-artifacts-land)
 ```
 # run 1 args
 python.exe scripts/preview_phase3_probe.py \
-    --root "J:/圖片/20240601-0712大阪" --clicks 100 --viewport-cap 2048 \
+    --root "J:/photo-library/trip-a" --clicks 100 --viewport-cap 2048 \
     --ext .dng --output "$ART/phase3_embedded.json"
 
 # run 2 args
 python.exe scripts/preview_phase3_probe.py \
-    --root "J:/圖片/20240601-0712大阪" --clicks 100 --viewport-cap 2048 \
+    --root "J:/photo-library/trip-a" --clicks 100 --viewport-cap 2048 \
     --ext .dng --force-full-decode \
     --compare-json "$ART/phase3_embedded.json" \
     --output "$ART/phase3_fulldecode.json"
@@ -347,7 +350,7 @@ was touching the NAS, `env.viewport_cap` and whether it was pinned, and
 `host.total_ram_bytes` (the LRU budget is `min(256 MB, RAM/32)`, so a different
 machine gets a different budget).
 
-* **`--root` tree:** `J:/圖片/20240601-0712大阪`, the owner's Osaka-trip
+* **`--root` tree:** `J:/photo-library/trip-a`, one trip's
   iPhone ProRAW library. `env.file_count` = 445, `env.ext_histogram` =
   `{".dng": 445}` (under the `--ext` restriction below).
 * **`--ext .dng` was passed, and it is load-bearing on this root.** The

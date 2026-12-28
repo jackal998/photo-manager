@@ -237,12 +237,12 @@ class TestParseMediaFilename:
         assert mf.clean_stem == "IMG_1234"
 
     def test_takeout_numbered_duplicate(self):
-        mf = parse_media_filename(Path("IMG_9556(1).HEIC"))
-        assert mf.base_stem == "IMG_9556"
+        mf = parse_media_filename(Path("IMG_0107(1).HEIC"))
+        assert mf.base_stem == "IMG_0107"
         assert mf.number == 1
         assert mf.suffix == ".HEIC"  # original case preserved
         assert mf.is_edited is False
-        assert mf.clean_stem == "IMG_9556"
+        assert mf.clean_stem == "IMG_0107"
 
     def test_takeout_multi_digit(self):
         mf = parse_media_filename(Path("photo(42).jpg"))

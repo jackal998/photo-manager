@@ -136,13 +136,14 @@ def main(old_path: str, new_path: str) -> None:
 
     # 5. class A / B / C fixtures
     section("5. class A/B/C fixtures")
+    # Stand-ins. Put the real basenames here before a run; never commit them.
     fx = {
-        "A eclipse 160439": "MVIMG_20200621_160439.jpg",
-        "A eclipse 160730": "MVIMG_20200621_160730.jpg",
-        "A lights IMG_8511": "IMG_8511.JPG",
-        "B torii IMG_1391": "IMG_1391.DNG",
-        "B torii IMG_1393": "IMG_1393.DNG",
-        "B torii IMG_1395": "IMG_1395.DNG",
+        "A eclipse 120000": "MVIMG_20000101_120000.jpg",
+        "A eclipse 120251": "MVIMG_20000101_120251.jpg",
+        "A lights IMG_0201": "IMG_0201.JPG",
+        "B torii IMG_0301": "IMG_0301.DNG",
+        "B torii IMG_0303": "IMG_0303.DNG",
+        "B torii IMG_0305": "IMG_0305.DNG",
     }
     for label, name in fx.items():
         hits = [r for r in nrows if r["source_path"].lower().endswith(name.lower())]

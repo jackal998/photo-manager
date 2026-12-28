@@ -315,11 +315,11 @@ class TestLivePhotoPairing:
         assert heic.pair_cluster == ()
 
     def test_takeout_numbered_pair(self, tmp_path):
-        """``IMG_9556(1).HEIC + IMG_9556(1).MOV`` pair via exact-stem
+        """``IMG_0107(1).HEIC + IMG_0107(1).MOV`` pair via exact-stem
         match (clean_stem AND number match)."""
         from scanner.walker import scan_sources
-        _write_jpeg(tmp_path / "IMG_9556(1).HEIC")
-        _write_mov(tmp_path / "IMG_9556(1).MOV")
+        _write_jpeg(tmp_path / "IMG_0107(1).HEIC")
+        _write_mov(tmp_path / "IMG_0107(1).MOV")
         records = scan_sources({"test": tmp_path})
         heic = next(r for r in records if r.path.suffix.upper() == ".HEIC")
         assert len(heic.pair_cluster) == 1
@@ -335,16 +335,15 @@ class TestLivePhotoPairing:
         couldn't form a 2-row group on the GUI side.
 
         Mirrors the production-data shape verified against
-        ``D:\\Takeout-0508`` — 4 simple HEIC+MP4 pairs in the
-        ``2024 June-July Japan (Nishi-Nihon)`` album, all observed
-        missing their MP4 half from the manifest pre-fix.
+        ``D:\\Takeout-sample`` — 4 simple HEIC+MP4 pairs in one
+        album, all observed missing their MP4 half from the manifest pre-fix.
         """
         from scanner.walker import scan_sources
-        _write_jpeg(tmp_path / "IMG_2247.HEIC")
-        _write_mov(tmp_path / "IMG_2247.MP4")
+        _write_jpeg(tmp_path / "IMG_0101.HEIC")
+        _write_mov(tmp_path / "IMG_0101.MP4")
         records = scan_sources({"test": tmp_path})
         names = sorted(r.path.name for r in records)
-        assert names == ["IMG_2247.HEIC", "IMG_2247.MP4"], (
+        assert names == ["IMG_0101.HEIC", "IMG_0101.MP4"], (
             f"expected both halves of pair to appear; got {names}"
         )
 
@@ -356,24 +355,24 @@ class TestLivePhotoPairing:
         iteration order or record-survival differences.
         """
         from scanner.walker import scan_sources
-        _write_jpeg(tmp_path / "IMG_2247.HEIC")
-        _write_mov(tmp_path / "IMG_2247.MP4")
+        _write_jpeg(tmp_path / "IMG_0101.HEIC")
+        _write_mov(tmp_path / "IMG_0101.MP4")
         records = scan_sources({"test": tmp_path})
         heic = next(r for r in records if r.path.suffix == ".HEIC")
         mp4  = next(r for r in records if r.path.suffix == ".MP4")
-        assert tuple(p.name for p in heic.pair_cluster) == ("IMG_2247.MP4",)
-        assert tuple(p.name for p in mp4.pair_cluster)  == ("IMG_2247.HEIC",)
+        assert tuple(p.name for p in heic.pair_cluster) == ("IMG_0101.MP4",)
+        assert tuple(p.name for p in mp4.pair_cluster)  == ("IMG_0101.HEIC",)
 
     def test_unpaired_video_still_emits_record(self, tmp_path):
         """A video with no same-stem image partner (e.g. a standalone
-        recording, like ``IMG_2296.MOV`` in the production data set)
+        recording, like ``IMG_0102.MOV`` in the production data set)
         must still produce its own FileRecord with empty pair_cluster.
         """
         from scanner.walker import scan_sources
-        _write_mov(tmp_path / "IMG_2296.MOV")
+        _write_mov(tmp_path / "IMG_0102.MOV")
         records = scan_sources({"test": tmp_path})
         assert len(records) == 1
-        assert records[0].path.name == "IMG_2296.MOV"
+        assert records[0].path.name == "IMG_0102.MOV"
         assert records[0].pair_cluster == ()
 
     def test_takeout_numbered_pair_emits_both(self, tmp_path):
@@ -382,95 +381,95 @@ class TestLivePhotoPairing:
         side. Pre-#88 the MOV was silently dropped here too.
         """
         from scanner.walker import scan_sources
-        _write_jpeg(tmp_path / "IMG_9556(1).HEIC")
-        _write_mov(tmp_path / "IMG_9556(1).MOV")
+        _write_jpeg(tmp_path / "IMG_0107(1).HEIC")
+        _write_mov(tmp_path / "IMG_0107(1).MOV")
         records = scan_sources({"test": tmp_path})
         names = sorted(r.path.name for r in records)
-        assert names == ["IMG_9556(1).HEIC", "IMG_9556(1).MOV"]
+        assert names == ["IMG_0107(1).HEIC", "IMG_0107(1).MOV"]
 
     # ── Production-data edge cases ─────────────────────────────────────
 
     def test_dup_marker_clash_pairs_correctly(self, tmp_path):
-        """``IMG_1856.HEIC + IMG_1856.MP4 + IMG_1856(1).HEIC + IMG_1856(1).MP4``
+        """``IMG_0103.HEIC + IMG_0103.MP4 + IMG_0103(1).HEIC + IMG_0103(1).MP4``
         in the same directory must form TWO independent pairs, not one
         confused 4-member cluster.
 
-        Production case (``D:\\Takeout-0508\\Takeout\\Google 相簿\\2022 年的相片``):
+        Production case (``D:\\Takeout-sample\\Takeout\\Google 相簿\\2022 年的相片``):
         Google extracts the same Live Photo from two albums, adds
         ``(1)`` to disambiguate. Pre-#88 the walker matched on
-        ``clean_stem`` only — ``IMG_1856.HEIC`` could pair with
-        ``IMG_1856(1).MP4`` non-deterministically. Now pairing
+        ``clean_stem`` only — ``IMG_0103.HEIC`` could pair with
+        ``IMG_0103(1).MP4`` non-deterministically. Now pairing
         requires exact ``(clean_stem, number)`` match.
         """
         from scanner.walker import scan_sources
-        _write_jpeg(tmp_path / "IMG_1856.HEIC")
-        _write_mov(tmp_path / "IMG_1856.MP4")
-        _write_jpeg(tmp_path / "IMG_1856(1).HEIC")
-        _write_mov(tmp_path / "IMG_1856(1).MP4")
+        _write_jpeg(tmp_path / "IMG_0103.HEIC")
+        _write_mov(tmp_path / "IMG_0103.MP4")
+        _write_jpeg(tmp_path / "IMG_0103(1).HEIC")
+        _write_mov(tmp_path / "IMG_0103(1).MP4")
         records = scan_sources({"test": tmp_path})
 
         by_name = {r.path.name: r for r in records}
         # Unsuffixed pair: HEIC clusters only with the unsuffixed MP4
-        unsuf_heic_cluster = sorted(p.name for p in by_name["IMG_1856.HEIC"].pair_cluster)
-        assert unsuf_heic_cluster == ["IMG_1856.MP4"]
+        unsuf_heic_cluster = sorted(p.name for p in by_name["IMG_0103.HEIC"].pair_cluster)
+        assert unsuf_heic_cluster == ["IMG_0103.MP4"]
         # Suffixed pair: clusters only with the (1).MP4
-        suf_heic_cluster = sorted(p.name for p in by_name["IMG_1856(1).HEIC"].pair_cluster)
-        assert suf_heic_cluster == ["IMG_1856(1).MP4"]
+        suf_heic_cluster = sorted(p.name for p in by_name["IMG_0103(1).HEIC"].pair_cluster)
+        assert suf_heic_cluster == ["IMG_0103(1).MP4"]
         # And mirror the symmetric direction
-        assert sorted(p.name for p in by_name["IMG_1856.MP4"].pair_cluster) == ["IMG_1856.HEIC"]
-        assert sorted(p.name for p in by_name["IMG_1856(1).MP4"].pair_cluster) == ["IMG_1856(1).HEIC"]
+        assert sorted(p.name for p in by_name["IMG_0103.MP4"].pair_cluster) == ["IMG_0103.HEIC"]
+        assert sorted(p.name for p in by_name["IMG_0103(1).MP4"].pair_cluster) == ["IMG_0103(1).HEIC"]
 
     def test_image_plus_two_videos_clusters_all_three(self, tmp_path):
-        """``IMG_4278.HEIC + IMG_4278.MOV + IMG_4278.MP4`` is a single
+        """``IMG_0104.HEIC + IMG_0104.MOV + IMG_0104.MP4`` is a single
         Live Photo where Google Takeout transcoded the video to both
         formats. All three files must cluster together (downstream
         dedup will then group them under one group_id).
 
-        Production case (``D:\\Takeout-0508\\Takeout\\Google 相簿\\2023 年的相片``).
+        Production case (``D:\\Takeout-sample\\Takeout\\Google 相簿\\2023 年的相片``).
         """
         from scanner.walker import scan_sources
-        _write_jpeg(tmp_path / "IMG_4278.HEIC")
-        _write_mov(tmp_path / "IMG_4278.MOV")
-        _write_mov(tmp_path / "IMG_4278.MP4")
+        _write_jpeg(tmp_path / "IMG_0104.HEIC")
+        _write_mov(tmp_path / "IMG_0104.MOV")
+        _write_mov(tmp_path / "IMG_0104.MP4")
         records = scan_sources({"test": tmp_path})
 
         by_name = {r.path.name: r for r in records}
         # HEIC clusters with both videos
-        assert sorted(p.name for p in by_name["IMG_4278.HEIC"].pair_cluster) == [
-            "IMG_4278.MOV", "IMG_4278.MP4",
+        assert sorted(p.name for p in by_name["IMG_0104.HEIC"].pair_cluster) == [
+            "IMG_0104.MOV", "IMG_0104.MP4",
         ]
         # MOV clusters with HEIC and MP4
-        assert sorted(p.name for p in by_name["IMG_4278.MOV"].pair_cluster) == [
-            "IMG_4278.HEIC", "IMG_4278.MP4",
+        assert sorted(p.name for p in by_name["IMG_0104.MOV"].pair_cluster) == [
+            "IMG_0104.HEIC", "IMG_0104.MP4",
         ]
         # MP4 clusters with HEIC and MOV
-        assert sorted(p.name for p in by_name["IMG_4278.MP4"].pair_cluster) == [
-            "IMG_4278.HEIC", "IMG_4278.MOV",
+        assert sorted(p.name for p in by_name["IMG_0104.MP4"].pair_cluster) == [
+            "IMG_0104.HEIC", "IMG_0104.MOV",
         ]
 
     def test_image_plus_image_plus_video_clusters(self, tmp_path):
-        """``IMG_5332.HEIC + IMG_5332.jpg + IMG_5332.MP4`` — a Live
+        """``IMG_0105.HEIC + IMG_0105.jpg + IMG_0105.MP4`` — a Live
         Photo with an extra JPG variant of the image (e.g. extraction
         of a still from the live photo). All three same-exact-stem
         files cluster.
 
-        Production case (``D:\\Takeout-0508\\Takeout\\Google 相簿\\2023 年的相片``).
+        Production case (``D:\\Takeout-sample\\Takeout\\Google 相簿\\2023 年的相片``).
         """
         from scanner.walker import scan_sources
-        _write_jpeg(tmp_path / "IMG_5332.HEIC")
-        _write_jpeg(tmp_path / "IMG_5332.jpg")
-        _write_mov(tmp_path / "IMG_5332.MP4")
+        _write_jpeg(tmp_path / "IMG_0105.HEIC")
+        _write_jpeg(tmp_path / "IMG_0105.jpg")
+        _write_mov(tmp_path / "IMG_0105.MP4")
         records = scan_sources({"test": tmp_path})
 
         by_name = {r.path.name: r for r in records}
-        assert sorted(p.name for p in by_name["IMG_5332.HEIC"].pair_cluster) == [
-            "IMG_5332.MP4", "IMG_5332.jpg",
+        assert sorted(p.name for p in by_name["IMG_0105.HEIC"].pair_cluster) == [
+            "IMG_0105.MP4", "IMG_0105.jpg",
         ]
-        assert sorted(p.name for p in by_name["IMG_5332.jpg"].pair_cluster) == [
-            "IMG_5332.HEIC", "IMG_5332.MP4",
+        assert sorted(p.name for p in by_name["IMG_0105.jpg"].pair_cluster) == [
+            "IMG_0105.HEIC", "IMG_0105.MP4",
         ]
-        assert sorted(p.name for p in by_name["IMG_5332.MP4"].pair_cluster) == [
-            "IMG_5332.HEIC", "IMG_5332.jpg",
+        assert sorted(p.name for p in by_name["IMG_0105.MP4"].pair_cluster) == [
+            "IMG_0105.HEIC", "IMG_0105.jpg",
         ]
 
 
@@ -690,8 +689,8 @@ class TestWalkerSkipDirectories:
     ``$RECYCLE.BIN`` and ``System Volume Information`` must never be
     walked into.
 
-    Real-world regression: a user's scan against ``J:\\圖片`` walked
-    into ``J:\\圖片\\$RECYCLE.BIN`` and pulled the recycle bin's
+    Real-world regression: a user's scan against ``J:\\photo-library`` walked
+    into ``J:\\photo-library\\$RECYCLE.BIN`` and pulled the recycle bin's
     ``$Rxxxxxx.jpg`` files into the manifest. The later Execute Action
     delete then failed with ``WinError -2147024809`` (E_INVALIDARG)
     on every recycle-bin row, because ``send2trash`` correctly refuses
@@ -705,7 +704,7 @@ class TestWalkerSkipDirectories:
 
         recycle = tmp_path / "$RECYCLE.BIN"
         recycle.mkdir()
-        _write_jpeg(recycle / "$R0KXSFA.jpg")
+        _write_jpeg(recycle / "$RAAAAA5.jpg")
         _write_jpeg(tmp_path / "real_photo.jpg")
 
         records = scan_sources({"src": tmp_path})
@@ -738,7 +737,7 @@ class TestWalkerSkipDirectories:
         # Mixed-case variant — same semantics as the all-uppercase form.
         recycle = tmp_path / "$Recycle.Bin"
         recycle.mkdir()
-        _write_jpeg(recycle / "$R0U4AEF.jpg")
+        _write_jpeg(recycle / "$RAAAAA6.jpg")
         _write_jpeg(tmp_path / "real_photo.jpg")
 
         records = scan_sources({"src": tmp_path})
@@ -747,14 +746,14 @@ class TestWalkerSkipDirectories:
 
     def test_skips_nested_recycle_bin_subfolder(self, tmp_path):
         """Recycle bin can contain its own subdirectory tree (e.g.
-        ``$R6M1QOM\\Photos from 2016\\...``). Every descendant of a
+        ``$RAAAAA7\\Photos from 2016\\...``). Every descendant of a
         skip-directory ancestor must be excluded, not just direct
         children."""
         from scanner.walker import scan_sources
 
-        recycle = tmp_path / "$RECYCLE.BIN" / "$R6M1QOM" / "Photos from 2016"
+        recycle = tmp_path / "$RECYCLE.BIN" / "$RAAAAA7" / "Photos from 2016"
         recycle.mkdir(parents=True)
-        _write_jpeg(recycle / "IMAG0059.jpg")
+        _write_jpeg(recycle / "IMAG0001.jpg")
         _write_jpeg(tmp_path / "real_photo.jpg")
 
         records = scan_sources({"src": tmp_path})
@@ -769,7 +768,7 @@ class TestWalkerSkipDirectories:
 
         recycle = tmp_path / "$RECYCLE.BIN"
         recycle.mkdir()
-        _write_jpeg(recycle / "$R0KXSFA.jpg")
+        _write_jpeg(recycle / "$RAAAAA5.jpg")
         # Normal media folder alongside the recycle bin.
         normal = tmp_path / "DCIM"
         normal.mkdir()
@@ -848,7 +847,7 @@ class TestHasSkipDirectoryAncestor:
         from scanner.walker import has_skip_directory_ancestor
 
         assert has_skip_directory_ancestor(
-            r"J:\photos\$RECYCLE.BIN\$R0KXSFA.jpg"
+            r"J:\photos\$RECYCLE.BIN\$RAAAAA5.jpg"
         )
         assert has_skip_directory_ancestor(r"J:\photos\#recycle\a.jpg")
         assert not has_skip_directory_ancestor(r"J:\photos\2019\a.jpg")
@@ -889,7 +888,7 @@ class TestWin32UnsafeName:
     """
 
     @pytest.mark.parametrize("name", [
-        "E.J.",
+        "A.B.",
         "trailing space ",
         "tabchar\t",
         "dot.",
@@ -901,7 +900,7 @@ class TestWin32UnsafeName:
 
     @pytest.mark.parametrize("name", [
         "normal_folder",
-        "E.J",                    # the Win32-stripped form — no trailing dot
+        "A.B",                    # the Win32-stripped form — no trailing dot
         "photo.jpg",              # extension dot is mid-name, not trailing
         "name with internal spaces but ending letter",
         "trailing.tar.gz",
@@ -938,7 +937,7 @@ class TestWalkerWin32UnsafeWarning:
 
         # Real directory exists so scan_sources passes the existence check;
         # we mock the tree walk to inject the synthetic trailing-dot path.
-        fake_unsafe = tmp_path / "E.J."
+        fake_unsafe = tmp_path / "A.B."
 
         # Bridge loguru → caplog so pytest captures the warning.
         handler_id = logger.add(caplog.handler, format="{message}", level="WARNING")
@@ -958,7 +957,7 @@ class TestWalkerWin32UnsafeWarning:
             f"{[r.message for r in caplog.records]}"
         )
         # Warning must name the offending path so the user knows what to rename
-        assert "E.J." in warnings[0]
+        assert "A.B." in warnings[0]
 
     def test_warning_emitted_only_once_per_path(self, tmp_path, caplog):
         """If the walk yields the same unsafe path multiple times (a
