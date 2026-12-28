@@ -144,7 +144,7 @@ class RestoreResult(BaseModel):
     """Response for POST /api/restore."""
 
     restored: int
-    groups: list[Any]
+    groups: list[Any] | None
 
 
 class PruneResult(BaseModel):
@@ -152,7 +152,7 @@ class PruneResult(BaseModel):
 
     pruned: list[str]
     locked_skipped: list[str]
-    groups: list[Any]
+    groups: list[Any] | None
 
 
 class PruneCandidatesRequest(BaseModel):

@@ -690,7 +690,7 @@ def restore_to_review(
         groups = load_review(manifest_path)["groups"]
     except Exception as exc:
         logger.warning("Failed to reload groups after restore: {}", exc)
-        groups = []
+        groups = None  # as in execute_decisions
 
     return {"restored": restored, "groups": groups}
 
@@ -869,7 +869,7 @@ def prune_singletons(
         groups = review["groups"]
     except Exception as exc:
         logger.warning("Failed to reload groups after prune: {}", exc)
-        groups = []
+        groups = None  # as in execute_decisions
 
     # locked_skipped is always empty since #983: a locked singleton in scope is
     # either refused (409) or pruned and unlocked. Kept so PruneResult's shape

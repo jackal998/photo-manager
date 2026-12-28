@@ -742,9 +742,12 @@ class TestRemoveFromReview:
 
         monkeypatch.setattr(review_service, "load_review", _fails)
 
-        result = remove_from_review(str(manifest), [str(f)])
+        removed = remove_from_review(str(manifest), [str(f)])
+        restored = restore_to_review(str(manifest), [str(f)])
+        pruned = prune_singletons(str(manifest))
 
-        assert (result["removed"], result["groups"]) == (1, None)
+        assert (removed["removed"], restored["restored"], pruned["pruned"]) == (1, 1, [str(f)])
+        assert [answer["groups"] for answer in (removed, restored, pruned)] == [None, None, None]
 
     def test_removes_sets_ignored_outcome(self, tmp_path):
         files = _make_real_files(tmp_path, 2)
