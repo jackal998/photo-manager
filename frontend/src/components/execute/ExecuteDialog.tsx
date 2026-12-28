@@ -186,6 +186,16 @@ export function ExecuteDialog() {
     selectedPaths: [],
     anchorPath: null,
   });
+  // The dialog stays mounted while it is closed. It opens with nothing selected, so
+  // that no row from the last time goes with "Execute selected" (#966).
+  const [wasOpen, setWasOpen] = useState(executeOpen);
+  if (executeOpen !== wasOpen) {
+    setWasOpen(executeOpen);
+    if (executeOpen) {
+      setSelectedFilePath(null);
+      setSel({ selectedPaths: [], anchorPath: null });
+    }
+  }
   // Pre-execute confirmation gate (§5.5): whole groups, and files that do not simply go
   // to the Recycle Bin.
   const asking = useExecuteQuestion();
@@ -587,6 +597,9 @@ export function ExecuteDialog() {
           <ExecuteResultSummary
             missing={executeResult.missing}
             failed={executeResult.failed}
+            unwritten={executeResult.db_write_failed}
+            goneWithError={executeResult.gone_with_error}
+            isStopped={executeResult.stopped}
           />
         )}
         </div>

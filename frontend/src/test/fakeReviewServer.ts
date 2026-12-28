@@ -512,6 +512,7 @@ export class SavedList {
     const unwritten: string[] = [];
     for (const row of rows) {
       if (failed.has(row) || missing.includes(row)) continue;
+      if (row.decision === "delete" && unwritten.length > 0) continue; // it has stopped
       if (row.decision === "delete") this.deleted.push(row.path);
       if (row.decision === "delete" && this.cannotWrite.includes(row.path)) {
         unwritten.push(row.path);
@@ -528,6 +529,7 @@ export class SavedList {
       ignored: pathsOf("ignored"),
       missing: missing.map((row) => row.path),
       db_write_failed: unwritten,
+      stopped: unwritten.length > 0,
       log_path: null,
       groups: this.view(),
     };

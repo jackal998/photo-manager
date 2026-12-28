@@ -32,10 +32,10 @@ import {
   EXECUTE_ALL_DELETE_CONFIRM_YES,
   EXECUTE_TYPE_FILTER,
   EXECUTE_TREE,
+  EXECUTE_PREVIEW_IMAGE,
   EXECUTE_PREVIEW_PANE,
   EXECUTE_RESULT_MISSING,
   EXECUTE_RESULT_FAILED,
-  EXECUTE_RESULT_STAYED,
   SIMPLE_AWAY,
   SIMPLE_GONE_TICK,
   SIMPLE_NO_ROOM,
@@ -647,37 +647,6 @@ describe("ExecuteDialog", () => {
     expect(screen.queryByTestId(EXECUTE_RESULT_MISSING)).not.toBeInTheDocument();
   });
 
-  it("says why files stay for their bin, apart from those that could not be deleted", () => {
-    openDialog([MIXED_GROUP]);
-    useAppStore.setState((s) => ({
-      execute: {
-        ...s.execute,
-        executeResult: {
-          success_paths: [],
-          failed: [
-            ["/photos/large.mov", "no_room"],
-            ["/stick/a.jpg", "no_bin"],
-            ["/nas/b.jpg", "away"],
-            ["/photos/locked.mp4", "file is in use by another process"],
-          ],
-          ignored: [],
-          missing: [],
-          db_write_failed: [],
-          log_path: null,
-          groups: [],
-        },
-      },
-    }));
-    render(<ExecuteDialog />);
-    const stayed = screen.getByTestId(EXECUTE_RESULT_STAYED);
-    expect(stayed).toHaveTextContent("Not deleted: 3. They stay where they are and keep their mark.");
-    for (const text of ["did not fit", "/photos/large.mov", "no recycle bin", "/stick/a.jpg", "did not answer", "/nas/b.jpg"]) {
-      expect(stayed).toHaveTextContent(text);
-    }
-    expect(stayed).not.toHaveTextContent(/no_room|no_bin|away/);
-    expect(screen.getByTestId(EXECUTE_RESULT_FAILED)).not.toHaveTextContent("/stick/a.jpg");
-  });
-
   it("renders neither result section when executeResult is null", () => {
     act(() => {
       openDialog([MIXED_GROUP]);
@@ -859,7 +828,31 @@ describe("ExecuteDialog", () => {
   });
 
   // The dialog stays mounted (App renders it unconditionally), so its local
-  // highlight survives Cancel. Reopening via "Execute (only selected)" on a
+  // highlight would survive Cancel.
+  it("opens with no row selected and no preview, also when one was selected before (#966)", () => {
+    act(() => {
+      openDialog([MIXED_GROUP]);
+    });
+    render(<ExecuteDialog />);
+    const row = () => screen.getByTestId("execute-row-1-ref.jpg");
+    act(() => {
+      fireEvent.click(row());
+    });
+    expect(row()).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId(EXECUTE_PREVIEW_IMAGE)).toBeInTheDocument();
+    act(() => {
+      useAppStore.getState().closeExecuteDialog();
+    });
+
+    act(() => {
+      openDialog([MIXED_GROUP]);
+    });
+    expect(row()).toHaveAttribute("aria-selected", "false");
+    expect(screen.queryByTestId(EXECUTE_PREVIEW_IMAGE)).not.toBeInTheDocument();
+    expect(screen.getByTestId(EXECUTE_BTN_EXECUTE_SELECTED)).toBeDisabled();
+  });
+
+  // Reopening via "Execute (only selected)" on a
   // DIFFERENT group must not let that out-of-scope row ride along: it is not
   // in the tree, and the confirm gate sees an empty in-scope subset, so the
   // base code sent it with no prompt at all.

@@ -410,6 +410,7 @@ class _Clearing:
         self._ids: dict[str, int] = {}
         self._clips: dict[tuple, list[str]] = defaultdict(list)
         self._agreed: AgreedBins
+        self._is_cut = False  # by an error, before all had their turn
 
     def run(self, paths: set[str], for_good: set[str]) -> None:
         self._plan(paths, for_good)
@@ -427,6 +428,9 @@ class _Clearing:
             for batch in batches:
                 if batch and not self._progress.stop.is_set():
                     self._clear(batch)
+        except Exception:
+            self._is_cut = True
+            raise
         finally:
             if self._is_same_list():
                 happened = self._what_happened()
@@ -499,7 +503,10 @@ class _Clearing:
             service.ROW_NOT_RECORDED: NO_RECORD,
         }
         for path, reason in result["failed"]:
-            self._note(path, known.get(reason, NOT_ALLOWED))
+            if reason != service.ROW_STOPPED_HERE:
+                self._note(path, known.get(reason, NOT_ALLOWED))
+        if result["error"] is not None:  # nor may the next batch go
+            raise result["error"]
         self._take_marks_away([path for path in result["missing"] if self._reasons.get(path) == ALREADY_GONE])
 
     def _with_clips(self, path: str) -> list[str]:
@@ -583,7 +590,7 @@ class _Clearing:
         it. The rest is about this time only."""
         known = _FINAL | {DECIDED, NO_RECORD, AWAY, NO_ROOM, NO_BIN}
         left = Counter(reason if reason in known else NOT_ALLOWED for reason in self._reasons.values())
-        left[STOPPED] = len(self._going) - len(self._gone) - len(self._reasons)
+        left[INTERRUPTED if self._is_cut else STOPPED] = len(self._going) - len(self._gone) - len(self._reasons)
         # The user leaves out only drives without a bin. The rest waits for room in one, or for
         # its drive.
         left_drives = self._left_drives()
@@ -609,4 +616,4 @@ class _Clearing:
                 *self._before.get("refused", ()),
                 *(path for path, reason in self._reasons.items() if reason in _FINAL),
             ],
-        }
+        } | ({"interrupted": True} if self._is_cut else {})

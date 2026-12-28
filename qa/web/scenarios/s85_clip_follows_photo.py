@@ -5,7 +5,7 @@ live run settles is that a press on the photo alone reaches the clip in the list
 in one request, and that Execute then leaves no clip behind (R-REVIEW-7). The marks are
 read from the SQLite file after every press, not from the page.
 
-Fixture: a list file with three groups, written here. It is not scanned, because the
+Fixture: a list file with four groups, written here. It is not scanned, because the
 files of a Live Photo are joined by an identifier that only a camera writes. The files
 are made in a temp folder; Execute sends some of them to the recycle bin.
 
@@ -20,10 +20,14 @@ are made in a temp folder; Execute sends some of them to the recycle bin.
   3. "Keep best · delete rest" marks the other Live Photo with its clip.
   4. A locked clip: the question names it. "Unlocked only" marks the photo alone.
   5. Execute while another program holds the marked photo of group 2 open: that photo
-     stays, and so does its clip, and the dialog says why. Windows only: elsewhere an
-     open file can be deleted, so nothing is held open there.
+     stays, and so does its clip. The dialog lists the photo as not deleted and the
+     clip as kept, and says why. Windows only: elsewhere an open file can be deleted, so
+     nothing is held open there.
   6. Execute once more: the marked photos and clips are gone. The kept ones and the
      locked clip stay.
+  7. A photo with its only clip, and a copy of the photo in another folder. The photo and
+     the clip are marked, each by itself. Execute takes the photo and leaves the clip,
+     because the copy stays. The dialog lists it as kept, and lists nothing as failed.
 """
 from __future__ import annotations
 
@@ -51,7 +55,9 @@ from qa.web._pw import PWContext
 from qa.web.testid_constants import (
     CTX_SET_ACTION_REMOVE,
     EXECUTE_BTN_EXECUTE,
+    EXECUTE_DIALOG,
     EXECUTE_RESULT_FAILED,
+    EXECUTE_RESULT_KEPT,
     LOCK_CONFIRM_BTN_UNLOCKED_ONLY,
     LOCK_CONFIRM_DIALOG,
     MAIN_BULK_VERB_DELETE,
@@ -69,41 +75,50 @@ from scanner.manifest import write_manifest
 
 # Three groups of two Live Photos each: a0 with its clip is the best of group 1, and so on.
 _GROUPS = {1: "a", 2: "b", 3: "c"}
+# And group 4: d0 is a copy of the photo d1, in another folder and without a clip.
+_COPY = "copies/d0.jpg"
+
+
+def _files(group: int) -> list[tuple[str, int]]:
+    """The files of a group, each with its number: 0 is the best."""
+    if group == 4:
+        return [(_COPY, 0), ("d1.jpg", 1), ("d1.mov", 1)]
+    return [(f"{_GROUPS[group]}{number}{suffix}", number) for number in (0, 1) for suffix in (".jpg", ".mov")]
 
 
 def _make_list(folder: Path, db_path: str) -> None:
     rows = []
-    for group, letter in _GROUPS.items():
-        for number in (0, 1):
-            for suffix in (".jpg", ".mov"):
-                path = folder / f"{letter}{number}{suffix}"
-                is_clip, is_best = suffix == ".mov", number == 0
-                if is_clip:
-                    path.write_bytes(path.name.encode() * 512)  # Nothing plays it.
-                else:
-                    Image.new("RGB", (640, 480), (60 * group, 90 * number, 120)).save(path, "JPEG")
-                rows.append(
-                    ManifestRow(
-                        source_path=str(path),
-                        source_label="A",
-                        action="" if is_best or is_clip else "REVIEW_DUPLICATE",
-                        source_hash=path.name,
-                        phash=None,
-                        hamming_distance=None if is_best else 2,
-                        duplicate_of=None,
-                        reason="" if is_best or is_clip else SMALLER_COPY_REASON,  # so Keep best marks it
-                        file_size_bytes=path.stat().st_size,
-                        shot_date=f"2026-04-0{group}T10:00:00",
-                        mtime=f"2026-04-0{group}T10:00:00",
-                        group_id=f"group-{group}",
-                        pixel_width=None if is_clip else 640,
-                        pixel_height=None if is_clip else 480,
-                        score=None if is_clip else 0.9 - number / 10,
-                        match_confidence=None if is_best else "medium",
-                        content_identifier=f"SHOT-{path.stem.upper()}",
-                        similarity=None if is_clip else 100 if is_best else 96,
-                    )
+    (folder / _COPY).parent.mkdir()
+    for group in (*_GROUPS, 4):
+        for name, number in _files(group):
+            path = folder / name
+            is_clip, is_best = path.suffix == ".mov", number == 0
+            if is_clip:
+                path.write_bytes(path.name.encode() * 512)  # Nothing plays it.
+            else:
+                Image.new("RGB", (640, 480), (60 * group, 90 * number, 120)).save(path, "JPEG")
+            rows.append(
+                ManifestRow(
+                    source_path=str(path),
+                    source_label="A",
+                    action="" if is_best or is_clip else "REVIEW_DUPLICATE",
+                    source_hash=path.name,
+                    phash=None,
+                    hamming_distance=None if is_best else 2,
+                    duplicate_of=None,
+                    reason="" if is_best or is_clip else SMALLER_COPY_REASON,  # so Keep best marks it
+                    file_size_bytes=path.stat().st_size,
+                    shot_date=f"2026-04-0{group}T10:00:00",
+                    mtime=f"2026-04-0{group}T10:00:00",
+                    group_id=f"group-{group}",
+                    pixel_width=None if is_clip else 640,
+                    pixel_height=None if is_clip else 480,
+                    score=None if is_clip else 0.9 - number / 10,
+                    match_confidence=None if is_best else "medium",
+                    content_identifier="SHOT-D" if group == 4 else f"SHOT-{path.stem.upper()}",
+                    similarity=None if is_clip else 100 if is_best else 96,
                 )
+            )
     write_manifest(rows, Path(db_path))
 
 
@@ -215,7 +230,7 @@ def _locked_clip(page, db_path: str) -> None:
 def _execute(page, folder: Path) -> list[str]:
     with await_execute(page):
         page.get_by_test_id(EXECUTE_BTN_EXECUTE).click()
-    left = sorted(path.name for path in folder.iterdir() if path.suffix in (".jpg", ".mov"))
+    left = sorted(path.name for path in folder.glob("[abc]*") if path.suffix in (".jpg", ".mov"))
     print(f"probe_status: s85 files on disk after Execute = {left}")
     return left
 
@@ -228,8 +243,53 @@ def _execute_with_a_photo_in_use(page, folder: Path, db_path: str) -> None:
         "a0.jpg", "a0.mov", "b0.jpg", "b0.mov", "b1.jpg", "b1.mov", "c0.jpg", "c0.mov", "c1.mov",
     ], left
     assert _marked(db_path) == ["b1.jpg", "b1.mov"], "both stay in the list with their marks"
-    clip = page.get_by_test_id(EXECUTE_RESULT_FAILED).get_by_role("listitem").filter(has_text="b1.mov")
-    expect(clip).to_contain_text("A photo of this Live Photo stays")
+    failed = page.get_by_test_id(EXECUTE_RESULT_FAILED).get_by_role("listitem")
+    expect(failed).to_have_count(1)
+    expect(failed).to_contain_text("b1.jpg")
+    cut = failed.evaluate(_CUT_WORDS)
+    print(f"probe_status: s85 words of the reason that go over two lines = {cut}")
+    assert cut == [], "only a long path may break inside a word"
+    kept = page.get_by_test_id(EXECUTE_RESULT_KEPT).get_by_role("listitem")
+    expect(kept).to_have_count(1)
+    expect(kept).to_contain_text("b1.mov")
+    expect(page.get_by_test_id(EXECUTE_RESULT_KEPT)).to_contain_text("A photo of the same Live Photo stays")
+
+
+# The words after the path that do not fit on one line. Only a browser breaks lines.
+_CUT_WORDS = """line => {
+  const text = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+  const cut = [];
+  let isReason = false;
+  while (text.nextNode()) {
+    for (const word of text.currentNode.data.matchAll(/\\S+/g)) {
+      const range = document.createRange();
+      range.setStart(text.currentNode, word.index);
+      range.setEnd(text.currentNode, word.index + word[0].length);
+      const tops = new Set([...range.getClientRects()].map((box) => Math.round(box.top)));
+      if (isReason && tops.size > 1) cut.push(word[0]);
+      isReason ||= word[0] === "—";
+    }
+  }
+  return cut;
+}"""
+
+
+def _execute_leaves_the_last_clip(page, folder: Path, db_path: str) -> None:
+    """Step 7, on group 4."""
+    page.keyboard.press("Escape")
+    expect(page.get_by_test_id(EXECUTE_DIALOG)).to_have_count(0)
+    for name in ("d1.jpg", "d1.mov"):
+        set_row_decision(page, row_decision_testid("4", name), "Delete")
+    assert _marked(db_path) == ["d1.jpg", "d1.mov"]
+    open_execute_dialog(page)
+    _execute(page, folder)
+    assert sorted(path.name for path in folder.rglob("d*.*")) == ["d0.jpg", "d1.mov"]
+    kept = page.get_by_test_id(EXECUTE_RESULT_KEPT).get_by_role("listitem")
+    expect(kept).to_have_count(1)
+    expect(kept).to_contain_text("d1.mov")
+    expect(page.get_by_test_id(EXECUTE_RESULT_KEPT)).to_contain_text("A photo of the same Live Photo stays")
+    assert kept.evaluate("line => line.scrollWidth <= line.clientWidth"), "the path runs out of the box"
+    expect(page.get_by_test_id(EXECUTE_RESULT_FAILED)).to_have_count(0)
 
 
 def run(*, base_url: str) -> None:
@@ -264,5 +324,6 @@ def run(*, base_url: str) -> None:
             assert left == [
                 "a0.jpg", "a0.mov", "b0.jpg", "b0.mov", "c0.jpg", "c0.mov", "c1.mov",
             ], left
+            _execute_leaves_the_last_clip(page, folder, db_path)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)

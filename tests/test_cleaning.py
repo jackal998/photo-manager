@@ -583,7 +583,9 @@ def test_what_the_user_says_during_the_clearing_counts(make, monkeypatch, say, h
 
     last = shelf.clear(look=look, for_good=["y"])
     assert "y.jpg" in shelf.on_disk()
-    assert (last["files"], last["left"]) == (1, {"decided": 1})
+    # "Keep all" is about the group, so also about b.jpg, which had its turn just then.
+    both = say is _keep_group
+    assert (last["files"], last["left"]) == ((0, {"decided": 2}) if both else (1, {"decided": 1}))
 
 
 @pytest.mark.parametrize("say", [
@@ -715,6 +717,52 @@ def test_what_went_before_an_error_is_written_down(make, monkeypatch):
     assert (last["files"], last["bytes"]) == (1, 50)
 
 
+def test_after_an_error_each_file_that_stays_has_its_own_reason(make, monkeypatch, bin_folder):
+    """Nobody has pressed Stop, and the first file was in use before the error came."""
+    shelf = make(dict.fromkeys(("b.jpg", "c.jpg", "d.jpg", "e.jpg"), ("a.jpg", SAME_FILE)))
+
+    def trash(path):
+        if path.endswith("b.jpg"):
+            raise OSError("in use")
+        shutil.move(path, bin_folder)
+
+    monkeypatch.setattr(delete_service, "send2trash", trash)
+
+    def look(pair):
+        if pair.copy.file_path.endswith("d.jpg"):
+            raise OSError("disk I/O error")
+        return None
+
+    with pytest.raises(OSError, match="disk I/O error"):
+        shelf.clear(look=look)
+    last = cleaning.overview(shelf.list)["last"]
+    assert (last["files"], last["left"]) == (1, {"not_allowed": 1, "interrupted": 2})
+    assert last["interrupted"]
+
+
+def test_every_file_is_in_one_number_after_an_error_with_a_drive_that_is_over(make, monkeypatch):
+    """Catches: the page says that 2 files went and 3 stay, when there were 7."""
+    names = ("X0.jpg", "X1.jpg", "X2.jpg", "Y0.jpg", "Y1.jpg", "Y2.jpg", "Z0.jpg")
+    shelf = make(dict.fromkeys(names, ("a.jpg", SAME_FILE)))
+    bins = {"X": DriveBin(NAS_BIN), "Y": DriveBin(BIN), "Z": DriveBin(AWAY)}
+    monkeypatch.setattr(cleaning, "drive_of", lambda path: Path(path).name[0])
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: bins[drive])
+
+    def look(pair):
+        name = Path(pair.copy.file_path).name
+        if name == "X1.jpg":
+            bins["X"] = DriveBin(GONE)
+        if name == "Y1.jpg":
+            raise OSError("disk I/O error")
+
+    with pytest.raises(OSError, match="disk I/O error"):
+        shelf.clear(*names[:-1], look=look)
+    last = cleaning.overview(shelf.list)["last"]
+    assert (last["files"], last["left"]) == (2, {"no_bin": 2, "interrupted": 2, "away": 1})
+    assert last["files"] + sum(last["left"].values()) + sum(last["left_drives"].values()) == len(names)
+    assert shelf.on_disk() == {"a.jpg", "X1.jpg", "X2.jpg", "Y1.jpg", "Y2.jpg", "Z0.jpg"}
+
+
 def test_what_cannot_come_back_goes_last_or_not_at_all(make, monkeypatch):
     copies = {f"{drive}{n}.jpg": ("a.jpg", SAME_FILE) for n in range(2) for drive in "XY"}
     shelf = make(copies)
@@ -735,7 +783,7 @@ def test_what_cannot_come_back_goes_last_or_not_at_all(make, monkeypatch):
 
 def test_a_drive_that_does_not_answer_keeps_its_copies_also_when_it_is_named(make, monkeypatch):
     """Catches: a NAS that sleeps is taken for a drive without a bin, and one tick deletes for good."""
-    shelf = make({name: ("a.jpg", SAME_FILE) for name in ("X0.jpg", "Y0.jpg", "Y1.jpg")})
+    shelf = make(dict.fromkeys(("X0.jpg", "Y0.jpg", "Y1.jpg"), ("a.jpg", SAME_FILE)))
     monkeypatch.setattr(cleaning, "drive_of", lambda path: Path(path).name[0])
     monkeypatch.setattr(deleted_places, "_PATIENCE_S", 0.2)
     monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: time.sleep(1) if drive == "Y" else DriveBin(BIN))

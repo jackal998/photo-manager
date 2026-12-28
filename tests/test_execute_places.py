@@ -6,8 +6,10 @@ A folder stands for a drive here: "D", "NAS" and "STICK" below the folder of the
 
 from __future__ import annotations
 
+from contextlib import closing
 from pathlib import Path
 import shutil
+import sqlite3
 import time
 
 from fastapi.testclient import TestClient
@@ -304,3 +306,40 @@ def test_the_place_is_looked_at_after_all_else(drives, monkeypatch):
 
     monkeypatch.setattr(DeletedFiles, "is_written", slow)
     assert drives.execute() == {"NAS/1.jpg": "no_bin"}
+
+
+def test_a_file_that_is_locked_while_it_is_written_down_takes_no_room_in_the_bin(drives, monkeypatch):
+    """Catches: the bin has room for one file, the locked one is counted in, and the other stays."""
+    from core.app_service.deleted_files import DeletedFiles
+    drives.write("D/1.jpg", "D/2.jpg")
+    # At the start there is room for both. Then another program takes the room of one.
+    drives.bins["D"] = DriveBin(BIN, 110)
+    really = DeletedFiles.is_written
+
+    def slow(self, path):
+        if path.endswith("1.jpg"):
+            (drives.bin / "by another program").write_bytes(b"x" * 50)
+            with closing(sqlite3.connect(drives.path)) as conn, conn:
+                conn.execute("UPDATE migration_manifest SET is_locked = 1 WHERE source_path = ?", (path,))
+        return really(self, path)
+
+    monkeypatch.setattr(DeletedFiles, "is_written", slow)
+    assert drives.execute() == {"D/1.jpg": "locked_meanwhile"}
+    assert drives.on_disk() == {"D/kept.jpg", "D/1.jpg"}
+
+
+def test_an_error_in_the_look_at_the_drives_stops_execute(drives, monkeypatch):
+    """Before the first file nothing goes; in the middle, nothing more."""
+    def broken(names):
+        raise RuntimeError("can't start new thread")
+
+    drives.write("D/1.jpg", "D/2.jpg", "D/3.jpg")
+    with monkeypatch.context() as at_the_start:
+        at_the_start.setattr(execute_places, "drive_bins", broken)
+        with pytest.raises(RuntimeError, match="new thread"):
+            drives.execute()
+    assert len(drives.on_disk()) == 4
+
+    drives.when_gone("1.jpg", lambda: monkeypatch.setattr(bin_room, "drive_bins", broken))
+    assert drives.execute() == {"D/2.jpg": "stopped_in_doubt"}
+    assert drives.on_disk() == {"D/kept.jpg", "D/2.jpg", "D/3.jpg"}

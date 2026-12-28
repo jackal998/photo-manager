@@ -372,7 +372,9 @@ listing every row that carries a decision, with a preview pane beside it.
   - **Keep** → left in review; no manifest state written (the `outcome` column records `deleted` / `ignored` only)
   - Files that no longer exist on disk, and files the OS refused to delete, are
     listed back in the dialog under **Files Not Found** and **Files Failed to
-    Delete** — the latter with a decoded reason per path.
+    Delete** — the latter with a decoded reason per path. Files that stay on
+    purpose, for example because you locked them while it ran or because the
+    Recycle Bin has no room for them, are listed under **Files Kept**.
 
 All decision changes are batch-persisted to SQLite in a single transaction
 immediately before execution.
