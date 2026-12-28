@@ -165,9 +165,10 @@ describe("the room in the Recycle Bin", () => {
 
   it("looks until Windows is done with emptying the bin", async () => {
     vi.useFakeTimers();
+    // "a.jpg" has 1000 bytes. Twice the same answer does not mean that Windows is done.
     useSimple.setState({ result: overview([pair("a.jpg")], { drives: D }), isAsking: true, rooms: { "D:": 0 } });
     const before = api.getBinRoom.mock.calls.length;
-    for (const room of [2000, 4900, 4900]) api.getBinRoom.mockResolvedValueOnce({ "D:": room });
+    for (const room of [0, 0, 4900]) api.getBinRoom.mockResolvedValueOnce({ "D:": room });
     const followed = state().followBins();
     await vi.runAllTimersAsync();
     await followed;

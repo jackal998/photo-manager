@@ -11,7 +11,7 @@ import type { TextKey } from "@/lib/simple/english";
 import { homeOf } from "@/lib/simple/numbers";
 import { choiceOf, firstChoice, outerPlaces } from "@/lib/simple/places";
 import { newSearch, noteStage, type SearchProgress } from "@/lib/simple/progress";
-import type { Agreed, Rooms } from "@/lib/simple/question";
+import { questionOf, type Agreed, type Rooms } from "@/lib/simple/question";
 import type { ChosenPlaces, Clearing, Kind, Overview, Pair, Places } from "@/lib/simple/types";
 import { CONNECTION_LOST_MSG } from "@/hooks/useScanSSE";
 import { useAppStore } from "./useAppStore";
@@ -35,6 +35,8 @@ export interface Note {
 
 const POLL_MS = 400;
 const BIN_POLL_MS = 2000;
+/** To confirm "Empty Recycle Bin", and for Windows to do it. */
+const BIN_POLLS = 45;
 /** The app answers again within seconds, or it is not there any more. */
 const POLLS_WITHOUT_ANSWER = 25;
 
@@ -76,7 +78,7 @@ interface SimpleState {
   ask(isAsking: boolean): void;
   /** Look into the Recycle Bins before the question. */
   lookAtBins(): Promise<void>;
-  /** The same when the user is back from emptying one, until Windows is done with that. */
+  /** The same when the user is back from emptying one: for a while, or until everything fits. */
   followBins(): Promise<void>;
   clear(agreed: Agreed): Promise<void>;
   stopClearing(): void;
@@ -109,6 +111,7 @@ export const useSimple = create<SimpleState>()((set, get) => {
   let answers = 0;
   let notSaved = 0;
   let looks = 0;
+  let follows = 0;
   let readingPlaces: Promise<void> | null = null;
 
   /** The list of the full screen, when its scan looked for copies; otherwise the own one. */
@@ -373,12 +376,16 @@ export const useSimple = create<SimpleState>()((set, get) => {
     },
 
     async followBins() {
-      for (;;) {
-        const before = JSON.stringify(get().rooms);
+      follows += 1;
+      const follow = follows;
+      for (let at = 0; at < BIN_POLLS; at += 1) {
         await get().lookAtBins();
-        if (!get().isAsking || JSON.stringify(get().rooms) === before) return;
+        const { isAsking, result, rooms } = get();
+        if (!isAsking || result === null || follow !== follows) return;
+        const { waiting, unknown } = questionOf(result, rooms ?? {});
+        if (waiting.length + unknown.length === 0) return;
         await wait(BIN_POLL_MS);
-        if (!get().isAsking) return;
+        if (!get().isAsking || follow !== follows) return;
       }
     },
 

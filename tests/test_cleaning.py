@@ -715,6 +715,23 @@ def test_what_has_no_room_stays_and_goes_once_the_bin_is_empty(make, small_bin):
     assert [place["bytes"] for place in last["places"].values()] == [50], "what the user has emptied is not in the bin"
 
 
+def test_a_larger_bin_is_told_right_at_the_end(make, small_bin, monkeypatch):
+    """Catches: the page hides that files are in the bin, as it goes by the size of the first time."""
+    shelf = make(THREE)
+    shelf.clear("0.jpg", "1.jpg")
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(BIN, 1000))
+    last = shelf.clear("2.jpg")
+    assert [(place["bytes"], place["size"]) for place in last["places"].values()] == [(150, 990)]
+
+
+def test_the_end_is_written_down_before_the_bin_is_asked_again(make, small_bin, monkeypatch):
+    """Catches: the app is closed while a bin does not answer, and nobody knows what happened."""
+    shelf, seen = make(THREE), []
+    monkeypatch.setattr(cleaning, "bins_used", lambda drives: seen.append(copies_facts.read_cleared(shelf.list)) or {})
+    shelf.clear("0.jpg")
+    assert seen[0]["files"] == 1
+
+
 @pytest.mark.parametrize("change", ["another program", "the bin is off"])
 def test_a_bin_that_fills_up_meanwhile_ends_the_clearing(make, small_bin, monkeypatch, change):
     """Catches: the first files of this clearing are gone for good, though the page says they can come back."""

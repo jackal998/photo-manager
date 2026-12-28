@@ -98,10 +98,14 @@ def bin_rooms(drives: list[str]) -> dict[str, int | None]:
     how much is in it. Without a disk that has no bin (any more) or one of unknown size."""
     bins = drive_bins(drives)
     known = [drive for drive in drives if bins[drive].kind == BIN and bins[drive].holds is not None]
-    used = dict(zip(known, ask_all(bin_used, known, lambda drive: None, _BIN_PATIENCE_S), strict=True))
+    used = bins_used(known, _BIN_PATIENCE_S)
     return {
         drive: None if (taken := used[drive]) is None else max(0, (bins[drive].holds or 0) - taken) for drive in known
     }
+
+
+def bins_used(drives: list[str], patience: float | None = None) -> dict[str, int | None]:
+    return dict(zip(drives, ask_all(bin_used, drives, lambda drive: None, patience), strict=True))
 
 
 class _BinInfo(ctypes.Structure):  # SHQUERYRBINFO

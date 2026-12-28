@@ -32,7 +32,7 @@ from infrastructure.copies_facts import (
     write_cleared,
     write_kept,
 )
-from infrastructure.deleted_places import BIN, GONE, DriveBin, bin_rooms, drive_bins, drive_of
+from infrastructure.deleted_places import BIN, GONE, DriveBin, bins_used, drive_bins, drive_of
 from infrastructure.list_settings import DEFAULT_GROUPING
 from infrastructure.manifest_repository import DecisionWrite, ManifestRepository
 from scanner.hasher import compute_sha256
@@ -359,6 +359,16 @@ def clear(
         progress.is_running = False
 
 
+def _without_what_was_emptied(places: dict[str, dict[str, Any]]) -> bool:
+    """Corrects what is said to be in the bins: the user may have emptied one between two times.
+    False when nothing is to correct. Asked last: a bin that does not answer takes seconds."""
+    before = {drive: place["bytes"] for drive, place in places.items() if place["kind"] == BIN and place["size"] is not None}
+    for drive, used in bins_used(list(before)).items():
+        if used is not None:
+            places[drive]["bytes"] = min(before[drive], used)
+    return any(places[drive]["bytes"] != size for drive, size in before.items())
+
+
 class _Clearing:
     """One run of :func:`clear`. It writes no delete mark: one that outlives the run would
     be carried out by the next Execute, which does not look at the file that stays."""
@@ -398,7 +408,10 @@ class _Clearing:
                     self._clear(batch)
         finally:
             if self._is_same_list():
-                write_cleared(self._list_path, self._what_happened())
+                happened = self._what_happened()
+                write_cleared(self._list_path, happened)
+                if _without_what_was_emptied(happened["places"]) and self._is_same_list():
+                    write_cleared(self._list_path, happened)
         if not self._is_same_list():
             raise ValueError(LIST_CHANGED)
 
@@ -562,11 +575,7 @@ class _Clearing:
             found = self._bins[drive]
             place = places.setdefault(drive, {"kind": found.kind, "size": found.holds, "bytes": 0})
             place["bytes"] += _size(self._going[path].copy)
-        # The user may have emptied the bin since the first time: then less of it is there.
-        in_bins = [drive for drive, place in places.items() if place["kind"] == BIN and place["size"] is not None]
-        for drive, room in bin_rooms(in_bins).items():
-            if room is not None:
-                places[drive]["bytes"] = min(places[drive]["bytes"], max(0, places[drive]["size"] - room))
+            place["size"] = found.holds  # the user may have made the bin larger
         return {
             "files": len(self._gone),
             "bytes": sum(_size(self._going[path].copy) for path in self._gone),
