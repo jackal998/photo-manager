@@ -13,6 +13,7 @@ from PIL import Image
 import pytest
 
 from scripts.library_trial import page, simulate, traces
+from scripts.library_trial.places import Places
 from scripts.library_trial.search import Answer, Clue, Library
 from scripts.library_trial.when import When, split_time
 
@@ -163,6 +164,21 @@ def test_the_page_groups_photos_of_one_moment_and_refuses_other_hosts(tmp_path, 
         assert client.post("/api/search", json={}, headers={"Origin": "http://elsewhere.example"}).status_code == 403
 
 
+def test_the_page_says_how_many_are_from_a_place_and_marks_those_nobody_can_tell(tmp_path, world):
+    library = _library_of_places(world, [(0, "w", None), (1, "t", None), (0, "", None)])
+
+    class Model:
+        def sentence(self, _text):
+            return np.eye(4, dtype=np.float32)[0]
+
+    with closing(traces.open_store(tmp_path, "colours")) as db:
+        ask = TestClient(page.build(tmp_path, db, library, Model())).post
+        bound = ask("/api/search", json={"text": "日本的風景"}).json()
+        free = ask("/api/search", json={"text": "日本的風景", "places": {"日本": False}}).json()
+    assert (bound["places"], bound["left"], bound["lost"]) == ([{"name": "日本", "strict": True, "inside": 1}], 2, [3])
+    assert (free["places"][0]["strict"], free["left"], free["lost"]) == (False, 3, [])
+
+
 TODAY = date(2026, 3, 4)  # a Wednesday
 
 
@@ -209,7 +225,7 @@ def test_recent_brings_the_last_times_a_thing_happened_and_not_whatever_is_new()
             day = (photo - 1) // 4 + 1
             vector = (dinner if day % 10 == 5 else other[day % 40]) + 0.5 * dice.normal(size=width)
             taken = None if day == 15 else f"2020-{1 + day // 28:02}-{1 + day % 28:02}T12:00:00"
-            db.execute("INSERT INTO photo VALUES (?, ?, ?, ?, 'all')",
+            db.execute("INSERT INTO photo (id, path, taken, colours, state) VALUES (?, ?, ?, ?, 'all')",
                        (photo, f"{photo}.jpg", taken, np.ones(12, np.float32).tobytes()))
             db.execute("INSERT INTO trace VALUES (?, 0, 0, ?)", (photo, traces._packed(vector / np.linalg.norm(vector))))
         library = Library(db, width)
@@ -253,7 +269,7 @@ def _library_of_kinds():
     with closing(sqlite3.connect(":memory:")) as db:
         db.executescript(traces._SCHEMA)
         for photo, vector in enumerate(vectors, 1):
-            db.execute("INSERT INTO photo VALUES (?, ?, NULL, ?, 'all')",
+            db.execute("INSERT INTO photo (id, path, taken, colours, state) VALUES (?, ?, NULL, ?, 'all')",
                        (photo, f"{photo}.jpg", np.ones(12, np.float32).tobytes()))
             db.execute("INSERT INTO trace VALUES (?, 0, 0, ?)",
                        (photo, traces._packed(vector / np.linalg.norm(vector))))
@@ -338,7 +354,7 @@ def test_the_simulated_user_finds_sets_that_people_described_alike(tmp_path):
         for photo in range(1, 241):
             kind = photo % len(words)
             vector = looks[kind] + 0.7 * dice.normal(size=32)
-            db.execute("INSERT INTO photo VALUES (?, ?, NULL, ?, 'all')",
+            db.execute("INSERT INTO photo (id, path, taken, colours, state) VALUES (?, ?, NULL, ?, 'all')",
                        (photo, f"P{photo}.jpg", np.ones(12, np.float32).tobytes()))
             db.execute("INSERT INTO trace VALUES (?, 0, 0, ?)", (photo, traces._packed(vector / np.linalg.norm(vector))))
             lines.append(json.dumps({"image/key": f"p{photo}", "zh": {"caption": [f"一个{words[kind]}的"]},
@@ -353,3 +369,118 @@ def test_the_simulated_user_finds_sets_that_people_described_alike(tmp_path):
     shares = np.array([simulate.play(library, one, lambda _: np.zeros(32, np.float32), 0.35) for one in small])
     assert shares[:, 0].mean() < 0.3
     assert shares[:, -1].mean() > 0.6
+
+
+@pytest.fixture(name="world", scope="module")
+def _world():
+    return Places()
+
+
+def _anywhere(_place):
+    return True
+
+
+@pytest.mark.parametrize("clue, words, bound", [
+    ("和歌山", "", ["和歌山"]), ("住日本", "住", ["日本"]), ("日本的風景", "風景", ["日本"]), ("在花蓮拍的海", "海", ["花蓮"]),
+    ("東京 夜景", "夜景", ["東京"]), ("韓國首爾", "", ["韓國", "首爾"]), ("冲绳", "", ["冲绳"]), ("food in Osaka", "food", ["Osaka"]),
+    ("日本料理", "日本料理", []), ("大阪燒", "大阪燒", []), ("高山", "高山", []), ("a nice view", "a nice view", []), ("實驗", "實驗", []),
+])
+def test_a_place_binds_only_when_it_is_large_and_spoken_of_as_a_place(world, clue, words, bound):
+    left, found = world.named(clue, _anywhere)
+    assert (left, [place.name for place in found if place.strict]) == (words, bound)
+
+
+def test_the_user_decides_whether_a_place_binds(world):
+    assert world.named("日本料理", _anywhere, {"日本": True})[0] == "料理"
+    words, found = world.named("日本的風景", _anywhere, {"日本": False})
+    assert (words, found[0].strict) == ("日本的風景", False)
+
+
+def test_a_name_of_a_place_where_no_photo_was_taken_is_an_ordinary_word(world):
+    assert world.named("萬博", lambda _: False) == ("萬博", [])
+
+
+# Wakayama, Osaka, Taipei, Hualien.
+SPOTS = {"w": (34.23, 135.17), "o": (34.69, 135.50), "t": (25.04, 121.56), "h": (23.98, 121.61)}
+
+
+def _library_of_places(world, photos):
+    """``photos``: what it shows (0 or 1), where, when."""
+    looks = np.eye(4, dtype=np.float32)
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript(traces._SCHEMA)
+        for photo, (look, where, taken) in enumerate(photos, 1):
+            spot = ",".join(map(str, SPOTS[where])) if where else ""
+            db.execute("INSERT INTO photo VALUES (?, ?, ?, ?, 'all', ?)",
+                       (photo, f"/x/{photo}.jpg", taken, np.ones(12, np.float32).tobytes(), spot))
+            db.execute("INSERT INTO trace VALUES (?, 0, 0, ?)", (photo, traces._packed(looks[look])))
+        return Library(db, 4, world)
+
+
+def test_scenery_of_japan_never_shows_a_photo_that_was_taken_in_taiwan(world):
+    library = _library_of_places(world, [
+        (0, "w", "2020-01-01T10:00:00"), (0, "t", "2020-02-01T10:00:00"), (1, "o", "2020-03-01T10:00:00"),
+        (0, "", "2020-04-01T10:00:00"),  # nobody knows where: allowed, but after those that are surely there
+        (0, "", "2020-02-01T10:30:00"),  # half an hour after the one in Taipei
+        (0, "", None)])
+    look = np.eye(4, dtype=np.float32)[0]
+    words, places = world.named("日本的風景", lambda place: library.taken_in(place)[0].any())
+    ranked = library.rank(Clue([look], [words], places=[(places[0], np.eye(4, dtype=np.float32)[2])]))
+    assert ranked[0] == 1
+    assert set(ranked) == {1, 3, 4, 6}
+    # As a kind of food it may be from anywhere, those from there first.
+    _, places = world.named("日本料理", lambda place: library.taken_in(place)[0].any())
+    ranked = library.rank(Clue([look], places=[(places[0], look)]))
+    assert (ranked[0], set(ranked)) == (1, {1, 2, 3, 4, 5, 6})
+
+
+def test_two_places_mean_either_unless_one_lies_in_the_other(world):
+    library = _library_of_places(world, [(0, where, None) for where in "woth"])
+    for clue, right in (("日本 台灣", {1, 2, 3, 4}), ("日本大阪", {2}), ("和歌山 花蓮", {1, 4})):
+        _, places = world.named(clue, lambda place: library.taken_in(place)[0].any())
+        look = np.eye(4, dtype=np.float32)[0]
+        assert set(library.rank(Clue([look], places=[(place, look) for place in places]))) == right
+
+
+def test_a_region_and_a_town_are_told_from_the_photos_before_and_after(world):
+    library = _library_of_places(world, [
+        (0, "o", "2020-01-01T08:00:00"), (0, "", "2020-01-01T13:00:00"), (0, "w", "2020-01-01T18:00:00"),
+        (0, "", "2020-01-09T13:00:00")])
+    japan, wakayama = (world.named(name, _anywhere)[1][0] for name in ("日本", "和歌山"))
+    # Between Osaka and Wakayama: surely Japan, and nobody knows which of the two.
+    assert library.taken_in(japan)[0].tolist() == [True, True, True, False]
+    inside, elsewhere = library.taken_in(wakayama)
+    assert (inside.tolist(), elsewhere.tolist()) == ([False, False, True, False], [True, False, False, False])
+
+
+def test_the_check_of_places_does_not_look_at_the_answer(world):
+    # Two trips of a day, eight photos each, and one photo in Taipei in the middle of the second.
+    trips = [(0, "w", f"2020-01-01T{hour:02}:00:00") for hour in range(0, 24, 3)]
+    trips += [(0, "t" if hour == 12 else "o", f"2020-03-01T{hour:02}:00:00") for hour in range(0, 24, 3)]
+    facts = _library_of_places(world, trips).spots()
+    assert facts["with a coordinate"] == 16
+    assert 0.8 < facts["told country right"] < 1
+    # One photo alone tells nothing.
+    assert _library_of_places(world, trips[:1]).spots()["told country right"] == 0
+
+
+def test_coordinates_are_read_from_the_head_and_only_where_the_list_has_one(tmp_path, photos):
+    exif = Image.Exif()
+    exif.get_ifd(0x8825).update({1: "S", 2: (33.0, 52.0, 10.0), 3: "E", 4: (151.0, 12.0, 30.0)})
+    for name in ("south.jpg", "unlisted.jpg"):
+        Image.new("RGB", (80, 60), RED).save(photos / name, exif=exif)
+    # A raw photo begins as a TIFF, with the same block at its very start.
+    (photos / "south.dng").write_bytes(exif.tobytes().removeprefix(b"Exif\0\0"))
+    assert traces.spot_of((1, str(photos / "south.jpg"))) == "-33.86944,151.20833"
+    assert traces.spot_of((1, str(photos / "a.jpg"))) == ""
+    assert traces.spot_of((1, str(photos / "gone.jpg"))) is None
+    listed = tmp_path / "list.sqlite"
+    with closing(sqlite3.connect(listed)) as db, db:
+        db.execute("CREATE TABLE migration_manifest (source_path, gps_present)")
+        db.executemany("INSERT INTO migration_manifest VALUES (?, ?)",
+                       [(str(photos / "south.jpg"), 1), (str(photos / "south.dng"), 1), (str(photos / "unlisted.jpg"), 0)])
+    with closing(traces.open_store(tmp_path / "store", "colours")) as db:
+        traces.add(db, traces.files_of(photos))
+        traces.read_spots(db, listed)
+        spots = {path.replace("\\", "/").rsplit("/", 1)[-1]: spot for path, spot in db.execute("SELECT path, spot FROM photo")}
+    assert (spots["south.jpg"], spots["south.dng"], spots["unlisted.jpg"], spots["a.jpg"]) == ("-33.86944,151.20833",) * 2 + ("", "")

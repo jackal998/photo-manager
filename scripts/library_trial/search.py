@@ -8,12 +8,14 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date
 import os
 import re
 import sqlite3
 
 import numpy as np
 
+from scripts.library_trial.places import Place, Places, between, on_ball
 from scripts.library_trial.traces import COLOURS
 from scripts.library_trial.when import Span
 
@@ -26,6 +28,10 @@ _SAME_SLOPE, _SAME_START = 10.8, -6.9
 _NEAREST = 8.0
 _SLIP = 0.1  # so often the user picks something else than the nearest
 _NAME = 5.0
+# A photo of an unknown place comes after those that are known to be there, unless it looks the part.
+_UNKNOWN_PLACE, _MAYBE_PLACE = -4.0, 2.0
+# In days: one photo this near in time tells the place; one before and one after may be further away.
+_NEAR, _FAR = 1 / 12, 1.0
 # How likely a photo fits a clue, from how far it stands out. Only for "recent", where it is weighed
 # against how many newer days fit as well.
 _FIT_SLOPE, _FIT_START = 1.14, -4.9
@@ -53,20 +59,33 @@ class Clue:
     newest: bool = False
     answers: Sequence[Answer] = ()
     colour: str = ""
+    # Each with the vector of its name, for photos of an unknown place.
+    places: Sequence[tuple[Place, np.ndarray]] = ()
 
 
 class Library:
     """All traces in memory, so that a clue is compared with every one of them."""
 
-    def __init__(self, db: sqlite3.Connection, width: int) -> None:
+    def __init__(self, db: sqlite3.Connection, width: int, places: Places | None = None) -> None:
         rows = db.execute(
-            "SELECT id, colours, path, taken FROM photo WHERE state IN ('whole', 'all') ORDER BY id"
+            "SELECT id, colours, path, taken, spot FROM photo WHERE state IN ('whole', 'all') ORDER BY id"
         ).fetchall()
         self.ids = np.array([row[0] for row in rows], np.int64)
         self._row_of = {photo: row for row, photo in enumerate(self.ids.tolist())}
         self._colours = np.array([np.frombuffer(row[1], np.float32) for row in rows]).reshape(-1, len(COLOURS))
         self._paths = [row[2].casefold() for row in rows]
         self._days = np.array([_day(row[3]) for row in rows], np.int64)
+        self.places = places
+        self._points = np.zeros((len(rows), 3), np.float32)
+        self._areas = np.full((len(rows), 3), -1)
+        self._time = np.array([_time(row[3]) for row in rows])
+        spots = [(row, *map(float, facts[4].split(","))) for row, facts in enumerate(rows) if facts[4]]
+        if places is not None and spots:
+            at = np.array([spot[0] for spot in spots])
+            lat, lon = (np.array([spot[part] for spot in spots]) for part in (1, 2))
+            self._points[at] = on_ball(lat, lon)
+            self._areas[at] = places.where(lat, lon)[0]
+            self._areas = between(self._time, self._areas, self._points.any(axis=1), _NEAR, _FAR)
         self._whole, self._whole_of = _load(db, "part = 0", width, self._row_of)
         self._part, self._part_of = _load(db, "part > 0", width, self._row_of)
         self.traces = len(self._whole) + len(self._part)
@@ -87,9 +106,20 @@ class Library:
         for answer in clue.answers:
             if answer.photo in self._row_of:
                 score += self._told(answer)
+        left = np.ones(len(self.ids), bool)
+        for place, _ in clue.places:
+            if not place.strict:
+                score += _MAYBE_PLACE * self.taken_in(place)[0]
+        if bound := [(place, vector) for place, vector in clue.places if place.strict]:
+            inside, elsewhere = self.bound_to([place for place, _ in bound])
+            left = ~elsewhere
+            looks = np.max([self._fit(vector, 0) for _, vector in bound], axis=0) / _WORDS
+            score += np.where(inside, 0, _UNKNOWN_PLACE + np.minimum(0, looks - np.quantile(looks, 0.99)))
         if clue.newest:
             score = self._newest(score)
-        order = np.argsort(-score, kind="stable")
+        # What fits equally well comes with the newest first.
+        order = np.lexsort((-self._days, -score))
+        order = order[left[order]]
         for spans in clue.times:
             days = self._days[order]
             order = order[np.any([(days >= first) & (days <= last) for first, last in spans], axis=0)]
@@ -100,6 +130,46 @@ class Library:
         name = name.casefold().strip()
         found = np.array([len(name) > 1 and name in path for path in self._paths], bool)
         return found if found.sum() <= _NAME_SHARE * len(found) else np.zeros(len(found), bool)
+
+    def taken_in(self, place: Place) -> tuple[np.ndarray, np.ndarray]:
+        """Which photos were taken there, and which are known to be of elsewhere. A folder name counts too."""
+        inside, elsewhere = self.places.inside(place, self._areas, self._points)
+        inside |= self.named(place.name) & ~elsewhere
+        return inside, elsewhere
+
+    def bound_to(self, places: Sequence[Place]) -> tuple[np.ndarray, np.ndarray]:
+        """The same for several places: 韓國首爾 is the one in the other, 日本 韓國 is either."""
+        inside, elsewhere = (np.array(part) for part in zip(*map(self.taken_in, places)))
+        if inside.all(axis=0).any():
+            return inside.all(axis=0), elsewhere.any(axis=0)
+        return inside.any(axis=0), elsewhere.all(axis=0)
+
+    def unknown_place(self, places: Sequence[Place]) -> set[int]:
+        """The photos of which nobody can say whether they were taken there."""
+        inside, elsewhere = self.bound_to(places)
+        return set(self.ids[~inside & ~elsewhere].tolist())
+
+    def spots(self) -> dict[str, float]:
+        """How many places are known, and how often a hidden one is told rightly by the photos around it."""
+        exact = np.flatnonzero(self._points.any(axis=1) & ~np.isnan(self._time))
+        facts = {"with a coordinate": len(exact), "told by photos around": int((self._areas[:, 0] >= 0).sum()) - len(exact),
+                 "all": len(self.ids)}
+        right, told = np.zeros(2), np.zeros(2)
+        # Three hours on end are hidden at a time, or the next photo of a series would always tell.
+        known = np.zeros(len(self.ids), bool)
+        block = np.unique(np.floor(self._time[exact] * 8), return_inverse=True)[1]
+        for part in range(4):
+            known[exact] = block % 4 != part
+            guess = between(self._time, self._areas, known, _NEAR, _FAR)
+            hidden = exact[~known[exact]]
+            for level in range(2):
+                said = guess[hidden, level] >= 0
+                told[level] += said.sum()
+                right[level] += (guess[hidden, level] == self._areas[hidden, level])[said].sum()
+        facts["hidden ones that get a country"] = float(told[0] / len(exact)) if len(exact) else 0.0
+        for level, name in enumerate(("country", "region")):
+            facts[f"told {name} right"] = float(right[level] / told[level]) if told[level] else 0.0
+        return facts
 
     def kind(self, photo: int) -> str:
         """The ending of the file, such as DNG."""
@@ -124,9 +194,12 @@ class Library:
             found[kind] = (len(own), twins)
         return found
 
-    def set_days(self, days: np.ndarray) -> None:
-        """Other days than the files have, for a simulation."""
-        self._days = days
+    def pretend(self, days: np.ndarray | None = None, countries: np.ndarray | None = None) -> None:
+        """Other days and countries than the files have, for a simulation."""
+        if days is not None:
+            self._days = days
+        if countries is not None:
+            self._areas = np.repeat(countries[:, None], 3, axis=1)
 
     def undated(self) -> int:
         return int((self._days == 0).sum())
@@ -198,6 +271,16 @@ def _day(taken: str | None) -> int:
     """20120503 from a date in any of the forms a list has; 0 without one."""
     found = re.match(r"(\d{4})\D?(\d\d)\D?(\d\d)", taken or "")
     return int("".join(found.groups())) if found else 0
+
+
+def _time(taken: str | None) -> float:
+    """A date with its time of day, in days; NaN without one."""
+    found = re.match(r"(\d{4})\D?(\d\d)\D?(\d\d)(?:\D?(\d\d)\D?(\d\d))?", taken or "")
+    try:
+        year, month, day, hour, minute = (int(part or 0) for part in found.groups())
+        return date(year, month, day).toordinal() + hour / 24 + minute / 1440
+    except (AttributeError, ValueError):
+        return float("nan")
 
 
 def _load(db, where: str, width: int, row_of: dict[int, int]) -> tuple[np.ndarray, np.ndarray]:

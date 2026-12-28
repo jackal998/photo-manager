@@ -14,6 +14,7 @@ import io
 import os
 from pathlib import Path
 import random
+import re
 import sqlite3
 import subprocess
 import time
@@ -35,6 +36,7 @@ _MOMENTS = (0.1, 0.5, 0.9)
 _READERS = min(4, os.cpu_count() or 1)
 _BATCH = 16
 _TOOL_SECONDS = 60
+_ISO_SPOT = re.compile(r"^([+-]\d{1,2}(?:\.\d+)?)([+-]\d{1,3}(?:\.\d+)?)", re.MULTILINE)
 # So many files in a row that cannot be opened mean that the drive is gone, not the files.
 _GONE = 20
 
@@ -42,7 +44,8 @@ _SCHEMA = """
 CREATE TABLE IF NOT EXISTS about (model TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS photo (
     id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, taken TEXT,
-    colours BLOB, state TEXT NOT NULL DEFAULT 'new');
+    colours BLOB, state TEXT NOT NULL DEFAULT 'new',
+    spot TEXT);  -- "lat,lon", empty when the file has none, NULL when nobody looked
 CREATE TABLE IF NOT EXISTS picture (photo INTEGER, at INTEGER, jpeg BLOB NOT NULL, PRIMARY KEY (photo, at));
 CREATE TABLE IF NOT EXISTS trace (
     photo INTEGER, at INTEGER, part INTEGER, vector BLOB NOT NULL, PRIMARY KEY (photo, at, part)) WITHOUT ROWID;
@@ -58,6 +61,9 @@ def open_store(folder: Path, model_name: str) -> sqlite3.Connection:
     db = sqlite3.connect(folder / "trial.sqlite", check_same_thread=False)
     db.execute("PRAGMA journal_mode=WAL")
     db.executescript(_SCHEMA)
+    if "spot" not in {row[1] for row in db.execute("PRAGMA table_info(photo)")}:
+        # Made by an earlier version.
+        db.execute("ALTER TABLE photo ADD COLUMN spot TEXT")
     known = db.execute("SELECT model FROM about").fetchone()
     if known is None:
         with db:
@@ -87,6 +93,67 @@ def add(db: sqlite3.Connection, files: list[tuple[str, str | None]]) -> None:
     random.Random(0).shuffle(files)
     with db:
         db.executemany("INSERT OR IGNORE INTO photo (path, taken) VALUES (?, ?)", files)
+
+
+def read_spots(db: sqlite3.Connection, source: Path | None = None) -> None:
+    """Where each photo and video was taken. Reads the head of a file only.
+
+    The list of a scan knows which files have a coordinate; with it only those are opened.
+    """
+    waiting = db.execute("SELECT id, path FROM photo WHERE spot IS NULL AND state <> 'damaged' ORDER BY id").fetchall()
+    if source is not None and source.is_file():
+        with closing(sqlite3.connect(f"{source.resolve().as_uri()}?mode=ro", uri=True)) as known:
+            placed = {row[0] for row in known.execute("SELECT source_path FROM migration_manifest WHERE gps_present = 1")}
+        with db:
+            db.executemany("UPDATE photo SET spot = '' WHERE id = ?", [(photo,) for photo, path in waiting if path not in placed])
+        waiting = [job for job in waiting if job[1] in placed]
+    progress = _Progress("places", len(waiting))
+    missing = 0
+    with ThreadPoolExecutor(_READERS) as readers:
+        for group in _groups(_in_order(readers, spot_of, waiting), _BATCH):
+            with db:
+                db.executemany("UPDATE photo SET spot = ? WHERE id = ?",
+                               [(spot, photo) for (photo, _), spot in group if spot is not None])
+            for _, spot in group:
+                missing = missing + 1 if spot is None else 0
+            progress.add(len(group), 0)
+            if missing >= _GONE:
+                raise DriveGone
+    progress.end()
+
+
+def spot_of(job: tuple[int, str]) -> str | None:
+    """"lat,lon" of a file, "" without one, None when the file cannot be reached."""
+    path = Path(job[1])
+    if not path.is_file():
+        return None
+    if is_video(job[1]):
+        ffprobe = _resolve_media_tool("ffprobe")
+        told = _run([ffprobe, "-v", "error", "-show_entries", "format_tags", "-of", "default=nk=1:nw=1", str(path)]) if ffprobe else b""
+        found = _ISO_SPOT.search(told.decode("utf-8", "replace"))
+        return _spot(float(found[1]), float(found[2])) if found else ""
+    try:
+        with path.open("rb") as file:
+            if file.read(4) in (b"II*\0", b"MM\0*"):  # a raw photo is a TIFF, its head is all that is needed
+                file.seek(0)
+                exif = Image.Exif()
+                exif.load_from_fp(file)
+            else:
+                file.seek(0)
+                with Image.open(file) as image:
+                    exif = image.getexif()
+            gps = exif.get_ifd(0x8825)
+        degrees = [sum(float(part) / 60 ** at for at, part in enumerate(gps[tag])) for tag in (2, 4)]
+        north, east = (str(gps.get(tag, "")).strip("\0 ").upper()[:1] for tag in (1, 3))
+        return _spot(-degrees[0] if north == "S" else degrees[0], -degrees[1] if east == "W" else degrees[1])
+    except Exception:  # pylint: disable=broad-exception-caught  # a damaged head raises anything
+        return ""
+
+
+def _spot(lat: float, lon: float) -> str:
+    # Cameras without a signal write 0, 0.
+    good = abs(lat) <= 90 and abs(lon) <= 180 and (abs(lat) > 0.001 or abs(lon) > 0.001)
+    return f"{lat:.5f},{lon:.5f}" if good else ""
 
 
 def counts(db: sqlite3.Connection, source: Path | None = None) -> list[str]:

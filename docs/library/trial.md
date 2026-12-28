@@ -29,10 +29,15 @@ python -m scripts.library_trial read PATH-OF-THE-LIST
 ```
 
 ```bash
+python -m scripts.library_trial places PATH-OF-THE-LIST
+```
+
+```bash
 python -m scripts.library_trial page
 ```
 
-`read` takes the list of a scan (each content comes once, with its date) or a folder. It can be stopped with
+`places` reads where photos and videos were taken, from the heads of the files that have it. It needs the drive, and
+prints how often the place of a photo without one is told rightly by the photos around it. `read` takes the list of a scan (each content comes once, with its date) or a folder. It can be stopped with
 Ctrl+C at any time; the same command goes on where it was. The order is mixed, so an hour of reading is
 already a fair sample of the whole library, and the page can be tried with it. The page shows what was
 there when it was started.
@@ -138,14 +143,22 @@ three kinds of facts that were all left to the look of a picture. Each was teste
 | Kind | Test | Result |
 |---|---|---|
 | Time ("recent", "last year", "3 days ago", "in May") | "recent" with 400 words nothing was set on; wanted are the last one to three days with that thing | 15% of them in the first 20 before, 30% now |
-| Places | the names of 31 countries, photos known to be from there | the look alone: 38% of the first 20 right |
-| Places with a topic | 300 random pairs of a country and a word | the sentence as a whole 21%; with the place known for 35% of the photos 35%, for 70% 48%, for all 63% |
+| Places with a topic | 200 random pairs of a country and a word nothing was set on | the sentence as a whole finds 21%, and 27% of the first 20 are from that country; with the place known for 35% of the photos 32% and 99%, for 70% 51% and 100% |
 | Words | the same clue in plain words | 萬博 is not understood, 世界博覽會 at once; 住日本 is not, 日本的飯店房間 is |
 
 - **Time is done** (`when.py`). It is a small closed part of language, so it is read by rules. "Recent" is no number of
   days: a photo loses by the number of newer days that have a fitting photo.
-- **Places** need the coordinates of the photos (3 of 10 photos and 7 of 10 videos have them) and a list of names such as
-  GeoNames. The weights hardly matter, knowing the place does. Not done, the list is not agreed.
+- **Places are done** (`places.py`). Scenery of Japan may bring a photo of an unknown place that looks like Japan, but
+  never one that is known to be from Taiwan:
+  - The country, region and town come from the coordinate. Without one, a photo two hours away at most tells the place, or one
+    before and one after within a day, as far as those two agree.
+  - Photos known to be from elsewhere are left out. Those of an unknown place come after the known ones and are marked.
+  - A name binds when it is a large place, spoken of as a place (日本的風景, 住日本, alone), and photos are from there.
+    In 日本料理 it only puts photos from there first. 萬博 is also a region of Angola and stays a word.
+    The page shows the place, and one click changes between the two.
+  - The list of names (`places.xz`, 3.5 MB: 52,000 areas, 238,000 towns, in Chinese, Japanese and English) is made by
+    `build_places.py` from [GeoNames](https://www.geonames.org), CC BY 4.0. Which signs are the same (臺 台, 沖 冲) is learned
+    from places that are written in both ways. It has no sights such as 富士山.
 - **Words** need something that turns a clue into plain words before the search. Not done, needs a model.
 
 The page has no limit any more: it sends 120 photos at once and the next ones while the user scrolls, down to the last.

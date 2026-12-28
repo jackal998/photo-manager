@@ -28,6 +28,12 @@ STEPS, SHOWN = 5, 20
 _COLUMNS = 1 << 14
 _NO_SPACES = ("zh", "ja", "th")
 # Chinese characters that hold a sentence together and are no topic.
+# The photos were taken where their language is spoken.
+_COUNTRIES = {
+    "ja": "日本", "ko": "韓國", "th": "泰國", "vi": "越南", "tr": "土耳其", "it": "義大利", "el": "希臘", "fi": "芬蘭", "sv": "瑞典",
+    "no": "挪威", "da": "丹麥", "pl": "波蘭", "cs": "捷克", "hu": "匈牙利", "ro": "羅馬尼亞", "uk": "烏克蘭", "ru": "俄羅斯",
+    "hr": "克羅埃西亞", "he": "以色列", "id": "印尼", "fil": "菲律賓", "nl": "荷蘭", "de": "德國", "fr": "法國", "mi": "紐西蘭",
+    "hi": "印度", "zh": "中國"}
 _GLUE = set("的一在是了和与有个上下着中里正这那张只位名条座辆它他她们及被把从到向对为以并或其之，。、 .,0123456789")
 
 
@@ -48,6 +54,7 @@ class World:
         for line in captions.read_text(encoding="utf-8").splitlines():
             one = json.loads(line)
             told[one["image/key"]] = one
+        self.spoken = np.array([told.get(names[photo], {}).get("image/locale", "") for photo in library.ids.tolist()])
         written = [told.get(names[photo], {}) for photo in library.ids.tolist()]
         self.size = len(written)
         table, chinese = np.zeros((self.size, _COLUMNS), np.float32), []
@@ -147,6 +154,33 @@ def _answer(clue, marked, shown, wanted, row_of, dice, slips) -> None:
         clue.answers.append(Answer(shown[min(wrong, key=lambda at: close[at])], "not"))
 
 
+def places(library: Library, world: World, vector, check: bool) -> None:
+    """"X of a country", with the country known for a part of the photos, as in a real library."""
+    dice, found = np.random.default_rng(6 if check else 5), {part: [] for part in (0.0, 0.35, 0.7)}
+    home = {}
+    for language, name in _COUNTRIES.items():
+        _, (place,) = library.places.named(name, lambda _: True)
+        home[language] = (place, next(area for area in place.areas if len(library.places.areas[area]) == 2))
+    lands = np.array([home[language][1] if language in home else -1 for language in world.spoken])
+    while len(found[0.0]) < 200:
+        place, land = home[str(dice.choice(list(home)))]
+        word = str(dice.choice(sorted(world.words)))
+        rows = world.words[word]
+        wanted = set(library.ids[rows[lands[rows] == land]].tolist())
+        if len(wanted) < 3:
+            continue
+        there = set(library.ids[lands == land].tolist())
+        for part, shares in found.items():
+            known = dice.random(world.size) < part
+            library.pretend(countries=np.where(known & (lands >= 0), lands, -1))
+            clue = Clue([vector(word)], places=[(place, vector(place.name))]) if part else Clue([vector(place.name + word)])
+            shown = library.rank(clue, 0)[:SHOWN]
+            shares.append((len(wanted.intersection(shown)) / min(len(wanted), SHOWN), len(there.intersection(shown)) / SHOWN))
+    for part, shares in found.items():
+        print(f"place known for {part:.0%}: {np.mean([a for a, _ in shares]):.0%} of the wanted in the first {SHOWN},"
+              f" {np.mean([b for _, b in shares]):.0%} of the first {SHOWN} are from there")
+
+
 def recent(library: Library, world: World, vector, check: bool) -> None:
     """"Recent X": the photos lie in random days of photos alike; wanted are the last one to three days with X."""
     dice = np.random.default_rng(1)
@@ -155,7 +189,7 @@ def recent(library: Library, world: World, vector, check: bool) -> None:
         near = np.argsort(-(world.meaning @ world.meaning[dice.choice(np.flatnonzero(left))]))[:60]
         rows = near[left[near]][: dice.integers(1, 13)]
         days[rows], left[rows] = dice.integers(1, 3650), False
-    library.set_days(days)
+    library.pretend(days=days)
     words, found = sorted(world.words), {"not asked for": [], "asked for": []}
     dice.shuffle(words)
     half = len(words) // 2
@@ -200,6 +234,7 @@ def main() -> None:
         print(f"slips {slips}: " + " ".join(f"{share:.0%}" for share in shares.mean(axis=0))
               + f", still under a quarter at the end {np.mean(shares[:, -1] < 0.25):.0%}", flush=True)
     recent(library, world, vector, asked.check)
+    places(library, world, vector, asked.check)
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.web.security import OriginHostGuard
+from scripts.library_trial.places import Places
 from scripts.library_trial.search import Answer, Clue, Library
 from scripts.library_trial.when import split_time
 
@@ -34,6 +35,8 @@ class Asked(BaseModel):
     answers: list[Said] = Field([], max_length=200)
     colour: str = Field("", max_length=10)
     start: int = Field(0, ge=0)
+    # What the user decided about a place: only from there, or not only.
+    places: dict[str, bool] = Field({}, max_length=20)
 
 
 class Verdict(BaseModel):
@@ -59,23 +62,32 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
     @app.post("/api/search")
     def search(asked: Asked) -> dict:
         start = time.perf_counter()
-        times, names, newest = [], [], False
+        times, names, newest, places = [], [], False, []
         for text in (asked.text, *asked.hints):
             words, when = split_time(text)
             times += when.times
             newest |= when.newest
+            if library.places is not None:
+                words, here = library.places.named(words, lambda place: library.taken_in(place)[0].any(), asked.places)
+                places += here
             names += [words] if words else []
         with one_at_a_time:
             clue = Clue([model.sentence(name) for name in names], names, times, newest,
-                        [Answer(said.photo, said.kind, said.shown) for said in asked.answers], asked.colour)
+                        [Answer(said.photo, said.kind, said.shown) for said in asked.answers], asked.colour,
+                        [(place, model.sentence(place.name)) for place in places])
             ranked = library.rank(clue)
             groups, then = library.moments(ranked, _SHOWN, [said.photo for said in asked.answers], asked.start)
+            kinds = {photo: library.kind(photo) for group in groups for photo in group}
             named = [int(library.named(name).sum()) for name in names]
+            bound = [place for place in places if place.strict]
+            lost = sorted(library.unknown_place(bound).intersection(kinds)) if bound else []
+            told = [{"name": place.name, "strict": place.strict, "inside": int(library.taken_in(place)[0].sum())}
+                    for place in places]
             took = (time.perf_counter() - start) * 1000
             if asked.text.strip() and not asked.start:
                 _note(folder / "answers.jsonl", asked)
-        kinds = {photo: library.kind(photo) for group in groups for photo in group}
-        return {"groups": groups, "kinds": kinds, "next": then, "newest": newest, "ms": round(took), "left": len(ranked),
+        return {"groups": groups, "lost": lost, "kinds": kinds, "next": then, "places": told,
+                "newest": newest, "ms": round(took), "left": len(ranked),
                 "named": [[name, count] for name, count in zip(names, named) if count],
                 "undated": library.undated() if times or newest else 0}
 
@@ -143,6 +155,7 @@ def judge(folder: Path, library: Library, model) -> None:
         print(f"{title}: a right photo in the first 20 for {hits} of {len(clues)} clues,"
               f" middle place of the first one {sorted(first)[len(first) // 2]}")
 
+
 def load(folder: Path, width: int) -> Library:
     with closing(sqlite3.connect(folder / "trial.sqlite")) as db:
-        return Library(db, width)
+        return Library(db, width, Places())
