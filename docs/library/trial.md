@@ -43,10 +43,16 @@ pictures (below), so the first try can start as soon as the whole pictures are d
 
 ## What to do on the page
 
-Type clues as they come to mind, at least 20, vague ones too. For each, look at the first 20 photos. Is a right
-one there? Press "like this" on it, once is enough, and go to the next clue. None there? Count it as not
-found and go on; more answers do not help then. For two or three clues, mark more and see whether new
-right ones keep coming. Then:
+Think of something you really want to find. Begin with a topic, a vague one is fine ("experiment"), and narrow it:
+
+- pick the direction that comes closer, as often as you like
+- add a hint: a year or a span ("2012", "2012-2015", "民國101年"), what is to be seen ("white lab coat"), or a word
+  from the name of a folder, such as a school
+- "like this" and "not this", or "similar to this" for one photo alone
+- open a photo and go on to the same day, month or year
+
+Every condition is shown and can be taken out again. Then press "found it" or "not found, give up"; that is
+noted with the number of steps. After 20 topics:
 
 ```bash
 python -m scripts.library_trial judge
@@ -58,13 +64,10 @@ It prints numbers only, no clue and no name, so its output can be shared.
 
 | Number | Good enough | If not |
 |---|---|---|
-| Clues with a right photo in the first 20 | 8 of 10 | try the larger model |
+| Topics where the user found it | 8 of 10 | try the larger model |
+| Steps to get there | middle 4 or fewer | better directions, more kinds of traces |
 | "whole pictures only" against "whole and parts" | parts find clearly more | leave the parts out, they are most of the work |
-| After 5 answers, share of the other right photos in the first 100 | 8 of 10 | learn from the part that was meant, not from the whole picture |
 | Traces a second | 8 or more | use the graphics card, or whole pictures only |
-
-A clue counts only when a right photo was seen and marked. A clue that found nothing must be counted by
-hand, because the program cannot know what it missed: `clues typed` minus `with at least one right photo`.
 
 ## What it did on free pictures (2026-12-28)
 
@@ -87,27 +90,32 @@ The right photos of the short clues were taken from words in the English descrip
 description does not say the word counts as wrong. The comparison between languages is fair, the level is
 too low.
 
-### Learning from the answers
+### Narrowing a wide topic
 
-The first version of the page learned too hard. The number written here then, from 59% to 75%, counted the
-photos that had been marked already, and the owner saw the truth on their own photos: the results did not get
-better. Measured again on what a person sees, the first 20 photos that are **not marked yet**, with up to 3
-right and 3 wrong ones marked in each round:
+The owner said what the buttons are for: a topic such as "experiment" may mean the data, the method, the books or
+the instruments, and some answers, a hint, a year or a school should lead to one lab coat of one time. The
+first tests asked another question, whether all photos of the topic are found, and led to a wrong setting twice:
+the first number given for the buttons counted photos that were marked already, and the weaker learning that
+followed was the worst of all for this purpose.
 
-| Right ones among the first 20 not marked | Before | Round 1 | 2 | 3 | 4 | 5 |
+So 86 new tasks: a wide topic is typed in Chinese (食物, 建築, 水 ...), and only one corner of it is wanted (12 photos
+up to 3 of 10 of the topic). Right photos among the first 20 **not marked yet**:
+
+| | Start | Step 1 | 2 | 3 | 4 | 5 |
 |---|---|---|---|---|---|---|
-| 45 English clues, first version | 60% | 52% | 54% | 55% | 54% | 54% |
-| 45 English clues, now | 60% | 61% | 62% | 62% | 61% | 58% |
-| 15 Chinese clues, first version | 79% | 78% | 82% | 81% | 81% | 81% |
-| 15 Chinese clues, now | 79% | 85% | 83% | 82% | 82% | 80% |
+| Buttons, weak learning (before) | 12% | 9% | 8% | 6% | 5% | 5% |
+| Buttons, up to 2 right and 2 wrong a step | 12% | 16% | 16% | 15% | 13% | 12% |
+| Picking one of 6 directions a step | 12% | 24% | 28% | 31% | 33% | 34% |
+| A hint in words first, then buttons | 12% | 24% | 22% | 22% | 19% | 19% |
 
-- Three photos say more about their own background than about what was meant. They now only lean on the
-  sentence, and a refused photo pushes away only what looks much like it.
-- The gain is small. It is mostly that the results stay good while the easy ones are used up. "Everything
-  of one kind by a few answers" is **not** reached with this model and whole pictures.
-- Marked photos leave the grid, so each answer shows something new.
-- "Similar to this" searches with one photo and no sentence: 27% to 47% of the first 20 are of the same kind,
-  where chance gives 4%.
+- Picking directions is the strongest and the only one that goes on getting better. The simulated user always
+  picks the best of the six, which a real one will not always do.
+- Buttons lose with time also because the photos that were found leave the count.
+- What is wanted was taken from words in the descriptions, so the level is too low; the order is what counts.
+- Years and folder names were not measured. They are exact, and no guess of the model: a photo of another year is
+  left out, one with the word in its path comes first. Photos without a date are left out then, and the page says
+  how many.
+- Names of places from coordinates are not in the trial. They need the list of GeoNames, which is not agreed yet.
 
 ### The text half in full size
 

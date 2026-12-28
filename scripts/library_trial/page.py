@@ -14,16 +14,24 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.web.security import OriginHostGuard
-from scripts.library_trial.search import Clue, Library
+from scripts.library_trial.search import Clue, Library, split_time
 
 _SHOWN = 60
 
 
 class Asked(BaseModel):
     text: str = Field("", max_length=300)
+    hints: list[str] = Field([], max_length=12)
     like: list[int] = Field([], max_length=200)
     unlike: list[int] = Field([], max_length=200)
+    directions: list[list[int]] = Field([], max_length=12)
     colour: str = Field("", max_length=10)
+
+
+class Verdict(BaseModel):
+    text: str = Field(max_length=300)
+    found: bool
+    steps: int
 
 
 def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> FastAPI:
@@ -42,16 +50,31 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
 
     @app.post("/api/search")
     def search(asked: Asked) -> dict:
-        clue = Clue(asked.text.strip(), asked.like, asked.unlike, asked.colour)
         start = time.perf_counter()
+        times, names = [], []
+        for text in (asked.text, *asked.hints):
+            words, found = split_time(text)
+            times += found
+            names += [words] if words else []
         with one_at_a_time:
-            ranked = library.rank(clue, model.sentence(clue.text) if clue.text else None)
-            groups = library.moments(ranked, _SHOWN, clue.like + clue.unlike)
+            clue = Clue([model.sentence(name) for name in names], names, times,
+                        asked.like, asked.unlike, asked.directions, asked.colour)
+            ranked = library.rank(clue)
+            groups = library.moments(ranked, _SHOWN, asked.like + asked.unlike)
+            directions = library.directions(ranked)
+            named = [int(library.named(name).sum()) for name in names]
             took = (time.perf_counter() - start) * 1000
-            if clue.text:
-                with (folder / "answers.jsonl").open("a", encoding="utf-8") as out:
-                    out.write(json.dumps(asked.model_dump(), ensure_ascii=False) + "\n")
-        return {"groups": groups, "ms": round(took)}
+            if asked.text.strip():
+                _note(folder / "answers.jsonl", asked)
+        return {"groups": groups, "directions": directions, "ms": round(took), "left": len(ranked),
+                "named": [[name, count] for name, count in zip(names, named) if count],
+                "undated": library.undated() if times else 0}
+
+    @app.post("/api/verdict")
+    def verdict(said: Verdict) -> dict:
+        with one_at_a_time:
+            _note(folder / "verdicts.jsonl", said)
+        return {}
 
     @app.get("/api/photo/{photo}")
     def facts(photo: int) -> dict:
@@ -73,8 +96,23 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
     return app
 
 
+def _note(path: Path, said: BaseModel) -> None:
+    with path.open("a", encoding="utf-8") as out:
+        out.write(json.dumps(said.model_dump(), ensure_ascii=False) + "\n")
+
+
 def judge(folder: Path, library: Library, model) -> None:
-    """Print how well the sentences alone would have done. Numbers only: no sentence, no name."""
+    """Print how often the user found it, and how the sentences alone would have done.
+
+    Numbers only: no sentence, no name.
+    """
+    said = {}
+    if (folder / "verdicts.jsonl").is_file():
+        for line in (folder / "verdicts.jsonl").read_text(encoding="utf-8").splitlines():
+            said[json.loads(line)["text"].strip()] = json.loads(line)
+    steps = sorted(one["steps"] for one in said.values() if one["found"])
+    print(f"the user said: found {len(steps)} of {len(said)} clues"
+          + (f", steps to narrow it: middle {steps[len(steps) // 2]}, most {steps[-1]}" if steps else ""))
     last: dict[str, dict] = {}
     path = folder / "answers.jsonl"
     if path.is_file():
@@ -88,8 +126,8 @@ def judge(folder: Path, library: Library, model) -> None:
     sentences = [model.sentence(text) for text, _ in clues]
     for title, weight in (("whole pictures only", 0.0), ("whole and parts, half", 0.5), ("best part only", 1.0)):
         first = []
-        for (text, right), sentence in zip(clues, sentences):
-            groups = library.moments(library.rank(Clue(text), sentence, weight), _SHOWN)
+        for (_, right), sentence in zip(clues, sentences):
+            groups = library.moments(library.rank(Clue([sentence]), weight), _SHOWN)
             first.append(next((n for n, group in enumerate(groups, 1) if right & set(group)), _SHOWN + 1))
         hits = sum(place <= 20 for place in first)
         print(f"{title}: a right photo in the first 20 for {hits} of {len(clues)} clues,"
@@ -97,9 +135,9 @@ def judge(folder: Path, library: Library, model) -> None:
     many = [(right, sentence) for (_, right), sentence in zip(clues, sentences) if len(right) >= 8]
     found = []
     for right, sentence in many:
-        order = library.rank(Clue(), sentence)
+        order = library.rank(Clue([sentence]))
         shown = [photo for photo in order if photo in right][:5]
-        again = set(library.rank(Clue(like=shown), sentence)[:100])
+        again = set(library.rank(Clue([sentence], like=shown))[:100])
         rest = right - set(shown)
         found.append(len(rest & again) / len(rest))
     if found:
