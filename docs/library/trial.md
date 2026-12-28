@@ -159,7 +159,14 @@ three kinds of facts that were all left to the look of a picture. Each was teste
   - The list of names (`places.xz`, 3.5 MB: 52,000 areas, 238,000 towns, in Chinese, Japanese and English) is made by
     `build_places.py` from [GeoNames](https://www.geonames.org), CC BY 4.0. Which signs are the same (臺 台, 沖 冲) is learned
     from places that are written in both ways. It has no sights such as 富士山.
-- **Words** need something that turns a clue into plain words before the search. Not done, needs a model.
+- **Other meanings of a word, tried and left out.** A clue with several meanings is meant to bring all of them, and must not
+  be bent into one. A small language model (Qwen3 1.7B, 1.4 GB, 3 seconds a clue) listed up to five for 55 random words,
+  and they were added to the clue, which stayed. More variety (0.74 to 0.78 to 0.81), but fewer right photos (39% to 36% to 35%,
+  more than chance); in place of the clue 31%. It listed parts of a thing, not meanings, and did not know 萬博. The 0.6B one is worse.
+- **A line under the photos that fit, tried and left out.** A full description has fewer photos close to the best one (middle 25) than
+  a word (64), and the right one is among them in 93%. But after the first answers only 2 or 3 stay above the line, with
+  11% of the wanted ones. It would tell people to stop too early. The best ones come first, without a line.
+- **Names and signs** (萬博, a company, a project) are often written in the picture. The search does not read letters yet.
 
 The page has no limit any more: it sends 120 photos at once and the next ones while the user scrolls, down to the last.
 
