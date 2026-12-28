@@ -39,7 +39,7 @@ from core.app_service.lock_gate import (
     refuse_gated_outcome,
     verdict_from_named,
 )
-from core.app_service.path_safety import below_by_name, is_under_roots, split_by_roots, without_foreign_shares
+from core.app_service.path_safety import below_by_name, is_foreign_share, is_under_roots, split_by_roots, without_foreign_shares
 from infrastructure.delete_service import DeleteService
 from infrastructure.deleted_places import AWAY, RealDrives
 from infrastructure.logging import write_delete_log
@@ -422,7 +422,11 @@ def execute_decisions(
     safe_ignore_paths = ignore_paths + locked_ignore_paths
 
     # R-REVIEW-7: a clip goes after the photos of its Live Photo, and only with them.
-    clips = ClipsOfExecute(manifest_path, [*safe_delete_paths, *(path for path, _ in refused)])
+    clips = ClipsOfExecute(
+        manifest_path,
+        [*safe_delete_paths, *(path for path, _ in refused)],
+        lambda path: allowed_roots is not None and is_foreign_share(path, allowed_roots),
+    )
     order = clips.after_their_photos(safe_delete_paths)
     if looks_at_drives:
         places = PlacesOfExecute(order, real, clips, size_on_disk, for_good, originals)

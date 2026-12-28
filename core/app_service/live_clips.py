@@ -15,7 +15,7 @@ from __future__ import annotations
 import os
 import sqlite3
 from collections import defaultdict
-from collections.abc import Collection, Iterable
+from collections.abc import Callable, Collection, Iterable
 from contextlib import closing
 from dataclasses import dataclass, field
 
@@ -130,6 +130,8 @@ def _freed(capture: list[PhotoRecord], kept: Collection[str]) -> list[str]:
 class _Capture:
     """The files of one Live Photo in one group, as the saved list has them."""
 
+    # Not to be looked at: nobody knows whether these are there, so the clip stays.
+    is_foreign: Callable[[str], bool]
     # The photos that this Execute is to delete, by folder: a clip belongs to those beside it.
     photos: dict[str, list[str]] = field(default_factory=lambda: defaultdict(list))
     # Where an Execute before this one has deleted a photo.
@@ -176,7 +178,7 @@ class _Capture:
         staying += self.kept
         # In this order: next to a kept copy lies its own clip as a rule, and that is all
         # that has to be looked up then.
-        if not staying or self._stays_another(clip, left, missing) or all(map(is_gone, staying)):
+        if not staying or self._stays_another(clip, left, missing) or all(map(self._is_gone, staying)):
             return None
         return CLIP_PHOTO_NOT_DELETED
 
@@ -186,7 +188,10 @@ class _Capture:
             if other != clip
             and (other in left or self.is_photo_left_beside(other, left, missing))
         ]
-        return any(map(os.path.exists, [*self.other_clips, *others]))
+        return any(not self.is_foreign(one) and os.path.exists(one) for one in [*self.other_clips, *others])
+
+    def _is_gone(self, path: str) -> bool:
+        return not self.is_foreign(path) and is_gone(path)
 
 
 class ClipsOfExecute:
@@ -204,8 +209,14 @@ class ClipsOfExecute:
     chosen by itself. It is deleted like any other file.
     """
 
-    def __init__(self, manifest_path: str, planned: Collection[str]) -> None:
-        """``planned``: all files this Execute is to delete, with those it refuses."""
+    def __init__(
+        self,
+        manifest_path: str,
+        planned: Collection[str],
+        is_foreign: Callable[[str], bool] = lambda path: False,
+    ) -> None:
+        """``planned``: all files this Execute is to delete, with those it refuses.
+        ``is_foreign``: a file that must not be looked at, see path_safety.is_foreign_share."""
         # One file can be in two groups. Then it is a clip in each of them.
         self._captures_of: dict[str, list[_Capture]] = defaultdict(list)
         self._beside: dict[str, list[str]] = {}
@@ -216,7 +227,7 @@ class ClipsOfExecute:
             rows = conn.execute(_CAPTURES_SQL).fetchall()
         planned = set(planned)
         captures = {
-            (group_id, capture_id): _Capture()
+            (group_id, capture_id): _Capture(is_foreign)
             for path, group_id, capture_id, _ in rows
             if path in planned and is_video(path)
         }

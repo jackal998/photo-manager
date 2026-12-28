@@ -608,6 +608,16 @@ def test_an_original_on_a_share_that_is_no_folder_of_the_list_is_not_looked_at(d
     assert seen == [] and not (drives.folder / "D/1.jpg").exists()
 
 
+def test_a_clip_whose_photo_is_listed_on_a_foreign_share_stays_without_a_look_there(drives, monkeypatch):
+    """Catches: the photo of a clip is looked for at the network place that a list names."""
+    drives.write("D/live.jpg", "D/live.mov", "NAS/live.jpg", "NAS/live.mov")
+    monkeypatch.setattr(path_safety, "is_share", lambda path: "NAS" in Path(path).parts)
+    seen = looks_at(drives.folder / "NAS", monkeypatch)
+    answer = execute_decisions(drives.path, allowed_roots=[str(drives.folder / "D")])
+    assert seen == []
+    assert dict(answer["failed"])[str(drives.folder / "D/live.mov")] == "clip_photo_not_deleted"
+
+
 def test_a_drive_that_does_not_answer_while_files_go_keeps_them(drives, monkeypatch):
     """Catches: no answer is taken for "go on". And each of the next files waits for it again."""
     monkeypatch.setattr(deleted_places, "_PATIENCE_S", 0.2)
