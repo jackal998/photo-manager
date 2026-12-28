@@ -19,8 +19,7 @@ we never act on one that escapes the allowed roots.
 from __future__ import annotations
 
 import os
-import shutil
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from typing import Any
@@ -855,38 +854,27 @@ def save_manifest(
 
     Args:
         manifest_path: Source manifest path (must exist).
-        target_path: If provided, checkpoint the WAL and copy to this path.
-            If None, save in-place.
+        target_path: If provided, copy the list to this path. If None, save in-place.
 
     Returns:
-        Dict with keys: saved_to, updated.
+        Dict with keys: saved_to, updated (the number of rows in review).
 
-    Implementation notes (FIX 4 — dead code removed):
-    - In-place: run a WAL checkpoint (PRAGMA wal_checkpoint(FULL)) to flush
-      the -wal file into the main db, making it durable/copy-safe, then
-      return a count of in-review rows (outcome='').  The dead load_review +
-      MainVM dance is gone — decisions are already persisted per-PATCH.
-    - Save-as: WAL checkpoint THEN shutil.copy2.  Because the checkpoint
-      flushed decisions into the main db file, copy2 already carries them —
-      the redundant MainVM load + repo.save into the copy is removed.
+    In-place only moves what is in the ``-wal`` file into the list file: every decision was
+    saved when it was made. A copy is made by SQLite and not of the file alone, because the
+    newest marks stay in the ``-wal`` file while somebody reads the list.
     """
     _require_manifest(manifest_path)
 
-    # Count in-review rows (outcome='') — used as the `updated` return value.
-    conn = connect(manifest_path)
-    try:
-        conn.execute("PRAGMA wal_checkpoint(FULL)")
-        row = conn.execute(
+    if target_path is not None and os.path.exists(target_path) and os.path.samefile(manifest_path, target_path):
+        raise ValueError("target_is_the_list")
+
+    with closing(connect(manifest_path)) as conn:
+        if target_path is None:
+            conn.execute("PRAGMA wal_checkpoint(FULL)")
+        else:
+            with closing(connect(target_path)) as copy:
+                conn.backup(copy)
+        (in_review,) = conn.execute(
             "SELECT COUNT(*) FROM migration_manifest WHERE outcome = ''"
         ).fetchone()
-        in_review_count: int = row[0] if row else 0
-    finally:
-        conn.close()
-
-    if target_path is None:
-        # In-place: WAL already checkpointed above; decisions already persisted.
-        return {"saved_to": manifest_path, "updated": in_review_count}
-    else:
-        # Save-as: copy the (now-checkpointed) main db file.
-        shutil.copy2(manifest_path, target_path)
-        return {"saved_to": target_path, "updated": in_review_count}
+    return {"saved_to": target_path or manifest_path, "updated": in_review}

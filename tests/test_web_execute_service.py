@@ -7,6 +7,7 @@ coverage padding.
 
 from __future__ import annotations
 
+from contextlib import closing
 import os
 import sqlite3
 from pathlib import Path
@@ -22,7 +23,7 @@ from core.app_service.execute_service import (
     restore_to_review,
     save_manifest,
 )
-from core.app_service.review_service import load_review
+from core.app_service.review_service import load_review, set_decisions
 from core.services.interfaces import DeleteResult
 from infrastructure.delete_service import DeleteService
 from infrastructure.manifest_repository import (
@@ -1507,6 +1508,25 @@ class TestSaveManifest:
         # FIX 4: copy2 carries the decisions because WAL was checkpointed first.
         assert decision_row is not None
         assert decision_row[0] == "delete"
+
+    def test_a_copy_has_the_marks_of_a_moment_ago(self, tmp_path):
+        """While somebody reads the list, a new mark cannot move from the ``-wal`` file next
+        to it into the list file itself."""
+        photo = str(_make_real_files(tmp_path, 1)[0])
+        manifest = _make_manifest(tmp_path, [
+            {"source_path": photo, "action": "", "group_id": "g1", "outcome": "", "user_decision": ""},
+        ])
+        ManifestRepository().ensure_schema(str(manifest))
+        copy = tmp_path / "copy.sqlite"
+
+        with closing(sqlite3.connect(manifest)) as reader:
+            reader.execute("BEGIN")
+            reader.execute("SELECT * FROM migration_manifest").fetchall()
+            set_decisions(str(manifest), {photo: "delete"})
+            save_manifest(str(manifest), str(copy))
+
+        with closing(sqlite3.connect(copy)) as conn:
+            assert conn.execute("SELECT user_decision FROM migration_manifest").fetchall() == [("delete",)]
 
     def test_missing_manifest_raises(self, tmp_path):
         with pytest.raises(FileNotFoundError):
