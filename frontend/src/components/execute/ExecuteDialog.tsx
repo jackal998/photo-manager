@@ -625,6 +625,9 @@ export function ExecuteDialog() {
           <ExecuteResultSummary
             missing={executeResult.missing}
             failed={executeResult.failed}
+            unwritten={executeResult.db_write_failed}
+            goneWithError={executeResult.gone_with_error}
+            isStopped={executeResult.stopped}
           />
         )}
         </div>

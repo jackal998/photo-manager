@@ -29,7 +29,7 @@ from typing import Any
 from loguru import logger
 
 from core.app_service.deleted_files import DeletedFiles
-from core.app_service.live_clips import ClipsOfExecute
+from core.app_service.live_clips import ClipsOfExecute, is_gone
 from core.app_service.lock_gate import (
     LockedRowsError,
     LockVerdict,
@@ -51,6 +51,7 @@ ROW_DECISION_CHANGED = "unmarked_meanwhile"
 ROW_NOT_RECORDED = "not_recorded"
 ROW_OUTSIDE_ROOTS = "outside_allowed_roots"
 ROW_SKIP_NOT_SAVED = "skip_not_saved"
+ROW_SKIP_LOCKED = "skip_locked"
 ROW_STOPPED_HERE = "stopped_in_doubt"
 
 # People read the files of what was deleted, which have no page to give them the words.
@@ -276,6 +277,20 @@ def _gate_execute(
         return frozenset(named or ()) & tx.locked_paths(outcome="")
 
 
+def _delete(service: DeleteService, path: str, recycle: bool) -> str | None:
+    """Delete one file. None when it went, or the error that the system gave for it."""
+    if recycle:
+        result = service.delete_to_recycle([path])
+        if result.success_paths:
+            return None
+        return result.failed[0][1] if result.failed else "unknown"
+    try:  # for tests / explicit user opt-out
+        os.unlink(path)
+    except OSError as exc:
+        return str(exc)
+    return None
+
+
 def execute_decisions(
     manifest_path: str,
     scope_paths: list[str] | None = None,
@@ -320,11 +335,15 @@ def execute_decisions(
 
     Returns:
         Dict with keys: success_paths, failed, ignored, missing, log_path,
-        groups, db_write_failed, error. ``error`` is the exception that ended the deletes
-        early, or None. The first file that was not done has ``ROW_STOPPED_HERE`` in
-        ``failed`` then, and those after it are in no list.
+        groups, db_write_failed, gone_with_error, error. The last two lists are files of
+        success_paths: gone but still marked in the list, for that could not be written, and
+        gone although their delete reported an error. ``groups`` is None when the list could
+        not be read again. ``error`` is the exception that ended the deletes early, or None.
+        A file that nobody knows the end of has ``ROW_STOPPED_HERE`` in ``failed`` then, and
+        those after it are in no list.
 
     Raises:
+        Exception: Whatever kept the deletes from beginning. No file was touched then.
         FileNotFoundError: If manifest_path does not exist.
         ValueError: If any locked row (decided delete or ignore) is in scope
             and not named in confirmed_locked.
@@ -391,7 +410,9 @@ def execute_decisions(
     failed: dict[str, str] = dict(refused)  # path -> reason, seeded with refused rows
     missing: dict[str, None] = {}
     db_write_failed: list[str] = []
+    gone_with_error: list[str] = []
     log_reason: dict[str, str] = {}  # path -> what the log says, when that is no code
+    has_begun = False
     stopped_by: Exception | None = None
     # R-REVIEW-7: a clip goes after the photos of its Live Photo, and only with them.
     clips = ClipsOfExecute(manifest_path, [*safe_delete_paths, *failed])
@@ -400,7 +421,7 @@ def execute_decisions(
     def told(paths: Iterable[str]) -> Iterable[str]:
         """``paths``; the record and ``after_each`` hear of each when the loop is done with it."""
         for path in paths:
-            if should_stop():
+            if stopped_by is not None or should_stop():
                 return
             yield path
             is_deleted = bool(success_paths) and success_paths[-1] == path
@@ -417,6 +438,8 @@ def execute_decisions(
         try:
             yield
         except Exception as error:
+            if not has_begun:
+                raise
             logger.exception("Execute stopped deleting: {}", error)
             stopped_by = error
             done = {*success_paths, *failed, *missing}
@@ -430,6 +453,7 @@ def execute_decisions(
         repo.delete_session(manifest_path, verb="execute_delete") as session,
         DeletedFiles(manifest_path, order, stays) as record,
     ):
+        has_begun = True
         for path in told(order):
             if not os.path.exists(path):
                 missing[path] = None
@@ -441,7 +465,7 @@ def execute_decisions(
             # A9 (D6): re-check the row's lock, outcome and decision right before its
             # file call. A row changed after the gate is left alone and reported.
             skip_reason = _recheck_reason(session, path, confirmed) or clips.reason_to_stay(
-                path, failed, missing, db_write_failed
+                path, failed, missing
             )
             if skip_reason is None and reason_to_leave is not None:
                 skip_reason = reason_to_leave(path)
@@ -452,34 +476,36 @@ def execute_decisions(
                 logger.warning("Skipped delete of {}: {}", path, skip_reason)
                 continue
 
-            if recycle:
-                result = svc.delete_to_recycle([path])
-                if result.success_paths:
-                    success_paths.append(path)
-                    # D7: write outcome PER FILE immediately after success.
-                    try:
-                        session.record_deleted(path)
-                    except Exception as exc:
-                        # FIX 5: file IS gone from disk — keep it in success_paths,
-                        # record the DB write failure separately.
-                        logger.warning("Failed to write deleted outcome for {}: {}", path, exc)
-                        db_write_failed.append(path)
-                else:
-                    failed[path] = result.failed[0][1] if result.failed else "unknown"
-            else:
-                # recycle=False: direct unlink (for tests / explicit user opt-out).
-                try:
-                    os.unlink(path)
-                    success_paths.append(path)
-                    try:
-                        session.record_deleted(path)
-                    except Exception as exc:
-                        # FIX 5: file IS gone from disk — keep it in success_paths,
-                        # record the DB write failure separately.
-                        logger.warning("Failed to write deleted outcome for {}: {}", path, exc)
-                        db_write_failed.append(path)
-                except OSError as exc:
-                    failed[path] = str(exc)
+            # Writing it down can read a whole video from a slow drive. A lock that the user
+            # set in that time counts too.
+            if (skip_reason := _recheck_reason(session, path, confirmed)) is not None:
+                failed[path] = skip_reason
+                logger.warning("Skipped delete of {}: {}", path, skip_reason)
+                continue
+
+            try:
+                error = _delete(svc, path, recycle)
+            except Exception as exc:
+                if not is_gone(path):
+                    raise
+                error, stopped_by = str(exc) or type(exc).__name__, exc
+            if error is not None and not is_gone(path):
+                failed[path] = error
+                continue
+            success_paths.append(path)
+            if error is not None:
+                logger.warning("{} is gone, although its delete failed: {}", path, error)
+                gone_with_error.append(path)
+                log_reason[path] = f"gone, although the delete failed: {error}"
+            # D7: write outcome PER FILE immediately after success.
+            try:
+                session.record_deleted(path)
+            except Exception as exc:
+                # The file is gone, so it stays in success_paths. The next one would be gone
+                # and still marked in the list too, so it does not go.
+                logger.warning("Failed to write deleted outcome for {}: {}", path, exc)
+                db_write_failed.append(path)
+                stopped_by = exc
 
     # --- Batch ignore ---------------------------------------------------
     ignored: list[str] = []
@@ -496,14 +522,14 @@ def execute_decisions(
             logger.warning("Failed to write ignored outcomes: {}", exc)
             locked = set(exc.locked_paths) if isinstance(exc, LockedRowsError) else set()
             for path in safe_ignore_paths:
-                failed[path] = ROW_LOCKED_AFTER_GATE if path in locked else ROW_SKIP_NOT_SAVED
+                failed[path] = ROW_SKIP_LOCKED if path in locked else ROW_SKIP_NOT_SAVED
                 log_reason[path] = f"outcome write failed: {exc}"
 
     # --- Audit CSV ------------------------------------------------------
     # FIX 5: db_write_failed rows count as success=True (file deleted) with
     # a Reason indicating the DB write failed, so the audit trail is accurate.
     audit_rows: list[tuple[int, str, bool, str]] = (
-        [(0, p, True, "") for p in success_paths]
+        [(0, p, True, log_reason.get(p, "")) for p in success_paths]
         + [(0, p, False, log_reason.get(p) or _IN_THE_LOG.get(r, r)) for p, r in failed.items()]
         + [(0, p, True, "outcome write failed") for p in db_write_failed]
     )
@@ -520,7 +546,7 @@ def execute_decisions(
         groups = review["groups"]
     except Exception as exc:
         logger.warning("Failed to reload groups after execute: {}", exc)
-        groups = []
+        groups = None  # an empty list would say that nothing is left to look at
 
     return {
         "success_paths": success_paths,
@@ -530,6 +556,8 @@ def execute_decisions(
         "log_path": log_path,
         "groups": groups,
         "db_write_failed": db_write_failed,
+        "gone_with_error": gone_with_error,
+        "stopped": stopped_by is not None,
         "error": stopped_by,
     }
 

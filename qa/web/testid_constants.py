@@ -661,6 +661,10 @@ EXECUTE_RESULT_KEPT = "execute-result-kept"
 """Files-Kept section after an Execute (#1025): the files of `failed` that stay on
 purpose (locked or decided otherwise while it ran, the clip of a photo that stays)."""
 
+EXECUTE_RESULT_GONE = "execute-result-gone"
+"""Files that an Execute deleted, but not as it should be: the list could not be updated,
+or the delete reported an error although the file is gone."""
+
 # ---------------------------------------------------------------------------
 # Lock-conflict confirmation dialog
 # ---------------------------------------------------------------------------

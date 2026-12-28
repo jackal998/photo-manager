@@ -120,11 +120,16 @@ class ExecuteResult(BaseModel):
     ignored: list[str]
     missing: list[str]
     log_path: str | None = None
-    groups: list[Any]
+    # None: the list could not be read again.
+    groups: list[Any] | None
     # Paths where the file was deleted from disk but the DB outcome write
     # failed.  The deletion succeeded (file is gone); the manifest row was
     # not updated.  These paths also appear in success_paths.
     db_write_failed: list[str] = []
+    # Of success_paths too: gone, although the delete reported an error.
+    gone_with_error: list[str] = []
+    # The deletes ended early because of an error.
+    stopped: bool = False
 
 
 class RemoveResult(BaseModel):

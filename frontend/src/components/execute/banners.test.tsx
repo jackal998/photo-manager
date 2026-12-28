@@ -15,6 +15,7 @@ import {
   EXECUTE_ALL_DELETE_BANNER,
   EXECUTE_HIDDEN_DESTRUCTIVE_BANNER,
   EXECUTE_RESULT_FAILED,
+  EXECUTE_RESULT_GONE,
   EXECUTE_RESULT_KEPT,
   EXECUTE_RESULT_MISSING,
   executeAllDeleteJumpTestid,
@@ -230,10 +231,34 @@ describe("caution role on the execute banners", () => {
     expect(screen.queryByTestId(EXECUTE_RESULT_FAILED)).not.toBeInTheDocument();
   });
 
+  it("says of a Skip that was locked meanwhile that it stays in the list", () => {
+    render(<ExecuteResultSummary missing={[]} failed={[["C:/a.jpg", "skip_locked"]]} />);
+    expect(linesOf(EXECUTE_RESULT_KEPT)).toEqual([
+      "C:/a.jpg — It was to be skipped, but it was locked while Execute was running, so it stays in the list.",
+    ]);
+  });
+
+  it("names the files that are gone and that the list still has, and says that it stopped", () => {
+    render(
+      <ExecuteResultSummary
+        missing={[]}
+        failed={[]}
+        unwritten={["C:/a.jpg"]}
+        goneWithError={["C:/b.jpg"]}
+        isStopped
+      />
+    );
+    expect(linesOf(EXECUTE_RESULT_GONE)).toEqual([
+      expect.stringMatching(/^C:\/a.jpg — .*still marked there/),
+      expect.stringMatching(/^C:\/b.jpg — .*may not be in the Recycle Bin/),
+    ]);
+    expect(screen.getByTestId(EXECUTE_RESULT_GONE)).toHaveTextContent("deleted nothing more");
+    expect(screen.queryByTestId(EXECUTE_RESULT_FAILED)).not.toBeInTheDocument();
+  });
+
   it("keeps red, in words, what the app itself could not do", () => {
     const failed: [string, string][] = [
       ["C:/a.jpg", "in use"],
-      ["C:/b.mov", "clip_photo_not_recorded"],
       ["C:/c.jpg", "not_recorded"],
       ["C:/d.jpg", "outside_allowed_roots"],
       ["C:/f.jpg", "stopped_in_doubt"],
@@ -242,7 +267,6 @@ describe("caution role on the execute banners", () => {
     expect(screen.queryByTestId(EXECUTE_RESULT_KEPT)).not.toBeInTheDocument();
     expect(linesOf(EXECUTE_RESULT_FAILED)).toEqual([
       "C:/a.jpg — in use",
-      expect.stringMatching(/^C:\/b.mov — The photo of this Live Photo was deleted, but the list/),
       expect.stringMatching(/^C:\/c.jpg — The app could not write down/),
       expect.stringMatching(/^C:\/d.jpg — It is not in the folders of this list/),
       expect.stringMatching(/^C:\/f.jpg — Something went wrong .* deleted nothing more/),

@@ -78,6 +78,10 @@ const ERROR_CODES: Record<string, [string, string]> = {
     "web.error.list_not_loaded",
     "Your choice is saved, but the list could not be loaded again. Open it again to see it.",
   ],
+  list_not_read: [
+    "web.error.list_not_read",
+    "Execute has ended, but the list could not be read again. The files that are gone were taken off here. Open the list again to see it as it is now.",
+  ],
   marks_not_saved: [
     "web.error.marks_not_saved",
     "A change could not be saved, so nothing was deleted. Look at the list and try again.",
@@ -102,7 +106,7 @@ const ERROR_CODES: Record<string, [string, string]> = {
  * Order matters only in that each prefix is unique; matching is exact.
  */
 const DETAIL_PREFIXES: [string, string, string][] = [
-  ["Execute failed:", "web.error.execute_failed", "The action could not be completed."],
+  ["Execute failed:", "web.error.execute_failed", "This could not be started, so nothing was deleted."],
   ["Remove failed:", "web.error.remove_failed", "The rows could not be skipped."],
   ["Prune failed:", "web.error.prune_failed", "The singleton groups could not be pruned."],
   [

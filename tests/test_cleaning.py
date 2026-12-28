@@ -583,7 +583,9 @@ def test_what_the_user_says_during_the_clearing_counts(make, monkeypatch, say, h
 
     last = shelf.clear(look=look, for_good=["y"])
     assert "y.jpg" in shelf.on_disk()
-    assert (last["files"], last["left"]) == (1, {"decided": 1})
+    # "Keep all" is about the group, so also about b.jpg, which had its turn just then.
+    both = say is _keep_group
+    assert (last["files"], last["left"]) == ((0, {"decided": 2}) if both else (1, {"decided": 1}))
 
 
 @pytest.mark.parametrize("say", [

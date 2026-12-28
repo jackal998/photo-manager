@@ -13,6 +13,7 @@ import { useT } from "@/i18n/useT";
 import {
   EXECUTE_RESULT_MISSING,
   EXECUTE_RESULT_FAILED,
+  EXECUTE_RESULT_GONE,
   EXECUTE_RESULT_KEPT,
 } from "@/testids";
 
@@ -26,6 +27,12 @@ export interface ExecuteResultSummaryProps {
    * codes that `reasonText` knows. Those of `KEPT` are shown apart.
    */
   failed: [string, string][];
+  /** Files that are gone, but still marked in the list: that could not be written. */
+  unwritten?: string[];
+  /** Files that are gone, although their delete reported an error. */
+  goneWithError?: string[];
+  /** An error ended the deletes early. */
+  isStopped?: boolean;
 }
 
 /** The reasons of files that no delete has failed for: they stay on purpose, or were
@@ -36,6 +43,7 @@ const KEPT: ReadonlySet<string> = new Set([
   "unmarked_meanwhile",
   "clip_photo_not_deleted",
   "skip_not_saved",
+  "skip_locked",
 ]);
 
 /** The words for the reasons of the app itself (core/app_service/live_clips.py,
@@ -62,11 +70,6 @@ function reasonText(reason: string, t: ReturnType<typeof useT>): string {
         "web.execute_dialog.reason.clip_photo_not_deleted",
         "A photo of this Live Photo stays, so its clip was kept too."
       );
-    case "clip_photo_not_recorded":
-      return t(
-        "web.execute_dialog.reason.clip_photo_not_recorded",
-        "The photo of this Live Photo was deleted, but the list could not be updated. The next Execute will delete the clip."
-      );
     case "not_recorded":
       return t(
         "web.execute_dialog.reason.not_recorded",
@@ -82,6 +85,11 @@ function reasonText(reason: string, t: ReturnType<typeof useT>): string {
         "web.execute_dialog.reason.skip_not_saved",
         "It was to be skipped, but that could not be saved. The file is untouched and still in the list: press Execute again."
       );
+    case "skip_locked":
+      return t(
+        "web.execute_dialog.reason.skip_locked",
+        "It was to be skipped, but it was locked while Execute was running, so it stays in the list."
+      );
     case "stopped_in_doubt":
       return t(
         "web.execute_dialog.reason.stopped_in_doubt",
@@ -95,14 +103,56 @@ function reasonText(reason: string, t: ReturnType<typeof useT>): string {
 export function ExecuteResultSummary({
   missing,
   failed,
+  unwritten = [],
+  goneWithError = [],
+  isStopped = false,
 }: ExecuteResultSummaryProps) {
   const t = useT();
-  if (missing.length === 0 && failed.length === 0) return null;
+  const gone = [...new Set([...unwritten, ...goneWithError])];
+  if (missing.length === 0 && failed.length === 0 && gone.length === 0) return null;
   const kept = failed.filter(([, reason]) => KEPT.has(reason));
   const notDeleted = failed.filter(([, reason]) => !KEPT.has(reason));
 
   return (
     <div className="mt-2 flex flex-col gap-2 text-sm">
+      {gone.length > 0 && (
+        <div
+          data-testid={EXECUTE_RESULT_GONE}
+          className="rounded-[8px] border border-caution-line border-l-[3px] bg-caution-bg px-[12px] py-[10px] text-caution-ink"
+        >
+          <p className="text-[13px] font-medium leading-[1.5]">
+            <span aria-hidden="true" className="mr-2 text-[12px]">
+              ▲
+            </span>
+            {t("web.execute_dialog.files_gone_title", "Deleted, With a Problem")}
+          </p>
+          <ul className="mt-1 list-disc pl-5 text-[13px] leading-[1.5]">
+            {gone.map((path) => (
+              <li key={path} className="[overflow-wrap:anywhere]">
+                {path} —
+                {goneWithError.includes(path) &&
+                  ` ${t(
+                    "web.execute_dialog.gone_with_error",
+                    "It is gone, although an error was reported. It may not be in the Recycle Bin."
+                  )}`}
+                {unwritten.includes(path) &&
+                  ` ${t(
+                    "web.execute_dialog.gone_not_written",
+                    "It is gone, but the list could not be updated, so it is still marked there. The next Execute will only say that it was not found."
+                  )}`}
+              </li>
+            ))}
+          </ul>
+          {isStopped && (
+            <p className="mt-1 text-[13px] leading-[1.5]">
+              {t(
+                "web.execute_dialog.gone_stopped",
+                "The app stopped there and deleted nothing more. Press Execute again for the files that are still marked."
+              )}
+            </p>
+          )}
+        </div>
+      )}
       {missing.length > 0 && (
         <div
           data-testid={EXECUTE_RESULT_MISSING}

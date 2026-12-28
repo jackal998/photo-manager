@@ -611,7 +611,7 @@ web:
   # were the whole user-facing message, in English, in both locales. The raw
   # text is still shown — as a secondary technical line under the sentence.
   error:
-    execute_failed: "The action could not be completed."
+    execute_failed: "This could not be started, so nothing was deleted."
     remove_failed: "The rows could not be skipped."
     prune_failed: "The singleton groups could not be pruned."
     classify_failed: "The singleton groups could not be examined."
@@ -633,6 +633,7 @@ web:
     files_after_all: "The change to {n} files was saved after all."
     group_after_all: "Group {g} was saved after all."
     undo_after_all: "The Undo was saved after all."
+    list_not_read: "Execute has ended, but the list could not be read again. The files that are gone were taken off here. Open the list again to see it as it is now."
     marks_not_saved: "A change could not be saved, so nothing was deleted. Look at the list and try again."
     reveal_failed: "The file manager could not be opened."
     already_running: "An action is already running — wait for it to finish."
@@ -977,10 +978,15 @@ web:
       unmarked_meanwhile: "It was no longer marked for delete when its turn came, so it was kept."
       outside_allowed_roots: "It is not in the folders of this list, so the app did not touch it."
       skip_not_saved: "It was to be skipped, but that could not be saved. The file is untouched and still in the list: press Execute again."
+      skip_locked: "It was to be skipped, but it was locked while Execute was running, so it stays in the list."
       stopped_in_doubt: "Something went wrong at this file, so the app stopped here and deleted nothing more. Press Execute again for the files that are still marked."
       clip_photo_not_deleted: "A photo of this Live Photo stays, so its clip was kept too."
       not_recorded: "The app could not write down what it would delete, so it left the file alone."
-      clip_photo_not_recorded: "The photo of this Live Photo was deleted, but the list could not be updated. The next Execute will delete the clip."
+    # Files that are gone, but not as it should be.
+    files_gone_title: "Deleted, With a Problem"
+    gone_with_error: "It is gone, although an error was reported. It may not be in the Recycle Bin."
+    gone_not_written: "It is gone, but the list could not be updated, so it is still marked there. The next Execute will only say that it was not found."
+    gone_stopped: "The app stopped there and deleted nothing more. Press Execute again for the files that are still marked."
     # Dialog chrome (web audit fix 5 — was hardcoded English).
     # "— Review" restored from Qt's execute_dialog.title (copy audit E6): the
     # dialog is a review gate before a destructive run, and the bare
