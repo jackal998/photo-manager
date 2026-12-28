@@ -4,12 +4,10 @@
 import { ApiConflictError, postGrouping } from "../api/client";
 import type { Group } from "../api/types";
 import { deleteTotals } from "../lib/deleteTotals";
-import { findGroup, onePerFile } from "../lib/groupState";
 import { inOtherWay, isKnownWay, wayBack, type GroupingWay } from "../lib/regroup";
+import { isGroupToast, renumberDecision } from "./decidedGroup";
 import { textOf, type ListOnScreen } from "./listOnScreen";
 import { readAhead, readyWay } from "./otherWays";
-import { isGroupToast } from "./presses";
-import { groupsOf, sameFiles } from "./sendDecision";
 import type { AppActions, AppStore, ImmerSetFn, UndoToast } from "./types";
 
 export function createGroupingActions(
@@ -147,25 +145,4 @@ function followDecision(state: AppStore, pressId: number, groups: readonly Group
   if (renumberDecision(state, groups) || (state.groupDecision?.id ?? 0) < pressId) return;
   state.groupDecision = null;
   if (isGroupToast(state.toast)) state.toast = null;
-}
-
-/** Gives the last decision the number of its group in `groups`, or none when no group has
- *  exactly its files. True when it is there, and every group of a page is. */
-function renumberDecision(state: AppStore, groups: readonly Group[]): boolean {
-  const decision = state.groupDecision;
-  if (decision === null) return true;
-  const now = groupsOf(decision).map((paths) => {
-    const group = findGroup(groups, 0, paths);
-    const has = onePerFile(group?.items ?? []).map((row) => row.file_path);
-    return sameFiles(has, paths) ? group : undefined;
-  });
-  const isThere = !now.includes(undefined);
-  // A page has no number of its own, and its message is on its own screen.
-  if (decision.groups === undefined) {
-    decision.groupNumber = now[0]?.group_number ?? null;
-    if (state.toast !== null && isGroupToast(state.toast)) {
-      state.toast.groupNumber = decision.groupNumber;
-    }
-  }
-  return isThere;
 }

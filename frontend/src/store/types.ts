@@ -298,8 +298,7 @@ export interface UndoToast {
   /** The way of grouping was changed while this message was up: that message, with its own
    *  Undo. Both are shown, for the Undo of the action must not go with the change. */
   regrouped?: UndoToast;
-  /** Kind "undone": an answer about a group was taken back, and no group of the list has
-   *  exactly its files. */
+  /** Kind "undone": it worked, and the list does not show that by itself. */
   isReopened?: boolean;
   /** Group decision only: files kept, and all files of the group. */
   keptCount?: number;

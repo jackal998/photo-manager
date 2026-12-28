@@ -17,6 +17,7 @@ import type { Group } from "../api/types";
 import { filesNotSaved } from "../lib/apiErrorText";
 import { clipsLeftWith } from "../lib/clipsInList";
 import { accumulateConfirmed } from "../lib/confirmedLocks";
+import { isGroupToast } from "./decidedGroup";
 import { NOT_LOADED, textOf, type ListOnScreen, type ListWrite } from "./listOnScreen";
 import { areIn, foundIn, type Found } from "./pressInList";
 import { createPressMessages, type PressMessage } from "./pressMessages";
@@ -172,11 +173,6 @@ export function stillStands(question: LockConflict, state: AppStore): boolean {
   // The other ones are compared with the list when they are sent.
   if (op !== "decision" && op !== "remove") return true;
   return areIn(state.manifest.groups, originalPaths ?? []);
-}
-
-/** The message on the screen is about the last group decision, and so is its Undo. */
-export function isGroupToast(toast: UndoToast | null): boolean {
-  return toast?.kind === "keep-best" || toast?.kind === "group-done";
 }
 
 /** The message on the screen that offers this Undo. A decision has a new one when it is

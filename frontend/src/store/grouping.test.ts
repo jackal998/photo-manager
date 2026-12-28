@@ -609,6 +609,141 @@ describe("Undo of what was decided before the change", () => {
   });
 });
 
+/** Groups change their numbers with the way, and that can also arrive with a read. */
+describe("the last decision when the other way comes with a read of the list", () => {
+  const arrivals: [string, () => Promise<void>][] = [
+    [
+      "after a change whose answer was lost",
+      async () => {
+        void store().changeGrouping(STRICT);
+        await settle();
+        await step("answer-lost");
+        await step("refused");
+        void store().setLocks(["/a1"], true);
+        await answerAll();
+      },
+    ],
+    [
+      "after such a change that was on the screen already",
+      async () => {
+        await readAhead();
+        void store().changeGrouping(STRICT);
+        await settle();
+        await step("answer-lost");
+        await step("refused");
+        void store().setLocks(["/a1"], true);
+        await answerAll();
+      },
+    ],
+    [
+      "after a change in another window",
+      async () => {
+        list.way = STRICT;
+        void store().readSuggestions();
+        await answerAll();
+      },
+    ],
+  ];
+
+  it.each(arrivals)("%s: a part that is kept since gets no delete mark back", async (_, arrive) => {
+    list.rows.find(({ path }) => path === "/b2")!.decision = "delete";
+    list.rows.find(({ path }) => path === "/c1")!.decision = "delete";
+    await readLoaded();
+    void store().keepAllUnmarked(2);
+    await answerAll();
+    await arrive();
+    expect(store().manifest.grouping).toBe(STRICT);
+    // Another group has the number 2 now.
+    expect(store().groupDecision?.groupNumber).toBeNull();
+    if (store().toast !== null) expect(store().toast?.groupNumber).toBeNull();
+    void store().keepAllUnmarked(2); // b1 and b2
+    await answerAll();
+    void store().undoGroupDecision();
+    await answerAll();
+    const marked = list.rows.filter(({ decision }) => decision === "delete");
+    expect(marked.map(({ path }) => path)).toEqual(["/c1"]);
+    expectSaved();
+  });
+});
+
+describe("Undo and a file that is alone here, and was changed in another window", () => {
+  const alone = () => list.rows.find(({ path }) => path === "/alone1")!;
+  const changes: [string, () => void][] = [
+    ["set to Skip", () => (alone().decision = "ignore")],
+    ["skipped", () => (alone().outcome = "ignored")],
+  ];
+  const undos: [string, () => unknown, () => unknown][] = [
+    ["a group", () => store().keepAllUnmarked(2), () => store().undoGroupDecision()],
+    [
+      "the toolbar",
+      () => {
+        store().setSelection(["/b2", "/alone1"]);
+        return store().applyBulkDecision("");
+      },
+      () => store().undoBulk(),
+    ],
+  ];
+  const cases = undos.flatMap(([of, decide, undo]) =>
+    changes.map(([is, change]) => [of, is, decide, undo, change] as const)
+  );
+  it.each(cases)("of %s: the file that was %s stays as it is", async (...args) => {
+    const [, , decide, undo, changeThere] = args;
+    for (const row of list.rows) if (["/alone1", "/b2"].includes(row.path)) row.decision = "delete";
+    await readLoaded();
+    void decide();
+    await answerAll();
+    await change(STRICT);
+    changeThere();
+    const left = { ...alone() };
+    void undo();
+    await answerAll();
+    expect(alone()).toEqual(left);
+    expect(list.rows.find(({ path }) => path === "/b2")?.decision).toBe("delete");
+    expect(store().toast).toMatchObject({ kind: "undone", affectedCount: 1, leftCount: 1 });
+  });
+});
+
+describe("what an Undo says when its files are in no group", () => {
+  beforeEach(async () => {
+    list.rows.find(({ path }) => path === "/alone1")!.decision = "delete";
+    await readLoaded();
+  });
+  const cases: [string, () => unknown, () => unknown][] = [
+    ["a group", () => store().keepAllUnmarked(2), () => store().undoGroupDecision()],
+    [
+      "the toolbar",
+      () => {
+        store().setSelection(["/alone1"]);
+        return store().applyBulkDecision("");
+      },
+      () => store().undoBulk(),
+    ],
+  ];
+  it.each(cases)("of %s: it says that it worked, beside the change", async (_, decide, undo) => {
+    void decide();
+    await answerAll();
+    await change(STRICT);
+    void undo();
+    await answerAll();
+    expect(list.rows.find(({ path }) => path === "/alone1")?.decision).toBe("delete");
+    expect(store().toast).toMatchObject({
+      kind: "undone",
+      isReopened: true,
+      leftCount: 0,
+      regrouped: { kind: "regrouped", wayBefore: WIDE },
+    });
+  });
+
+  it("only the change stays when the files can be seen", async () => {
+    void store().keepBest(3, { askAboutLocks: false }); // z1 and z2
+    await answerAll();
+    await change(STRICT);
+    void store().undoGroupDecision();
+    await answerAll();
+    expect(store().toast).toMatchObject({ kind: "regrouped", wayBefore: WIDE });
+  });
+});
+
 describe("any order of presses, answers and failures", () => {
   const presses: Record<string, (pick: (n: number) => number) => unknown> = {
     "read ahead": () => store().readOtherWays([STRICT, WIDE]),

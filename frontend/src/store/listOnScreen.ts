@@ -25,6 +25,7 @@ import {
   withoutDeletes,
   type Change,
 } from "../lib/patchGroups";
+import { renumberDecision } from "./decidedGroup";
 import type { AppStore, ImmerSetFn, ManifestState } from "./types";
 import { inOrder, tasksStarted, writesOnTheirWay } from "./writeQueue";
 
@@ -364,8 +365,11 @@ function totalsOf(groups: readonly Group[]): Pick<ManifestState, "totalGroups" |
 /** What a read says about the list as a whole. */
 export const headOf =
   ({ grouping }: ManifestResponse): StoreChange =>
-  ({ manifest }) => {
-    manifest.grouping = grouping;
+  (state) => {
+    if (state.manifest.grouping === grouping) return;
+    state.manifest.grouping = grouping;
+    // Changed in another window, or by a change whose answer was lost.
+    renumberDecision(state, state.manifest.groups);
   };
 
 /** Questions, messages and Undo are about the list that was open until now. */

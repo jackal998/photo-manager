@@ -362,6 +362,39 @@ describe("Toast", () => {
       expect(undoGroupMock).toHaveBeenCalledTimes(1);
     });
 
+    it("names each Undo for those who cannot see beside which sentence it stands", () => {
+      seedChanged({ regrouped: { ...change } });
+      render(<Toast />);
+      expect(screen.getByTestId(MAIN_TOAST_UNDO)).toHaveAccessibleName("Undo the last action");
+      expect(screen.getByTestId(MAIN_TOAST_GROUPING_UNDO)).toHaveAccessibleName(
+        "Undo the change of grouping"
+      );
+    });
+
+    it("the only Undo of a change alone has the name of the change", () => {
+      seedChanged({ ...change });
+      render(<Toast />);
+      expect(screen.getByTestId(MAIN_TOAST_UNDO)).toHaveAccessibleName(
+        "Undo the change of grouping"
+      );
+    });
+
+    it("says that an Undo worked, with the change below it", () => {
+      seedChanged({
+        kind: "undone",
+        isReopened: true,
+        affectedCount: 0,
+        leftCount: 0,
+        regrouped: { ...change },
+      });
+      render(<Toast />);
+      expect(screen.getByTestId(MAIN_TOAST)).toHaveTextContent(
+        "Undone: your last decision is taken back"
+      );
+      expect(screen.queryByTestId(MAIN_TOAST_UNDO)).toBeNull();
+      expect(screen.getByTestId(MAIN_TOAST_GROUPING_UNDO)).toBeInTheDocument();
+    });
+
     it("says so when every file was kept", () => {
       seedChanged({ kind: "group-done", affectedCount: 0, keptCount: 4 });
       render(<Toast />);

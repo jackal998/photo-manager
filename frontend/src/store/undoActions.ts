@@ -18,6 +18,7 @@ import { filesAlone } from "./filesAlone";
 import { aboutFiles, stoppedByLock, type Presses } from "./presses";
 import { touchedSince } from "./touches";
 import type { AppActions, AppStore, UndoToast } from "./types";
+import { showUndone } from "./undoneMessage";
 
 type UndoActions = Pick<AppActions, "undoBulk" | "undoSkipNow" | "restoreToReview">;
 
@@ -143,7 +144,8 @@ export function createUndoActions(
         const wanted = restoredBy(undo.sent());
         const restored = Math.min(answer?.restored ?? 0, wanted);
         const others = wanted + left.length - restored;
-        state.toast = undoneToast(nextToastId, { restored, left: others });
+        const said = undoneToast(nextToastId, { restored, left: others });
+        showUndone(state, said, undo.sent().rows.map(pathOf), nextToastId);
       },
     });
   }
@@ -177,7 +179,8 @@ export function createUndoActions(
         const { left } = undo.sent();
         const restored = restoredBy(undo.sent());
         const counts = { restored, left: left.length, named: toast.affectedCount };
-        state.toast = undoneToast(nextToastId, counts);
+        const said = undoneToast(nextToastId, counts);
+        showUndone(state, said, undo.sent().rows.map(pathOf), nextToastId);
       };
       // A7 (#999): ONE PATCH. Each row carries its prior decision and prior lock.
       // A row locked since answers 409 and nothing is written, unless the dialog

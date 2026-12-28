@@ -22,17 +22,17 @@ import { withClips, withLockedLeft } from "../lib/clipsInList";
 import { groupLook, groupNeedsLook } from "../lib/needsLook";
 import { setRows } from "../lib/patchGroups";
 import { restoredBy, undoOf, undoOnItsWay, type FileChange } from "../lib/undoRows";
+import { groupsOf, isAboutGroup, isGroupToast, sameFiles } from "./decidedGroup";
 import type { ListOnScreen } from "./listOnScreen";
 import { lookAt } from "./pressInList";
 import { filesAlone } from "./filesAlone";
-import { aboutFiles, isGroupToast, stoppedByLock, type Presses } from "./presses";
+import { aboutFiles, stoppedByLock, type Presses } from "./presses";
+import { showUndone } from "./undoneMessage";
 import {
   groupOf,
-  groupsOf,
   lastDecision,
   pathOf,
   resultOf,
-  sameFiles,
   sendDecision,
   withoutLost,
 } from "./sendDecision";
@@ -186,10 +186,10 @@ export function createGroupDecisionActions(
     if (!rowsChange && wasHandled) {
       // A second press writes nothing, and the Undo of the first one stays. Its
       // message starts again, so there is time to press it.
-      decidedAgain(get(), groupNumber, filePaths);
+      decidedAgain(get(), filePaths);
       presses.alreadySo(manifestPath);
       set((state) => {
-        if (state.groupDecision?.groupNumber !== groupNumber) return;
+        if (!isAboutGroup(state.groupDecision, filePaths)) return;
         if (isGroupToast(state.toast) && state.toast !== null) state.toast.id = nextToastId();
       });
       return { ok: true };
@@ -318,11 +318,13 @@ export function createGroupDecisionActions(
         const { left } = undo.sent();
         const counts = { restored: restoredBy(undo.sent()), left: left.length };
         if (!isDone) state.toast.undoing = false;
-        // Nothing to add: also when no group of the list is the one that is open again.
-        else if (isReopened && left.length === 0) state.toast = null;
+        // An answer that was taken back is seen in the list, or `showUndone` tells it.
         else {
-          const said = undoneToast(nextToastId, counts, isReopened ? groupNumber : null);
-          state.toast = said && { ...said, isReopened };
+          const isTold = isReopened && left.length === 0;
+          const about = isReopened ? groupNumber : null;
+          const said = isTold ? null : undoneToast(nextToastId, counts, about);
+          const back = undo.sent().rows.map(pathOf);
+          showUndone(state, said && { ...said, isReopened }, back.length > 0 ? back : filePaths, nextToastId);
         }
       };
 
@@ -416,11 +418,10 @@ function changesOf(
  */
 export function decidedAgain(
   { manifest, groupDecision }: AppStore,
-  groupNumber: number,
   filePaths: readonly string[]
 ): void {
   if (manifest.path === null) return;
-  const isLast = groupDecision?.groupNumber === groupNumber;
+  const isLast = isAboutGroup(groupDecision, filePaths);
   touch(manifest.path, filePaths, {
     action: isLast ? { undoId: groupDecision.id, shown: manifest.groups } : undefined,
     isDecision: true,

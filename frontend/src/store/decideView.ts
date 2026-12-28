@@ -49,10 +49,10 @@ import {
 import { markOf, type Choice, type DecideGroup } from "@/lib/decide/types";
 import type { GroupingWay } from "@/lib/regroup";
 import { isKeysPanelClosed } from "./decideKeysPanel";
+import { sameFiles } from "./decidedGroup";
 import { createGoOn, type From } from "./decideGoOn";
 import { createLooked, type Seen } from "./decideLooked";
 import { decidedAgain, undoNow } from "./groupDecision";
-import { sameFiles } from "./sendDecision";
 import type { GroupDecision, GroupDecisionResult, UndoOpts } from "./types";
 import { useAppStore } from "./useAppStore";
 
@@ -276,15 +276,17 @@ export const useDecideView = create<DecideView>()((set, get) => {
     void later?.then((result) => {
       if (unsureId === said.id) unsureId = null;
       if (pressed.manifestPath !== useAppStore.getState().manifest.path) return;
-      const found = groupOfFiles(pressed.filePaths)?.group_number;
-      if (found === undefined) return;
+      const group = groupOfFiles(pressed.filePaths);
+      if (group === null) return;
+      const found = group.group_number;
+      const isSame = sameFiles(group.items.map((row) => row.file_path), pressed.filePaths);
       step((now) => withoutNotKnown(now, found, ["save"]));
       if (!result.ok) return settled(pressed, result, said);
       // Its Undo has been pressed, and says what became of that.
       if (saysNotKnown(session(), found, ["undo"])) return;
       const isLast = useAppStore.getState().groupDecision?.id === said.id;
       step((now) =>
-        isLast && now.message === null && found === said.groupNumber
+        isLast && now.message === null && isSame && found === said.groupNumber
           ? { ...now, message: said.message }
           : withFailure(now, afterAllText(found))
       );
@@ -421,7 +423,7 @@ export const useDecideView = create<DecideView>()((set, get) => {
       if (isUnchanged(group, wanted)) {
         const files = group.items.map((row) => row.file_path);
         set({ cameFrom: null });
-        decidedAgain(useAppStore.getState(), group.group_number, files);
+        decidedAgain(useAppStore.getState(), files);
         step((now) => goOn(forget(now, group.group_number), group.group_number));
       } else if (key === "enter" && needsSecondEnter(group, wanted) && !session().isArmed) {
         step((now) => ({ ...now, isArmed: true }));

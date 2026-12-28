@@ -3,9 +3,10 @@
 
 import { decideGroups as postDecideGroups } from "../api/client";
 import { findGroup, lockedThatWouldChange, onePerFile, rowsAfter, rowState } from "../lib/groupState";
+import { isGroupToast, sameFiles } from "./decidedGroup";
 import type { ListOnScreen } from "./listOnScreen";
-import { isGroupToast, type Presses } from "./presses";
-import { pathOf, sameFiles, sendDecision } from "./sendDecision";
+import type { Presses } from "./presses";
+import { pathOf, sendDecision } from "./sendDecision";
 import type { AppActions, AppStore, GroupDecision } from "./types";
 
 export function createPageDecision(

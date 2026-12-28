@@ -503,6 +503,9 @@ web:
     changed_since_singular: "1 個之後動過的檔案維持現狀"
     changed_since_plural: "{count} 個之後動過的檔案維持現狀"
     undo: "復原"
+    # 給螢幕報讀器：畫面上可能同時有兩個「復原」按鈕。
+    undo_action: "復原上一個動作"
+    undo_grouping: "復原分組方式的改變"
   # 對應 en.yml 的 web.error.* — 後端拋出的原始開發訊息改由此處的完整句子呈現，
   # 原始文字仍以次要的技術細節行顯示。
   error:

@@ -223,3 +223,24 @@ it("a page of groups: its Undo is offered in the other way too, and says what is
   expect(list.rows.some((row) => row.locked)).toBe(false);
   expect(answered(STRICT)).toEqual([false, false, false]);
 });
+
+it("a pair that is kept again after another window changed the way gets no mark back", async () => {
+  await openList(
+    WIDE,
+    BURST.map((row) => ({ ...row, decision: row.path.endsWith("2") ? "delete" : "" }))
+  );
+  await openView();
+  press("a");
+  await go();
+  expect(marks()).toEqual([]);
+  act(() => useDecideView.getState().close());
+  list.way = STRICT;
+  void act(() => void store().readSuggestions());
+  await go();
+  act(() => useDecideView.getState().open(1));
+  await look();
+  press("a"); // b1 and b2 are kept already: nothing is sent, and the user has said it again
+  await go();
+  await undo();
+  expect(marks()).toEqual(["/c2"]);
+});

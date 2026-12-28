@@ -9,9 +9,10 @@ import { clipsMarkedAlone, withoutFreedClips } from "../lib/clipsInList";
 import type { GroupState } from "../lib/groupState";
 import { decideGroupsOf, setRows } from "../lib/patchGroups";
 import { rowsOf, withoutUnseenDeletes } from "../lib/undoRows";
+import { groupsOf, isGroupToast } from "./decidedGroup";
 import type { ListOnScreen } from "./listOnScreen";
 import { lookAt } from "./pressInList";
-import { isGroupToast, isLockRefusal, type Outcome, type Press, type Presses } from "./presses";
+import { isLockRefusal, type Outcome, type Press, type Presses } from "./presses";
 import type { AppStore, GroupDecision, GroupDecisionResult } from "./types";
 
 interface SentDecision {
@@ -29,10 +30,6 @@ export const lastDecision: { sent: SentDecision | null } = { sent: null };
 export const pathOf = (row: RowState) => row.file_path;
 const isDelete = (row: RowState) => row.decision === "delete";
 
-/** The files of each group it is about. */
-export const groupsOf = ({ groups, after }: GroupDecision): readonly (readonly string[])[] =>
-  groups ?? [after.map(pathOf)];
-
 /** The group of these files. Some of them can have been skipped since. */
 export function groupOf(
   groups: readonly Group[],
@@ -40,11 +37,6 @@ export function groupOf(
 ): Group | undefined {
   const paths = new Set(filePaths);
   return groups.find((group) => group.items.some((row) => paths.has(row.file_path)));
-}
-
-export function sameFiles(a: readonly string[], b: readonly string[]): boolean {
-  const paths = new Set(a);
-  return a.length === b.length && b.every((path) => paths.has(path));
 }
 
 /**

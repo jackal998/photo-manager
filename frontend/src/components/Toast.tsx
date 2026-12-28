@@ -28,7 +28,7 @@ import { regroupedText } from "@/components/grouping/groupingText";
 import { useT } from "@/i18n/useT";
 import { LIST_ENGLISH } from "@/lib/decide/english";
 import { isKnownWay } from "@/lib/regroup";
-import { isGroupToast } from "@/store/presses";
+import { isGroupToast } from "@/store/decidedGroup";
 import { useAppStore } from "@/store/useAppStore";
 import { DECISION_VOCAB } from "@/components/result/DecisionControl";
 import type { UndoToast } from "@/store/types";
@@ -250,6 +250,7 @@ export function Toast() {
         });
   const note = leftCount > 0 ? changedNote : freedCount > 0 ? freedNote : lockedNote;
   const { regrouped } = toast;
+  const undoGrouping = t("web.toast.undo_grouping", "Undo the change of grouping");
 
   return (
     // Bottom-centre, ABOVE the 30px status strip rather than over it — the
@@ -282,6 +283,7 @@ export function Toast() {
           note={note}
           onUndo={toast.kind === "undone" || toast.kind === "regrouped-back" ? null : undo}
           undoTestid={MAIN_TOAST_UNDO}
+          undoName={isRegrouped ? undoGrouping : t("web.toast.undo_action", "Undo the last action")}
           isUndoing={toast.undoing}
         />
         {regrouped !== undefined && isKnownWay(grouping) && (
@@ -290,6 +292,7 @@ export function Toast() {
             note={null}
             onUndo={goBack(regrouped)}
             undoTestid={MAIN_TOAST_GROUPING_UNDO}
+            undoName={undoGrouping}
             isUndoing={regrouped.undoing}
           />
         )}
@@ -304,19 +307,21 @@ interface ToastLineProps {
   /** Null: there is nothing to take back. */
   onUndo: (() => unknown) | null;
   undoTestid: string;
+  /** Two buttons say "Undo": what this one takes back. */
+  undoName: string;
   isUndoing: boolean;
 }
 
 /** One sentence, and the Undo of what it says. */
-function ToastLine({ message, note, onUndo, undoTestid, isUndoing }: ToastLineProps) {
+function ToastLine({ message, note, onUndo, undoTestid, undoName, isUndoing }: ToastLineProps) {
   const t = useT();
   return (
     <div className="flex items-center gap-2">
-      <span className="truncate">{message}</span>
+      <span className="min-w-0 break-words">{message}</span>
       {note !== null && (
         <>
           <span className="text-ink-hairline">·</span>
-          <span className="truncate text-ink-muted">{note}</span>
+          <span className="min-w-0 break-words text-ink-muted">{note}</span>
         </>
       )}
       {onUndo !== null && (
@@ -325,6 +330,7 @@ function ToastLine({ message, note, onUndo, undoTestid, isUndoing }: ToastLinePr
           <button
             type="button"
             data-testid={undoTestid}
+            aria-label={undoName}
             disabled={isUndoing}
             onClick={() => void onUndo()}
             className={[

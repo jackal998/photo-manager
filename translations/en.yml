@@ -610,6 +610,9 @@ web:
     changed_since_singular: "1 file touched since stays as it is"
     changed_since_plural: "{count} files touched since stay as they are"
     undo: "Undo"
+    # For a screen reader: there can be two of these buttons.
+    undo_action: "Undo the last action"
+    undo_grouping: "Undo the change of grouping"
   # Human sentences for the closed set of backend failure shapes surfaced in
   # the status bar (copy audit S2). Before this, the raw developer strings the
   # routes raise ("Execute failed: {exc}", "Failed to launch Explorer: {exc}")
