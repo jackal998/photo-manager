@@ -19,7 +19,8 @@ With fewer photos there are fewer rounds. To measure again, pass over the photos
 with ``--skip``.
 
 It only reads the photos. It writes its result, and a temporary folder that it removes again.
-The result and what it prints hold numbers only, no names and no paths.
+The result and what it prints hold numbers only, no names and no paths. A round in which a
+picture could not be shown, because its photo is damaged say, does not count.
 
 What the server reads is counted inside it, at each read. Videos and raw photos are left out:
 ffmpeg and LibRaw read these themselves, where it cannot be seen.
@@ -380,7 +381,6 @@ def summary(runs: list[dict]) -> dict:
         "p50_ms": round(statistics.median(times)),
         "p95_ms": round(percentile(times, 0.95)),
         "max_ms": round(max(times)),
-        "not_shown": sum(run["not_shown"] for run in runs),
         "requests_at_once": max(one["requests_at_once"] for one in server),
         "photos_read_at_once": max(one["photos_open_at_once"] for one in server),
         "requests_dropped": sum(one.get("dropped", 0) for one in server),
@@ -400,12 +400,15 @@ def is_better(now: list[dict], one: list[dict]) -> bool:
     return gain >= enough and rounds >= BETTER_ROUNDS
 
 
+def rounds_that_count(runs: dict[str, dict[str, list[dict]]], rounds: int) -> list[int]:
+    """Those in which every picture was shown."""
+    every = [each for ways in runs.values() for each in ways.values()]
+    return [number for number in range(rounds) if not any(each[number]["not_shown"] for each in every)]
+
+
 def answer(runs: dict[str, dict[str, list[dict]]]) -> str:
-    every = [run for ways in runs.values() for each in ways.values() for run in each]
-    if any(run["not_shown"] for run in every):
-        return "no answer: some pictures were not shown"
-    if len(every) < ROUNDS_FOR_AN_ANSWER * len(TASKS) * len(WAYS):
-        return f"no answer: it takes {ROUNDS_FOR_AN_ANSWER} rounds"
+    if min(len(ways["now"]) for ways in runs.values()) < ROUNDS_FOR_AN_ANSWER:
+        return f"no answer: it takes {ROUNDS_FOR_AN_ANSWER} rounds in which every picture was shown"
     better = [task for task, ways in runs.items() if is_better(ways["now"], ways["one"])]
     return f"build a coordinator, for: {', '.join(better)}" if better else "close the issue"
 
@@ -454,8 +457,11 @@ def measure(folder: Path, photos_each: int, rounds: int, skip: int, pause_ms: in
                     if not server.get("bytes_read"):
                         raise SystemExit("The reads of the server were not seen, so nothing can be said.")
                     runs[f"{task} {size}"][way].append({"ms": ms, "not_shown": not_shown, "server": server})
+    good = rounds_that_count(runs, rounds)
+    counted = {task: {way: [each[at] for at in good] for way, each in ways.items()} for task, ways in runs.items()}
     return {
         "rounds": rounds,
+        "rounds_left_out": rounds - len(good),
         "photos_each": photos_each,
         "pause_ms": pause_ms,
         "photos": len(photos),
@@ -463,8 +469,10 @@ def measure(folder: Path, photos_each: int, rounds: int, skip: int, pause_ms: in
         "mean_photo_mb": round(statistics.mean(size for _, size in photos) / 1e6, 2),
         "is_network_drive": is_remote_drive(folder),
         "processors": os.cpu_count(),
-        "tasks": {task: {way: summary(each) for way, each in ways.items()} for task, ways in runs.items()},
-        "answer": answer(runs),
+        "tasks": {
+            task: {way: summary(each) for way, each in ways.items()} for task, ways in counted.items() if good
+        },
+        "answer": answer(counted),
         "runs": runs,
     }
 
@@ -484,10 +492,16 @@ def main() -> None:
         return
     if given.out is None:
         parser.error("--out is missing")
+    try:  # now, for the photos can be read only once
+        given.out.open("a", encoding="utf-8").close()
+    except OSError as error:
+        parser.error(f"--out cannot be written: {error.strerror}")
     result = measure(given.folder, given.photos, given.rounds, given.skip, given.pause)
-    given.out.write_text(json.dumps(result, indent=1), encoding="utf-8")
     print(table(result))
-    print(result["answer"])
+    if result["rounds_left_out"]:
+        print(f"{result['rounds_left_out']} of {result['rounds']} rounds do not count: a picture in them was not shown")
+    print(result["answer"], flush=True)
+    given.out.write_text(json.dumps(result, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":
