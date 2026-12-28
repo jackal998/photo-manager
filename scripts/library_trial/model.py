@@ -1,0 +1,91 @@
+"""The model that puts sentences and pictures into one space: SigLIP 2, base, 224 px.
+
+Made by Google, Apache 2.0. The files are the ONNX form of it from Hugging Face, fixed to one
+revision and checked against the hashes below. Nothing is sent anywhere but the download itself.
+"""
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+import urllib.request
+
+import numpy as np
+from PIL import Image
+
+_REVISION = "dedd1e35000301332db9d8d769b3c0f9d5af72ad"
+_SOURCE = f"https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/resolve/{_REVISION}/"
+_FILES = {
+    "onnx/vision_model_q4.onnx": "03e61be280fb24114facd87a1e1e6b2b654aad49845686da2f930c72740914aa",
+    "onnx/text_model_quantized.onnx": "3a0603d3a00c05a80a6ded4743c16aaac7b1e62cdcc7e362e7ce418659b96400",
+    "tokenizer.json": "cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322",
+}
+NAME = f"siglip2-base-patch16-224 q4/q8 {_REVISION[:12]}"
+SIDE = 224
+WIDTH = 768
+_WORDS = 64
+
+
+def fetch(folder: Path) -> None:
+    """Download what is missing. A file whose content is not the expected one is not kept."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, expected in _FILES.items():
+        target = folder / Path(name).name
+        if target.is_file() and _sha256(target) == expected:
+            continue
+        print(f"downloading {target.name}", flush=True)
+        partial = target.with_suffix(".part")
+        with urllib.request.urlopen(_SOURCE + name, timeout=60) as answer, partial.open("wb") as out:
+            while block := answer.read(1 << 20):
+                out.write(block)
+        if _sha256(partial) != expected:
+            partial.unlink()
+            raise RuntimeError(f"{target.name} is not the expected file and was removed")
+        partial.replace(target)
+
+
+def _sha256(path: Path) -> str:
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+class Model:
+    """Vectors of length one: the product of two of them says how well they fit."""
+
+    def __init__(self, folder: Path) -> None:
+        self._folder = folder
+        self._text = self._vision = self._words = None
+
+    def _session(self, name: str):
+        import onnxruntime  # pylint: disable=import-outside-toplevel
+
+        return onnxruntime.InferenceSession(
+            str(self._folder / name), providers=["CPUExecutionProvider"]
+        )
+
+    def pictures(self, images: list[Image.Image]) -> np.ndarray:
+        if self._vision is None:
+            self._vision = self._session("vision_model_q4.onnx")
+        pixels = np.stack([
+            np.asarray(image.convert("RGB").resize((SIDE, SIDE), Image.Resampling.BILINEAR), np.float32)
+            for image in images
+        ])
+        pixels = (pixels / 127.5 - 1).transpose(0, 3, 1, 2)
+        return _unit(self._vision.run(["pooler_output"], {"pixel_values": pixels})[0])
+
+    def sentence(self, text: str) -> np.ndarray:
+        if self._text is None:
+            from tokenizers import Tokenizer  # pylint: disable=import-outside-toplevel
+
+            words = Tokenizer.from_file(str(self._folder / "tokenizer.json"))
+            words.padding = words.truncation = None
+            self._words = words.compile()
+            self._text = self._session("text_model_quantized.onnx")
+        # The model was trained on small letters, and on 64 places of which the rest is 0.
+        ids = [i for i in self._words.encode(text.lower()).ids if i not in (0, 1, 2)][: _WORDS - 1] + [1]
+        row = np.zeros((1, _WORDS), np.int64)
+        row[0, : len(ids)] = ids
+        return _unit(self._text.run(["pooler_output"], {"input_ids": row})[0])[0]
+
+
+def _unit(vectors: np.ndarray) -> np.ndarray:
+    return vectors / np.linalg.norm(vectors, axis=1, keepdims=True)

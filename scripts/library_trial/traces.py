@@ -1,0 +1,273 @@
+"""Reads photos and videos and keeps their traces in one file of its own.
+
+Originals are opened for reading only. Everything is written into ``trial.sqlite``: a small
+picture, the vectors and the shares of colours. The run can be stopped at any time and goes on
+where it was. The order is mixed, so a part of the library is already a fair sample of it.
+"""
+from __future__ import annotations
+
+from collections import deque
+from collections.abc import Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+import io
+import os
+from pathlib import Path
+import random
+import sqlite3
+import subprocess
+import time
+
+import numpy as np
+from PIL import Image
+
+from infrastructure.transcode_service import _resolve_media_tool
+from scanner.hasher import ReadFailure, compute_from_bytes, read_for_record
+from scanner.media import get_file_type, is_video
+from scanner.thumbnail import THUMBNAIL_SIDE, thumbnail_from_image, turn_upright, with_transparency
+from scanner.walker import FileRecord, scan_sources
+
+COLOURS = ("red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "brown", "black", "grey", "white")
+# Left and top of each part, as a share of the picture: the four corners and the middle.
+PART_SIDE = 0.6
+PARTS = ((0, 0), (0.4, 0), (0, 0.4), (0.4, 0.4), (0.2, 0.2))
+_MOMENTS = (0.1, 0.5, 0.9)
+_READERS = min(4, os.cpu_count() or 1)
+_BATCH = 16
+_TOOL_SECONDS = 60
+# So many files in a row that cannot be opened mean that the drive is gone, not the files.
+_GONE = 20
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS about (model TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS photo (
+    id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, taken TEXT,
+    colours BLOB, state TEXT NOT NULL DEFAULT 'new');
+CREATE TABLE IF NOT EXISTS picture (photo INTEGER, at INTEGER, jpeg BLOB NOT NULL, PRIMARY KEY (photo, at));
+CREATE TABLE IF NOT EXISTS trace (
+    photo INTEGER, at INTEGER, part INTEGER, vector BLOB NOT NULL, PRIMARY KEY (photo, at, part)) WITHOUT ROWID;
+"""
+
+
+class DriveGone(Exception):
+    """The photos cannot be reached any more."""
+
+
+def open_store(folder: Path, model_name: str) -> sqlite3.Connection:
+    folder.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(folder / "trial.sqlite", check_same_thread=False)
+    db.execute("PRAGMA journal_mode=WAL")
+    db.executescript(_SCHEMA)
+    known = db.execute("SELECT model FROM about").fetchone()
+    if known is None:
+        with db:
+            db.execute("INSERT INTO about VALUES (?)", (model_name,))
+    elif known[0] != model_name:
+        db.close()
+        raise RuntimeError("These traces are of another model. Use another folder.")
+    return db
+
+
+def files_of(source: Path) -> list[tuple[str, str | None]]:
+    """Path and date of every photo and video in a folder, or in the list of a scan.
+
+    A list knows byte copies, so each content comes once.
+    """
+    if source.is_dir():
+        return [(str(record.path), None) for record in scan_sources({"trial": source})]
+    with closing(sqlite3.connect(f"{source.resolve().as_uri()}?mode=ro", uri=True)) as db:
+        rows = db.execute(
+            "SELECT source_path, source_hash, shot_date FROM migration_manifest WHERE outcome <> 'deleted'"
+        ).fetchall()
+    return list({content or path: (path, taken) for path, content, taken in rows}.values())
+
+
+def add(db: sqlite3.Connection, files: list[tuple[str, str | None]]) -> None:
+    files = sorted(files)
+    random.Random(0).shuffle(files)
+    with db:
+        db.executemany("INSERT OR IGNORE INTO photo (path, taken) VALUES (?, ?)", files)
+
+
+def read_wholes(db: sqlite3.Connection, model) -> None:
+    """First pass: the small picture, its colours, and the vector of the whole."""
+    waiting = db.execute("SELECT id, path FROM photo WHERE state = 'new' ORDER BY id").fetchall()
+    progress = _Progress("whole pictures", len(waiting))
+    missing = 0
+    with ThreadPoolExecutor(_READERS) as readers:
+        done = _in_order(readers, small_pictures, waiting)
+        for group in _groups(done, _BATCH):
+            frames = [(photo, at, jpeg) for (photo, _), found in group if isinstance(found, list)
+                      for at, jpeg in enumerate(found)]
+            images = [_opened(jpeg) for _, _, jpeg in frames]
+            vectors = model.pictures(images) if images else []
+            with db:
+                for (photo, at, jpeg), vector in zip(frames, vectors):
+                    db.execute("INSERT OR REPLACE INTO picture VALUES (?, ?, ?)", (photo, at, jpeg))
+                    db.execute("INSERT OR REPLACE INTO trace VALUES (?, ?, 0, ?)", (photo, at, _packed(vector)))
+                shares: dict[int, list[np.ndarray]] = {}
+                for (photo, _, _), image in zip(frames, images):
+                    shares.setdefault(photo, []).append(colour_shares(image))
+                for (photo, _), found in group:
+                    if isinstance(found, list):
+                        missing = 0
+                        db.execute(
+                            "UPDATE photo SET state = 'whole', colours = ? WHERE id = ?",
+                            (np.mean(shares[photo], axis=0).astype(np.float32).tobytes(), photo),
+                        )
+                    elif found == "damaged":
+                        db.execute("UPDATE photo SET state = 'damaged' WHERE id = ?", (photo,))
+                    else:
+                        missing += 1
+            progress.add(len(group), len(frames))
+            if missing >= _GONE:
+                raise DriveGone
+    progress.end()
+
+
+def read_parts(db: sqlite3.Connection, model) -> None:
+    """Second pass: the vectors of the parts, from the small pictures. No original is opened."""
+    waiting = [row[0] for row in db.execute("SELECT id FROM photo WHERE state = 'whole' ORDER BY id")]
+    progress = _Progress("parts", len(waiting))
+    for group in _groups(iter(waiting), max(1, _BATCH // len(PARTS))):
+        crops, keys = [], []
+        for photo in group:
+            for at, jpeg in db.execute("SELECT at, jpeg FROM picture WHERE photo = ?", (photo,)).fetchall():
+                image = _opened(jpeg)
+                crops += parts_of(image)
+                keys += [(photo, at, part) for part in range(1, len(PARTS) + 1)]
+        vectors = model.pictures(crops)
+        with db:
+            db.executemany("INSERT OR REPLACE INTO trace VALUES (?, ?, ?, ?)",
+                           [(*key, _packed(vector)) for key, vector in zip(keys, vectors)])
+            db.executemany("UPDATE photo SET state = 'all' WHERE id = ?", [(photo,) for photo in group])
+        progress.add(len(group), len(crops))
+    progress.end()
+
+
+def small_pictures(job: tuple[int, str]) -> list[bytes] | str:
+    """The small picture of a photo, or some moments of a video; else why there is none."""
+    path = Path(job[1])
+    if is_video(job[1]):
+        return _moments_of(path)
+    record = FileRecord(path, "trial", get_file_type(path)[0])
+    _, record, data = read_for_record(0, record)
+    if isinstance(data, ReadFailure):
+        return "missing"
+    if data is not None:
+        # The scan's own way to the small picture; it contains every damage by itself.
+        thumb = getattr(compute_from_bytes(0, record, data)[1], "thumb", None)
+        if thumb is not None:
+            return [thumb.bytes()]
+    try:
+        with Image.open(path if data is None else io.BytesIO(data)) as image:
+            turn_upright(image)
+            return [thumbnail_from_image(with_transparency(image))]
+    except Exception:  # pylint: disable=broad-exception-caught  # a damaged file raises anything
+        return "damaged"
+
+
+def _moments_of(path: Path) -> list[bytes] | str:
+    ffmpeg, ffprobe = _resolve_media_tool("ffmpeg"), _resolve_media_tool("ffprobe")
+    if ffmpeg is None or not path.is_file():
+        return "missing"
+    length = 0.0
+    if ffprobe is not None:
+        try:
+            length = float(_run([ffprobe, "-v", "error", "-show_entries", "format=duration",
+                                 "-of", "csv=p=0", str(path)]))
+        except ValueError:
+            pass
+    side = f"scale={THUMBNAIL_SIDE}:{THUMBNAIL_SIDE}:force_original_aspect_ratio=decrease"
+    frames = [
+        _run([ffmpeg, "-v", "error", "-ss", f"{length * moment:.2f}", "-i", str(path), "-frames:v", "1",
+              "-vf", side, "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "4", "-"])
+        for moment in (_MOMENTS if length else (0,))
+    ]
+    return [frame for frame in frames if frame] or "damaged"
+
+
+def _run(command: list[str]) -> bytes:
+    try:
+        return subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL, timeout=_TOOL_SECONDS,
+                              check=False, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+    except (OSError, subprocess.SubprocessError):
+        return b""
+
+
+def parts_of(image: Image.Image) -> list[Image.Image]:
+    width, height = image.size
+    return [
+        image.crop((round(x * width), round(y * height),
+                    max(1, round((x + PART_SIDE) * width)), max(1, round((y + PART_SIDE) * height))))
+        for x, y in PARTS
+    ]
+
+
+def colour_shares(image: Image.Image) -> np.ndarray:
+    """How much of the picture has each of :data:`COLOURS`, as shares that add up to one."""
+    hsv = np.asarray(image.convert("RGB").resize((64, 64), Image.Resampling.BOX).convert("HSV"), np.float32)
+    hue, strength, light = hsv[..., 0] * 360 / 255, hsv[..., 1] / 255, hsv[..., 2] / 255
+    names = np.select(
+        [light < 0.2, (strength < 0.15) & (light > 0.8), strength < 0.15,
+         ((hue < 45) | (hue >= 345)) & (light < 0.65) & (hue >= 12) & (hue < 345),
+         ((hue >= 330) | (hue < 12)) & (strength < 0.5) & (light > 0.6),
+         (hue < 12) | (hue >= 345), hue < 45, hue < 70, hue < 160, hue < 195, hue < 255, hue < 290],
+        [9, 11, 10, 8, 7, 0, 1, 2, 3, 4, 5, 6], 7)
+    return np.bincount(names.ravel(), minlength=len(COLOURS)) / names.size
+
+
+def _opened(jpeg: bytes) -> Image.Image:
+    return Image.open(io.BytesIO(jpeg)).convert("RGB")
+
+
+def _packed(vector: np.ndarray) -> bytes:
+    return vector.astype(np.float16).tobytes()
+
+
+def _in_order(readers: ThreadPoolExecutor, work, jobs: list) -> Iterator:
+    """``(job, result)`` in order, with only a few results waiting in memory."""
+    ahead: deque = deque()
+    for job in jobs:
+        ahead.append((job, readers.submit(work, job)))
+        if len(ahead) > 2 * _BATCH:
+            first, result = ahead.popleft()
+            yield first, result.result()
+    while ahead:
+        first, result = ahead.popleft()
+        yield first, result.result()
+
+
+def _groups(items: Iterable, size: int) -> Iterator[list]:
+    group = []
+    for item in items:
+        group.append(item)
+        if len(group) == size:
+            yield group
+            group = []
+    if group:
+        yield group
+
+
+class _Progress:
+    def __init__(self, title: str, total: int) -> None:
+        self._title, self._total = title, total
+        self._start = self._told = time.monotonic()
+        self._files = self._traces = 0
+
+    def add(self, files: int, traces: int) -> None:
+        self._files += files
+        self._traces += traces
+        if time.monotonic() - self._told > 15:
+            self._told = time.monotonic()
+            self._tell()
+
+    def _tell(self) -> None:
+        seconds = time.monotonic() - self._start
+        left = (self._total - self._files) * seconds / max(1, self._files) / 60
+        print(f"{self._title}: {self._files:,} of {self._total:,}, "
+              f"{self._traces / max(seconds, 0.01):.1f} traces a second, {left:.0f} minutes left", flush=True)
+
+    def end(self) -> None:
+        if self._files:
+            self._tell()
