@@ -49,6 +49,8 @@ CREATE TABLE IF NOT EXISTS photo (
 CREATE TABLE IF NOT EXISTS picture (photo INTEGER, at INTEGER, jpeg BLOB NOT NULL, PRIMARY KEY (photo, at));
 CREATE TABLE IF NOT EXISTS trace (
     photo INTEGER, at INTEGER, part INTEGER, vector BLOB NOT NULL, PRIMARY KEY (photo, at, part)) WITHOUT ROWID;
+-- The letters in the picture, one line each; no row when nobody looked.
+CREATE TABLE IF NOT EXISTS written (photo INTEGER PRIMARY KEY, text TEXT NOT NULL);
 """
 
 
@@ -221,6 +223,52 @@ def read_parts(db: sqlite3.Connection, model) -> None:
             db.executemany("UPDATE photo SET state = 'all' WHERE id = ?", [(photo,) for photo in group])
         progress.add(len(group), len(crops))
     progress.end()
+
+
+def read_letters(db: sqlite3.Connection, letters) -> None:
+    """The letters in the small pictures. No original is opened."""
+    waiting = [row[0] for row in db.execute(
+        "SELECT id FROM photo WHERE state IN ('whole', 'all') AND id NOT IN (SELECT photo FROM written) ORDER BY id")]
+    progress = _Progress("letters", len(waiting))
+
+    def written(pictures: list[bytes]) -> str:
+        lines = [line for jpeg in pictures for line, _ in letters.read(_opened(jpeg))]
+        return "\n".join(dict.fromkeys(lines))
+
+    with ThreadPoolExecutor(os.cpu_count() or 1) as readers:
+        for group in _groups(iter(waiting), 4 * _BATCH):
+            pictures = [[row[0] for row in db.execute("SELECT jpeg FROM picture WHERE photo = ? ORDER BY at", (photo,))]
+                        for photo in group]
+            with db:
+                db.executemany("INSERT OR REPLACE INTO written VALUES (?, ?)", zip(group, readers.map(written, pictures)))
+            progress.add(len(group), sum(map(len, pictures)))
+    progress.end()
+
+
+def letters_by_size(db: sqlite3.Connection, letters, most: int = 200) -> dict[str, int]:
+    """How many letters are read in the small pictures and in the originals of the same few photos.
+
+    Tells whether it is worth to open all originals for it. Numbers only.
+    """
+    photos = [row for row in db.execute("SELECT id, path FROM photo WHERE state IN ('whole', 'all') ORDER BY id")
+              if not is_video(row[1])][:most]
+    found = Counter()
+
+    def count(job: tuple[int, str], jpeg: bytes) -> Counter | None:
+        try:
+            with Image.open(job[1]) as image:
+                turn_upright(image)
+                original = with_transparency(image).convert("RGB")
+        except Exception:  # pylint: disable=broad-exception-caught  # gone, damaged or raw
+            return None
+        sizes = {"small picture": (_opened(jpeg), 960), "original at 960": (original, 960), "original at 1920": (original, 1920)}
+        return Counter({"photos": 1} | {name: sum(len(line) for line, _ in letters.read(*size)) for name, size in sizes.items()})
+
+    jobs = [(job, db.execute("SELECT jpeg FROM picture WHERE photo = ? AND at = 0", job[:1]).fetchone()[0]) for job in photos]
+    with ThreadPoolExecutor(os.cpu_count() or 1) as readers:
+        for one in readers.map(lambda job: count(*job), jobs):
+            found += one or Counter()
+    return dict(found)
 
 
 def small_pictures(job: tuple[int, str]) -> list[bytes] | str:

@@ -28,6 +28,9 @@ _SAME_SLOPE, _SAME_START = 10.8, -6.9
 _NEAREST = 8.0
 _SLIP = 0.1  # so often the user picks something else than the nearest
 _NAME = 5.0
+# How often a word that names the wanted photo is also written in it. The result hardly depends on it.
+_WRITTEN = 0.3
+_LATIN, _NO_SIGN = re.compile(r"[a-z0-9]+"), re.compile(r"[^\w\n]|_")
 # A photo of an unknown place comes after those that are known to be there, unless it looks the part.
 _UNKNOWN_PLACE, _MAYBE_PLACE = -4.0, 2.0
 # In days: one photo this near in time tells the place; one before and one after may be further away.
@@ -86,6 +89,12 @@ class Library:
             self._points[at] = on_ball(lat, lon)
             self._areas[at] = places.where(lat, lon)[0]
             self._areas = between(self._time, self._areas, self._points.any(axis=1), _NEAR, _FAR)
+        self._plain = places.plain if places is not None else str.casefold
+        texts = [(self._row_of[photo], self._plain(text))
+                 for photo, text in db.execute("SELECT photo, text FROM written WHERE text <> ''") if photo in self._row_of]
+        self._with_letters = np.array([row for row, _ in texts], np.int64)
+        self._signs_in = [_NO_SIGN.sub("", text) for _, text in texts]
+        self._words_in = [f" {' '.join(_LATIN.findall(text))} " for _, text in texts]
         self._whole, self._whole_of = _load(db, "part = 0", width, self._row_of)
         self._part, self._part_of = _load(db, "part > 0", width, self._row_of)
         self.traces = len(self._whole) + len(self._part)
@@ -102,7 +111,7 @@ class Library:
         if clue.colour in COLOURS:
             score += np.log(self._colours[:, COLOURS.index(clue.colour)] + 0.02)
         for name in clue.names:
-            score += _NAME * self.named(name)
+            score += _NAME * self.named(name) + self._lettered(self.written(name))
         for answer in clue.answers:
             if answer.photo in self._row_of:
                 score += self._told(answer)
@@ -130,6 +139,30 @@ class Library:
         name = name.casefold().strip()
         found = np.array([len(name) > 1 and name in path for path in self._paths], bool)
         return found if found.sum() <= _NAME_SHARE * len(found) else np.zeros(len(found), bool)
+
+    def written(self, words: str) -> np.ndarray:
+        """How much of the words is written in each picture, from 0 to 1. A rare word counts for more."""
+        found, whole = np.zeros(len(self.ids)), 0.0
+        for piece in _pieces(self._plain(words)):
+            # A short word in Latin letters is part of too many others.
+            texts = self._words_in if piece.isascii() and len(piece) < 5 else self._signs_in
+            piece = f" {piece} " if texts is self._words_in else piece
+            has = np.fromiter((piece in text for text in texts), bool, len(texts))
+            weight = np.log((len(texts) + 1) / (has.sum() + 1))
+            found[self._with_letters[has]] += weight
+            whole += weight
+        return found / whole if whole else found
+
+    def showing(self, words: str) -> set[int]:
+        """The photos in which most of the words are written."""
+        return set(self.ids[self.written(words) > 0.5].tolist())
+
+    def _lettered(self, share: np.ndarray) -> np.ndarray:
+        """What it says for a photo that so much of the clue is written in it: more, the fewer have as much."""
+        told = np.zeros(len(share), np.float32)
+        for part in np.unique(share[share > 0]):
+            told[share == part] = np.log(1 - _WRITTEN * part + _WRITTEN * part / (share >= part).mean())
+        return told
 
     def taken_in(self, place: Place) -> tuple[np.ndarray, np.ndarray]:
         """Which photos were taken there, and which are known to be of elsewhere. A folder name counts too."""
@@ -271,6 +304,18 @@ def _day(taken: str | None) -> int:
     """20120503 from a date in any of the forms a list has; 0 without one."""
     found = re.match(r"(\d{4})\D?(\d\d)\D?(\d\d)", taken or "")
     return int("".join(found.groups())) if found else 0
+
+
+def _pieces(words: str) -> list[str]:
+    """Whole words in Latin letters, and every two signs that stand together in other writings."""
+    found = []
+    for run in re.findall(r"[a-z0-9][a-z0-9&'.\-]*|[^\W\d_a-z]+", words):
+        run = _NO_SIGN.sub("", run)
+        if run.isascii():
+            found += [run] if len(run) > 1 else []
+        else:
+            found += [run[at:at + 2] for at in range(len(run) - 1)]
+    return list(dict.fromkeys(found))
 
 
 def _time(taken: str | None) -> float:

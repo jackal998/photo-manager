@@ -36,7 +36,13 @@ python -m scripts.library_trial places PATH-OF-THE-LIST
 python -m scripts.library_trial page
 ```
 
-`places` reads where photos and videos were taken, from the heads of the files that have it. It needs the drive, and
+```bash
+python -m scripts.library_trial letters
+```
+
+`letters` reads what is written in the small pictures, so the drive may be off. The first time it downloads the model
+(21 MB, PP-OCRv5 small, by PaddlePaddle, Apache 2.0). If the drive is there, it ends with a comparison on 200 photos: how
+many letters it finds in the small picture and in the original. `places` reads where photos and videos were taken, from the heads of the files that have it. It needs the drive, and
 prints how often the place of a photo without one is told rightly by the photos around it. `read` takes the list of a scan (each content comes once, with its date) or a folder. It can be stopped with
 Ctrl+C at any time; the same command goes on where it was. The order is mixed, so an hour of reading is
 already a fair sample of the whole library, and the page can be tried with it. The page shows what was
@@ -73,6 +79,7 @@ It prints numbers only, no clue and no name, so its output can be shared.
 | Topics where the user found it | 8 of 10 | try the larger model |
 | Steps to get there | middle 4 or fewer | more kinds of traces |
 | "whole pictures only" against "whole and parts" | parts find clearly more | leave the parts out, they are most of the work |
+| Letters in the originals against the small pictures | less than twice as many | read the originals too |
 | Traces a second | 8 or more | use the graphics card, or whole pictures only |
 
 ## What it did on free pictures (2026-12-28)
@@ -166,7 +173,16 @@ three kinds of facts that were all left to the look of a picture. Each was teste
 - **A line under the photos that fit, tried and left out.** A full description has fewer photos close to the best one (middle 25) than
   a word (64), and the right one is among them in 93%. But after the first answers only 2 or 3 stay above the line, with
   11% of the wanted ones. It would tell people to stop too early. The best ones come first, without a line.
-- **Names and signs** (萬博, a company, a project) are often written in the picture. The search does not read letters yet.
+- **Names and signs** (萬博, a company, a project) are often written in the picture. **Letters are read now** (`letters.py`):
+  - The test is names that people wrote in Latin letters in the middle of a Chinese, Russian or Hindi description (LEGO,
+    Lufthansa), 175 that nothing was set on: 62% of the wanted photos in the first 20 by the look alone, 70% with letters.
+    147 ordinary words: 23% both ways, so they do not suffer.
+  - A photo gains more, the fewer photos have as much of the clue in them. The one constant can be 0.05 or 0.6 with the same result.
+  - The page says "written in it" on such a photo. Two ways of writing a sign (臺 台, 萬 万) count as one where the list of places
+    knows them; other pairs of Traditional and Simplified do not yet.
+  - The free photos have few Chinese signs. Chinese was tried on one drawn picture only: horizontal, slanted and from top to bottom, all right.
+  - Small pictures lose much: 447 letters in 200 photos, and 1,918 in the originals, which are only 640 pixels wide here.
+    Reading originals needs the drive and hours, so the comparison on the real library decides.
 
 The page has no limit any more: it sends 120 photos at once and the next ones while the user scrolls, down to the last.
 

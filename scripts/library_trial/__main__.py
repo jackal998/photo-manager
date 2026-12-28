@@ -2,6 +2,7 @@
 
     python -m scripts.library_trial model [--full]    download the model, --full for better Chinese
     python -m scripts.library_trial read LIST|FOLDER  read photos, can be stopped and goes on
+    python -m scripts.library_trial letters           read the letters in the small pictures
     python -m scripts.library_trial page              open the page on this computer
     python -m scripts.library_trial judge             print how well it did, numbers only
     python -m scripts.library_trial places [LIST]     read where photos were taken, from the heads of the files
@@ -17,14 +18,14 @@ import webbrowser
 
 from infrastructure.app_data import app_data_root
 from scripts.library_trial import model as models
-from scripts.library_trial import page, traces
+from scripts.library_trial import letters, page, traces
 
 _PORT = 8766
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("what", choices=("model", "read", "page", "judge", "count", "places"))
+    parser.add_argument("what", choices=("model", "read", "page", "judge", "count", "places", "letters"))
     parser.add_argument("source", nargs="?", type=Path)
     parser.add_argument("--folder", type=Path, default=app_data_root() / "library-trial")
     parser.add_argument("--full", action="store_true", help="with model: also the large text half, 1.1 GB")
@@ -38,6 +39,8 @@ def main() -> int:
     with closing(traces.open_store(folder, models.NAME)) as db:
         if asked.what == "read":
             return _read(db, model, asked.source)
+        if asked.what == "letters":
+            return _letters(db, folder / "model")
         if asked.what == "places":
             try:
                 traces.read_spots(db, asked.source)
@@ -63,6 +66,21 @@ def main() -> int:
         webbrowser.open(f"http://127.0.0.1:{_PORT}/")
         print(f"http://127.0.0.1:{_PORT}/  Stop with Ctrl+C.")
         uvicorn.run(page.build(folder, db, library, model), host="127.0.0.1", port=_PORT, log_level="warning")
+    return 0
+
+
+def _letters(db, folder: Path) -> int:
+    letters.fetch(folder)
+    reader = letters.Letters(folder)
+    try:
+        traces.read_letters(db, reader)
+    except KeyboardInterrupt:
+        print("Stopped. The same command goes on from here.")
+        return 0
+    seen, some = db.execute("SELECT COUNT(*), COALESCE(SUM(text <> ''), 0) FROM written").fetchone()
+    print(f"looked at {seen:,}, with letters {some:,}")
+    print("letters read in the same photos: " + ", ".join(
+        f"{name} {count:,}" for name, count in traces.letters_by_size(db, reader).items()))
     return 0
 
 

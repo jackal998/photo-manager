@@ -26,6 +26,7 @@ from scripts.library_trial.search import Answer, Clue, Library
 
 STEPS, SHOWN = 5, 20
 _COLUMNS = 1 << 14
+_OTHER_WRITING = ("zh", "ja", "th", "ko", "ru", "uk", "el", "he", "ar", "fa", "hi", "bn", "te")
 _NO_SPACES = ("zh", "ja", "th")
 # Chinese characters that hold a sentence together and are no topic.
 # The photos were taken where their language is spoken.
@@ -55,6 +56,7 @@ class World:
             one = json.loads(line)
             told[one["image/key"]] = one
         self.spoken = np.array([told.get(names[photo], {}).get("image/locale", "") for photo in library.ids.tolist()])
+        self.names = _names([told.get(names[photo], {}) for photo in library.ids.tolist()])
         written = [told.get(names[photo], {}) for photo in library.ids.tolist()]
         self.size = len(written)
         table, chinese = np.zeros((self.size, _COLUMNS), np.float32), []
@@ -98,6 +100,22 @@ class World:
             photos = np.zeros(self.size, bool)
             photos[rows] = True
             return Wanted(seed, photos, self.meaning @ self.meaning[rows].mean(axis=0), topic, hint)
+
+
+def _names(told: list[dict]) -> dict[str, np.ndarray]:
+    """Names that people wrote in Latin letters in the middle of another writing (LEGO, Lufthansa), with their photos."""
+    said = [{language: " ".join(one["caption"]) for language, one in photo.items() if isinstance(one, dict) and one.get("caption")}
+            for photo in told]
+    names = {name for photo in said for language in _OTHER_WRITING if language in photo
+             for name in re.findall(r"(?<![A-Za-z0-9])[A-Z][A-Za-z&'\-]{2,}", photo[language])}
+    everything = [" ".join(photo.values()).lower() for photo in said]
+    found = {}
+    for name in sorted(names):
+        word = re.compile(rf"(?<![a-z0-9]){re.escape(name.lower())}(?![a-z0-9])")
+        rows = [row for row, text in enumerate(everything) if name.lower() in text and word.search(text)]
+        if 1 <= len(rows) <= 8:
+            found[name] = np.array(rows)
+    return found
 
 
 def _words(texts: list[str]) -> dict[str, np.ndarray]:
@@ -152,6 +170,21 @@ def _answer(clue, marked, shown, wanted, row_of, dice, slips) -> None:
         marked.add(photo)
     if wrong:
         clue.answers.append(Answer(shown[min(wrong, key=lambda at: close[at])], "not"))
+
+
+def lettered(library: Library, world: World, vector, check: bool) -> None:
+    """Names, which are often written in the picture, and ordinary words, which must not suffer from it."""
+    dice = np.random.default_rng(1)
+    ordinary = {str(word): world.words[str(word)] for word in dice.permutation(sorted(world.words))[:300]}
+    for title, clues in (("names", world.names), ("ordinary words", ordinary)):
+        clues = {word: rows for word, rows in clues.items() if (zlib.crc32(word.encode()) % 2 == 1) == check}
+        for way in ("the look alone", "with letters"):
+            shares = []
+            for word, rows in clues.items():
+                wanted = set(library.ids[rows].tolist())
+                shown = library.rank(Clue([vector(word)], [word] if way == "with letters" else []))[:SHOWN]
+                shares.append(len(wanted.intersection(shown)) / min(len(wanted), SHOWN))
+            print(f"{len(clues)} {title}, {way}: {np.mean(shares):.1%} of the wanted in the first {SHOWN}")
 
 
 def places(library: Library, world: World, vector, check: bool) -> None:
@@ -216,6 +249,7 @@ def main() -> None:
     parser.add_argument("captions", type=Path)
     parser.add_argument("--sets", type=int, default=200)
     parser.add_argument("--check", action="store_true", help="the sets that nothing was tuned on")
+    parser.add_argument("--quick", action="store_true", help="the names alone")
     asked = parser.parse_args()
     model, library = models.Model(asked.folder / "model"), page.load(asked.folder, models.WIDTH)
     world = World(library, library.stems(), asked.captions)
@@ -226,6 +260,9 @@ def main() -> None:
             known[word] = model.sentence(word)
         return known[word]
 
+    if asked.quick:
+        lettered(library, world, vector, asked.check)
+        return
     first = 10_000 if asked.check else 0
     sets = [world.wanted(seed) for seed in range(first, first + asked.sets)]
     print(f"{asked.sets} random sets; right photos in the first {SHOWN}, at the start and after each step")
@@ -233,6 +270,7 @@ def main() -> None:
         shares = np.array([play(library, wanted, vector, slips) for wanted in sets])
         print(f"slips {slips}: " + " ".join(f"{share:.0%}" for share in shares.mean(axis=0))
               + f", still under a quarter at the end {np.mean(shares[:, -1] < 0.25):.0%}", flush=True)
+    lettered(library, world, vector, asked.check)
     recent(library, world, vector, asked.check)
     places(library, world, vector, asked.check)
 

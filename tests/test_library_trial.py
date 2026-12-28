@@ -12,7 +12,7 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from scripts.library_trial import page, simulate, traces
+from scripts.library_trial import letters, page, simulate, traces
 from scripts.library_trial.places import Places
 from scripts.library_trial.search import Answer, Clue, Library
 from scripts.library_trial.when import When, split_time
@@ -484,3 +484,79 @@ def test_coordinates_are_read_from_the_head_and_only_where_the_list_has_one(tmp_
         traces.read_spots(db, listed)
         spots = {path.replace("\\", "/").rsplit("/", 1)[-1]: spot for path, spot in db.execute("SELECT path, spot FROM photo")}
     assert (spots["south.jpg"], spots["south.dng"], spots["unlisted.jpg"], spots["a.jpg"]) == ("-33.86944,151.20833",) * 2 + ("", "")
+
+
+def _library_of_letters(world, texts):
+    looks = np.eye(4, dtype=np.float32)
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript(traces._SCHEMA)
+        for photo, text in enumerate(texts, 1):
+            db.execute("INSERT INTO photo (id, path, colours, state) VALUES (?, ?, ?, 'all')",
+                       (photo, f"/x/{photo}.jpg", np.ones(12, np.float32).tobytes()))
+            db.execute("INSERT INTO trace VALUES (?, 0, 0, ?)", (photo, traces._packed(looks[photo % 2])))
+            if text is not None:
+                db.execute("INSERT INTO written VALUES (?, ?)", (photo, text))
+        return Library(db, 4, world)
+
+
+@pytest.mark.parametrize("words, photo", [
+    ("萬博", 2), ("臺灣大學", 3), ("台灣大学", 3), ("coca-cola", 4), ("BMW", 5), ("統一編號 12345678", 6)])
+def test_a_word_that_is_written_in_a_photo_brings_it_first(world, words, photo):
+    library = _library_of_letters(world, [
+        None, "2025 大阪・関西万博", "國立臺灣大學\n化學系", "OSAKACoca Cola", "The BMW shop", "統一編號 12345678", "submwire", "大聲",
+        *[""] * 30])
+    # The look speaks for the odd photos.
+    assert library.rank(Clue([np.eye(4, dtype=np.float32)[1] * 0.02], [words]))[0] == photo
+    assert library.showing(words) == {photo}
+
+
+def test_a_word_that_is_written_nowhere_changes_nothing(world):
+    look = np.eye(4, dtype=np.float32)[1]
+    library = _library_of_letters(world, ["出口", None, "", "EXIT"])
+    assert library.rank(Clue([look], ["瀑布"])) == library.rank(Clue([look]))
+    assert _library_of_letters(world, [None, None]).showing("瀑布") == set()
+
+
+class _Lines:
+    """Stands for the model that reads letters."""
+
+    def __init__(self):
+        self.asked = 0
+
+    def read(self, _image, _long_side=0):
+        self.asked += 1
+        return [("出口", 0.9), ("出口", 0.8), ("EXIT", 0.9)]
+
+
+def test_letters_are_read_once_from_the_small_pictures_with_the_originals_gone(tmp_path, photos):
+    store, lines = tmp_path / "store", _Lines()
+    _read(store, photos, ColourModel())
+    with closing(traces.open_store(store, "colours")) as db:
+        found = traces.letters_by_size(db, lines)
+        assert found["original at 960"] == found["small picture"] == 8 * found["photos"] > 0
+        for photo in photos.iterdir():
+            photo.unlink()
+        asked = lines.asked
+        traces.read_letters(db, lines)
+        first = lines.asked
+        traces.read_letters(db, lines)
+        assert first > asked and lines.asked == first
+        assert {text for text, in db.execute("SELECT text FROM written")} == {"出口\nEXIT"}
+        assert traces.letters_by_size(db, lines) == {}
+
+
+@pytest.mark.parametrize("degrees", [0, 20, -35, 90])
+def test_the_box_around_a_line_follows_its_angle(degrees):
+    turn = np.radians(degrees)
+    x, y = np.meshgrid(np.arange(0, 100, 0.5), np.arange(0, 20, 0.5))
+    points = np.stack([x.ravel(), y.ravel()], axis=1) @ np.array(
+        [[np.cos(turn), np.sin(turn)], [-np.sin(turn), np.cos(turn)]])
+    sides = sorted(np.linalg.norm(np.diff(letters._box(np.round(points)), axis=0), axis=1)[:2])
+    grown = 1.5 * 100 * 20 / 240 * 2
+    assert sides == pytest.approx([20 + grown, 100 + grown], abs=3)
+
+
+def test_the_signs_of_the_model_are_read_with_their_quotes(tmp_path):
+    listed = ["A:", "  character_dict:", "  - 一", "  - ''''", "  - '-'", '  - "\\\\"', "  - '1'", "B: 1", ""]
+    (tmp_path / "x.yml").write_text("\n".join(listed), encoding="utf-8")
+    assert letters._signs(tmp_path / "x.yml") == ["一", "'", "-", "\\", "1"]

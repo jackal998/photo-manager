@@ -79,6 +79,7 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
             groups, then = library.moments(ranked, _SHOWN, [said.photo for said in asked.answers], asked.start)
             kinds = {photo: library.kind(photo) for group in groups for photo in group}
             named = [int(library.named(name).sum()) for name in names]
+            lettered = sorted(set().union(*map(library.showing, names)).intersection(kinds))
             bound = [place for place in places if place.strict]
             lost = sorted(library.unknown_place(bound).intersection(kinds)) if bound else []
             told = [{"name": place.name, "strict": place.strict, "inside": int(library.taken_in(place)[0].sum())}
@@ -86,7 +87,7 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
             took = (time.perf_counter() - start) * 1000
             if asked.text.strip() and not asked.start:
                 _note(folder / "answers.jsonl", asked)
-        return {"groups": groups, "lost": lost, "kinds": kinds, "next": then, "places": told,
+        return {"groups": groups, "lost": lost, "lettered": lettered, "kinds": kinds, "next": then, "places": told,
                 "newest": newest, "ms": round(took), "left": len(ranked),
                 "named": [[name, count] for name, count in zip(names, named) if count],
                 "undated": library.undated() if times or newest else 0}

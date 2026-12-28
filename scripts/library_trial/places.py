@@ -59,12 +59,13 @@ class Places:
                     for key in self._keys(name):
                         of[key].add(number)
 
-    def _plain(self, text: str) -> str:
+    def plain(self, text: str) -> str:
+        """Small letters, and one way of writing for signs that have several (臺 台)."""
         return "".join(self._same.get(sign, sign) for sign in text.casefold())
 
     def _keys(self, name: str) -> set[str]:
-        key = self._plain(name)
-        kinds = self._plain(_KINDS_OF_AREA)
+        key = self.plain(name)
+        kinds = self.plain(_KINDS_OF_AREA)
         # People say 花蓮 and mean 花蓮縣.
         return {key, key[:-1]} if len(key) > 2 and key[-1] in kinds else {key}
 
@@ -97,7 +98,7 @@ class Places:
         when there are photos from there, and binds only when the place is large and spoken of as a place, or
         when the user ``decided`` so.
         """
-        plain, kept, found, at = self._plain(clue), "", [], 0
+        plain, kept, found, at = self.plain(clue), "", [], 0
         while at < len(clue):
             hit = self._place_at(clue, plain, at)
             place = self._place(clue, plain, at, hit, kept) if hit else None

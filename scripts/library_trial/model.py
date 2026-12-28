@@ -29,20 +29,26 @@ _WORDS = 64
 
 
 def fetch(folder: Path, full: bool = False) -> None:
-    """Download what is missing, with ``full`` also the large text half. A file whose content is not the expected one is not kept."""
+    """Download what is missing, with ``full`` also the large text half."""
+    fetch_files(folder, {Path(name).name: (_SOURCE + name, expected)
+                         for name, expected in (_FILES | (_FULL_TEXT if full else {})).items()})
+
+
+def fetch_files(folder: Path, files: dict[str, tuple[str, str]]) -> None:
+    """Names with where they come from and their hash. A file whose content is not the expected one is not kept."""
     folder.mkdir(parents=True, exist_ok=True)
-    for name, expected in (_FILES | (_FULL_TEXT if full else {})).items():
-        target = folder / Path(name).name
+    for name, (source, expected) in files.items():
+        target = folder / name
         if target.is_file() and _sha256(target) == expected:
             continue
-        print(f"downloading {target.name}", flush=True)
+        print(f"downloading {name}", flush=True)
         partial = target.with_suffix(".part")
-        with urllib.request.urlopen(_SOURCE + name, timeout=60) as answer, partial.open("wb") as out:
+        with urllib.request.urlopen(source, timeout=60) as answer, partial.open("wb") as out:
             while block := answer.read(1 << 20):
                 out.write(block)
         if _sha256(partial) != expected:
             partial.unlink()
-            raise RuntimeError(f"{target.name} is not the expected file and was removed")
+            raise RuntimeError(f"{name} is not the expected file and was removed")
         partial.replace(target)
 
 
