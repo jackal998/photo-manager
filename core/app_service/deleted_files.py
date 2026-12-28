@@ -7,7 +7,7 @@ format is described in docs/deleted-files.md, for the programs that read it late
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import closing
 from datetime import datetime
 import json
@@ -45,11 +45,17 @@ class DeletedFiles:
     """The record of one run, for the files ``order``, asked for in that order.
 
     ``stays`` names for a file the one that stays, and why the first is a copy of it. None
-    takes both from the list, and leaves them empty where the list does not know."""
+    takes both from the list, and leaves them empty where the list does not know.
+    ``is_staying`` says of a file that it will not go after all; it is not looked at then."""
 
     def __init__(
-        self, list_path: str, order: Sequence[str], stays: Mapping[str, tuple[str, str]] | None = None
+        self,
+        list_path: str,
+        order: Sequence[str],
+        stays: Mapping[str, tuple[str, str]] | None = None,
+        is_staying: Callable[[str], bool] = lambda path: False,
     ) -> None:
+        self._is_staying = is_staying
         self._order = order
         self._turn = {path: at for at, path in enumerate(order)}
         self._listed, self._stays = _facts_of(list_path, order, stays) if order else ({}, {})
@@ -71,7 +77,7 @@ class DeletedFiles:
             some = {path: look}
             at = self._turn[path] + 1
             for one in self._order[at : at + TOGETHER - 1] if self._is_as_listed(path, look) else ():
-                if one not in self._open and self._is_as_listed(one, found := self._look_at(one)):
+                if one not in self._open and not self._is_staying(one) and self._is_as_listed(one, found := self._look_at(one)):
                     some[one] = found
             self._begin(some)
         return path in self._open

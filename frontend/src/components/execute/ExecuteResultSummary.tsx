@@ -39,6 +39,8 @@ export interface ExecuteResultSummaryProps {
  * never to be deleted. Every other file of `failed` is a failed delete. */
 const KEPT: readonly string[] = [
   "no_room",
+  "room_unknown",
+  "too_large",
   "no_bin",
   "away",
   "locked_meanwhile",
@@ -77,6 +79,16 @@ function reasonText(reason: string, t: ReturnType<typeof useT>): string {
       return t(
         "web.execute_dialog.reason.no_room",
         "No room in the Recycle Bin. Empty it when you need nothing in it any more, then press Execute again."
+      );
+    case "room_unknown":
+      return t(
+        "web.execute_dialog.reason.room_unknown",
+        "Windows does not say how much room there is in the Recycle Bin. Try again in a while."
+      );
+    case "too_large":
+      return t(
+        "web.execute_dialog.reason.too_large",
+        "Larger than the Recycle Bin of this drive. Make the bin larger in its properties, or delete the file yourself."
       );
     case "no_bin":
       return t(

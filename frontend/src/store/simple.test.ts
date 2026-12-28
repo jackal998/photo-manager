@@ -429,10 +429,10 @@ describe("clearing", () => {
     expect(state()).toMatchObject({ step: "found", note: { key: "run_changed" } });
   });
 
-  it("says that the bin has less room when that stopped it", async () => {
-    api.getClearing.mockResolvedValue(ended({ error: "no_room" }));
+  it.each(["no_room", "room_unknown"])("says what is with the bin when that stopped it: %s", async (error) => {
+    api.getClearing.mockResolvedValue(ended({ error }));
     await state().clear(yes(2));
-    expect(state()).toMatchObject({ step: "found", note: { key: "run_no_room" } });
+    expect(state()).toMatchObject({ step: "found", note: { key: `run_${error}` } });
   });
 
   it("shows what went when an error stopped it, and the error", async () => {

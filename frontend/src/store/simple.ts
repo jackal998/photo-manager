@@ -192,6 +192,7 @@ export const useSimple = create<SimpleState>()((set, get) => {
     const noteOfEnd = (): Note | null => {
       if (failure === "list_changed") return { key: "run_changed" };
       if (failure === "no_room") return { key: "run_no_room" };
+      if (failure === "room_unknown") return { key: "run_room_unknown" };
       if (failure !== null) return { key: hasStopped ? "start_failed" : "run_failed", params: { error: failure } };
       // The files went. Only the numbers cannot be shown.
       return read === null ? { key: "run_unread" } : null;

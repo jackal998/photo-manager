@@ -5,11 +5,28 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping
 import os
-from typing import Any
+from typing import Any, Protocol
 
-from core.app_service.bin_room import NO_BIN, NO_ROOM, AgreedBins
+from core.app_service.bin_room import NO_BIN, NO_ROOM, ROOM_UNKNOWN, TOO_LARGE, AgreedBins
 from core.app_service.live_clips import ClipsOfExecute
-from infrastructure.deleted_places import AWAY, GONE, drive_bins, drive_of
+from infrastructure.deleted_places import AWAY, GONE, RealDrives
+
+
+class Places(Protocol):
+    """Whether a file goes where the user agreed to. Each answer is a reason to stay, or None.
+    Asked of each file in this order."""
+
+    def reason_known(self, path: str) -> str | None:
+        """When no look at a drive is needed for it."""
+
+    def reason_not_there(self, path: str) -> str | None:
+        """``path`` cannot be found: None when that is not because its drive is away."""
+
+    def last_look(self, path: str) -> str | None:
+        """Nothing slow may be done between this and the delete of ``path``."""
+
+    def kind_of(self, path: str) -> str:
+        """Of a file that may go, where: as :meth:`AgreedBins.kind_of`."""
 
 
 class PlacesOfExecute:
@@ -20,13 +37,14 @@ class PlacesOfExecute:
     def __init__(
         self,
         order: Collection[str],
+        real: RealDrives,
         clips: ClipsOfExecute,
         size_of: Callable[[str], int],
         for_good: Collection[str] = (),
     ) -> None:
         self._clips = clips
-        self._drives = {path: drive_of(path) for path in order}
-        self._bins = drive_bins(sorted(set(self._drives.values())))
+        self._drives = {path: real.of(path) for path in order}
+        self._bins = {drive: real.bins[drive] for drive in set(self._drives.values())}
         self._agreed = AgreedBins(self._bins, for_good)
         # What stays from the start. The rest goes, unless something changes meanwhile.
         self.staying = self._without_room(size_of)
@@ -37,20 +55,29 @@ class PlacesOfExecute:
                 self.staying[path] = NO_BIN
 
     def _without_room(self, size_of: Callable[[str], int]) -> dict[str, str]:
+        room = self._agreed.room
         units: dict[tuple[str, ...], str] = {}
         for path, drive in self._drives.items():
-            if self._agreed.room.has_limit(drive):
+            if room.has_limit(drive):
                 units[tuple(self._clips.together(path))] = drive
-        fits = self._agreed.room.which_fit((drive, sum(map(size_of, unit))) for unit, drive in units.items())
-        return {path: NO_ROOM for unit, is_in in zip(units, fits, strict=True) if not is_in for path in unit}
+        needs = [(drive, sum(map(size_of, unit))) for unit, drive in units.items()]
+        return {
+            path: TOO_LARGE if self._agreed.is_too_large(*need) else room.why_not(need[0])
+            for unit, need, is_in in zip(units, needs, room.which_fit(needs), strict=True)
+            if not is_in
+            for path in unit
+        }
 
     def reason_known(self, path: str) -> str | None:
-        """Why ``path`` stays, when no look is needed for that."""
         return self.staying.get(path) or self._agreed.is_over(self._drives[path], path)
 
+    def reason_not_there(self, path: str) -> str | None:
+        return self._agreed.reason_not_there(self._drives[path])
+
+    def kind_of(self, path: str) -> str:
+        return self._agreed.kind_of(self._drives[path])
+
     def last_look(self, path: str) -> str | None:
-        """Why ``path`` must not go now. Nothing slow may be done between this and
-        its delete."""
         together = {one: size_on_disk(one) for one in self._clips.together(path)}
         return self._agreed.reason_to_stay(self._drives[path], path, together)
 
@@ -58,11 +85,12 @@ class PlacesOfExecute:
         """What the window says of each drive. ``listed``: the sizes in the list."""
         rows = {
             drive: {"kind": found.kind, "files": 0, "bytes": 0, "waiting_files": 0, "waiting_bytes": 0,
+                    "large_files": 0, "large_bytes": 0,
                     "is_known": drive not in self._agreed.room.unknown}
             for drive, found in self._bins.items()
         }
         for path, drive in self._drives.items():
-            part = "waiting_" if self.staying.get(path) == NO_ROOM else ""
+            part = {NO_ROOM: "waiting_", ROOM_UNKNOWN: "waiting_", TOO_LARGE: "large_"}.get(self.staying.get(path), "")
             rows[drive][f"{part}files"] += 1
             rows[drive][f"{part}bytes"] += listed.get(path, 0)
         return rows

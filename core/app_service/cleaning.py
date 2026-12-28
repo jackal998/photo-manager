@@ -16,7 +16,8 @@ from pathlib import Path
 import threading
 from typing import Any
 
-from core.app_service.bin_room import NO_BIN, NO_ROOM, AgreedBins
+from core.app_service.bin_room import NO_ROOM, REASONS, ROOM_UNKNOWN, AgreedBins
+from core.app_service.execute_places import size_on_disk
 from core.app_service.gc_pause import no_garbage_collection
 from core.app_service.review_service import set_decisions
 from core.models import PhotoRecord
@@ -33,7 +34,7 @@ from infrastructure.copies_facts import (
     write_cleared,
     write_kept,
 )
-from infrastructure.deleted_places import AWAY, BIN, GONE, DriveBin, bins_used, drive_bins, drive_of
+from infrastructure.deleted_places import AWAY, BIN, GONE, DriveBin, RealDrives, bins_used, drive_of, one_name
 from infrastructure.list_settings import DEFAULT_GROUPING
 from infrastructure.manifest_repository import DecisionWrite, ManifestRepository
 from scanner.hasher import compute_sha256
@@ -173,18 +174,21 @@ def _units(pairs: list[Pair]) -> list[list[Pair]]:
 # ------------------------------------------------------------------ what is shown
 
 
-def _for_the_bins(pairs: list[Pair]) -> tuple[list[Pair], dict[str, DriveBin]]:
+def _for_the_bins(pairs: list[Pair]) -> tuple[list[Pair], dict[str, str], dict[str, DriveBin]]:
     """Without those larger than the Recycle Bin of their drive, which Windows would delete
-    for good; and the bin of each drive."""
-    bins = drive_bins(sorted({drive_of(one.copy.file_path) for pair in pairs for one in pair.with_clips}))
+    for good; the drive of each file; and the bin of each drive."""
+    paths = [one.copy.file_path for pair in pairs for one in pair.with_clips]
+    real = RealDrives(paths)
+    drives = {path: real.of(path) for path in paths}
+    bins = {drive: real.bins[drive] for drive in sorted(set(drives.values()))}
 
     def fits(unit: list[Pair]) -> bool:
-        found = bins[drive_of(unit[0].copy.file_path)]
+        found = bins[drives[unit[0].copy.file_path]]
         needs = sum(_size(one.copy) for pair in unit for one in pair.with_clips)
         return found.kind != BIN or found.holds is None or needs <= found.holds
 
     fitting = {pair.copy.file_path for unit in _units(pairs) if fits(unit) for pair in unit}
-    return [pair for pair in pairs if pair.copy.file_path in fitting], bins
+    return [pair for pair in pairs if pair.copy.file_path in fitting], drives, bins
 
 
 def overview(list_path: str) -> dict[str, Any] | None:
@@ -194,7 +198,7 @@ def overview(list_path: str) -> dict[str, Any] | None:
     if found is None:
         return None
     pairs, records = found
-    pairs, bins = _for_the_bins(pairs)
+    pairs, drive_of_file, bins = _for_the_bins(pairs)
     unit_of = {pair.copy.file_path: at for at, unit in enumerate(_units(pairs)) if len(unit) > 1 for pair in unit}
     copies = {one.copy.file_path for pair in pairs for one in pair.with_clips}
     suggested = {path for path, copy in (read_copies(list_path) or {}).items() if not copy.is_marked}
@@ -214,7 +218,9 @@ def overview(list_path: str) -> dict[str, Any] | None:
         "unsure": unsure,
         "not_proven": len(not_proven),
         "other_marks": sum(_is_leaving(r) and r.file_path not in copies for r in records),
-        "pairs": [_shown(pair, unit_of.get(pair.copy.file_path)) for pair in pairs],
+        "pairs": [
+            _shown(pair, drive_of_file[pair.copy.file_path], unit_of.get(pair.copy.file_path)) for pair in pairs
+        ],
         "drives": {drive: {"kind": found.kind, "size": found.holds} for drive, found in bins.items()},
         "last": last_cleared(list_path),
     }
@@ -227,16 +233,19 @@ def last_cleared(list_path: str) -> dict[str, Any] | None:
     if last is None or "going" not in last:
         return last
     going: dict[str, int] = last.pop("going")
+    drives: dict[str, str] = last.pop("drives", {})
+    places = {one_name(drive): place for drive, place in last["places"].items()}
     with closing(open_to_read(list_path)) as conn:
         rows = conn.execute("SELECT source_path FROM migration_manifest WHERE outcome = 'deleted'")
         gone = going.keys() & {path for (path,) in rows}
     for path in gone:
-        last["places"][drive_of(path)]["bytes"] += going[path]
+        places[one_name(drives.get(path) or drive_of(path))]["bytes"] += going[path]
     left = {reason: files for reason, files in last["left"].items() if reason != STOPPED}
     if len(going) > len(gone):
         left[INTERRUPTED] = len(going) - len(gone)
     return last | {
-        "files": len(gone), "bytes": sum(going[path] for path in gone), "left": left, "interrupted": True,
+        "files": len(gone), "bytes": sum(going[path] for path in gone), "places": places, "left": left,
+        "interrupted": True,
     }
 
 
@@ -247,13 +256,13 @@ def _counts(list_path: str) -> dict[str, int]:
     return {"looked_at": looked_at, "deleted": deleted}
 
 
-def _shown(pair: Pair, unit: int | None) -> dict[str, Any]:
+def _shown(pair: Pair, drive: str, unit: int | None) -> dict[str, Any]:
     return {
         "copy": _file(pair.copy),
         "stays": _file(pair.stays),
         "why": pair.why,
         "kept": pair.is_kept,
-        "drive": drive_of(pair.copy.file_path),
+        "drive": drive,
         "clips": [_size(clip.copy) for clip in pair.clips],
         # The same number: they go or stay together.
         "unit": unit,
@@ -379,7 +388,7 @@ def clear(
 
 def _without_what_was_emptied(places: dict[str, dict[str, Any]]) -> bool:
     """Corrects what is said to be in the bins: the user may have emptied one between two times.
-    False when nothing is to correct. Asked last: a bin that does not answer takes seconds."""
+    False when nothing is to correct."""
     before = {drive: place["bytes"] for drive, place in places.items() if place["kind"] == BIN and place["size"] is not None}
     for drive, used in bins_used(list(before)).items():
         if used is not None:
@@ -405,6 +414,7 @@ class _Clearing:
         self._files: dict[str, Pair] = {}
         self._going: dict[str, Pair] = {}
         self._bins: dict[str, DriveBin] = {}
+        self._drives: dict[str, str] = {}
         self._gone: set[str] = set()
         self._reasons: dict[str, str] = {}
         self._ids: dict[str, int] = {}
@@ -418,10 +428,11 @@ class _Clearing:
             raise ValueError(LIST_CHANGED)
         self._before = last_cleared(self._list_path) or {}
         going = {path: _size(pair.copy) for path, pair in self._going.items()}
-        write_cleared(self._list_path, self._what_happened() | {"going": going})
+        drives = {path: self._drives[path] for path in going}
+        write_cleared(self._list_path, self._what_happened() | {"going": going, "drives": drives})
         # What cannot come back goes last: who stops early keeps it.
         batches = [
-            [path for path in self._going if (self._bins[drive_of(path)].kind == GONE) == is_gone]
+            [path for path in self._going if (self._bins[self._drives[path]].kind == GONE) == is_gone]
             for is_gone in (False, True)
         ]
         try:
@@ -435,13 +446,15 @@ class _Clearing:
             if self._is_same_list():
                 happened = self._what_happened()
                 write_cleared(self._list_path, happened)
-                if _without_what_was_emptied(happened["places"]) and self._is_same_list():
+                # Last: a bin that does not answer takes seconds.
+                is_corrected = [_without_what_was_emptied(happened["places"]), self._is_a_silent_bin_named(happened["left"])]
+                if any(is_corrected) and self._is_same_list():
                     write_cleared(self._list_path, happened)
         if not self._is_same_list():
             raise ValueError(LIST_CHANGED)
 
     def _plan(self, paths: set[str], for_good: set[str]) -> None:
-        pairs, self._bins = _for_the_bins((find(self._list_path) or ([], []))[0])
+        pairs, self._drives, self._bins = _for_the_bins((find(self._list_path) or ([], []))[0])
         offered = [pair for pair in pairs if not pair.is_kept]
         agreed = [pair for pair in offered if pair.copy.file_path in paths]
         is_parted = any(0 < sum(pair.copy.file_path in paths for pair in unit) < len(unit) for unit in _units(offered))
@@ -452,7 +465,7 @@ class _Clearing:
                 self._clips[live].append(path)
         used: Counter[str] = Counter()
         for path, pair in self._going.items():
-            used[drive_of(path)] += _size(pair.copy)
+            used[self._drives[path]] += _size(pair.copy)
         # A bin can be too small for all of them at once. Elsewhere a drive goes as a whole.
         limited = {drive for drive, found in self._bins.items() if found.kind == BIN and found.size is not None}
         left = self._left_drives().keys() - limited
@@ -467,11 +480,26 @@ class _Clearing:
         ):
             raise ValueError(LIST_CHANGED)
         if not self._agreed.room.holds(used):
-            raise ValueError(NO_ROOM)
+            raise ValueError(ROOM_UNKNOWN if self._agreed.room.unknown else NO_ROOM)
 
     def _left_drives(self) -> Counter[str]:
         """How many files on each drive were not agreed to."""
-        return Counter(drive_of(path) for path in self._files if path not in self._going)
+        return Counter(self._drives[path] for path in self._files if path not in self._going)
+
+    def _is_a_silent_bin_named(self, left: dict[str, int]) -> bool:
+        """Corrects why files stay on drives of which none was agreed to: nobody has asked Windows
+        yet how full their bins are. False when nothing is to correct."""
+        drives = {
+            drive: files for drive, files in self._left_drives().items()
+            if self._bins[drive].kind == BIN and not self._agreed.room.has_limit(drive)
+        }
+        silent = sum(drives[drive] for drive, used in bins_used(list(drives)).items() if used is None)
+        if silent:
+            left[ROOM_UNKNOWN] = left.get(ROOM_UNKNOWN, 0) + silent
+            left[NO_ROOM] -= silent
+            if not left[NO_ROOM]:
+                del left[NO_ROOM]
+        return silent > 0
 
     def _clear(self, batch: list[str]) -> None:
         from core.app_service import execute_service as service
@@ -489,14 +517,14 @@ class _Clearing:
             scope_paths=batch,
             allowed_roots=self._roots,
             reason_to_leave=self._reason_to_leave,
-            last_look=self._last_look,
+            places=self,
             after_each=self._after,
             should_stop=self._progress.stop.is_set,
             stays={path: (self._going[path].stays.file_path, self._going[path].why) for path in batch},
         )
         for path in set(result["missing"]) - self._gone:  # a damaged list can name one twice
             self._note(path, _not_there(path, ALREADY_GONE))
-        known = {
+        known = {code: code for code in REASONS} | {
             service.ROW_LOCKED_AFTER_GATE: DECIDED,
             service.ROW_OUTCOME_CHANGED: DECIDED,
             service.ROW_DECISION_CHANGED: DECIDED,
@@ -515,16 +543,10 @@ class _Clearing:
         return [path, *(self._clips.get(live, ()) if live else ())]
 
     def _reason_to_leave(self, path: str) -> str | None:
-        if path in self._reasons:  # a clip, with its photo
-            return self._reasons[path]
         pair = self._going[path]
         ids = [self._ids[one.file_path] for one in (pair.copy, pair.stays)]
         if self._is_same_list():
-            reason = (
-                self._said_since(pair, self._states(ids))
-                or self._agreed.is_over(drive_of(path), path)
-                or self._look(pair)
-            )
+            reason = self._said_since(pair, self._states(ids)) or self._look(pair)
         else:
             self._progress.stop.set()
             reason = LIST_CHANGED
@@ -533,10 +555,24 @@ class _Clearing:
             self._take_marks_away(self._with_clips(path))
         return reason
 
-    def _last_look(self, path: str) -> str | None:
-        """Whether it still goes where the user agreed to. A photo takes the room of its clips."""
-        together = {one: _size(self._going[one].copy) for one in self._with_clips(path)}
-        reason = self._agreed.reason_to_stay(drive_of(path), path, together)
+    def reason_known(self, path: str) -> str | None:
+        """As the next three in core/app_service/execute_places.py::Places."""
+        # A clip stays with its photo.
+        self._note(path, self._agreed.is_over(self._drives[path], path))
+        return self._reasons.get(path)
+
+    def reason_not_there(self, path: str) -> str | None:
+        reason = self._agreed.reason_not_there(self._drives[path])
+        self._note(path, reason)
+        return reason
+
+    def kind_of(self, path: str) -> str:
+        return self._agreed.kind_of(self._drives[path])
+
+    def last_look(self, path: str) -> str | None:
+        """A photo takes the room of its clips."""
+        together = {one: size_on_disk(one) for one in self._with_clips(path)}
+        reason = self._agreed.reason_to_stay(self._drives[path], path, together)
         self._note(path, reason)
         return reason
 
@@ -590,24 +626,24 @@ class _Clearing:
     def _what_happened(self) -> dict[str, Any]:
         """``places`` holds all that went since the scan, and of a Recycle Bin what is still in
         it. The rest is about this time only."""
-        known = _FINAL | {DECIDED, NO_RECORD, AWAY, NO_ROOM, NO_BIN}
+        known = _FINAL | {DECIDED, NO_RECORD, *REASONS}
         left = Counter(reason if reason in known else NOT_ALLOWED for reason in self._reasons.values())
         left[INTERRUPTED if self._is_cut else STOPPED] = len(self._going) - len(self._gone) - len(self._reasons)
         # The user leaves out only drives without a bin. The rest waits for room in one, or for
         # its drive.
         left_drives = self._left_drives()
         for drive in list(left_drives):
-            if reason := {BIN: NO_ROOM, AWAY: AWAY}.get(self._bins[drive].kind):
+            if reason := {BIN: self._agreed.room.why_not(drive), AWAY: AWAY}.get(self._bins[drive].kind):
                 left[reason] += left_drives.pop(drive)
-        places = {drive: dict(place) for drive, place in self._before.get("places", {}).items()}
-        for drive in {drive_of(path) for path in self._going}:
+        places = {one_name(drive): dict(place) for drive, place in self._before.get("places", {}).items()}
+        for drive in {self._drives[path] for path in self._going}:
             found = self._bins[drive]
             place = places.setdefault(drive, {"kind": found.kind, "bytes": 0})
             if place["kind"] != found.kind:  # its bin was turned off or on since
                 place = places[drive] = {"kind": found.kind, "bytes": 0}
             place["size"] = found.holds  # the user may have made the bin larger
         for path in self._gone:
-            places[drive_of(path)]["bytes"] += _size(self._going[path].copy)
+            places[self._drives[path]]["bytes"] += _size(self._going[path].copy)
         return {
             "files": len(self._gone),
             "bytes": sum(_size(self._going[path].copy) for path in self._gone),
