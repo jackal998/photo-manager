@@ -318,6 +318,36 @@ describe("Execute", () => {
       }
     }
 
+    /** The server could not read the list after Execute (execute_service.py). */
+    function answerWithoutList(): void {
+      const { answer: usual } = SavedList.prototype;
+      vi.spyOn(SavedList.prototype, "answer").mockImplementation(function (
+        this: SavedList,
+        route,
+        body
+      ) {
+        const said = usual.call(this, route, body) as object;
+        return route === "/api/execute" ? { ...said, groups: null } : said;
+      });
+    }
+
+    it.each([null, "refused"] as const)(
+      "keeps the other groups on the screen when the server cannot read the list after it (%s)",
+      async (trouble) => {
+        answerWithoutList();
+        await executeGroup2();
+        await step();
+        expect(store().execute.executeError).toBeNull();
+        expect(store().execute.executeResult?.success_paths).toEqual(["/dup2", "/other2"]);
+        expect(shown()).toBe("1: best1 dup1 other1");
+        expect(server.travelling[0].route).toBe("/api/manifest");
+        await step(trouble);
+        await answerAll();
+        expect(shown()).toBe(read(saved().view()));
+        expect(store().manifest.error).toBeNull();
+      }
+    );
+
     it.each([
       ["was saved", null],
       ["was saved, and only its answer got lost", "answer-lost"],
@@ -388,19 +418,6 @@ describe("Execute", () => {
         expect(shown().split("\n")[0]).toBe("1 handled: dup1:locked other1:delete");
         expect(shown()).toBe(read(saved().view()));
       });
-
-      /** The server could not read the list after Execute (execute_service.py). */
-      function answerWithoutList(): void {
-        const { answer: usual } = SavedList.prototype;
-        vi.spyOn(SavedList.prototype, "answer").mockImplementation(function (
-          this: SavedList,
-          route,
-          body
-        ) {
-          const said = usual.call(this, route, body) as object;
-          return route === "/api/execute" ? { ...said, groups: [] } : said;
-        });
-      }
 
       it("its message goes when the next press finds all as wanted", async () => {
         serve({ [LIST]: [...group("1", { other: { suggestion: "delete" } }), ...group("2")] });

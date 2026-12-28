@@ -120,7 +120,8 @@ class ExecuteResult(BaseModel):
     ignored: list[str]
     missing: list[str]
     log_path: str | None = None
-    groups: list[Any]
+    # None: the list could not be read afterwards. What was asked for is done.
+    groups: list[Any] | None
     # Paths where the file was deleted from disk but the DB outcome write
     # failed.  The deletion succeeded (file is gone); the manifest row was
     # not updated.  These paths also appear in success_paths.
@@ -131,14 +132,14 @@ class RemoveResult(BaseModel):
     """Response for POST /api/remove."""
 
     removed: int
-    groups: list[Any]
+    groups: list[Any] | None
 
 
 class RestoreResult(BaseModel):
     """Response for POST /api/restore."""
 
     restored: int
-    groups: list[Any]
+    groups: list[Any] | None
 
 
 class PruneResult(BaseModel):
@@ -146,7 +147,7 @@ class PruneResult(BaseModel):
 
     pruned: list[str]
     locked_skipped: list[str]
-    groups: list[Any]
+    groups: list[Any] | None
 
 
 class PruneCandidatesRequest(BaseModel):

@@ -13,13 +13,13 @@ Two parts of the rule can only be decided here:
 from __future__ import annotations
 
 import os
-import sqlite3
 from collections import defaultdict
 from collections.abc import Collection, Iterable
 from contextlib import closing
 from dataclasses import dataclass, field
 
 from core.models import PhotoGroup, PhotoRecord
+from infrastructure.list_file import connect
 from scanner.media import is_video
 
 # Why Execute leaves a clip, in its ``failed`` list. The window has the words for them
@@ -215,7 +215,7 @@ class ClipsOfExecute:
         # A list without clips is not read once more.
         if not any(map(is_video, planned)):
             return
-        with closing(sqlite3.connect(manifest_path)) as conn:
+        with closing(connect(manifest_path)) as conn:
             rows = conn.execute(_CAPTURES_SQL).fetchall()
         planned = set(planned)
         captures = {

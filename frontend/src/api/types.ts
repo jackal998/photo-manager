@@ -323,7 +323,8 @@ export interface ExecuteResult {
   missing: string[];
   db_write_failed: string[];
   log_path: string | null;
-  groups: Group[];
+  /** Null: the server could not read the list afterwards. What was asked for is done. */
+  groups: Group[] | null;
 }
 
 // POST /api/remove
@@ -338,7 +339,7 @@ export interface RemoveRequest {
 
 export interface RemoveResult {
   removed: number;
-  groups: Group[];
+  groups: Group[] | null;
 }
 
 // POST /api/restore (#909 — the Undo of an immediate Skip)
@@ -359,7 +360,7 @@ export interface RestoreRequest {
 
 export interface RestoreResult {
   restored: number;
-  groups: Group[];
+  groups: Group[] | null;
 }
 
 // POST /api/prune
@@ -386,7 +387,7 @@ export interface PruneRequest {
 export interface PruneResult {
   pruned: string[];
   locked_skipped: string[];
-  groups: Group[];
+  groups: Group[] | null;
 }
 
 // POST /api/prune/candidates (#686)

@@ -51,7 +51,8 @@ export interface ListWrite<T> {
   send: (groups: Group[], undoTo: Group[], isKnown: boolean) => Promise<T>;
   /**
    * The list after the write: the whole list in the answer, or else what the write did to
-   * the list before it. Null when the answer does not fit the list shown.
+   * the list before it. Null when the answer does not fit the list shown, or the server
+   * could not read the list.
    */
   saved: (answer: T) => Group[] | Change | null;
   /** Store changes that belong to the answer; not called when another list is open. */
@@ -75,8 +76,8 @@ type BesideWrites<T> = Omit<
   "change" | "pressed" | "takenBack" | "send" | "saved"
 > & {
   send: (groups: Group[]) => Promise<T>;
-  /** The whole list in the answer. */
-  saved: (answer: T) => Group[];
+  /** The whole list in the answer. Null: the server could not read it. */
+  saved: (answer: T) => Group[] | null;
   /** What this request alone did to the list. */
   own: (answer: T) => Change;
 };
@@ -324,12 +325,15 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
       // what it did itself goes to the screen: the list in it can be older than a mark
       // that was saved meanwhile, and would hide that until the next read.
       const isCrossed = wasBusy || isBusy() || tasksStarted() !== started;
+      const said = saved(answer);
       if (isOpen(list)) {
-        const said = saved(answer);
-        const groups = isCrossed ? changedHere(serverHas(list), own(answer), said) : said;
+        const groups =
+          said === null || isCrossed
+            ? changedHere(serverHas(list), own(answer), said ?? undefined)
+            : said;
         learn(list, groups, (state) => done?.(state, answer));
       }
-      if (isCrossed) {
+      if (said === null || isCrossed) {
         inDoubt.add(list);
         void reread(list);
       }

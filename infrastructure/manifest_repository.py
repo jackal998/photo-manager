@@ -57,6 +57,7 @@ from infrastructure.decision_log import (
     snapshot_paths,
 )
 from infrastructure.decision_log import read as read_decision_log
+from infrastructure.list_file import open_list
 from infrastructure.list_settings import (
     GROUPING_WAYS,
     LOOK_ALIKES,
@@ -71,20 +72,6 @@ from infrastructure.utils import get_exif_datetime_original, get_filesystem_crea
 from scanner.look_alikes import ALONE, Member, look_alike_groups
 from scanner.media import SKIP_DIRECTORIES, is_video
 
-
-def _connect(path: str) -> sqlite3.Connection:
-    """Open a SQLite connection with performance pragmas.
-
-    WAL mode is persisted in the DB file after the first write connection.
-    synchronous=NORMAL is session-level (safe for local desktop use —
-    survives OS crashes but not power loss mid-write, which is acceptable here).
-    """
-    conn = sqlite3.connect(path)
-    conn.execute("PRAGMA journal_mode = WAL")
-    conn.execute("PRAGMA synchronous = NORMAL")
-    conn.execute("PRAGMA cache_size = -32000")   # 32 MB page cache
-    conn.execute("PRAGMA temp_store = MEMORY")
-    return conn
 
 _REVIEW_STATE_SQL = """
 SELECT source_path, group_id, {key}, user_decision, is_locked, group_handled
@@ -1103,7 +1090,7 @@ class ManifestRepository:
         path = Path(manifest_path)
         if not path.exists():
             raise FileNotFoundError(f"Manifest not found: {manifest_path}")
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         try:
             migrate_manifest_schema(conn)
         finally:
@@ -1127,7 +1114,7 @@ class ManifestRepository:
         ctx = make_context(verb=verb, source=source)
         self.ensure_schema(manifest_path)
         key = _txn_key(manifest_path)
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         conn.isolation_level = None  # BEGIN is issued explicitly below
         _open_txn_paths().add(key)
         try:
@@ -1156,7 +1143,7 @@ class ManifestRepository:
         """
         make_context(verb=verb)  # validate before the file is touched
         self.ensure_schema(manifest_path)
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         conn.isolation_level = None  # autocommit reads; BEGIN is explicit
         try:
             yield DeleteSession(conn, verb)
@@ -1179,7 +1166,7 @@ class ManifestRepository:
             raise ValueError(f"limit must be between 1 and 10000, got {limit}")
         _guard_no_open_txn(manifest_path)
         self.ensure_schema(manifest_path)
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         try:
             return read_decision_log(conn, source_path=source_path, limit=limit)
         finally:
@@ -1232,7 +1219,7 @@ class ManifestRepository:
 
         _guard_no_open_txn(manifest_path)
         self.ensure_schema(manifest_path)
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         try:
             # The SQL only narrows: it also finds a file NAMED "#recycle.jpg".
             skipped = [
@@ -1295,7 +1282,7 @@ class ManifestRepository:
         if not row_ids:
             return 0
         try:
-            conn = _connect(manifest_path)
+            conn = open_list(manifest_path)
             try:
                 conn.isolation_level = None  # BEGIN is issued explicitly
                 dismissed = _dismiss_in_txn(conn, row_ids)
@@ -1328,7 +1315,7 @@ class ManifestRepository:
         What a decision write can change, for a caller that has just loaded the
         rest and does not want to build every record again.
         """
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         try:
             sql = _REVIEW_STATE_SQL.format(key=group_key(read_grouping(conn)))
             rows = conn.execute(sql).fetchall()
@@ -1343,7 +1330,7 @@ class ManifestRepository:
 
     def grouping(self, manifest_path: str) -> str:
         """The way of grouping in use."""
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         try:
             return read_grouping(conn)
         finally:
@@ -1353,7 +1340,7 @@ class ManifestRepository:
         """Group the list in another way from now on. No row changes: no mark, no lock,
         no handled group. So it is no decision, and the decision log does not have it."""
         _guard_no_open_txn(manifest_path)
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         try:
             with conn:
                 write_grouping(conn, way)
@@ -1404,7 +1391,7 @@ class ManifestRepository:
         # would be per-row I/O.
         # Fail-soft: a write failure logs a WARNING and leaves the rows.
         self.reconcile_skip_directory_rows(manifest_path)
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         try:
             all_rows = conn.execute(_load_sql(grouping or read_grouping(conn))).fetchall()
             skipped_photos = _live_photos(conn.execute(_SKIPPED_LIVE_SQL))
@@ -1426,7 +1413,7 @@ class ManifestRepository:
         """
         if way not in GROUPING_WAYS:
             raise ValueError(f"Unknown way of grouping {way!r}. Known: {GROUPING_WAYS}")
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         try:
             sql = _GROUP_KEYS_SQL.format(key=group_key(way), parts=group_key(LOOK_ALIKES))
             rows = conn.execute(sql).fetchall()
@@ -1518,7 +1505,7 @@ class ManifestRepository:
         # source_hash, phash, hamming_distance, duplicate_of, reason —
         # those don't affect scoring but the dataclass demands them, so
         # we fill placeholders.
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         try:
             rows_data = conn.execute(
                 """
@@ -1574,7 +1561,7 @@ class ManifestRepository:
         if not updates:
             return 0
 
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         try:
             conn.executemany(
                 "UPDATE migration_manifest SET score = ? WHERE source_path = ?",
