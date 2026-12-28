@@ -1064,7 +1064,7 @@ describe("ExecuteDialog", () => {
 
   it("a whole group is asked about at once, and nothing can go before the app has looked", async () => {
     const mock = execute();
-    let found = (_: { drives: Record<string, ExecuteDrive> }) => {};
+    let found!: (answer: { drives: Record<string, ExecuteDrive> }) => void;
     vi.mocked(postExecuteQuestion).mockReturnValue(new Promise((resolve) => (found = resolve)));
     openDialog([ALL_DELETE_GROUP]);
     render(<ExecuteDialog />);
