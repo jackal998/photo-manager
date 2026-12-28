@@ -37,6 +37,10 @@ KeepFacts = Callable[["list[HashResult]", "dict[Path, MediaExtract]"], None]
 # Stage name constants (mirrored from scan_worker.py — kept in sync manually;
 # the T6 probe asserts no Qt call sites in this file).
 # ---------------------------------------------------------------------------
+_UNPROVEN = (
+    "{:,} file(s) look the same as a kept file but are not proven to be; they stay for you to decide."
+)
+
 STAGE_WALK = "WALK"
 STAGE_HASH = "HASH"
 STAGE_EXIFTOOL = "EXIFTOOL"
@@ -1499,7 +1503,7 @@ def decide_and_write(
     if preferred:
         bus.log(
             f"{preferred:,} file(s) rank first among equal pictures, because they hold a"
-            " rating, a keyword or another text that the others lack."
+            " rating, a keyword, another text or the clip of a Live Photo that the others lack."
         )
     _emit_stage(bus, score_tracker, 1, 1, force=True)
 
@@ -1514,7 +1518,6 @@ def decide_and_write(
         from collections import Counter
 
         from core.services.auto_select import (
-            doubt_unproven_copies,
             groups_needing_look,
             plan_auto_select,
             rule_trace,
@@ -1531,14 +1534,9 @@ def decide_and_write(
             logger.warning("Scan cancelled by user during auto-select pass")
             bus.failed("Scan cancelled.")
             return
-        doubted = doubt_unproven_copies(
-            rows, confirm_below=confirm_below, rules=config.auto_select_rules
-        )
+        doubted = _doubt(rows, config)
         if doubted:
-            bus.log(
-                f"{len(doubted):,} file(s) look the same as a kept file but are not proven"
-                " to be; they stay for you to decide."
-            )
+            bus.log(_UNPROVEN.format(len(doubted)))
         looked_at, again, sure = name_same_pixels(
             rows,
             confirm_below=confirm_below,
@@ -1589,6 +1587,10 @@ def decide_and_write(
             )
         keepers = stamped
         non_keepers = deletes or None
+    else:
+        doubted = _doubt(rows, config)
+        if doubted:
+            bus.log(_UNPROVEN.format(len(doubted)))
 
     from core.services.auto_select import call_other_shots_similar, copies_of_kept
 
@@ -1672,6 +1674,19 @@ def decide_and_write(
 
     bus.log("Done.")
     bus.finished(str(config.output_path))
+
+
+def _doubt(rows: list, config: ScanConfig) -> set[str]:
+    """After every scan, as "Keep best" trusts what the scan calls a copy. The rules say
+    what the scan may mark, so they count only when it marks."""
+    from core.services.auto_select import DEFAULT_CONFIRM_BELOW, doubt_unproven_copies
+    from core.services.auto_select_rules import DEFAULT_RULES
+
+    if config.auto_select_enabled and config.auto_select_aggressive_delete:
+        return doubt_unproven_copies(
+            rows, confirm_below=config.auto_select_confirm_below, rules=config.auto_select_rules
+        )
+    return doubt_unproven_copies(rows, confirm_below=DEFAULT_CONFIRM_BELOW, rules=DEFAULT_RULES)
 
 
 def _find_two_shots(

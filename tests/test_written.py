@@ -10,12 +10,14 @@ import io
 import struct
 import time
 import zlib
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from PIL import Image
 
 from core.app_service.review_service import load_review
+from core.services.auto_select_rules import DEFAULT_RULES
 from infrastructure.copies_facts import read_copies
 from scanner.facts import Fingerprint, held_by
 from scanner.picture_digest import picture_digest
@@ -443,3 +445,22 @@ def test_the_file_with_the_rating_stays_and_the_other_one_goes(tmp_path: Path, r
     assert {Path(copy.path).name: Path(copy.of).name for copy in copies.values()} == (
         {other: Path(rated).name} if marking else {}
     )
+
+
+SIMILAR_MAY_GO = {"auto_select_rules": replace(DEFAULT_RULES, b8=False), "auto_select_confirm_below": "medium"}
+
+
+@pytest.mark.parametrize("options", [
+    {}, {"auto_select_enabled": False}, {"auto_select_rules": replace(DEFAULT_RULES, b3=False)},
+    {"auto_select_enabled": False, **SIMILAR_MAY_GO}, {"auto_select_aggressive_delete": False, **SIMILAR_MAY_GO},
+], ids=["auto-select on", "off", "on, exact copies spared", "off, similar ones let go", "on without marking, the same"])
+def test_keep_best_offers_no_file_that_holds_a_text_of_its_own(tmp_path: Path, options):
+    """Catches: after a scan without auto-select, "Keep best" offers the only file with
+    the five stars, because nothing had asked what is in it."""
+    for name, text in (("a.jpg", 'photoshop:Headline="a day out"'), ("b.jpg", 'xmp:Rating="5"')):
+        _photo(tmp_path / name, 1)
+        data = (tmp_path / name).read_bytes()
+        (tmp_path / name).write_bytes(data[:2] + _segment(0xE1, XMP_HEAD + _packet(text)) + data[2:])
+    assert "delete" not in {row["user_decision"] for row in _scan(tmp_path, **options).values()}
+    (group,) = load_review(str(tmp_path / "manifest.sqlite"))["groups"]
+    assert "delete" not in {row["suggestion"] for row in group["items"]}
