@@ -156,6 +156,13 @@ class AgreedBins:
         """AWAY when a file cannot be found because its drive is away; None when the drive answers."""
         return AWAY if self._bin_now(drive).kind == AWAY else None
 
+    def reason_of_no_answer(self, drive: str) -> str:
+        """For a file that nobody could look at in time. It is not tried again: the next one is."""
+        self._misses[drive] += 1
+        if self._misses[drive] >= _MISSES:
+            self._over[drive] = AWAY
+        return AWAY
+
     def _bin_now(self, drive: str) -> DriveBin:
         """A drive that does not answer now is not asked again in this run: each file would wait
         for it."""

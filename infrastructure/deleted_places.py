@@ -104,8 +104,6 @@ class RealDrives:
     def __init__(self, paths: Iterable[str]) -> None:
         self.bins: dict[str, DriveBin] = {}
         self._drives: dict[tuple[str, str], str] = {}
-        # The folder at or above each one that leads elsewhere, the lowest one.
-        self._links: dict[tuple[str, str], str | None] = {}
         self._ask({drive_of(path) for path in paths})
 
     def of(self, path: str) -> str:
@@ -113,12 +111,23 @@ class RealDrives:
         self._ask({named})
         return self._of_folder(os.path.dirname(path), named)
 
-    def still_leads_there(self, path: str) -> bool:
-        """False when a folder that leads elsewhere leads to another drive by now. Looks only at
-        files that are reached through such a folder."""
-        drive = self.of(path)
-        link = self._links[os.path.dirname(path), drive_of(path)]
-        return link is None or ask_all(_place_of, [link], lambda one: one) == [drive]
+    def now(self, path: str) -> str | None:
+        """As :meth:`of`, but looked at again: somebody may have put another folder there. None
+        when the place does not answer."""
+        before = self.of(path)
+        folder, folders = os.path.dirname(path), []
+        while (above := os.path.dirname(folder)) != folder:
+            folders.append(folder)
+            folder = above
+        drive = drive_of(path)
+        for folder in reversed(folders):
+            if self._is_disk_here(drive) and _leads_elsewhere(folder):
+                [found] = ask_all(_place_of, [folder], lambda one: None)
+                if found is None:
+                    return folder if before == folder else None
+                drive = found
+                self._ask({drive})
+        return drive
 
     def away(self, paths: Iterable[str]) -> set[str]:
         """Those whose drive does not answer. Each look at one of them can take long."""
@@ -133,11 +142,12 @@ class RealDrives:
             return self._drives[folder, named]
         above = os.path.dirname(folder)
         drive = named if above == folder else self._of_folder(above, named)
-        link = None if above == folder else self._links[above, named]
         if above != folder and self._is_disk_here(drive) and _leads_elsewhere(folder):
-            [drive], link = ask_all(_place_of, [folder], lambda one: one), folder
+            [found] = ask_all(_place_of, [folder], lambda one: None)
+            # The folder itself when nobody can say: it is taken for a drive without a bin then.
+            drive = folder if found is None else found
             self._ask({drive})
-        self._drives[folder, named], self._links[folder, named] = drive, link
+        self._drives[folder, named] = drive
         return drive
 
     def _is_disk_here(self, drive: str) -> bool:
@@ -157,15 +167,13 @@ def _leads_elsewhere(folder: str) -> bool:
     return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_reparse_tag", 0) & _LEADS_ELSEWHERE)
 
 
-def _place_of(folder: str) -> str:
-    """The drive that ``folder`` leads to. The folder itself when nobody can say: it is taken for
-    a drive without a bin then."""
+def _place_of(folder: str) -> str | None:
+    """The drive that ``folder`` leads to. None when nobody can say."""
     try:
         # Of a link to a NAS, Windows only says that the link lies on C:.
-        found = _disk_of(folder if _volume_of(folder) else os.path.realpath(folder, strict=True))
+        return _disk_of(folder if _volume_of(folder) else os.path.realpath(folder, strict=True))
     except OSError:
-        return folder
-    return folder if found is None else found
+        return None
 
 
 def _disk_of(path: str) -> str | None:

@@ -65,8 +65,7 @@ def get_overview(request: Request, list_path: str = "") -> dict[str, Any]:
         logger.warning("The list cannot be read: {}", error)
         return {"found": None}
     if found is not None:
-        folders = {str(Path(pair[side]["path"]).parent) for pair in found["pairs"] for side in ("copy", "stays")}
-        _merge_roots(request, sorted(folders))
+        _merge_roots(request, found.pop("folders"))
         request.app.state.opened_lists.add(list_key(path))
     return {"found": found}
 

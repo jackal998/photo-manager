@@ -215,6 +215,13 @@ def overview(list_path: str) -> dict[str, Any] | None:
     unsure = sum(photo.action == "EXACT" and photo.match_confidence == "low" for photo in alike)
     return {
         "list_path": list_path,
+        # Of all files that a clearing looks at: only there may it do so.
+        "folders": sorted(
+            {
+                os.path.dirname(file.file_path)
+                for pair in pairs for one in pair.with_clips for file in (one.copy, one.stays)
+            }
+        ),
         "scanned": read_scanned(list_path),
         **_counts(list_path),
         "alike": len(alike) - unsure,
@@ -595,7 +602,7 @@ class _Clearing:
         """A photo takes the room of its clips."""
         together = {one: size_on_disk(one) for one in self._with_clips(path)}
         reason = self._agreed.reason_to_stay(self._drives[path], path, together) or reason_of_another_place(
-            self._real, path, self
+            self._real, path, self._agreed
         )
         self._note(path, reason)
         return reason

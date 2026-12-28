@@ -91,7 +91,7 @@ class PlacesOfExecute:
     def last_look(self, path: str) -> str | None:
         together = {one: size_on_disk(one) for one in self._clips.together(path)}
         drive = self._drives[path]
-        return self._agreed.reason_to_stay(drive, path, together) or reason_of_another_place(self._real, path, self)
+        return self._agreed.reason_to_stay(drive, path, together) or reason_of_another_place(self._real, path, self._agreed)
 
     def as_question(self, listed: Mapping[str, int]) -> dict[str, dict[str, Any]]:
         """What the window says of each drive. ``listed``: the sizes in the list."""
@@ -108,9 +108,12 @@ class PlacesOfExecute:
         return rows
 
 
-def reason_of_another_place(real: RealDrives, path: str, places: Places) -> str | None:
+def reason_of_another_place(real: RealDrives, path: str, agreed: AgreedBins) -> str | None:
     """Why ``path`` stays when its folder does not lead any more to the drive that the user agreed to."""
-    return None if real.still_leads_there(path) else places.reason_not_there(path) or PLACE_CHANGED
+    drive, now = real.of(path), real.now(path)
+    if now is None:
+        return agreed.reason_of_no_answer(drive)
+    return None if now == drive else agreed.reason_not_there(drive) or PLACE_CHANGED
 
 
 def size_on_disk(path: str) -> int:
