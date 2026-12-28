@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import closing
+import json
 import sqlite3
 import struct
 
@@ -10,8 +11,8 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from scripts.library_trial import page, traces
-from scripts.library_trial.search import Clue, Library, split_time
+from scripts.library_trial import page, simulate, traces
+from scripts.library_trial.search import Answer, Clue, Library, split_time
 
 RED, GREEN, BLUE = (200, 30, 30), (30, 160, 40), (30, 60, 200)
 WIDTH = 4
@@ -79,7 +80,7 @@ def test_a_wanted_photo_brings_its_like_and_a_refused_one_pushes_its_like_away(t
     _photo(photos / "b2.jpg", (40, 160, 50))
     library, names = _read(tmp_path / "store", photos, ColourModel())
     number = {name: photo for photo, name in names.items()}
-    found = library.rank(Clue(like=[number["a.jpg"]], unlike=[number["b.jpg"]]))
+    found = library.rank(Clue(answers=[Answer(number["a.jpg"], "right"), Answer(number["b.jpg"], "not")]))
     assert {names[photo] for photo in found[:2]} == {"a.jpg", "a2.jpg"}
     assert {names[photo] for photo in found[-2:]} == {"b.jpg", "b2.jpg"}
 
@@ -201,13 +202,22 @@ def _library_of_kinds():
         return Library(db, width)
 
 
-def test_picking_kinds_leads_from_everything_to_one_narrow_kind():
+def test_saying_which_photo_is_nearest_leads_to_the_wanted_ones_without_one_right_photo_in_sight():
+    library, wanted = _library_of_kinds(), set(range(51, 61))
+    # 41-50, 61-70 and 71-80 are of the same wide kind as the wanted ones; the others are not.
+    shown = [1, 2, 3, 45, 85, 86, 125, 165]
+    first = library.rank(Clue(answers=[Answer(45, "nearest", shown)]))[:40]
+    assert len(set(first) & set(range(41, 81))) >= 35
+    answers = [Answer(45, "nearest", shown), Answer(55, "nearest", [45, 46, 55, 65, 66, 75, 76])]
+    assert len(wanted & set(library.rank(Clue(answers=answers))[:10])) >= 9
+
+
+def test_a_later_answer_does_not_undo_an_earlier_one():
     library = _library_of_kinds()
-    wanted, picked = set(range(51, 61)), []
-    for _ in range(4):
-        kinds = library.directions(library.rank(Clue(directions=picked)), len(picked))
-        picked.append(max(kinds, key=lambda kind: len(wanted & set(kind)) / len(kind)))
-    assert wanted == set(library.rank(Clue(directions=picked))[:10])
+    wide = Answer(45, "nearest", [1, 45, 85, 125, 165])
+    slip = Answer(1, "nearest", [1, 41, 61, 71])
+    first = library.rank(Clue(answers=[wide, wide, slip]))[:20]
+    assert len(set(first) & set(range(41, 81))) >= 15
 
 
 def test_judge_counts_what_the_user_said_and_prints_no_clue(tmp_path, photos, capsys):
@@ -217,20 +227,16 @@ def test_judge_counts_what_the_user_said_and_prints_no_clue(tmp_path, photos, ca
         client = TestClient(page.build(store, db, library, ColourModel()))
         first = client.post("/api/search", json={"text": "red", "hints": ["2012"]}).json()
         assert (first["groups"], first["undated"]) == ([], 4)
-        client.post("/api/search", json={"text": "red", "like": [int(library.ids[0])]})
+        client.post("/api/search", json={"text": "red", "answers": [{"photo": int(library.ids[0]), "kind": "right"}]})
         client.post("/api/verdict", json={"text": "red", "found": True, "steps": 3})
         client.post("/api/verdict", json={"text": "green", "found": False, "steps": 5})
+    with (store / "answers.jsonl").open("a", encoding="utf-8") as notes:
+        notes.write('{"text": "of an earlier version", "like": [1], "unlike": []}\n')
     capsys.readouterr()
     page.judge(store, library, ColourModel())
     said = capsys.readouterr().out
     assert "found 1 of 2 clues, steps to narrow it: middle 3" in said
     assert "red" not in said.replace("narrowed", "")
-
-
-def test_every_pick_offers_finer_kinds():
-    library = _library_of_kinds()
-    seen = [sum(map(len, library.directions(library.rank(Clue()), picked))) for picked in (0, 1, 2, 5)]
-    assert seen[0] > seen[1] > seen[2] >= seen[3] > 0
 
 
 def _raw_photo(path, side=256):
@@ -263,3 +269,29 @@ def test_a_raw_photo_is_read_and_counted_by_its_kind(tmp_path, photos):
     assert library.folded()["DNG"][0] == 1
     with closing(traces.open_store(store, "colours")) as db:
         assert ".dng: all 1, in the list 1" in traces.counts(db, photos)
+
+
+def test_the_simulated_user_finds_sets_that_people_described_alike(tmp_path):
+    dice, lines = np.random.default_rng(2), []
+    words = "海滩 汽车 街道 桌子 瀑布 山峰 咖啡 蛋糕 飞机 火车 桥梁 雕像 花朵 森林 湖泊 沙漠 厨房 书架 球场 帆船 教堂 市场 毛衣 时钟".split()
+    looks = dice.normal(size=(len(words), 32))
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript(traces._SCHEMA)
+        for photo in range(1, 241):
+            kind = photo % len(words)
+            vector = looks[kind] + 0.7 * dice.normal(size=32)
+            db.execute("INSERT INTO photo VALUES (?, ?, NULL, ?, 'all')",
+                       (photo, f"P{photo}.jpg", np.ones(12, np.float32).tobytes()))
+            db.execute("INSERT INTO trace VALUES (?, 0, 0, ?)", (photo, traces._packed(vector / np.linalg.norm(vector))))
+            lines.append(json.dumps({"image/key": f"p{photo}", "zh": {"caption": [f"一个{words[kind]}的"]},
+                                     "en": {"caption": [f"kind{kind} " + ("shared" if photo % 9 else "other")]}}))
+        library = Library(db, 32)
+    captions = tmp_path / "captions.jsonl"
+    captions.write_text("\n".join(lines), encoding="utf-8")
+    world = simulate.World(library, library.stems(), captions)
+    small = [one for one in map(world.wanted, range(30)) if one.photos.sum() <= 10]
+    assert all(len({photo % len(words) for photo in library.ids[one.photos]}) == 1 for one in small)
+    # A topic that says nothing: only the answers can lead there.
+    shares = np.array([simulate.play(library, one, lambda _: np.zeros(32, np.float32), 0.35) for one in small])
+    assert shares[:, 0].mean() < 0.3
+    assert shares[:, -1].mean() > 0.6

@@ -1,4 +1,4 @@
-"""The trial page: type a clue, look, say "like this" or "not this". Only on this computer."""
+"""The trial page: type a clue, look, say which photo is right or nearest. Only on this computer."""
 from __future__ import annotations
 
 from contextlib import closing
@@ -7,6 +7,7 @@ from pathlib import Path
 import sqlite3
 import threading
 import time
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, Response
@@ -14,17 +15,21 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.web.security import OriginHostGuard
-from scripts.library_trial.search import Clue, Library, split_time
+from scripts.library_trial.search import Answer, Clue, Library, split_time
 
 _SHOWN = 60
+
+
+class Said(BaseModel):
+    photo: int
+    kind: Literal["right", "nearest", "not"]
+    shown: list[int] = Field([], max_length=_SHOWN)
 
 
 class Asked(BaseModel):
     text: str = Field("", max_length=300)
     hints: list[str] = Field([], max_length=12)
-    like: list[int] = Field([], max_length=200)
-    unlike: list[int] = Field([], max_length=200)
-    directions: list[list[int]] = Field([], max_length=12)
+    answers: list[Said] = Field([], max_length=200)
     colour: str = Field("", max_length=10)
 
 
@@ -58,16 +63,15 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
             names += [words] if words else []
         with one_at_a_time:
             clue = Clue([model.sentence(name) for name in names], names, times,
-                        asked.like, asked.unlike, asked.directions, asked.colour)
+                        [Answer(said.photo, said.kind, said.shown) for said in asked.answers], asked.colour)
             ranked = library.rank(clue)
-            groups = library.moments(ranked, _SHOWN, asked.like + asked.unlike)
-            directions = library.directions(ranked, len(asked.directions) + bool(asked.like))
+            groups = library.moments(ranked, _SHOWN, [said.photo for said in asked.answers])
             named = [int(library.named(name).sum()) for name in names]
             took = (time.perf_counter() - start) * 1000
             if asked.text.strip():
                 _note(folder / "answers.jsonl", asked)
         kinds = {photo: library.kind(photo) for group in groups for photo in group}
-        return {"groups": groups, "kinds": kinds, "directions": directions, "ms": round(took), "left": len(ranked),
+        return {"groups": groups, "kinds": kinds, "ms": round(took), "left": len(ranked),
                 "named": [[name, count] for name, count in zip(names, named) if count],
                 "undated": library.undated() if times else 0}
 
@@ -120,7 +124,8 @@ def judge(folder: Path, library: Library, model) -> None:
         for line in path.read_text(encoding="utf-8").splitlines():
             asked = json.loads(line)
             last[asked["text"].strip()] = asked
-    clues = [(text, set(asked["like"])) for text, asked in last.items() if asked["like"]]
+    clues = [(text, right) for text, asked in last.items()
+             if (right := {said["photo"] for said in asked.get("answers", ()) if said["kind"] == "right"})]
     print(f"clues typed {len(last)}, with at least one right photo {len(clues)}")
     if not clues:
         return
@@ -133,18 +138,6 @@ def judge(folder: Path, library: Library, model) -> None:
         hits = sum(place <= 20 for place in first)
         print(f"{title}: a right photo in the first 20 for {hits} of {len(clues)} clues,"
               f" middle place of the first one {sorted(first)[len(first) // 2]}")
-    many = [(right, sentence) for (_, right), sentence in zip(clues, sentences) if len(right) >= 8]
-    found = []
-    for right, sentence in many:
-        order = library.rank(Clue([sentence]))
-        shown = [photo for photo in order if photo in right][:5]
-        again = set(library.rank(Clue([sentence], like=shown))[:100])
-        rest = right - set(shown)
-        found.append(len(rest & again) / len(rest))
-    if found:
-        print(f"after 5 answers, {len(found)} clues with 8 or more right photos:"
-              f" {sum(found) / len(found):.0%} of the others are in the first 100")
-
 
 def load(folder: Path, width: int) -> Library:
     with closing(sqlite3.connect(folder / "trial.sqlite")) as db:

@@ -1,7 +1,8 @@
-"""Finds photos by sentences, examples, a colour and a time. No list of categories anywhere.
+"""Finds photos by words, answers, a colour and a time. No list of categories anywhere.
 
-A clue is often a wide topic of which only one corner is wanted. So everything the user adds
-narrows it: another sentence, a year, a direction picked from the results, a right or a wrong photo.
+There is one rule for everything the user does. Each photo has a chance of being what is wanted, and
+every word and every answer changes it by one question: if this photo were the wanted one, how
+likely would the user have said that? So nothing said later undoes what was said before.
 """
 from __future__ import annotations
 
@@ -17,23 +18,30 @@ from scripts.library_trial.traces import COLOURS
 
 # How much the best part of a picture counts beside the whole of it.
 PART_WEIGHT = 0.5
-# Against one sentence. Measured on wide topics of which one corner was wanted: docs/library/trial.md.
-_LIKE_WEIGHT, _UNLIKE_WEIGHT, _DIRECTION_WEIGHT, _NAME_WEIGHT = 2.0, 0.7, 1.5, 2.0
+# How sharply each kind of evidence tells photos apart. Not set by taste: fitted on random sets of
+# photos that people described alike, checked on others. See simulate.py and docs/library/trial.md.
+_WORDS = 0.02
+_SAME_SLOPE, _SAME_START = 10.8, -6.9
+_NEAREST = 8.0
+_SLIP = 0.1  # so often the user picks something else than the nearest
+_NAME = 5.0
 # A word that is in the path of most files, such as the name of the drive, says nothing.
 _NAME_SHARE = 0.5
 # Two pictures at least this near are shown as one.
 _SAME_MOMENT = 0.93
-_DIRECTIONS, _DIRECTION_LEAST = 6, 3
-# The directions are the kinds among this many of the best photos. Every answer takes a smaller part of
-# them, so that the kinds get finer; with a fixed number the third pick undid the second.
-_DIRECTION_POOL, _FINER, _FINEST = 200, 0.4, 24
 _LOAD_ROWS = 20_000
-# How little the common traits of the library are toned down; smaller learns narrower things.
-_SHRINK = 10
-
 _YEAR = r"(?:(?:19|20)\d\d|民國\s?\d{1,3})"
 _DATE = re.compile(rf"({_YEAR})(?:年|[-/.])?(?:(\d{{1,2}})(?:月|[-/.])?(?:(\d{{1,2}})日?)?)?")
 _YEARS = re.compile(rf"({_YEAR})年?\s?[-~–到至]\s?({_YEAR})年?")
+
+
+@dataclass
+class Answer:
+    """What the user said of a photo: "right", "nearest" of those ``shown``, or "not"."""
+
+    photo: int
+    kind: str
+    shown: Sequence[int] = ()
 
 
 @dataclass
@@ -43,9 +51,7 @@ class Clue:
     sentences: Sequence[np.ndarray] = ()
     names: Sequence[str] = ()
     times: Sequence[tuple[int, int]] = ()
-    like: Sequence[int] = ()
-    unlike: Sequence[int] = ()
-    directions: Sequence[Sequence[int]] = ()
+    answers: Sequence[Answer] = ()
     colour: str = ""
 
 
@@ -87,28 +93,21 @@ class Library:
         self.traces = len(self._whole) + len(self._part)
         # One vector for each photo; the moments of a video are averaged.
         self._mean = _unit(_by_photo(np.add, self._whole, self._whole_of, len(rows), 0.0))
-        self._centre = self._mean.mean(axis=0) if len(rows) else np.zeros(width, np.float32)
-        spread = self._mean - self._centre
-        covariance = spread.T @ spread / max(1, len(rows))
-        shrink = _SHRINK * np.trace(covariance) / width + 1e-6
-        self._sharpen = np.linalg.inv(covariance + shrink * np.eye(width, dtype=np.float32)).astype(np.float32)
+        # What all photos share says nothing about any of them.
+        self._own = _unit(self._mean - self._mean.mean(axis=0)) if len(rows) else self._mean
 
     def rank(self, clue: Clue, part_weight: float = PART_WEIGHT) -> list[int]:
         """All photos of the wanted time, best first."""
         score = np.zeros(len(self.ids), np.float32)
-        fits = [_even(self._fit(sentence, part_weight)) for sentence in clue.sentences]
-        fits += [_even(np.sqrt(self._colours[:, COLOURS.index(clue.colour)]))] if clue.colour in COLOURS else []
-        if fits:
-            # A photo has to fit every sentence: the worst one counts.
-            score += _even(np.min(fits, axis=0))
+        for sentence in clue.sentences:
+            score += self._fit(sentence, part_weight) / _WORDS
+        if clue.colour in COLOURS:
+            score += np.log(self._colours[:, COLOURS.index(clue.colour)] + 0.02)
         for name in clue.names:
-            score += _NAME_WEIGHT * self.named(name)
-        for photos, weight in ((clue.like, _LIKE_WEIGHT), (clue.unlike, -_UNLIKE_WEIGHT),
-                               *((direction, _DIRECTION_WEIGHT) for direction in clue.directions)):
-            examples = self._vectors(photos)
-            if len(examples):
-                shared = self._sharpen @ (examples.mean(axis=0) - self._centre)
-                score += weight * _even(self._mean @ shared)
+            score += _NAME * self.named(name)
+        for answer in clue.answers:
+            if answer.photo in self._row_of:
+                score += self._told(answer)
         order = np.argsort(-score, kind="stable")
         for first, last in clue.times:
             order = order[(self._days[order] >= first) & (self._days[order] <= last)]
@@ -123,6 +122,11 @@ class Library:
     def kind(self, photo: int) -> str:
         """The ending of the file, such as DNG."""
         return os.path.splitext(self._paths[self._row_of[photo]])[1].lstrip(".").upper()
+
+    def stems(self) -> dict[int, str]:
+        """The names of the files without folder and ending."""
+        return {photo: os.path.splitext(re.split(r"[\\/]", path)[-1])[0]
+                for photo, path in zip(self.ids.tolist(), self._paths)}
 
     def folded(self) -> dict[str, tuple[int, int]]:
         """For each kind of file, how many there are and how many look the same as one of another kind.
@@ -162,30 +166,18 @@ class Library:
                 groups.append([photo])
         return groups
 
-    def directions(self, ranked: list[int], picked: int = 0) -> list[list[int]]:
-        """The kinds of photos among the best ones, each with its most typical photo first.
-
-        ``picked`` is how often the user has narrowed the search by example already. A series counts
-        as one photo, else one afternoon would fill all the kinds.
-        """
-        most = max(_FINEST, round(_DIRECTION_POOL * _FINER ** picked))
-        pool = [group[0] for group in self.moments(ranked, most)]
-        if len(pool) < _DIRECTIONS * _DIRECTION_LEAST:
-            return []
-        vectors = _unit(self._vectors(pool) - self._centre)
-        # Begin with the best photo, then always the one that is least like those before.
-        middles = vectors[:1]
-        while len(middles) < _DIRECTIONS:
-            middles = np.vstack([middles, vectors[(vectors @ middles.T).max(axis=1).argmin()]])
-        for _ in range(10):
-            kind = (vectors @ middles.T).argmax(axis=1)
-            middles = _unit(np.stack([vectors[kind == k].sum(axis=0) if (kind == k).any() else middles[k]
-                                      for k in range(_DIRECTIONS)]))
-        fit = vectors @ middles.T
-        kind = fit.argmax(axis=1)
-        members = [np.flatnonzero(kind == k) for k in range(_DIRECTIONS)]
-        return [[pool[row] for row in rows[np.argsort(-fit[rows, k], kind="stable")]]
-                for k, rows in enumerate(members) if len(rows) >= _DIRECTION_LEAST]
+    def _told(self, answer: Answer) -> np.ndarray:
+        """For each photo, the logarithm of how likely this answer is if that photo is wanted."""
+        same = _SAME_SLOPE * (self._own @ self._own[self._row_of[answer.photo]]) + _SAME_START
+        if answer.kind == "not":
+            return -np.logaddexp(0, same)
+        told = -np.logaddexp(0, -same) if answer.kind == "right" else np.zeros(len(self.ids), np.float32)
+        others = [self._row_of[photo] for photo in answer.shown if photo in self._row_of and photo != answer.photo]
+        if others:
+            near = _NEAREST * (self._own @ self._own[[self._row_of[answer.photo], *others]].T)
+            chance = 1 / np.exp(near - near[:, :1]).sum(axis=1)
+            told = told + np.log((1 - _SLIP) * chance + _SLIP / near.shape[1])
+        return told
 
     def _fit(self, sentence: np.ndarray, part_weight: float) -> np.ndarray:
         whole = _by_photo(np.maximum, self._whole @ sentence, self._whole_of, len(self.ids), -1.0)
@@ -220,11 +212,6 @@ def _by_photo(join: np.ufunc, values: np.ndarray, owners: np.ndarray, photos: in
     out = np.full((photos, *values.shape[1:]), start, np.float32)
     join.at(out, owners, values)
     return out
-
-
-def _even(score: np.ndarray) -> np.ndarray:
-    """The same scale for every kind of clue, so that they can be added."""
-    return (score - score.mean()) / (score.std() + 1e-6) if len(score) else score
 
 
 def _unit(vectors: np.ndarray) -> np.ndarray:

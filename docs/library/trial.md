@@ -45,10 +45,11 @@ pictures (below), so the first try can start as soon as the whole pictures are d
 
 Think of something you really want to find. Begin with a topic, a vague one is fine ("experiment"), and narrow it:
 
-- pick the direction that comes closer, as often as you like
+- "right, this kind" on a photo that is what you want
+- "nearest" when none is right: say which comes closest, as often as you like; every answer leads nearer
+- "not this", or "similar to this" for one photo alone
 - add a hint: a year or a span ("2012", "2012-2015", "民國101年"), what is to be seen ("white lab coat"), or a word
   from the name of a folder, such as a school
-- "like this" and "not this", or "similar to this" for one photo alone
 - open a photo and go on to the same day, month or year
 
 Every condition is shown and can be taken out again. Then press "found it" or "not found, give up"; that is
@@ -65,7 +66,7 @@ It prints numbers only, no clue and no name, so its output can be shared.
 | Number | Good enough | If not |
 |---|---|---|
 | Topics where the user found it | 8 of 10 | try the larger model |
-| Steps to get there | middle 4 or fewer | better directions, more kinds of traces |
+| Steps to get there | middle 4 or fewer | more kinds of traces |
 | "whole pictures only" against "whole and parts" | parts find clearly more | leave the parts out, they are most of the work |
 | Traces a second | 8 or more | use the graphics card, or whole pictures only |
 
@@ -90,51 +91,44 @@ The right photos of the short clues were taken from words in the English descrip
 description does not say the word counts as wrong. The comparison between languages is fair, the level is
 too low.
 
-### Narrowing a wide topic
+### How the answers work, and how a change is judged
 
-The owner said what the buttons are for: a topic such as "experiment" may mean the data, the method, the books or
-the instruments, and some answers, a hint, a year or a school should lead to one lab coat of one time. The
-first tests asked another question, whether all photos of the topic are found, and led to a wrong setting twice:
-the first number given for the buttons counted photos that were marked already, and the weaker learning that
-followed was the worst of all for this purpose.
+Three times the search was changed after one remark of the owner and tested on tasks made for that remark. Each
+time those tasks got better. On random tasks the last of these changes made no difference at all (47% before and
+after). So changes are now judged by `simulate.py`, on tasks nobody chooses:
 
-So 86 new tasks: a wide topic is typed in Chinese (食物, 建築, 水 ...), and only one corner of it is wanted (12 photos
-up to 3 of 10 of the topic). Right photos among the first 20 **not marked yet**:
+- **Random sets.** Photos that people described alike in 36 languages, 4 to 60 of them, or that share two random
+  words. The model that is tested has no part in this.
+- **Words of people.** The topic typed is a word that Chinese descriptions of these photos use, often a poor one.
+- **A user who errs.** Sees 20 photos, takes a wrong one for a right one in 1 of 10, and slips when saying which is nearest.
+- **Two halves.** Numbers are set on one half. The other is looked at once, when the change is finished.
 
-| | Start | Step 1 | 2 | 3 | 4 | 5 |
-|---|---|---|---|---|---|---|
-| Buttons, weak learning (before) | 12% | 9% | 8% | 6% | 5% | 5% |
-| Buttons, up to 2 right and 2 wrong a step | 12% | 16% | 16% | 15% | 13% | 12% |
-| Picking one of 6 directions a step | 12% | 24% | 28% | 31% | 33% | 34% |
-| A hint in words first, then buttons | 12% | 24% | 22% | 22% | 19% | 19% |
+```bash
+python -m scripts.library_trial.simulate FOLDER captions.jsonl
+```
 
-- Picking directions is the strongest and the only one that goes on getting better. The simulated user always
-  picks the best of the six, which a real one will not always do.
-- Buttons lose with time also because the photos that were found leave the count.
-- What is wanted was taken from words in the descriptions, so the level is too low; the order is what counts.
-- Years and folder names were not measured. They are exact, and no guess of the model: a photo of another year is
-  left out, one with the word in its path comes first. Photos without a date are left out then, and the page says
-  how many.
-- Names of places from coordinates are not in the trial. They need the list of GeoNames, which is not agreed yet.
+What limited the search was not how strongly it learned. One right photo as an example brings 41% of the others
+into the first 20, half of the set only 57%, and the descriptions of people themselves reach 60%. But in 4 of 10
+tasks no right photo ever came into sight, and the page had no answer for that. So:
 
-### From a topic to one particular thing
+- **One rule for everything** in place of a weight for each button: every photo has a chance of being the wanted
+  one, and each word or answer changes it by how likely the user would have said that if it were. A later answer
+  cannot undo an earlier one.
+- **"Nearest"** can be said when nothing is right. It replaces the six directions, which did less (51%).
 
-On the real library the owner went from motorcycles to red ones to one model, and after the first picks nothing
-came closer. The same was seen with 158 photos of 30 things ([DreamBooth](https://huggingface.co/datasets/google/dreambooth),
-CC BY 4.0) among the others: type 狗, 玩具, 鞋子 ..., and want one of 29 particular ones. Share of its photos among
-the first 20:
+Right photos in the first 20, on 400 sets that nothing was set on, with the same user for both:
 
-| Picks | 0 | 1 | 2 | 3 | 4 | 5 |
-|---|---|---|---|---|---|---|
-| Directions always from the best 200 (before) | 40% | 60% | 72% | 66% | 70% | 70% |
-| Directions from a smaller part after each pick | 40% | 56% | 67% | 83% | 89% | 89% |
+| Steps | 0 | 1 | 2 | 3 | 4 | 5 | Under a quarter at the end |
+|---|---|---|---|---|---|---|---|
+| Before | 17% | 28% | 35% | 40% | 44% | 47% | 40% of the sets |
+| Now | 17% | 28% | 39% | 47% | 53% | 59% | 17% of the sets |
 
-- The third pick undid the second, because the kinds never got finer. The wide topics above stay as they were
-  (32% after five picks).
-- One "like this" on a right photo found all others of the same thing, also with a topic, a direction and wrong
-  photos beside it. So when one right photo is in sight, that button is the shortest way.
-- These things differ more than two models of a motorcycle. Whether the model sees that is not known; only the
-  real library can tell.
+- It holds for each kind of set (described alike 49 to 59, two words 26 to 35, 30 particular things 69 to 92) and
+  each size, and when the user slips four times as much (41 against 55, on the first half).
+- Changing the numbers in the rule by a third to a half moves the result by about 3 points, so it does not hang on them.
+- "Not this" made no difference. It stays because it takes the photo away.
+- What this cannot show: series, screenshots, documents, and names of people or places. The photos are single
+  ones from the web, and there are 3,700, not a whole library.
 
 ### Raw photos
 
