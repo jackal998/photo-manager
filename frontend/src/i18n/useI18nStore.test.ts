@@ -42,6 +42,7 @@ function resetStore(): void {
 
 describe("useI18nStore", () => {
   beforeEach(() => {
+    vi.restoreAllMocks();
     vi.clearAllMocks();
     resetStore();
   });
@@ -57,6 +58,28 @@ describe("useI18nStore", () => {
       expect(mockGetI18n).toHaveBeenCalledWith("zh_TW");
       expect(useI18nStore.getState().locale).toBe("zh_TW");
       expect(useI18nStore.getState().catalog["web.toolbar.scan"]).toBe("掃描");
+    });
+
+    it.each([
+      [["zh-TW", "en-US"], "zh_TW"],
+      [["zh-Hant-HK"], "zh_TW"],
+      [["ja", "zh", "en"], "zh_TW"],
+      [["en-GB", "zh-TW"], "en"],
+      [["fr-FR"], "en"],
+    ])("starts in the language of the browser while nobody chose one: %j", async (languages, locale) => {
+      vi.spyOn(navigator, "languages", "get").mockReturnValue(languages);
+      mockGetSettings.mockResolvedValue({ "ui.locale": null } as never);
+      mockGetI18n.mockResolvedValue(EN_CATALOG);
+      await useI18nStore.getState().initI18n();
+      expect(mockGetI18n).toHaveBeenCalledWith(locale);
+    });
+
+    it("keeps the language that was chosen, whatever the browser speaks", async () => {
+      vi.spyOn(navigator, "languages", "get").mockReturnValue(["zh-TW"]);
+      mockGetSettings.mockResolvedValue({ "ui.locale": "en" } as never);
+      mockGetI18n.mockResolvedValue(EN_CATALOG);
+      await useI18nStore.getState().initI18n();
+      expect(mockGetI18n).toHaveBeenCalledWith("en");
     });
 
     it("defaults to en when no ui.locale is persisted", async () => {

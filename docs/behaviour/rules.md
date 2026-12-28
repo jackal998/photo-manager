@@ -313,9 +313,9 @@ code decides it, and which test or scenario pins it.
 
 ### R-LANG-1 — Choosing a language saves it as the server locale and re-renders the interface
 
-- **Rule:** Choosing a language in any language control saves `ui.locale` as the server setting and re-renders the interface in that language.
-- **Owning code:** `frontend/src/i18n/useI18nStore.ts::setLocale`, `frontend/src/components/MenuBar.tsx::MenuBar`
-- **Pins:** `qa/web/scenarios/s22_language_switch.py`
+- **Rule:** Choosing a language in any language control saves `ui.locale` as the server setting and re-renders the interface in that language. Until one is chosen, the interface is in the first language of the browser that the app has: any Chinese gives `zh_TW`, anything unknown gives `en`.
+- **Owning code:** `frontend/src/i18n/useI18nStore.ts::setLocale`, `frontend/src/i18n/useI18nStore.ts::browserLocale`, `frontend/src/components/MenuBar.tsx::MenuBar`
+- **Pins:** `qa/web/scenarios/s22_language_switch.py`, `frontend/src/i18n/useI18nStore.test.ts`
 - **Status:** pinned
 
 ## LOG

@@ -2,8 +2,8 @@
 // Follows the same immer+create pattern as useAppStore.
 //
 // Actions:
-//   initI18n()       — called once on boot; reads ui.locale from settings,
-//                       fetches the catalog, populates store.
+//   initI18n()       — called once on boot; reads ui.locale from settings, or takes
+//                       the language of the browser when nobody chose one, fetches the catalog, populates store.
 //   setLocale(code)  — persist locale via PATCH /api/settings, re-fetch catalog.
 
 import { create } from "zustand";
@@ -27,6 +27,16 @@ export interface I18nActions {
 
 export type I18nStore = I18nState & I18nActions;
 
+/** The first language of the browser that the app has. There is one Chinese catalog, which a
+ *  reader of either script gets along with better than with English. */
+function browserLocale(): string {
+  for (const language of navigator.languages) {
+    if (/^zh\b/i.test(language)) return "zh_TW";
+    if (/^en\b/i.test(language)) return "en";
+  }
+  return "en";
+}
+
 // ---------------------------------------------------------------------------
 // Store
 // ---------------------------------------------------------------------------
@@ -37,7 +47,7 @@ export const useI18nStore = create<I18nStore>()(
     catalog: {},
 
     async initI18n() {
-      let locale = "en";
+      let locale = browserLocale();
       try {
         const settings = await getSettings();
         const settingsLocale = settings["ui.locale"];
@@ -45,7 +55,7 @@ export const useI18nStore = create<I18nStore>()(
           locale = settingsLocale;
         }
       } catch {
-        // Fall back to "en" if settings can't be fetched.
+        // As if nobody had chosen one.
       }
 
       try {
