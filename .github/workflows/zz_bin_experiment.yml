@@ -1,0 +1,20 @@
+# Throwaway branch, never merged: what Windows does with files on odd disks.
+name: bin-experiment
+on:
+  push:
+    branches: [claude/bin-experiment]
+permissions:
+  contents: read
+jobs:
+  bin-experiment:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      - run: python -X utf8 experiment/odd.py
+        env:
+          PYTHONPATH: ${{ github.workspace }}
