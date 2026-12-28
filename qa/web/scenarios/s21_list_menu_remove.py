@@ -18,7 +18,7 @@ Web slice (#678-D — the List menu was the last unshipped MenuBar entry):
     selection — the same gating idiom the web already uses for
     "Execute (only selected)" (s44).
   - Branches (b)/(c) keep Qt's semantics: rows leave the review tree
-    immediately (finalize outcome='ignored' — verified BOTH via manifest
+    immediately, in (b) before the server has answered (#1029) (finalize outcome='ignored' — verified BOTH via manifest
     absence and a direct sqlite read of the outcome column), files stay on
     disk, unselected rows keep their staged decisions.
   - #909: with no confirm on this path, branch (c) must raise the undo toast
@@ -178,7 +178,14 @@ def run(*, base_url: str) -> None:
             assert item.get_attribute("data-disabled") is None, (
                 "List → Remove from List must be ENABLED once a row is selected"
             )
+            held = []
+            page.route("**/api/remove", lambda route: held.append(route))  # a drive that has not answered yet
             item.click()
+            page.get_by_test_id(row_file_testid(gid, _Q95)).wait_for(state="detached", timeout=5_000)
+            page.wait_for_timeout(100)
+            assert _Q95 in _basename_decisions(_get_manifest(base_url, db_path)), "saved too early to tell"
+            held[0].continue_()
+            page.unroute("**/api/remove")
             post_b = _await_removed(base_url, db_path, (_Q95,))
             assert os.path.exists(os.path.join(tmpdir, _Q95)), (
                 "branch B: removed row's FILE must stay on disk "

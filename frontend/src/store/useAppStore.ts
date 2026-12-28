@@ -945,6 +945,8 @@ export const useAppStore = create<AppStore>()(
       if (paths.length === 0) return;
       const clipsIn = (groups: Group[]) => mark.clipsIn(groups).map((row) => row.file_path);
       const files = [...paths, ...clipsIn(shown)];
+      const isAsked = unconfirmedLocks(shown, files, confirmedLocked).length > 0;
+      const { selectedPaths: selectedThen } = get().selection;
       let freed: KeepBestSnapshotRow[] = [];
       if (opts.undoable === true) {
         const wanted = new Set(paths);
@@ -970,6 +972,9 @@ export const useAppStore = create<AppStore>()(
         undoId,
         // A clip depends on the marks of its photos, so those have to be known.
         mustKnow: mark.isAboutClips,
+        // At once: a slow drive can take many seconds to answer. A locked file stays until
+        // the user has said yes to it.
+        change: isAsked ? undefined : (groups) => withoutFiles(paths)(mark.change(groups)),
         ask: (refusal) =>
           presses.ask({
             ...aboutFiles(manifestPath, files, refusal.lockedPaths ?? [], confirmedLocked),
@@ -996,9 +1001,12 @@ export const useAppStore = create<AppStore>()(
         },
         saved: (answer) => answer.groups,
         done: (state) => {
-          // Removed rows are gone — clear any selection referencing them.
-          state.selection.selectedPaths = [];
-          state.selection.anchorPath = null;
+          // Removed rows are gone — clear any selection referencing them. The user may have
+          // selected others since.
+          if (get().selection.selectedPaths === selectedThen) {
+            state.selection.selectedPaths = [];
+            state.selection.anchorPath = null;
+          }
           // Raised only on success: a 409 wrote nothing (the service checks
           // locks before any write), so there would be nothing to undo.
           if (snapshot.length === 0) return;
@@ -1148,11 +1156,13 @@ export const useAppStore = create<AppStore>()(
           };
         });
       };
+      const { selectedPaths: selectedThen } = get().selection;
       await presses.send({
         list: manifestPath,
         files: paths,
         isTail: true,
-        failed: (state) => {
+        // At once, and not again with the answer: another question can be open by then.
+        pressed: (state) => {
           state.execute.prunePrompt = null;
           state.execute.prunePending = null;
         },
@@ -1161,11 +1171,12 @@ export const useAppStore = create<AppStore>()(
           postPrune({ manifest_path: manifestPath, paths, confirmed_locked: confirmed }),
         saved: (answer) => answer.groups,
         done: (state, answer) => {
-          state.execute.prunePrompt = null;
-          state.execute.prunePending = null;
-          // Pruned rows leave the manifest — drop the stale selection.
-          state.selection.selectedPaths = [];
-          state.selection.anchorPath = null;
+          // Pruned rows leave the manifest — drop the stale selection. The user may have
+          // selected others since.
+          if (get().selection.selectedPaths === selectedThen) {
+            state.selection.selectedPaths = [];
+            state.selection.anchorPath = null;
+          }
           // #909 — this prune is the tail of an immediate Skip: its Undo has to
           // bring these partners back as well. Only THAT Skip's; a later one gets
           // its own prune.

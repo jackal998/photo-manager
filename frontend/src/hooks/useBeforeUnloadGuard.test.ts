@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useBeforeUnloadGuard } from "./useBeforeUnloadGuard";
 import { useAppStore } from "../store/useAppStore";
+import { inOrder } from "../store/writeQueue";
 
 function setStatus(status: string): void {
   const prev = useAppStore.getState().scan;
@@ -43,6 +44,20 @@ describe("useBeforeUnloadGuard", () => {
       expect(dispatchBeforeUnload()).toBe(false);
     }
   );
+
+  it("blocks unload while a mark is not saved yet", async () => {
+    renderHook(() => useBeforeUnloadGuard());
+    const { manifest } = useAppStore.getState();
+    useAppStore.setState({ manifest: { ...manifest, path: "/list.sqlite" } });
+    let answer = () => {};
+    const saving = inOrder("/list.sqlite", () => new Promise<void>((done) => (answer = done)));
+    expect(dispatchBeforeUnload()).toBe(true);
+    answer();
+    await saving;
+    await Promise.resolve();
+    expect(dispatchBeforeUnload()).toBe(false);
+    useAppStore.setState({ manifest });
+  });
 
   it("releases the block when the scan transitions running → cancelled", () => {
     renderHook(() => useBeforeUnloadGuard());

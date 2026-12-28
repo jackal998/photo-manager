@@ -458,7 +458,57 @@ describe("Execute", () => {
   });
 });
 
+describe("Remove, in the question about files that are left alone", () => {
+  it("closes the question at once, and leaves the next one open when the answer comes", async () => {
+    serve({ [LIST]: [...group("1"), ...group("2")] });
+    await open();
+    const ask = (plain: string[]) =>
+      useAppStore.setState(({ execute }) => ({
+        execute: { ...execute, prunePrompt: { plain, actioned: [], lockedToPrune: [], undoToastId: null } },
+      }));
+    ask(["/other1"]);
+    void store().applyPrune(["/other1"]);
+    expect(store().execute.prunePrompt).toBeNull();
+    ask(["/other2"]);
+    await settle();
+    await answerAll();
+    expect(shown()).toBe(read(saved().view()));
+    expect(store().execute.prunePrompt?.plain).toEqual(["/other2"]);
+  });
+});
+
 describe("Skip now", () => {
+  it.each([
+    ["saved", null, "1: best1 other1"],
+    ["not saved", "refused", "1: best1 dup1 other1"],
+  ] as const)("shows at once, before the server has answered, and then what was %s", async (_, trouble, then) => {
+    serve({ [LIST]: group("1") });
+    await open();
+    const select = (path: string) =>
+      store().setSelection([path]);
+    select("/dup1");
+    void store().removeFromList(["/dup1"], [], { undoable: true });
+    expect(shown()).toBe("1: best1 other1");
+    select("/other1"); // the user goes on
+    await settle();
+    await step(trouble);
+    await answerAll();
+    expect(shown()).toBe(then);
+    expect(shown()).toBe(read(saved().view()));
+    expect(store().selection.selectedPaths).toEqual(["/other1"]);
+  });
+
+  it("asks first, with the files still there, when one of them is locked", async () => {
+    serve({ [LIST]: group("1", { dup: { locked: true } }) });
+    await open();
+    void store().removeFromList(["/dup1"]);
+    expect(shown()).toBe("1: best1 dup1:locked other1");
+    await settle();
+    await answerAll();
+    expect(store().execute.lockConflict?.paths).toEqual(["/dup1"]);
+    expect(shown()).toBe("1: best1 dup1:locked other1");
+  });
+
   it("does not empty the page when the server could not read the list again", async () => {
     await open();
     const { answer: usual } = SavedList.prototype;
