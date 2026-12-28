@@ -174,7 +174,9 @@ def test_groups_are_only_merged_and_every_verdict_stays(monkeypatch):
         again = {row.source_path: row for row in classify(rng.sample(records, len(records)), source_priority={"src_a": 0})}
         assert {p: (r.group_id, r.action, r.reason) for p, r in again.items()} == {p: (r.group_id, r.action, r.reason) for p, r in after.items()}
         with monkeypatch.context() as off:
-            off.setattr(dedup, "far_pairs", lambda *_: ())
+            # All of the second look. Without the wider part only, other pairs fit best, and
+            # since GROUPING 24 a group may then take in others than before.
+            off.setattr(dedup, "_moved_edges", lambda *_: [])
             before = {row.source_path: row for row in classify(records)}
         assert {p: (r.action, r.match_confidence, r.duplicate_of) for p, r in before.items()} == {
             p: (r.action, r.match_confidence, r.duplicate_of) for p, r in after.items()

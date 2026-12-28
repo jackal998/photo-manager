@@ -44,7 +44,8 @@ Format priority (lossy only): heic > jpeg > png > others
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import lru_cache, partial
 from itertools import chain
@@ -63,6 +64,7 @@ from scanner.grey_store import GREY_SIDE, GREY_SIG_BYTES, GreySig
 from scanner.hash_search import _near_dup_neighbors, far_pairs
 from scanner.thumb_store import Thumb
 from scanner.media import RAW_EXTENSIONS, is_video
+from scanner.one_scene import links_that_hold
 from scanner.other_shot import is_other_shot
 from scanner.walker import FileRecord
 
@@ -498,14 +500,17 @@ def classify(
     skipped_pairs = _assign_group_ids(rows, pair_edges + phash_edges)
     if burst_stacks:
         _mark_burst_stacks(rows)
+    scene = _scenes(records)
     burst_edges = _burst_edges(records) if group_bursts else []
     if burst_edges:
-        skipped_pairs = _join_shots(rows, pair_edges, burst_edges, BURST_JOIN_REASON)
+        whole_bursts = _whole_bursts(rows, pair_edges, burst_edges)
+        skipped_pairs = _join_shots(rows, pair_edges, burst_edges, BURST_JOIN_REASON, burst_edges, scene, cancelled)
         if burst_stacks:
-            _mark_burst_stacks(rows, spare_exact=True)
+            # The whole burst, also where it is in several groups now: it keeps all its frames.
+            _mark_burst_stacks(rows, whole_bursts, spare_exact=True)
     # After the burst stacks: a moved camera must not change any verdict.
     moved_edges = _moved_edges(
-        records, rows,
+        rows,
         chain(
             ((a, b, same_scene) for a, b in dhash_apart),
             _far_candidates(
@@ -513,10 +518,11 @@ def classify(
                 min_phash_quality, progress,
             ),
         ),
+        scene,
         cancelled,
     )
     if moved_edges:
-        skipped_pairs = _join_shots(rows, pair_edges, moved_edges, MOVED_JOIN_REASON)
+        skipped_pairs = _join_shots(rows, pair_edges, moved_edges, MOVED_JOIN_REASON, burst_edges, scene, cancelled)
     _note_other_shots(records, rows)
     for path in skipped_pairs:
         rows[path].reason += _PAIR_SKIPPED_SUFFIX
@@ -1278,7 +1284,11 @@ def _mean_color_passes(a: HashResult, b: HashResult, threshold: int) -> bool:
 # time zone, wrong date or moment of saving changes. Groups and delete marks stay as they were.
 # Measured on 64 EXACT pairs with other times: 3 were other shots, 61 were copies with a
 # rewritten date, and this told all of them apart.
-GROUPING_STRATEGY_VERSION = "23"
+# "24": a burst and a moved camera link one picture with the next, and a chain of such links
+# joined views that have nothing in common (a walk through a park, the sea in two years).
+# Now two groups are joined only when each part of the one fits each part of the other
+# (``_join_shots``, scanner/one_scene.py). Content groups and delete marks stay as they were.
+GROUPING_STRATEGY_VERSION = "24"
 
 
 def _classify_near_duplicates(
@@ -1568,18 +1578,44 @@ def _far_candidates(
         yield pictures[i], pictures[j], partial(surely_same_scene, dark=dark)
 
 
+def _scenes(records: list[HashResult]) -> Callable[[str], Optional[Scene]]:
+    """The scene of a picture by its path. None without a grey picture that can be read
+    (a failure is counted by the store and logged by scan_runner), and for a PNG: screens
+    of one app share their frame and would all fit."""
+    greys = {
+        str(hr.record.path): hr.grey128
+        for hr in records
+        if hr.grey128 is not None and hr.record.file_type != "png"
+    }
+
+    def scene(path: str) -> Optional[Scene]:
+        try:
+            return Scene(greys[path].bytes()) if path in greys else None
+        except OSError:
+            return None
+
+    return lru_cache(maxsize=1024)(scene)  # about 60 KB a picture
+
+
+_LINKS_OF_A_GROUP = 8
+
+
 def _moved_edges(
-    records: list[HashResult],
     rows: dict[str, ManifestRow],
     candidates: Iterable[Candidate],
+    scene: Callable[[str], Optional[Scene]],
     cancelled: Callable[[], bool],
 ) -> list[Edge]:
     """GROUPING 21 and 22: an edge for each candidate pair whose two pictures show one
     scene with the camera moved a little, by the pair's own test.
 
-    A pair that is in one group already, also through another pair, is not compared.
-    Neither is a PNG: screens of one app share their frame and would all fit.
+    A pair that is in one group already, or whose groups another pair links, is not
+    compared. Neither is one whose groups are linked through others, when one of the two has
+    ``_LINKS_OF_A_GROUP`` links: a thousand look-alikes would take minutes.
     Stops early when ``cancelled``; the caller then throws the result away."""
+    group = {path: row.group_id or path for path, row in rows.items()}
+    linked: set[tuple[str, str]] = set()
+    count: Counter[str] = Counter()
     parent: dict[str, str] = {}
 
     def find(x: str) -> str:
@@ -1587,34 +1623,23 @@ def _moved_edges(
             x = parent[x]
         return x
 
-    def join(a: str, b: str) -> None:
-        a, b = find(a), find(b)
-        if a != b:
-            parent[b] = a
-
-    for path, row in rows.items():
-        if row.group_id is not None:
-            join(row.group_id, path)
-    greys = {
-        str(hr.record.path): hr.grey128
-        for hr in records
-        if hr.grey128 is not None and hr.record.file_type != "png"
-    }
-    # About 60 KB a picture.
-    scene = lru_cache(maxsize=1024)(lambda path: Scene(greys[path].bytes()))
     edges: list[Edge] = []
     for hr_a, hr_b, same in candidates:
         if cancelled():
             break
         a, b = str(hr_a.record.path), str(hr_b.record.path)
-        if a not in greys or b not in greys or find(a) == find(b):
+        groups = (min(group[a], group[b]), max(group[a], group[b]))
+        if groups[0] == groups[1] or groups in linked:
             continue
-        try:
-            fits = same(scene(a), scene(b))
-        except OSError:
-            continue  # store read failed: counted by the store, logged by scan_runner
-        if fits:
-            join(a, b)
+        ends = find(groups[0]), find(groups[1])
+        if ends[0] == ends[1] and max(count[g] for g in groups) >= _LINKS_OF_A_GROUP:
+            continue
+        scene_a, scene_b = scene(a), scene(b)
+        if scene_a is not None and scene_b is not None and same(scene_a, scene_b):
+            linked.add(groups)
+            count.update(groups)
+            if ends[0] != ends[1]:
+                parent[ends[1]] = ends[0]
             edges.append((a, b, "high"))
     return edges
 
@@ -1624,9 +1649,13 @@ def _join_shots(
     pair_edges: list[Edge],
     shot_edges: list[Edge],
     reason: str,
+    burst_edges: list[Edge],
+    scene: Callable[[str], Optional[Scene]],
+    cancelled: Callable[[], bool],
 ) -> list[str]:
     """GROUPING 20 to 22: merge the groups that ``shot_edges`` link (a burst, or a
-    camera that moved a little).
+    camera that moved a little), as far as the whole shows one scene (GROUPING 24,
+    :mod:`scanner.one_scene`).
 
     ``rows`` already carry their groups. Each one goes in whole (every member linked
     to its group's first path), so this can merge groups but never split one.
@@ -1636,6 +1665,16 @@ def _join_shots(
     way stays undecided and says ``reason``.
     Returns the skipped pair members, as ``_assign_group_ids`` does."""
     content_group = {path: row.content_group_id or row.group_id or path for path, row in rows.items()}
+    links = links_that_hold(
+        [(a, b) for a, b, _ in shot_edges],
+        # Without the clips: they follow their stills, and have no picture that could fit.
+        {path: row.group_id or path for path, row in rows.items() if not is_video(path)},
+        content_group,
+        [(a, b) for a, b, _ in burst_edges],
+        scene,
+        cancelled,
+    )
+    shot_edges = [(a, b, "high") for a, b in links]
     whole: list[Edge] = [
         (row.group_id, path, "high")
         for path, row in rows.items()
@@ -1686,7 +1725,20 @@ def _relabel_burst(
             row.reason += f"; {old}"
 
 
-def _mark_burst_stacks(rows: dict[str, ManifestRow], *, spare_exact: bool = False) -> None:
+def _whole_bursts(
+    rows: dict[str, ManifestRow], pair_edges: list[Edge], burst_edges: list[Edge]
+) -> dict[str, str]:
+    """``path -> its group`` as if every burst were joined whole, whatever it shows. No row
+    changes. The other still of a Live Photo is in it too: it can close a gap in time."""
+    whole = {path: replace(row) for path, row in rows.items()}
+    grouped = [(row.group_id, path, "high") for path, row in rows.items() if row.group_id not in (None, path)]
+    _assign_group_ids(whole, grouped + pair_edges + burst_edges)
+    return {path: row.group_id for path, row in whole.items() if row.group_id is not None}
+
+
+def _mark_burst_stacks(
+    rows: dict[str, ManifestRow], together: Optional[dict[str, str]] = None, *, spare_exact: bool = False
+) -> None:
     """GROUPING 7 — a same-moment burst inside an already-formed group becomes
     a keep-all stack. Groups are visited in sorted group_id order. Only the
     verdicts of the burst's frames change; no edge is added or merged.
@@ -1694,11 +1746,14 @@ def _mark_burst_stacks(rows: dict[str, ManifestRow], *, spare_exact: bool = Fals
     GROUPING 14: a group is formed on content alone, so it may also hold a
     near-duplicate shot hours away. The stack is therefore each run of
     consecutive frames within ``BURST_MAX_GAP_S`` (``_burst_runs``), not the
-    whole group; a far member keeps its own verdict."""
+    whole group; a far member keeps its own verdict.
+
+    ``together`` names what counts as one group here, by path; without it the groups do."""
+    if together is None:
+        together = {path: row.group_id for path, row in rows.items() if row.group_id is not None}
     by_group: dict[str, list[ManifestRow]] = {}
-    for row in rows.values():
-        if row.group_id is not None:
-            by_group.setdefault(row.group_id, []).append(row)
+    for path, group_id in together.items():
+        by_group.setdefault(group_id, []).append(rows[path])
     for group_id in sorted(by_group):
         for run in _burst_runs(_burst_frames(by_group[group_id])):
             if _is_burst([datetime.fromisoformat(r.shot_date) for r in run]):
