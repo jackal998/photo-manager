@@ -16,7 +16,11 @@ and one photo like no other), then thirty pairs.
   6. The strip has room for everything it shows in windows of 1280, 1024 and 800 pixels.
   7. A list of one burst: its two pairs are decided one by one in the stricter way. The page
      without a group says that this is enough, and offers to compare the whole burst. Undo
-     leads back to the page. Enter in the burst keeps the mark of the first round.
+     leads back to the page, which says the last decision again. Enter in the burst keeps the
+     mark of the first round.
+  8. A decision for the whole burst, in the list and in the view, and then the stricter way:
+     the message names no group, and Undo brings back every mark, lock and answer in the file,
+     also of the photo that is in no group now.
 """
 from __future__ import annotations
 
@@ -38,6 +42,7 @@ from qa.web.testid_constants import (
     DECIDE_MESSAGE,
     DECIDE_SUMMARY,
     DECIDE_SUMMARY_GO_ON,
+    DECIDE_UNDO,
     DECIDE_VIEW,
     MAIN_GO_ON,
     MAIN_GROUPING_BUTTON,
@@ -49,7 +54,9 @@ from qa.web.testid_constants import (
     MAIN_STATUS_NEEDS_LOOK,
     MAIN_STATUS_STRIP,
     MAIN_TOAST,
+    MAIN_TOAST_GROUPING_UNDO,
     MAIN_TOAST_UNDO,
+    group_keep_best_testid,
     row_decision_testid,
     row_file_testid,
     row_group_testid,
@@ -223,10 +230,7 @@ def _go_on(page, db_path: str) -> None:
     open_manifest_via_picker(page, db_path, timeout=30_000)
     _choose(page, MAIN_GROUPING_LOOK_ALIKES)
     page.get_by_test_id(MAIN_STATUS_NEEDS_LOOK).click()
-    page.get_by_test_id(MAIN_RESULT_TREE).focus()
-    page.keyboard.press("ArrowDown")
-    page.keyboard.press("Enter")
-    expect(page.get_by_test_id(DECIDE_VIEW)).to_be_visible()
+    _open_view(page)
     _decide_group(page, 1, "2", "Enter")  # Without the second picture.
     _decide_group(page, 2, "a")
     marked = _saved(db_path)
@@ -243,6 +247,9 @@ def _go_on(page, db_path: str) -> None:
     with page.expect_response(lambda r: "/api/grouping" in r.url and r.request.method == "POST"):
         page.keyboard.press("u")
     expect(page.get_by_test_id(DECIDE_SUMMARY_GO_ON)).to_have_text(_GO_ON)
+    expect(page.get_by_test_id(DECIDE_MESSAGE)).to_contain_text(
+        "Your last decision: all 2 files kept."
+    )
     assert _saved(db_path) == marked
 
     # The empty list behind the view offers the same.
@@ -261,6 +268,70 @@ def _expect_burst(page) -> None:
     expect(page.get_by_test_id(DECIDE_ENTER)).to_contain_text("Done, as marked")
 
 
+def _all_saved(db_path: str) -> list[tuple[str, str, int, int]]:
+    """Mark, lock and answer of every file."""
+    with closing(sqlite3.connect(f"file:{Path(db_path).as_posix()}?mode=ro", uri=True)) as conn:
+        rows = conn.execute(
+            "SELECT source_path, user_decision, is_locked, group_handled FROM migration_manifest"
+        ).fetchall()
+    return sorted((Path(path).name, mark or "", lock, done) for path, mark, lock, done in rows)
+
+
+def _undo_in_the_other_way(page, db_path: str) -> None:
+    """Step 8."""
+    page.reload()
+    open_manifest_via_picker(page, db_path, timeout=30_000)
+    set_row_decision(page, row_decision_testid("1", "a01_p3.jpg"), "Delete")
+    before = _all_saved(db_path)
+
+    # In the list. Both sentences are up, and each has its own Undo.
+    with page.expect_response(lambda r: "/api/action/" in r.url) as answer:
+        page.get_by_test_id(group_keep_best_testid("1")).click()
+    assert answer.value.ok, answer.value.text()
+    assert _all_saved(db_path) != before
+    _choose(page, MAIN_GROUPING_LOOK_ALIKES)
+    toast = page.get_by_test_id(MAIN_TOAST)
+    expect(toast).to_contain_text("Your last decision:")
+    expect(toast).to_contain_text("Now grouping look-alikes.")
+    expect(page.get_by_test_id(MAIN_TOAST_GROUPING_UNDO)).to_be_visible()
+    with page.expect_response(lambda r: "/api/decision" in r.url) as answer:
+        page.get_by_test_id(MAIN_TOAST_UNDO).click()
+    assert answer.value.ok, answer.value.text()
+    expect(toast).to_have_count(0)
+    after = _all_saved(db_path)
+    print(f"probe_status: s87 undone in the list, saved = {after}")
+    assert after == before
+
+    # In the view, which offers it without a time limit. The marked photo is kept, so it is in
+    # no group of the stricter way.
+    _choose(page, MAIN_GROUPING_LOOK_ALIKES_AND_BURSTS)
+    _open_view(page)
+    _decide_group(page, 1, "a")
+    page.keyboard.press("Escape")
+    _choose(page, MAIN_GROUPING_LOOK_ALIKES)
+    _open_view(page)
+    message = page.get_by_test_id(DECIDE_MESSAGE)
+    expect(message).to_have_text("You decided this group before.")
+    expect(page.get_by_test_id(DECIDE_UNDO)).to_be_enabled()
+    with page.expect_response(lambda r: "/api/decision" in r.url) as answer:
+        page.keyboard.press("u")
+    assert answer.value.ok, answer.value.text()
+    expect(message).to_have_text(
+        "Undone. The files of your last decision are as they were before."
+    )
+    expect(page.get_by_test_id(DECIDE_VIEW)).to_have_attribute("data-group", "1")
+    after = _all_saved(db_path)
+    print(f"probe_status: s87 undone in the view, saved = {after}")
+    assert after == before
+
+
+def _open_view(page) -> None:
+    page.get_by_test_id(MAIN_RESULT_TREE).focus()
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("Enter")
+    expect(page.get_by_test_id(DECIDE_VIEW)).to_be_visible()
+
+
 def run(*, base_url: str) -> None:
     """Go to the stricter way and back, and look where the list stands."""
     tmpdir = tempfile.mkdtemp(prefix="qa_s87_")
@@ -268,6 +339,8 @@ def run(*, base_url: str) -> None:
     _make_list(Path(tmpdir), db_path)
     burst_path = os.path.join(tmpdir, "one_burst.db")
     _make_list(Path(tmpdir), burst_path, bursts=1, pairs=0)
+    undo_path = os.path.join(tmpdir, "undo.db")
+    _make_list(Path(tmpdir), undo_path, bursts=1, pairs=0)
     try:
         with PWContext(base_url=base_url) as ctx:
             page = ctx.new_page()
@@ -280,5 +353,6 @@ def run(*, base_url: str) -> None:
             _room_in_the_strip(page)
             page.set_viewport_size({"width": 1280, "height": 800})
             _go_on(page, burst_path)
+            _undo_in_the_other_way(page, undo_path)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
