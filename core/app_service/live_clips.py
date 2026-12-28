@@ -25,7 +25,6 @@ from scanner.media import is_video
 # Why Execute leaves a clip, in its ``failed`` list. The window has the words for them
 # (web.execute_dialog.reason.*).
 CLIP_PHOTO_NOT_DELETED = "clip_photo_not_deleted"
-CLIP_PHOTO_NOT_RECORDED = "clip_photo_not_recorded"
 
 _CAPTURES_SQL = """
 SELECT source_path, group_id, content_identifier, outcome FROM migration_manifest
@@ -165,14 +164,11 @@ class _Capture:
         clip: str,
         left: Collection[str],
         missing: Collection[str],
-        unrecorded: Collection[str],
     ) -> str | None:
         if self.is_photo_left_beside(clip, left, missing):
             return CLIP_PHOTO_NOT_DELETED
         folder = _folder_of(clip)
         beside = self.photos.get(folder, ())
-        if any(photo in unrecorded for photo in beside):
-            return CLIP_PHOTO_NOT_RECORDED
         goes_with_a_photo = bool(beside) or folder in self.deleted_in
         if not goes_with_a_photo or any(_folder_of(photo) == folder for photo in self.kept):
             return None
@@ -180,7 +176,7 @@ class _Capture:
         staying += self.kept
         # In this order: next to a kept copy lies its own clip as a rule, and that is all
         # that has to be looked up then.
-        if not staying or self._stays_another(clip, left, missing) or all(map(_is_gone, staying)):
+        if not staying or self._stays_another(clip, left, missing) or all(map(is_gone, staying)):
             return None
         return CLIP_PHOTO_NOT_DELETED
 
@@ -253,7 +249,6 @@ class ClipsOfExecute:
         clip: str,
         left: Collection[str],
         missing: Collection[str],
-        unrecorded: Collection[str],
     ) -> str | None:
         """Why ``clip`` is not deleted now, or None when it may go.
 
@@ -261,10 +256,9 @@ class ClipsOfExecute:
             clip: The file whose turn it is.
             left: The files of this Execute that were not deleted.
             missing: Those that were not on the disk.
-            unrecorded: The files that are deleted, but not in the list file.
         """
         reasons = (
-            capture.reason_to_stay(clip, left, missing, unrecorded)
+            capture.reason_to_stay(clip, left, missing)
             for capture in self._captures_of.get(clip, ())
         )
         return next(filter(None, reasons), None)
@@ -274,7 +268,7 @@ def _folder_of(path: str) -> str:
     return os.path.normcase(os.path.dirname(path))
 
 
-def _is_gone(path: str) -> bool:
+def is_gone(path: str) -> bool:
     """It is not there, and that is sure: when its folder is not there either, a drive or
     a network folder can be away."""
     return not os.path.exists(path) and os.path.isdir(os.path.dirname(path))

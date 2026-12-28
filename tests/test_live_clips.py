@@ -25,7 +25,7 @@ from core.app_service.execute_service import (
     remove_from_review,
     restore_to_review,
 )
-from core.app_service.live_clips import CLIP_PHOTO_NOT_DELETED, CLIP_PHOTO_NOT_RECORDED
+from core.app_service.live_clips import CLIP_PHOTO_NOT_DELETED
 from core.app_service.lock_gate import LockedRowsError
 from core.app_service.review_service import load_review
 from core.services.interfaces import DeleteResult
@@ -305,7 +305,7 @@ class TestExecute:
         with monkeypatch.context() as patch:
             patch.setattr(DeleteSession, "record_deleted", Mock(side_effect=sqlite3.OperationalError("full")))
             answer = execute_decisions(live.path)
-        assert answer["failed"] == [[live.full("dup.mov"), CLIP_PHOTO_NOT_RECORDED]]
+        assert (answer["db_write_failed"], answer["failed"]) == ([live.full("dup.jpg")], [])
         assert live.on_disk() == ["best.jpg", "dup.mov"]
         execute_decisions(live.path)
         assert live.on_disk() == ["best.jpg"]

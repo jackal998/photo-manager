@@ -331,9 +331,12 @@ describe("Execute", () => {
       });
     }
 
-    it.each([null, "refused"] as const)(
-      "keeps the other groups on the screen when the server cannot read the list after it (%s)",
-      async (trouble) => {
+    it.each([
+      ["and it can be read again", null, null],
+      ["and says so when it cannot be read again", "refused", "409 Conflict: list_not_read"],
+    ] as const)(
+      "keeps the other groups on the screen when the answer has no list, %s",
+      async (_, trouble, message) => {
         answerWithoutList();
         await executeGroup2();
         await step();
@@ -344,6 +347,7 @@ describe("Execute", () => {
         await step(trouble);
         await answerAll();
         expect(shown()).toBe(read(saved().view()));
+        expect(store().execute.executeError).toBe(message);
         expect(store().manifest.error).toBeNull();
       }
     );
@@ -451,6 +455,26 @@ describe("Execute", () => {
         expect(store().manifest.error).toBeNull();
       });
     });
+  });
+});
+
+describe("Skip now", () => {
+  it("does not empty the page when the server could not read the list again", async () => {
+    await open();
+    const { answer: usual } = SavedList.prototype;
+    vi.spyOn(SavedList.prototype, "answer").mockImplementation(function (this: SavedList, route, body) {
+      const said = usual.call(this, route, body) as object;
+      return route === "/api/remove" ? { ...said, groups: null } : said;
+    });
+    const before = shown();
+    void store().removeFromList(["/dup1"]);
+    await settle();
+    await answer();
+    await step("refused"); // the read after it
+    expect(store().manifest.error).toContain("list_not_loaded");
+    expect(shown()).toBe(before);
+    await answerAll(); // it is read once more
+    expect(shown()).toBe(read(saved().view()));
   });
 });
 

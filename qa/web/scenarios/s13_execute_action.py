@@ -112,8 +112,8 @@ MIXED-MANIFEST phase (#733 — the regression the OLD gate missed):
        (outcome='ignored' drops it from WHERE outcome='' — the same
        absence-based contract as the primary phase above, s54's precedent).
 
-       In this step the list cannot be read after Execute (#1029): the dialog must not
-       look failed, and group B must stay on the screen.
+       In this step the list cannot be read after Execute (#1029): the dialog says so,
+       no file is listed as failed, and group B stays on the screen.
 
   Qt divergences (mixed-manifest phase):
     - Qt's ``_complete_delete_groups`` gate was unit-level on the desktop side;
@@ -295,15 +295,17 @@ def _hide_the_list(page) -> None:
 
 
 def _assert_no_failure_and_the_rest_stays(page, gone_group, gone, kept_group, kept) -> None:
-    """The files that went leave the screen, the other group stays, and nothing says failed."""
+    """The files that went leave the screen and the other group stays. The dialog says that the
+    list could not be read again, and not that a file failed."""
     for name in gone:
         page.get_by_test_id(row_file_testid(gone_group, name)).wait_for(state="detached", timeout=5_000)
     for name in kept:
         rows = page.get_by_test_id(row_file_testid(kept_group, name)).count()
         assert rows == 1, f"{name!r} was not executed, but it is on the screen {rows} times"
-    alerts = page.get_by_test_id(EXECUTE_DIALOG).get_by_role("alert").count()
+    told = page.get_by_test_id(EXECUTE_DIALOG).get_by_role("alert").inner_text()
+    assert told.startswith("Execute has ended, but the list could not be read again."), told
     failed = page.get_by_test_id(EXECUTE_RESULT_FAILED).count()
-    assert (alerts, failed) == (0, 0), f"Execute worked, but the dialog shows {alerts=} {failed=}"
+    assert failed == 0, "Execute worked, but the dialog shows files that failed"
 
 
 def _patch_locale(base_url: str, locale: str) -> None:

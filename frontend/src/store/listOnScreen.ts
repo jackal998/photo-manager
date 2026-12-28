@@ -76,7 +76,8 @@ type BesideWrites<T> = Omit<
   "change" | "pressed" | "takenBack" | "send" | "saved"
 > & {
   send: (groups: Group[]) => Promise<T>;
-  /** The whole list in the answer. Null: the server could not read it. */
+  /** The whole list in the answer, or null when the server could not read it again: then
+   * the list shown stays, without what `own` takes off. */
   saved: (answer: T) => Group[] | null;
   /** What this request alone did to the list. */
   own: (answer: T) => Change;
@@ -328,15 +329,14 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
       const said = saved(answer);
       if (isOpen(list)) {
         const groups =
-          said === null || isCrossed
+          isCrossed || said === null
             ? changedHere(serverHas(list), own(answer), said ?? undefined)
             : said;
         learn(list, groups, (state) => done?.(state, answer));
       }
-      if (said === null || isCrossed) {
-        inDoubt.add(list);
-        void reread(list);
-      }
+      if (said === null || isCrossed) inDoubt.add(list);
+      // Without a list in the answer the caller reads it again: it tells when that fails.
+      if (said !== null && isCrossed) void reread(list);
       return answer;
     } catch (error) {
       if (inDoubt.has(list) || !(error instanceof ApiConflictError)) void reread(list);
