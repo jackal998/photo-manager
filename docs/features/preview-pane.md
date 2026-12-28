@@ -30,7 +30,7 @@ Entries for the **Preview pane** area of the feature inventory. The index and th
 ### Preview pane — per-device request coordinator + 1-ahead prefetch
 - **Area:** Preview pane
 
-- **Entry point:** None — removed with the desktop client in #646. [#887](https://github.com/jackal998/photo-manager/issues/887) tracks measuring whether the web client needs one, and porting it if the NAS numbers say so.
+- **Entry point:** None — removed with the desktop client in #646. [#887](https://github.com/jackal998/photo-manager/issues/887) tracks measuring whether the web client needs one (`scripts/measure_preview_requests.py`), and porting it if the NAS numbers say so.
 - **Trigger:** The desktop coordinator ran on every single-view preview and grid-thumbnail request.
 - **Behaviour:**
   - The desktop client serialised image decodes per physical device, using the `infrastructure/device_key.py` bucket the scanner uses ([#565](https://github.com/jackal998/photo-manager/issues/565)). It dropped superseded clicks before they read from disk ("D waits for A"), discarded a finished image whose selection had moved on, and prefetched the next group's first image.
