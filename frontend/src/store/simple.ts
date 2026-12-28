@@ -37,8 +37,10 @@ const POLL_MS = 400;
 const BIN_POLL_MS = 2000;
 /** To confirm "Empty Recycle Bin", and for Windows to do it. */
 const BIN_POLLS = 45;
-/** The app answers again within seconds, or it is not there any more. */
-const POLLS_WITHOUT_ANSWER = 25;
+/** The app answers again within this time, or it is not there any more. One question is no
+ *  proof: the computer may have slept since the last answer. */
+const ANSWERS_WITHIN_MS = 10_000;
+const MISSED_AT_LEAST = 4;
 
 interface SimpleState {
   view: "simple" | "all";
@@ -97,6 +99,9 @@ function noteOf(error: string): Note {
   return { key: "start_failed", params: { error } };
 }
 
+/** An app that was closed in the middle of a clearing first says what became of that. */
+const firstStep = (result: Overview | null) => (result?.last?.interrupted ? "done" : homeOf(result));
+
 /** The full screen, by its address: http://127.0.0.1:…/?all */
 const opensAll = (): boolean => new URLSearchParams(window.location.search).has("all");
 
@@ -147,16 +152,18 @@ export const useSimple = create<SimpleState>()((set, get) => {
   }
 
   async function follow(): Promise<void> {
+    let answered = Date.now();
     let missed = 0;
     for (;;) {
       try {
         const clearing = await api.getClearing();
+        answered = Date.now();
         missed = 0;
         set({ clearing });
         if (!clearing.running) return;
       } catch (error) {
         missed += 1;
-        if (missed > POLLS_WITHOUT_ANSWER) throw error;
+        if (missed >= MISSED_AT_LEAST && Date.now() - answered > ANSWERS_WITHIN_MS) throw error;
       }
       await wait(POLL_MS);
     }
@@ -171,7 +178,10 @@ export const useSimple = create<SimpleState>()((set, get) => {
     const failure = get().clearing?.error ?? null;
     const read = await api.getCleaning(listPath).then(({ found }) => found, () => null);
     if (isInterrupted) {
-      // What the list says of a clearing is about the one before.
+      const now = await api.getClearing().catch(() => null);
+      if (now?.running && now.list_path === listPath) return finishClearing(listPath); // it is back
+      if (read?.last?.interrupted) return set({ result: read, isNewForAll: true, step: "done", note: null });
+      // It had not begun, or the app is not there: what is known of a clearing is about the one before.
       const shown = read ?? get().result;
       const result = shown && { ...shown, last: null };
       set({ result, isNewForAll: true, step: homeOf(result), note: { key: "run_interrupted" } });
@@ -221,7 +231,7 @@ export const useSimple = create<SimpleState>()((set, get) => {
         if (result === null) await places;
         // A search of the full screen may be running, before this page was opened first.
         const isLooking = useAppStore.getState().scan.status === "running";
-        set({ result, isNewForAll: result !== null, step: isLooking ? "looking" : homeOf(result) });
+        set({ result, isNewForAll: result !== null, step: isLooking ? "looking" : firstStep(result) });
       } catch (error) {
         set({ step: "start", note: { key: "start_failed", params: { error: textOf(error) } } });
       }

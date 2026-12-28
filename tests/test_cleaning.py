@@ -610,7 +610,8 @@ def test_a_new_scan_during_the_clearing_ends_it(make):
     shelf = make({"b.jpg": ("a.jpg", SAME_FILE), "c.jpg": ("a.jpg", SAME_FILE)})
 
     def look(pair):
-        with sqlite3.connect(shelf.list) as conn:
+        with sqlite3.connect(shelf.list) as conn:  # the file of a new scan has no such note
+            conn.execute("DELETE FROM list_settings WHERE key = 'cleared'")
             conn.execute("UPDATE list_settings SET value = '{\"folders\": [], \"at\": \"later\"}' WHERE key = 'scanned'")
         return None
 
@@ -618,6 +619,45 @@ def test_a_new_scan_during_the_clearing_ends_it(make):
         shelf.clear(look=look)
     assert len(shelf.on_disk()) == 2
     assert cleaning.overview(shelf.list)["last"] is None, "the new list knows nothing of the old clearing"
+
+
+def test_a_new_scan_while_windows_is_asked_gets_no_note_of_the_old_clearing(make, small_bin, monkeypatch):
+    """Catches: the new list says at the next start that a clearing of it was interrupted."""
+    shelf = make(THREE)
+
+    def scan_meanwhile(drives):
+        shelf.write(set())
+        with sqlite3.connect(shelf.list) as conn:
+            conn.execute("UPDATE list_settings SET value = '{\"folders\": [], \"at\": \"later\"}' WHERE key = 'scanned'")
+        return dict.fromkeys(drives, 1000)
+
+    monkeypatch.setattr(bin_room, "bin_rooms", scan_meanwhile)
+    with pytest.raises(ValueError, match="list_changed"):
+        shelf.clear("0.jpg")
+    assert copies_facts.read_cleared(shelf.list) is None
+    assert len(shelf.on_disk()) == 4
+
+
+def test_an_app_that_was_closed_in_the_middle_says_what_went(make, monkeypatch):
+    """Catches: after a restart nobody says that files are in the bin already, and at the end
+    they are missing in the sum."""
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(BIN, 10_000))
+    shelf, write = make({f"{n}.jpg": ("a.jpg", SAME_FILE) for n in range(4)}), cleaning.write_cleared
+    shelf.clear("0.jpg")
+    progress = cleaning.Progress(shelf.list, 3)
+
+    def look(pair):  # closed: only what was written before the first file is there
+        monkeypatch.setattr(cleaning, "write_cleared", lambda path, value: None)
+        if progress.done == 1:
+            progress.stop.set()
+
+    last = shelf.clear(progress=progress, look=look)
+    assert (last["files"], last["bytes"], last["left"], last["interrupted"]) == (2, 100, {"interrupted": 1}, True)
+    assert [place["bytes"] for place in last["places"].values()] == [3 * 50]
+    monkeypatch.setattr(cleaning, "write_cleared", write)
+    last = shelf.clear()
+    assert (last["files"], last["left"], "interrupted" in last) == (1, {}, False)
+    assert [place["bytes"] for place in last["places"].values()] == [4 * 50]
 
 
 def test_what_went_before_an_error_is_written_down(make, monkeypatch):

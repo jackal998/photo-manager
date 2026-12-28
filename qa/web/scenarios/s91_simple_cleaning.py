@@ -14,6 +14,8 @@ Fixture: qa/web/_simple_photos.py — 9 copies of three kinds, and two photos of
   5. After the yes, exactly the 8 shown files are gone, the kept copy is not.
   6. The page loaded again opens on that result. "All tools" shows the same list, and the
      way back leads here again.
+  7. The list is put back to how it is when the app is killed in the middle of that clearing
+     (the server of the scenarios cannot be killed). The page then opens on "interrupted".
 """
 from __future__ import annotations
 
@@ -26,6 +28,7 @@ import urllib.request
 
 from playwright.sync_api import Page, Route, expect
 
+from infrastructure.copies_facts import read_cleared, write_cleared
 from qa.web._pw import PWContext
 from qa.web._simple_photos import COPIES, write_photos
 from qa.web.testid_constants import (
@@ -124,6 +127,16 @@ def _ask_with_a_full_bin(ctx: PWContext) -> None:
     page.close()
 
 
+def _as_if_killed(base_url: str, going: set[str]) -> None:
+    """Leave only what a clearing of these files writes down before the first one goes."""
+    with urllib.request.urlopen(f"{base_url.rstrip('/')}/api/cleaning/places", timeout=15) as answer:  # noqa: S310
+        list_path = json.load(answer)["list_path"]
+    last = read_cleared(list_path)
+    assert last is not None
+    left = {"stopped": len(going)}
+    write_cleared(list_path, last | {"files": 0, "bytes": 0, "left": left, "going": dict.fromkeys(going, 1000)})
+
+
 def run(*, base_url: str) -> None:
     """Search, look, keep one, agree, and compare what is left on the disk."""
     tmpdir = Path(tempfile.mkdtemp(prefix="qa_s91_"))
@@ -166,5 +179,11 @@ def run(*, base_url: str) -> None:
             expect(page.get_by_test_id(MAIN_STATUS_BAR)).to_contain_text("group")
             page.get_by_test_id(MENU_SIMPLE).click()
             _expect_step(page, "done")
+
+            _as_if_killed(base_url, gone | {str(photos / "one that is still there.jpg")})
+            page.reload()
+            _expect_step(page, "done")
+            expect(page.get_by_test_id(SIMPLE_HEADING)).to_contain_text(f"interrupted. {COPIES - 1} files")
+            expect(page.get_by_text("The clearing was interrupted before these were done")).to_be_visible()
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
