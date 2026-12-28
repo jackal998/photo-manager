@@ -717,6 +717,29 @@ def test_what_went_before_an_error_is_written_down(make, monkeypatch):
     assert (last["files"], last["bytes"]) == (1, 50)
 
 
+def test_after_an_error_each_file_that_stays_has_its_own_reason(make, monkeypatch, bin_folder):
+    """Nobody has pressed Stop, and the first file was in use before the error came."""
+    shelf = make(dict.fromkeys(("b.jpg", "c.jpg", "d.jpg", "e.jpg"), ("a.jpg", SAME_FILE)))
+
+    def trash(path):
+        if path.endswith("b.jpg"):
+            raise OSError("in use")
+        shutil.move(path, bin_folder)
+
+    monkeypatch.setattr(delete_service, "send2trash", trash)
+
+    def look(pair):
+        if pair.copy.file_path.endswith("d.jpg"):
+            raise OSError("disk I/O error")
+        return None
+
+    with pytest.raises(OSError, match="disk I/O error"):
+        shelf.clear(look=look)
+    last = cleaning.overview(shelf.list)["last"]
+    assert (last["files"], last["left"]) == (1, {"not_allowed": 1, "interrupted": 2})
+    assert last["interrupted"]
+
+
 def test_what_cannot_come_back_goes_last_or_not_at_all(make, monkeypatch):
     copies = {f"{drive}{n}.jpg": ("a.jpg", SAME_FILE) for n in range(2) for drive in "XY"}
     shelf = make(copies)
