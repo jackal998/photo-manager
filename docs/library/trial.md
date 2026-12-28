@@ -85,7 +85,25 @@ The right photos of the short clues were taken from words in the English descrip
 description does not say the word counts as wrong. The comparison between languages is fair, the level is
 too low.
 
-**What follows from it.** The pictures are understood; the weak side is the understanding of Chinese. Only the
-half of the model that reads the sentence has to get better, and then no photo must be read again if it
-belongs to the same model. To be tried first: the same half in full size (1.1 GB in place of 0.3 GB), because
-the small form may have lost rare words. That download is not agreed yet.
+### The text half in full size
+
+The half that reads the sentence comes in a small form (0.3 GB) and in full size (1.1 GB). Same photos, same
+traces, only that half exchanged:
+
+| | Small | Full |
+|---|---|---|
+| A description in Chinese, that one photo is in the first 20 (500 tries) | 73% | 85% |
+| A description in English | 89% | 90% |
+| 30 short clues, Traditional Chinese | 59% | 60% |
+| The same in Simplified Chinese | 55% | 59% |
+| The same words in English | 73% | 73% |
+| One sentence | 33 ms | 84 ms |
+
+- The small form did damage Chinese: whole sentences gain 12 points.
+- Short clues gain almost nothing on average. 工地 goes from 3 to 12, 招牌 from 4 to 6, but 紅色的車 falls from
+  9 to 3, and 重機 stays at 0. That is the model itself, not its size.
+
+**What follows from it.** The pictures are understood; the weak side is short clues in Chinese. The full size is
+worth having, `python -m scripts.library_trial model --full` fetches it, and no photo has to be read again.
+The page uses it when it is there. If the real clues still fail, the next step is the second model of
+[plan.md](plan.md), which needs every photo's traces made again.

@@ -19,16 +19,19 @@ _FILES = {
     "onnx/text_model_quantized.onnx": "3a0603d3a00c05a80a6ded4743c16aaac7b1e62cdcc7e362e7ce418659b96400",
     "tokenizer.json": "cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322",
 }
+# The full size of the half that reads sentences: 1.1 GB in place of 0.3. It reads Chinese better.
+_FULL_TEXT = {"onnx/text_model.onnx": "baf12d941beabafafb14f7b4adb38dc15be18681b964a84410ec53d9d65e6293"}
+# Names the traces. Both sizes of the text half fit to the same traces, so it does not change with them.
 NAME = f"siglip2-base-patch16-224 q4/q8 {_REVISION[:12]}"
 SIDE = 224
 WIDTH = 768
 _WORDS = 64
 
 
-def fetch(folder: Path) -> None:
-    """Download what is missing. A file whose content is not the expected one is not kept."""
+def fetch(folder: Path, full: bool = False) -> None:
+    """Download what is missing, with ``full`` also the large text half. A file whose content is not the expected one is not kept."""
     folder.mkdir(parents=True, exist_ok=True)
-    for name, expected in _FILES.items():
+    for name, expected in (_FILES | (_FULL_TEXT if full else {})).items():
         target = folder / Path(name).name
         if target.is_file() and _sha256(target) == expected:
             continue
@@ -79,7 +82,8 @@ class Model:
             words = Tokenizer.from_file(str(self._folder / "tokenizer.json"))
             words.padding = words.truncation = None
             self._words = words.compile()
-            self._text = self._session("text_model_quantized.onnx")
+            full = (self._folder / "text_model.onnx").is_file()
+            self._text = self._session("text_model.onnx" if full else "text_model_quantized.onnx")
         # The model was trained on small letters, and on 64 places of which the rest is 0.
         ids = [i for i in self._words.encode(text.lower()).ids if i not in (0, 1, 2)][: _WORDS - 1] + [1]
         row = np.zeros((1, _WORDS), np.int64)

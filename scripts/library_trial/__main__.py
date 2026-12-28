@@ -1,6 +1,6 @@
 """A trial of searching the library by its content. See docs/library/trial.md.
 
-    python -m scripts.library_trial model             download the model
+    python -m scripts.library_trial model [--full]    download the model, --full for better Chinese
     python -m scripts.library_trial read LIST|FOLDER  read photos, can be stopped and goes on
     python -m scripts.library_trial page              open the page on this computer
     python -m scripts.library_trial judge             print how well it did, numbers only
@@ -25,11 +25,12 @@ def main() -> int:
     parser.add_argument("what", choices=("model", "read", "page", "judge"))
     parser.add_argument("source", nargs="?", type=Path)
     parser.add_argument("--folder", type=Path, default=app_data_root() / "library-trial")
+    parser.add_argument("--full", action="store_true", help="with model: also the large text half, 1.1 GB")
     asked = parser.parse_args()
     folder = asked.folder.resolve()
     model = models.Model(folder / "model")
     if asked.what == "model":
-        models.fetch(folder / "model")
+        models.fetch(folder / "model", asked.full)
         print("The model is there.")
         return 0
     with closing(traces.open_store(folder, models.NAME)) as db:
