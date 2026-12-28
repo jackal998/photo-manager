@@ -28,8 +28,8 @@ from typing import Any
 
 from loguru import logger
 
-from core.app_service.deleted_files import DeletedFiles
-from core.app_service.bin_room import NO_BIN, NO_ROOM, ROOM_UNKNOWN, TOO_LARGE
+from core.app_service.deleted_files import DeletedFiles, originals_of
+from core.app_service.bin_room import NO_BIN, NO_ROOM, PLACE_CHANGED, ROOM_UNKNOWN, TOO_LARGE
 from core.app_service.execute_places import Places, PlacesOfExecute, size_on_disk
 from core.app_service.live_clips import ClipsOfExecute, is_gone
 from core.app_service.lock_gate import (
@@ -39,7 +39,7 @@ from core.app_service.lock_gate import (
     refuse_gated_outcome,
     verdict_from_named,
 )
-from core.app_service.path_safety import below_by_name, is_under_roots, split_by_roots
+from core.app_service.path_safety import below_by_name, is_under_roots, split_by_roots, without_foreign_shares
 from infrastructure.delete_service import DeleteService
 from infrastructure.deleted_places import AWAY, RealDrives
 from infrastructure.logging import write_delete_log
@@ -64,8 +64,9 @@ _IN_THE_LOG = {
     ROW_DECISION_CHANGED: "no longer marked delete: not deleted",
     NO_ROOM: "no room in the Recycle Bin: not deleted",
     ROOM_UNKNOWN: "Windows does not say how much room is in the Recycle Bin: not deleted",
-    TOO_LARGE: "larger than the Recycle Bin of its drive: not deleted",
+    TOO_LARGE: "larger than the Recycle Bin of its drive, a Live Photo with its clip: not deleted",
     NO_BIN: "no recycle bin on its drive: not deleted",
+    PLACE_CHANGED: "its folder leads to another drive by now: not deleted",
     AWAY: "its drive did not answer: not deleted",
 }
 
@@ -386,7 +387,11 @@ def execute_decisions(
     marked = [*delete_paths, *locked_delete_paths, *ignore_paths, *locked_ignore_paths]
     ours = marked if allowed_roots is None else below_by_name(marked, allowed_roots)
     looks_at_drives = recycle and places is None
-    real = RealDrives(ours if looks_at_drives else ())
+    # With those of the files that stay in place of the copies: the record names them.
+    originals = originals_of(manifest_path, delete_paths + locked_delete_paths) if looks_at_drives else set()
+    if allowed_roots is not None:
+        originals = without_foreign_shares(originals, allowed_roots)
+    real = RealDrives([*ours, *originals] if looks_at_drives else ())
     away = real.away(ours) if looks_at_drives else set()
 
     # --- Path-safety filter (#985: BEFORE the lock gate) -----------------
@@ -420,7 +425,7 @@ def execute_decisions(
     clips = ClipsOfExecute(manifest_path, [*safe_delete_paths, *(path for path, _ in refused)])
     order = clips.after_their_photos(safe_delete_paths)
     if looks_at_drives:
-        places = PlacesOfExecute(order, real, clips, size_on_disk, for_good)
+        places = PlacesOfExecute(order, real, clips, size_on_disk, for_good, originals)
 
     def is_staying(path: str) -> bool:
         return places is not None and places.reason_known(path) is not None
@@ -483,7 +488,7 @@ def execute_decisions(
     with (
         stopping_at_an_error(),
         repo.delete_session(manifest_path, verb="execute_delete") as session,
-        DeletedFiles(manifest_path, can_go, stays, is_staying) as record,
+        DeletedFiles(manifest_path, can_go, stays, places) as record,
     ):
         has_begun = True
         for path in told(order):

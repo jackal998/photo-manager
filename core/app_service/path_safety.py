@@ -110,6 +110,10 @@ def _plain(path: str) -> str:
     return os.path.normcase(os.path.abspath(path))
 
 
+def without_foreign_shares(paths: Iterable[str], allowed_roots: list[str]) -> list[str]:
+    return [path for path in paths if not is_foreign_share(path, allowed_roots)]
+
+
 def split_by_roots(paths: Iterable[str], allowed_roots: list[str]) -> tuple[list[str], list[str]]:
     """Return (the ``paths`` below an allowed root, the others), each in order.
 

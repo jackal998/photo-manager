@@ -206,6 +206,7 @@ describe("caution role on the execute banners", () => {
         failed={[
           ["C:/large.mov", "no_room"],
           ["C:/huge.mov", "too_large"],
+          ["C:/link/a.jpg", "place_changed"],
           ["D:/c.jpg", "room_unknown"],
           ["E:/a.jpg", "no_bin"],
           ["N:/b.jpg", "away"],
@@ -221,9 +222,10 @@ describe("caution role on the execute banners", () => {
     expect(keptByReason()).toEqual([
       ["No room in the Recycle Bin.", "C:/large.mov", "C:/large.jpg"],
       ["Windows does not say how much room", "D:/c.jpg"],
-      ["Larger than the Recycle Bin of this drive.", "C:/huge.mov"],
+      ["Larger than the Recycle Bin of this drive. A Live Photo counts together with its clip.", "C:/huge.mov"],
       ["The drive has no recycle bin,", "E:/a.jpg"],
       ["The drive did not answer.", "N:/b.jpg"],
+      ["The folder leads to another drive", "C:/link/a.jpg"],
       ["Locked while Execute was running,", "C:/locked.jpg"],
       ["Taken out of the list while Execute was running,", "C:/skipped.jpg"],
       ["No longer marked for delete", "C:/keep.jpg"],

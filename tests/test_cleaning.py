@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 import hashlib
 import os
 from pathlib import Path
@@ -31,7 +30,7 @@ from infrastructure.deleted_places import AWAY, BIN, GONE, NAS_BIN, DriveBin, bi
 from infrastructure.manifest_repository import DeleteSession
 from scanner.dedup import ManifestRow
 from scanner.manifest import write_manifest
-from tests.test_execute_places import link
+from tests.test_execute_places import link, looks_at, when
 from tests.test_jpeg_live_identity import CID, _apple_note, _cid_entry
 from tests.test_movie_digest import MEDIA, _box, _movie, _packet
 from tests.test_other_shot import _photo
@@ -62,7 +61,7 @@ class Shelf:
         return ManifestRow(
             source_path=str(file), source_label="s", action="EXACT" if is_copy else "",
             source_hash=hashlib.sha256(file.read_bytes()).hexdigest(),
-            mtime=datetime.fromtimestamp(file.stat().st_mtime).isoformat(),
+            mtime=when(file), creation_date=when(file),
             phash=None, hamming_distance=None, duplicate_of=None, reason="", group_id="g",
             file_size_bytes=file.stat().st_size, score=0.5 if is_copy else 0.9,
             content_identifier="live" if "live" in name else None,
@@ -762,7 +761,7 @@ def test_every_file_is_in_one_number_after_an_error_with_a_drive_that_is_over(ma
     """Catches: the page says that 2 files went and 3 stay, when there were 7."""
     names = ("X0.jpg", "X1.jpg", "X2.jpg", "Y0.jpg", "Y1.jpg", "Y2.jpg", "Z0.jpg")
     shelf = make(dict.fromkeys(names, ("a.jpg", SAME_FILE)))
-    bins = {"X": DriveBin(NAS_BIN), "Y": DriveBin(BIN), "Z": DriveBin(AWAY)}
+    bins = {"X": DriveBin(NAS_BIN), "Y": DriveBin(BIN), "Z": DriveBin(AWAY), "a": DriveBin(BIN)}
     monkeypatch.setattr(deleted_places, "drive_of", lambda path: Path(path).name[0])
     monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: bins[drive])
 
@@ -828,6 +827,30 @@ def test_a_copy_in_a_folder_that_leads_to_a_stick_is_not_promised_the_bin(two_dr
     assert shelf.on_disk() == {"a.jpg", "S/more/c.jpg"}
     assert shelf.clear(for_good=["S:"])["places"].keys() == {"C:", "S:"}
     assert shelf.on_disk() == {"a.jpg"}
+
+
+def test_originals_on_a_nas_that_goes_away_keep_the_clearing_waiting_only_once(make, monkeypatch):
+    """Catches: the NAS with the originals is switched off, and each of 12,000 copies waits for it."""
+    names = [f"C{n}.jpg" for n in range(6)]
+    shelf = make(dict.fromkeys(names, ("nas/a.jpg", SAME_FILE)))
+    is_off = []
+    monkeypatch.setattr(deleted_places, "drive_of", lambda path: "N:" if "nas" in Path(path).parts else "C:")
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(AWAY if drive == "N:" and is_off else BIN))
+    monkeypatch.setattr(bin_room, "_AGAIN_AFTER_S", 0)
+    seen = looks_at(shelf.folder / "nas", monkeypatch)
+    send = delete_service.send2trash
+
+    def switch_off(path):
+        send(path)
+        if not is_off:
+            os.rename(shelf.folder / "nas", shelf.folder / "unplugged")
+            is_off.append(True)
+            seen.clear()
+
+    monkeypatch.setattr(delete_service, "send2trash", switch_off)
+    last = shelf.clear()
+    assert (last["files"], last["left"]) == (1, {"away": 5})
+    assert len([path for path in seen if path.endswith("a.jpg")]) <= 2
 
 
 def test_after_a_crash_the_places_are_where_the_files_really_were(two_drives, monkeypatch):

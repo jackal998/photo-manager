@@ -23,7 +23,8 @@ NO_ROOM = "no_room"  # in the Recycle Bin
 ROOM_UNKNOWN = "room_unknown"  # Windows does not say how much there is
 TOO_LARGE = "too_large"  # larger than the whole bin: Windows deletes it for good at once
 NO_BIN = "no_bin"  # is there, or not any more, and nobody agreed to delete it for good
-REASONS = (NO_ROOM, ROOM_UNKNOWN, TOO_LARGE, NO_BIN, AWAY)
+PLACE_CHANGED = "place_changed"  # its folder leads to another drive since the user was asked
+REASONS = (NO_ROOM, ROOM_UNKNOWN, TOO_LARGE, NO_BIN, AWAY, PLACE_CHANGED)
 
 # Asking Windows takes longer the more a bin holds, so it gets at most this part of the time.
 _LOOK_EVERY_S = 5.0
@@ -32,6 +33,9 @@ _PAUSE_PER_LOOK = 20
 _UNANSWERED = 3
 # A NAS can be busy for a moment, or has to wake up. Then it is asked once more.
 _AGAIN_AFTER_S = 2.0
+# So many misses in one run end the drive, also when it answered the second time: five seconds
+# for each of 12,000 files are most of a day.
+_MISSES = 3
 
 
 class BinRoom:
@@ -112,17 +116,21 @@ class BinRoom:
 class AgreedBins:
     """The bins of one run, as the user agreed to them. ``for_good``: the drives where he
     agreed that files are gone for good. That does not count for one that did not answer.
+    ``others``: drives where nothing goes, but files lie that stay in place of a copy.
 
     Whether a bin is there takes about a thousandth of a second to see, so that is looked at
     for each file. How full it is can take seconds: see BinRoom."""
 
-    def __init__(self, bins: Mapping[str, DriveBin], for_good: Collection[str]) -> None:
+    def __init__(
+        self, bins: Mapping[str, DriveBin], for_good: Collection[str], others: Mapping[str, DriveBin]
+    ) -> None:
         self.room = BinRoom(drive for drive, found in bins.items() if found.kind == BIN and found.size is not None)
         self._kinds = {drive: found.kind for drive, found in bins.items()}
         self._holds = {drive: found.holds for drive, found in bins.items()}
         self._for_good = frozenset(for_good)
         self._has_room: set[str] = set()
-        self._over = {drive: AWAY for drive, found in bins.items() if found.kind == AWAY}
+        self._over = {drive: AWAY for drive, found in (*others.items(), *bins.items()) if found.kind == AWAY}
+        self._misses: Counter[str] = Counter()
 
     def kind_of(self, drive: str) -> str:
         """BIN, NAS_BIN, or GONE where the user agreed that files are gone for good."""
@@ -134,6 +142,10 @@ class AgreedBins:
         if drive in self._over:
             return self._over[drive]
         return self.room.why_not(drive) if self.room.is_full(drive) and path not in self._has_room else None
+
+    def is_away(self, drive: str) -> bool:
+        """As far as that is known without a look."""
+        return self._over.get(drive) == AWAY
 
     def is_too_large(self, drive: str, size: int) -> bool:
         """For the whole bin, as it was at the start."""
@@ -147,12 +159,14 @@ class AgreedBins:
     def _bin_now(self, drive: str) -> DriveBin:
         """A drive that does not answer now is not asked again in this run: each file would wait
         for it."""
-        if self._over.get(drive) == AWAY:
+        if self.is_away(drive):
             return DriveBin(AWAY)
         found = drive_bins([drive])[drive]
         if found.kind == AWAY:
-            time.sleep(_AGAIN_AFTER_S)
-            found = drive_bins([drive])[drive]
+            self._misses[drive] += 1
+            if self._misses[drive] < _MISSES:
+                time.sleep(_AGAIN_AFTER_S)
+                found = drive_bins([drive])[drive]
         if found.kind == AWAY:
             self._over[drive] = AWAY
         return found

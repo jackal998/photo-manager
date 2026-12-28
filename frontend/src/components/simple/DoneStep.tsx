@@ -26,6 +26,7 @@ const REASONS: Record<Reason, TextKey> = {
   no_bin: "not_12",
   room_unknown: "not_13",
   too_large: "not_14",
+  place_changed: "not_15",
 };
 
 function LeftBox({ result, last }: { result: Overview; last: Cleared }) {

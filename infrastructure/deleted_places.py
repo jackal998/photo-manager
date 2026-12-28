@@ -32,6 +32,7 @@ _NAS_BIN_FOLDER = "#recycle"
 # GetDriveTypeW: a disk built in or plugged in as a disk. Only these have a bin.
 _DRIVE_FIXED = 3
 _DRIVE_NETWORK = 4
+_DRIVES_HERE = (2, _DRIVE_FIXED, 5, 6)  # with a stick or a card, a CD, a disk in the memory
 _POLICIES_KEY = r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer"
 _VOLUMES_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume"
 
@@ -103,12 +104,21 @@ class RealDrives:
     def __init__(self, paths: Iterable[str]) -> None:
         self.bins: dict[str, DriveBin] = {}
         self._drives: dict[tuple[str, str], str] = {}
+        # The folder at or above each one that leads elsewhere, the lowest one.
+        self._links: dict[tuple[str, str], str | None] = {}
         self._ask({drive_of(path) for path in paths})
 
     def of(self, path: str) -> str:
         named = drive_of(path)
         self._ask({named})
         return self._of_folder(os.path.dirname(path), named)
+
+    def still_leads_there(self, path: str) -> bool:
+        """False when a folder that leads elsewhere leads to another drive by now. Looks only at
+        files that are reached through such a folder."""
+        drive = self.of(path)
+        link = self._links[os.path.dirname(path), drive_of(path)]
+        return link is None or ask_all(_place_of, [link], lambda one: one) == [drive]
 
     def away(self, paths: Iterable[str]) -> set[str]:
         """Those whose drive does not answer. Each look at one of them can take long."""
@@ -123,13 +133,18 @@ class RealDrives:
             return self._drives[folder, named]
         above = os.path.dirname(folder)
         drive = named if above == folder else self._of_folder(above, named)
-        # Only below a disk with a bin: each look costs time on a NAS, and Windows does not follow
-        # a link that lies on a share.
-        if above != folder and self.bins[drive].kind == BIN and _leads_elsewhere(folder):
-            [drive] = ask_all(_place_of, [folder], lambda one: one)
+        link = None if above == folder else self._links[above, named]
+        if above != folder and self._is_disk_here(drive) and _leads_elsewhere(folder):
+            [drive], link = ask_all(_place_of, [folder], lambda one: one), folder
             self._ask({drive})
-        self._drives[folder, named] = drive
+        self._drives[folder, named], self._links[folder, named] = drive, link
         return drive
+
+    def _is_disk_here(self, drive: str) -> bool:
+        """Not on a network drive: each look costs time there, and Windows does not follow a link
+        that lies on a share."""
+        kind = self.bins[drive].kind
+        return kind == BIN or (kind == GONE and (sys.platform != "win32" or drive_type(drive) in _DRIVES_HERE))
 
 
 def _leads_elsewhere(folder: str) -> bool:
