@@ -1528,6 +1528,22 @@ class TestSaveManifest:
         with closing(sqlite3.connect(copy)) as conn:
             assert conn.execute("SELECT user_decision FROM migration_manifest").fetchall() == [("delete",)]
 
+    @pytest.mark.parametrize("what", ["empty", "text", "database"])
+    def test_a_copy_overwrites_no_file_that_is_not_a_list(self, tmp_path, what):
+        manifest = _make_manifest(tmp_path, [])
+        target = tmp_path / "somebody's.sqlite"
+        if what == "database":
+            with closing(sqlite3.connect(target)) as conn:
+                conn.execute("CREATE TABLE notes (text)")
+        else:
+            target.write_text("" if what == "empty" else "a letter " * 100)
+        before = target.read_bytes()
+
+        with pytest.raises(ValueError, match="target_is_no_list"):
+            save_manifest(str(manifest), str(target))
+
+        assert target.read_bytes() == before
+
     def test_missing_manifest_raises(self, tmp_path):
         with pytest.raises(FileNotFoundError):
             save_manifest(str(tmp_path / "no.sqlite"))

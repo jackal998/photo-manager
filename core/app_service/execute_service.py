@@ -37,7 +37,7 @@ from core.app_service.lock_gate import (
 )
 from core.app_service.path_safety import is_under_roots, split_by_roots
 from infrastructure.delete_service import DeleteService
-from infrastructure.list_file import connect, open_list
+from infrastructure.list_file import after, connect, copy_list, open_list
 from infrastructure.logging import write_delete_log
 from infrastructure.manifest_repository import DecisionWrite, DeleteSession, ManifestRepository
 
@@ -511,10 +511,11 @@ def execute_decisions(
     ignored: list[str] = []
     if safe_ignore_paths:
         try:
-            _transition_outcome(
-                repo, manifest_path, safe_ignore_paths, verdict,
-                from_outcome="", to_outcome="ignored", named=named, verb="execute_skip",
-            )
+            with after(stopped_by):
+                _transition_outcome(
+                    repo, manifest_path, safe_ignore_paths, verdict,
+                    from_outcome="", to_outcome="ignored", named=named, verb="execute_skip",
+                )
             ignored = safe_ignore_paths
         except Exception as exc:
             # #985: the rows keep their lock and stay in review; report them
@@ -540,13 +541,15 @@ def execute_decisions(
         except Exception as exc:
             logger.warning("Failed to write delete audit log: {}", exc)
 
+    with after(stopped_by):
+        groups = _groups_after("execute", manifest_path)
     return {
         "success_paths": success_paths,
         "failed": [[p, r] for p, r in failed.items()],
         "ignored": ignored,
         "missing": list(missing),
         "log_path": log_path,
-        "groups": _groups_after("execute", manifest_path),
+        "groups": groups,
         "db_write_failed": db_write_failed,
         "gone_with_error": gone_with_error,
         "stopped": stopped_by is not None,
@@ -860,8 +863,7 @@ def save_manifest(
         Dict with keys: saved_to, updated (the number of rows in review).
 
     In-place only moves what is in the ``-wal`` file into the list file: every decision was
-    saved when it was made. A copy is made by SQLite and not of the file alone, because the
-    newest marks stay in the ``-wal`` file while somebody reads the list.
+    saved when it was made.
     """
     _require_manifest(manifest_path)
 
@@ -872,8 +874,7 @@ def save_manifest(
         if target_path is None:
             conn.execute("PRAGMA wal_checkpoint(FULL)")
         else:
-            with closing(connect(target_path)) as copy:
-                conn.backup(copy)
+            copy_list(conn, target_path)
         (in_review,) = conn.execute(
             "SELECT COUNT(*) FROM migration_manifest WHERE outcome = ''"
         ).fetchone()

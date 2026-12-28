@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import datetime
 import hashlib
 import os
@@ -25,7 +26,7 @@ from core.app_service.execute_service import execute_decisions
 from core.app_service.review_service import load_review, set_decisions, set_locks
 from core.app_service.scan_runner import run_pipeline
 from core.services.auto_select import SMALLER_COPY_REASON, copies_of_kept
-from infrastructure import copies_facts, delete_service, deleted_places
+from infrastructure import copies_facts, delete_service, deleted_places, list_file
 from infrastructure.copies_facts import SAME_FILE, SAME_PHOTO, SMALLER, Copy
 from infrastructure.deleted_places import BIN, GONE, NAS_BIN, DriveBin, bin_used, drive_bin
 from infrastructure.manifest_repository import DeleteSession
@@ -753,6 +754,24 @@ def test_after_an_error_each_file_that_stays_has_its_own_reason(make, monkeypatc
     last = cleaning.overview(shelf.list)["last"]
     assert (last["files"], last["left"]) == (1, {"not_allowed": 1, "interrupted": 2})
     assert last["interrupted"]
+
+
+def test_a_list_that_stays_held_is_waited_for_once(make, monkeypatch, bin_folder):
+    monkeypatch.setattr(list_file, "WAIT_SECONDS", 1)
+    monkeypatch.setattr(list_file, "_WAIT_AGAIN_SECONDS", 0, raising=False)
+    shelf = make({"b.jpg": ("a.jpg", SAME_FILE), "c.jpg": ("a.jpg", SAME_FILE)})
+    with closing(sqlite3.connect(shelf.list, isolation_level=None)) as other:
+
+        def trash(path):
+            other.execute("BEGIN IMMEDIATE")  # held from here on
+            shutil.move(path, bin_folder)
+
+        monkeypatch.setattr(delete_service, "send2trash", trash)
+        started = time.monotonic()
+        with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+            shelf.clear()
+        assert time.monotonic() - started < 1.9
+    assert shelf.on_disk() == {"a.jpg", "c.jpg"}
 
 
 def test_what_cannot_come_back_goes_last_or_not_at_all(make, monkeypatch):

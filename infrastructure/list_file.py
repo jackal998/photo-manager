@@ -9,14 +9,37 @@ locked"; then a mark is not saved, or the list cannot be read, although nothing 
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import closing, contextmanager, suppress
+from contextvars import ContextVar
+import os
+from pathlib import Path
 import sqlite3
+import time
+import uuid
 
 # A disk takes about ten seconds to start, and closing a list waits for it twice.
 WAIT_SECONDS = 30
+# For what follows when that was not enough.
+_WAIT_AGAIN_SECONDS = 1
+
+_has_waited: ContextVar[bool] = ContextVar("has_waited", default=False)
 
 
 def connect(path: str) -> sqlite3.Connection:
-    return sqlite3.connect(path, timeout=WAIT_SECONDS)
+    return sqlite3.connect(path, timeout=_WAIT_AGAIN_SECONDS if _has_waited.get() else WAIT_SECONDS)
+
+
+@contextmanager
+def after(error: Exception | None) -> Iterator[None]:
+    """What still has to be done after ``error``. When the list was held for the whole wait,
+    nobody waits that long for it again."""
+    is_held = isinstance(error, sqlite3.OperationalError) and "is locked" in str(error)
+    before = _has_waited.set(is_held or _has_waited.get())
+    try:
+        yield
+    finally:
+        _has_waited.reset(before)
 
 
 def open_list(path: str) -> sqlite3.Connection:
@@ -32,3 +55,49 @@ def open_list(path: str) -> sqlite3.Connection:
     conn.execute("PRAGMA cache_size = -32000")   # 32 MB page cache
     conn.execute("PRAGMA temp_store = MEMORY")
     return conn
+
+
+def copy_list(conn: sqlite3.Connection, target: str) -> None:
+    """Copy the list of ``conn`` to ``target``: a new file, or another list. A copy that
+    fails leaves no new file, and the other list as it was.
+
+    SQLite makes it and not a copy of the file, because the newest marks stay in the
+    ``-wal`` file while somebody reads the list.
+    """
+    if os.path.exists(target):
+        _refuse_what_is_no_list(target)
+        _copy(conn, target)
+        return
+    part = f"{target}.{uuid.uuid4().hex}.tmp"
+    try:
+        _copy(conn, part)
+        os.replace(part, target)
+    finally:
+        for left in (part, f"{part}-journal", f"{part}-wal", f"{part}-shm"):
+            with suppress(OSError):
+                Path(left).unlink(missing_ok=True)
+
+
+def _refuse_what_is_no_list(path: str) -> None:
+    try:
+        with closing(connect(path)) as conn:
+            conn.execute("PRAGMA query_only = 1")
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'migration_manifest'").fetchone():
+                return
+    except sqlite3.OperationalError:  # it is held, or cannot be opened
+        raise
+    except sqlite3.DatabaseError:
+        pass
+    raise ValueError("target_is_no_list")
+
+
+def _copy(conn: sqlite3.Connection, path: str) -> None:
+    until = time.monotonic() + WAIT_SECONDS
+
+    def stop_when_held(status: int, _left: int, _pages: int) -> None:
+        # Python itself tries again without end.
+        if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) and time.monotonic() >= until:
+            raise sqlite3.OperationalError("database is locked")
+
+    with closing(connect(path)) as copy:
+        conn.backup(copy, progress=stop_when_held)
