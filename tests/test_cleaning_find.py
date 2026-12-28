@@ -4,15 +4,17 @@ records of the list say, and the first answer must add up to the whole one."""
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+import json
 import os
 from pathlib import Path
 from random import Random
 import sqlite3
-import time
+import threading
 
 import pytest
 
 from core.app_service import cleaning
+from core.models import PhotoRecord
 from infrastructure import copies_facts, deleted_places
 from infrastructure.copies_facts import SAME_FILE, SAME_PHOTO, SMALLER, Copy
 from infrastructure.deleted_places import BIN, GONE, DriveBin
@@ -27,7 +29,11 @@ WHOLE = 2_000
 
 @pytest.fixture(autouse=True)
 def disks(monkeypatch) -> None:
+    """Every letter is a disk of this computer, and answers in time however busy that is."""
+    monkeypatch.setattr(deleted_places, "is_fixed", lambda drive: True)
     monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(BIN))
+    monkeypatch.setattr(deleted_places, "_AT_ONCE_S", 60.0)
+    monkeypatch.setattr(deleted_places, "_PATIENCE_S", 60.0)
 
 
 # ----------------------------------------------- what the whole records of a list say
@@ -229,48 +235,67 @@ def test_the_first_examples_are_those_of_the_whole_list(large):
     assert all(Counter(pair["why"] for pair in in_order[page : page + 6]) >= Counter({SAME_FILE: 1}) for page in (0, 6))
 
 
-def test_the_first_answer_does_not_wait_for_a_drive_that_sleeps(large, monkeypatch):
+@pytest.fixture
+def awake():
+    """Set once the drive that sleeps in a test may answer; at the latest when the test is over."""
+    event = threading.Event()
+    yield event
+    event.set()
+
+
+def test_the_first_answer_does_not_wait_for_a_drive_that_sleeps(large, monkeypatch, awake):
     """Catches: with a NAS that sleeps the page stays empty for three seconds. The question
     before the clearing waits: it has to say whether files can come back from there."""
-    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: time.sleep(1.5) if drive == "F:" else DriveBin(BIN))
-    monkeypatch.setattr(deleted_places, "_PATIENCE_S", 1.0)
+    asked = []
+
+    def bin_of(drive: str) -> DriveBin:
+        asked.append(drive)
+        if drive == "F:":
+            awake.wait()
+        return DriveBin(BIN)
+
+    monkeypatch.setattr(deleted_places.sys, "platform", "win32")
+    monkeypatch.setattr(deleted_places, "is_fixed", lambda drive: drive != "F:")
+    monkeypatch.setattr(deleted_places, "drive_bin", bin_of)
     for part in ("first", "all"):
-        started = time.perf_counter()
-        drives = cleaning.overview(large, part)["drives"]
-        assert time.perf_counter() - started < 0.9
-        assert drives.keys() == {"D:", "E:"}, "nothing is said of the one that sleeps"
+        found = cleaning.overview(large, part)
+        assert found["drives"].keys() == {"D:", "E:"}, "nothing is said of the one that sleeps"
+        assert found["too_large"] == 0, "only the bin of a disk has a size, so nothing is left open"
+    assert "F:" not in asked
+    monkeypatch.setattr(deleted_places, "_PATIENCE_S", 0.05)
     assert cleaning.overview(large, "question")["drives"]["F:"] == {"kind": GONE, "size": None}
 
 
-def test_the_first_answer_does_not_say_what_a_slow_disk_has_not_said_yet(large, monkeypatch):
-    """Catches: the page says that no copy is too large for the bin, and a moment later some are.
-    A NAS that sleeps leaves nothing open: only the bin of a disk has a size."""
+def test_the_first_answer_does_not_say_what_a_slow_disk_has_not_said_yet(large, monkeypatch, awake):
+    """Catches: the page says that no copy is too large for the bin, and a moment later some are."""
     def bin_of(drive: str) -> DriveBin:
-        time.sleep(0.5 if drive == slow else 0)
-        return DriveBin(GONE) if drive == "F:" else DriveBin(BIN, 1500)
+        if drive == "E:":
+            awake.wait()
+        return DriveBin(BIN, 1500)
 
-    monkeypatch.setattr(deleted_places.sys, "platform", "win32")
-    monkeypatch.setattr(deleted_places, "drive_type", lambda drive: 4 if drive == "F:" else 3)
     monkeypatch.setattr(deleted_places, "drive_bin", bin_of)
-    slow = "E:"
-    for part in ("first", "all"):
-        found = cleaning.overview(large, part)
-        assert (found["too_large"], found["drives"].keys()) == (None, {"D:"})
-    asked = cleaning.overview(large, "question")["too_large"]
-    slow = None
-    assert cleaning.overview(large, "first")["too_large"] == asked > 0
+    with monkeypatch.context() as hasty:
+        hasty.setattr(deleted_places, "_AT_ONCE_S", 0.05)
+        for part in ("first", "all"):
+            found = cleaning.overview(large, part)
+            assert found["too_large"] is None
+            assert "E:" not in found["drives"]
+    awake.set()
+    first, asked = (cleaning.overview(large, part)["too_large"] for part in ("first", "question"))
+    assert first == asked > 0
 
 
-def test_the_first_answer_is_quick(large):
+def test_the_first_answer_reads_and_sends_only_what_the_page_shows(large, monkeypatch):
     """Catches: the page of a list with 40,000 files comes after 1.5 seconds, because whole
     records are made of all its files, or all pairs are sent."""
-    def seconds(read) -> float:
-        started = time.process_time()
-        read()
-        return time.process_time() - started
-
-    whole_records = min(seconds(lambda: list(ManifestRepository().load(large, DEFAULT_GROUPING))) for _ in range(5))
-    assert min(seconds(lambda: cleaning.overview(large, "first")) for _ in range(5)) < 0.7 * whole_records
+    made = []
+    whole_record = PhotoRecord.__init__
+    monkeypatch.setattr(PhotoRecord, "__init__", lambda self, *a, **k: made.append(self) or whole_record(self, *a, **k))
+    first, whole = (len(json.dumps(cleaning.overview(large, part))) for part in ("first", "all"))
+    assert not made
+    assert first < 20_000 < whole
+    list(ManifestRepository().load(large, DEFAULT_GROUPING))
+    assert made, "the full view makes them, so they would have been counted"
 
 
 def test_what_another_window_changes_shows_at_once(large):

@@ -11,7 +11,6 @@ Each test targets a specific failure mode the Translator must avoid:
 from __future__ import annotations
 
 from pathlib import Path
-import time
 
 import pytest
 import yaml
@@ -206,21 +205,15 @@ def test_zh_tw_has_every_key_present_in_english() -> None:
     assert not missing, f"zh_TW missing translations for: {missing}"
 
 
-def test_the_texts_are_there_quickly_after_the_app_has_started():
-    """Catches: the first page stays empty for half a second, because all texts are read five
-    times by the slow reader."""
-    folder = Path(__file__).resolve().parents[1] / "translations"
-
-    def seconds(read) -> float:
-        started = time.process_time()
-        read()
-        return time.process_time() - started
-
-    slowly = min(
-        seconds(lambda: [yaml.safe_load((folder / f"{code}.yml").read_text("utf-8")) for code in ("en", "zh_TW")])
-        for _ in range(3)
-    )
-    assert min(seconds(lambda: Translator("zh_TW", folder).available_locales()) for _ in range(3)) < slowly
+def test_the_texts_are_not_read_by_the_slow_reader(monkeypatch):
+    """Catches: the first page stays empty for half a second after the app has started, because
+    PyYAML reads all texts with its reader in plain Python, which takes nine times as long."""
+    slow = []
+    plain = yaml.SafeLoader.__init__
+    monkeypatch.setattr(yaml.SafeLoader, "__init__", lambda self, stream: slow.append(stream) or plain(self, stream))
+    translator = Translator("zh_TW", Path(__file__).resolve().parents[1] / "translations")
+    assert translator.available_locales()
+    assert not slow
 
 
 @pytest.fixture(autouse=True)
