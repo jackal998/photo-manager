@@ -209,7 +209,7 @@ def test_the_first_answer_adds_up_to_the_whole_one(large, monkeypatch):
     """Catches: the first screen shows other numbers than the page has a second later."""
     monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(BIN, 1500) if drive == "E:" else DriveBin(BIN))
     first, whole = (cleaning.overview(large, part) for part in ("first", "all"))
-    assert whole["rest"] is None
+    assert whole["rest"] is None and whole["too_large"] > 0
     assert 0 < len(whole["pairs"]) < WHOLE, "what is larger than the bin of E: is in neither"
     assert len(first["pairs"]) < 20
     assert _sums(first) == _sums(whole)

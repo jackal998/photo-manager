@@ -15,6 +15,7 @@ from datetime import datetime
 import os
 from pathlib import Path
 from random import Random
+import sqlite3
 import threading
 from typing import Any, Literal, NamedTuple
 
@@ -261,10 +262,11 @@ def overview(list_path: str, part: Part = "question") -> dict[str, Any] | None:
     pairs, bins = _for_the_bins(listed.pairs, drive_bins if part == "question" else disk_bins)
     live = Counter(_live_photo(pair) for pair in pairs if pair.copy.content_identifier)
     units = {one: at for at, one in enumerate(live) if live[one] > 1}
-    copies = {one.copy.file_path for pair in pairs for one in pair.with_clips}
+    copies = _files_of(pairs)
+    too_large = _files_of(listed.pairs) - copies
     suggested = {path for path, copy in listed.copies.items() if not copy.is_marked}
     not_proven = {r.file_path for r in records if r.file_path in suggested and not r.is_leaving}
-    counted = copies | not_proven
+    counted = copies | too_large | not_proven
     groups: dict[str, list[ListedFile]] = defaultdict(list)
     for record in records:
         if record.file_path not in counted and not record.is_leaving:
@@ -289,7 +291,8 @@ def overview(list_path: str, part: Part = "question") -> dict[str, Any] | None:
         "alike": len(alike) - unsure,
         "unsure": unsure,
         "not_proven": len(not_proven),
-        "other_marks": sum(r.is_leaving and r.file_path not in copies for r in records),
+        "too_large": len(too_large),
+        "other_marks": sum(r.is_leaving and r.file_path not in counted for r in records),
         "pairs": [_shown(pair, units.get(_live_photo(pair)), details) for pair in pairs],
         # The places in "pairs" in the order of the examples.
         "examples": list(in_order),
@@ -297,6 +300,37 @@ def overview(list_path: str, part: Part = "question") -> dict[str, Any] | None:
         "rest": rest,
         "drives": {drive: {"kind": found.kind, "size": found.holds} for drive, found in bins.items()},
         "last": listed.last,
+    }
+
+
+def _files_of(pairs: list[Pair]) -> set[str]:
+    return {one.copy.file_path for pair in pairs for one in pair.with_clips}
+
+
+def older_list(list_path: str) -> dict[str, Any] | None:
+    """In place of :func:`overview`, for a list whose copies were proven by an older version: where
+    that looked, and what became of its last clearing. Nothing in it can go. None when its scan
+    did not look for copies, and for a list of a newer version."""
+    with closing(open_to_read(list_path)) as conn:
+        conn.execute("BEGIN")
+        scanned, last = scanned_in(conn), cleared_in(conn)
+        if not has_copies(conn) or (scanned.get("proof") or 0) >= PROOF:
+            return None
+        looked_at = conn.execute("SELECT COUNT(*) FROM migration_manifest").fetchone()[0]
+        deleted = _deleted_in(conn)
+    nothing = dict.fromkeys(("alike", "unsure", "not_proven", "too_large", "other_marks"), 0)
+    return {
+        "list_path": list_path,
+        "is_older": True,
+        "scanned": scanned,
+        "looked_at": looked_at,
+        "deleted": len(deleted),
+        **nothing,
+        "pairs": [],
+        "examples": [],
+        "rest": None,
+        "drives": {},
+        "last": _said(last, deleted),
     }
 
 
@@ -354,9 +388,11 @@ def _sums(pairs: list[Pair]) -> dict[str, Any]:
 def last_cleared(list_path: str) -> dict[str, Any] | None:
     """What became of the last clearing."""
     with closing(open_to_read(list_path)) as conn:
-        last = cleared_in(conn)
-        rows = conn.execute("SELECT source_path FROM migration_manifest WHERE outcome = 'deleted'")
-        return _said(last, {path for (path,) in rows})
+        return _said(cleared_in(conn), _deleted_in(conn))
+
+
+def _deleted_in(conn: sqlite3.Connection) -> set[str]:
+    return {path for (path,) in conn.execute("SELECT source_path FROM migration_manifest WHERE outcome = 'deleted'")}
 
 
 def _said(last: dict[str, Any] | None, deleted: Collection[str]) -> dict[str, Any] | None:

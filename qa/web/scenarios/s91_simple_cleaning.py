@@ -12,20 +12,25 @@ of one place.
   3. "Keep this one too" on one pair: every number says 5, the pair stays in its place.
   4. The question says Recycle Bin; "Not now" has the focus and changes nothing.
      With a full bin (the numbers of the bin are made up in the browser) it cannot be
-     answered with yes; back from the emptied bin it can.
+     answered with yes; back from the emptied bin it can. Copies larger than the bin are named.
   5. After the yes, exactly the 5 shown files are gone, the kept copy is not.
   6. The page loaded again opens on that result. "All tools" shows the same list, and the
      way back leads here again.
   7. The list is put back to how it is when the app is killed in the middle of that clearing
      (the server of the scenarios cannot be killed). The page then opens on "interrupted".
-  8. A longer list comes in two pieces. While the browser holds the second one back, the page
+  8. The list is made one of an older version. The page says so, and still what was interrupted.
+     Its one button looks in the same place again: while the folder is away it says that,
+     afterwards there is a new result, with the kept copy still kept.
+  9. A longer list comes in two pieces. While the browser holds the second one back, the page
      has the numbers of the whole list and the first examples, and the question cannot be
      answered. When it is here, no number has changed and every pair can be looked at.
 """
 from __future__ import annotations
 
+from contextlib import closing
 import json
 import shutil
+import sqlite3
 import tempfile
 from pathlib import Path
 import re
@@ -33,19 +38,23 @@ import urllib.request
 
 from playwright.sync_api import Page, Route, expect
 
-from infrastructure.copies_facts import read_cleared, write_cleared
+from infrastructure.copies_facts import read_cleared, read_scanned, write_cleared
+from infrastructure.list_settings import write_value
 from qa.web._pw import PWContext
 from qa.web._simple_photos import COPIES, SMALLER, write_photos
 from qa.web.testid_constants import (
     MAIN_STATUS_BAR,
     MENU_SIMPLE,
+    SIMPLE_AGAIN,
     SIMPLE_ALL_TOOLS,
     SIMPLE_BACK,
     SIMPLE_CLEAR,
     SIMPLE_HEADING,
     SIMPLE_KEEP,
+    SIMPLE_KEPT,
     SIMPLE_KIND,
     SIMPLE_NEXT,
+    SIMPLE_NOTE,
     SIMPLE_NO_ROOM,
     SIMPLE_NOT_NOW,
     SIMPLE_OPEN_BIN,
@@ -121,11 +130,14 @@ def _ask_with_a_full_bin(ctx: PWContext) -> None:
         for drive, found in ((body["found"] or {}).get("drives") or {}).items():
             found.update(kind="bin", size=10**12)
             drives.append(drive)
+        if body["found"]:
+            body["found"]["too_large"] = 2
         route.fulfill(response=answer, json=body)
 
     page.route(re.compile(r"/api/cleaning(\?|$)"), overview)
     page.route(re.compile(r"/api/cleaning/room"), lambda route: route.fulfill(json=dict.fromkeys(drives, room["bytes"])))
     page.goto(_SIMPLE)
+    expect(page.get_by_text("2 copies that are too large")).to_be_visible()
     page.get_by_test_id(SIMPLE_CLEAR).click()
     expect(page.get_by_test_id(SIMPLE_NO_ROOM)).to_contain_text(f"{COPIES - 1} files")
     expect(page.get_by_test_id(SIMPLE_YES)).to_be_disabled()
@@ -136,10 +148,14 @@ def _ask_with_a_full_bin(ctx: PWContext) -> None:
     page.close()
 
 
+def _own_list(base_url: str) -> str:
+    with urllib.request.urlopen(f"{base_url.rstrip('/')}/api/cleaning/places", timeout=15) as answer:  # noqa: S310
+        return json.load(answer)["list_path"]
+
+
 def _as_if_killed(base_url: str, going: set[str]) -> None:
     """Leave only what a clearing of these files writes down before the first one goes."""
-    with urllib.request.urlopen(f"{base_url.rstrip('/')}/api/cleaning/places", timeout=15) as answer:  # noqa: S310
-        list_path = json.load(answer)["list_path"]
+    list_path = _own_list(base_url)
     last = read_cleared(list_path)
     assert last is not None
     left = {"stopped": len(going)}
@@ -189,6 +205,30 @@ def _a_list_in_two_pieces(page: Page, photos: Path) -> None:
     assert page.get_by_test_id(SIMPLE_VIEW).inner_text() == first_screen, "a number changed"
     page.get_by_test_id(SIMPLE_SEE).click()
     assert len(_going(page)) == MORE
+
+
+def _look_again_after_an_update(page: Page, base_url: str, photos: Path) -> None:
+    list_path = _own_list(base_url)
+    with closing(sqlite3.connect(list_path)) as conn, conn:
+        # As the first version wrote it, which had no number.
+        write_value(conn, "scanned", json.dumps(read_scanned(list_path) | {"proof": None}))
+    page.reload()
+    _expect_step(page, "older")
+    expect(page.get_by_test_id(SIMPLE_HEADING)).to_contain_text("older version of the app")
+    expect(page.get_by_text("The clearing was interrupted before these were done")).to_be_visible()
+
+    away = photos.with_name("away")
+    photos.rename(away)
+    page.get_by_test_id(SIMPLE_AGAIN).click()
+    _expect_step(page, "start", timeout=60_000)
+    expect(page.get_by_test_id(SIMPLE_NOTE)).to_contain_text("This place is not there now")
+    away.rename(photos)
+    page.get_by_test_id(SIMPLE_BACK).click()
+    _expect_step(page, "older")
+
+    page.get_by_test_id(SIMPLE_AGAIN).click()
+    _expect_step(page, "nothing", timeout=60_000)
+    expect(page.get_by_test_id(SIMPLE_KEPT)).to_be_visible()
 
 
 def run(*, base_url: str) -> None:
@@ -241,6 +281,7 @@ def run(*, base_url: str) -> None:
             _expect_step(page, "done")
             expect(page.get_by_test_id(SIMPLE_HEADING)).to_contain_text(f"interrupted. {COPIES - 1} files")
             expect(page.get_by_text("The clearing was interrupted before these were done")).to_be_visible()
+            _look_again_after_an_update(page, base_url, photos)
 
             _a_list_in_two_pieces(page, photos)
     finally:

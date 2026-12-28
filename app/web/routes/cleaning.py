@@ -57,19 +57,21 @@ def get_places() -> dict[str, Any]:
 def get_overview(request: Request, list_path: str = "", part: cleaning.Part = "question") -> JSONResponse:
     """What can be cleared in this list, by default the app's own; ``part`` says how much of it.
 
-    ``{"found": null}`` when there is no such list, or its scan did not look for copies."""
+    ``{"found": null}`` when there is no such list, or its scan did not look for copies. A list
+    of an older version of the app has ``is_older``, and nothing to clear."""
     path = list_path or cleaning.own_list()
     if not Path(path).is_file():
         return JSONResponse({"found": None})
     try:
         found = cleaning.overview(path, part)
+        if found is None:
+            return JSONResponse({"found": cleaning.older_list(path)})
     except Exception as error:  # noqa: BLE001  (a file that is no list, or a damaged one)
         logger.warning("The list cannot be read: {}", error)
         return JSONResponse({"found": None})
-    if found is not None:
-        folders = {os.path.dirname(pair[side]["path"]) for pair in found["pairs"] for side in ("copy", "stays")}
-        _merge_roots(request, sorted(str(Path(folder)) for folder in folders))
-        request.app.state.opened_lists.add(list_key(path))
+    folders = {os.path.dirname(pair[side]["path"]) for pair in found["pairs"] for side in ("copy", "stays")}
+    _merge_roots(request, sorted(str(Path(folder)) for folder in folders))
+    request.app.state.opened_lists.add(list_key(path))
     # Not the dictionary: FastAPI would look at each value of it, which takes longer than all else.
     return JSONResponse({"found": found})
 

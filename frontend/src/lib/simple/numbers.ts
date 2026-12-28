@@ -1,7 +1,7 @@
 // Every number of the simple way comes from the pairs, so that "keep this one too"
 // changes all of them at once. What the pairs that are not here yet add, the server has summed up.
 
-import { KINDS, type Kind, type Overview, type Pair } from "./types";
+import { KINDS, type Cleared, type Kind, type Overview, type Pair } from "./types";
 
 export interface Sum {
   files: number;
@@ -53,9 +53,16 @@ export function totalsOf(result: Pick<Overview, "pairs" | "rest" | "looked_at" |
   return { ...all, videos, kept, stay, kinds };
 }
 
+/** What can still be in the Recycle Bins: one that is too small keeps only what it holds. */
+export const bytesInBins = (last: Cleared): number =>
+  Object.values(last.places)
+    .filter((place) => place.kind === "bin")
+    .reduce((sum, place) => sum + Math.min(place.bytes, place.size ?? place.bytes), 0);
+
 /** The step the app opens on. */
-export function homeOf(result: Overview | null): "start" | "found" | "nothing" | "done" {
+export function homeOf(result: Overview | null): "start" | "older" | "found" | "nothing" | "done" {
   if (result === null) return "start";
+  if (result.is_older) return "older";
   if (totalsOf(result).files > 0) return "found";
   return result.last === null ? "nothing" : "done";
 }

@@ -19,6 +19,7 @@ import { useAppStore } from "./useAppStore";
 export type Step =
   | "wait"
   | "start"
+  | "older"
   | "looking"
   | "found"
   | "nothing"
@@ -108,7 +109,8 @@ function noteOf(error: string): Note {
 }
 
 /** An app that was closed in the middle of a clearing first says what became of that. */
-const firstStep = (result: Overview | null) => (result?.last?.interrupted ? "done" : homeOf(result));
+const firstStep = (result: Overview | null) =>
+  result?.last?.interrupted && !result.is_older ? "done" : homeOf(result);
 
 /** The full screen, by its address: http://127.0.0.1:…/?all */
 const opensAll = (): boolean => new URLSearchParams(window.location.search).has("all");
@@ -128,11 +130,14 @@ export const useSimple = create<SimpleState>()((set, get) => {
   let isReadingRest = false;
   let readingPlaces: Promise<void> | null = null;
 
-  /** The list of the full screen, when its scan looked for copies; otherwise the own one. */
+  /** The list of the full screen, when its scan looked for copies; otherwise the own one. One of
+   *  an older version only when the other does not count either. */
   async function readResult(part?: Part): Promise<Overview | null> {
     const { path } = useAppStore.getState().manifest;
     const shown = path === null ? null : (await api.getCleaning(path, part)).found;
-    return shown ?? (await api.getCleaning(undefined, part)).found;
+    if (shown !== null && !shown.is_older) return shown;
+    const own = (await api.getCleaning(undefined, part)).found;
+    return own?.is_older ? (shown ?? own) : (own ?? shown);
   }
 
   /** Read, and apply the answer; but read again when the user, or another answer, has changed
@@ -288,7 +293,7 @@ export const useSimple = create<SimpleState>()((set, get) => {
         if (result === null) await places;
         // A search of the full screen may be running, before this page was opened first.
         const isLooking = useAppStore.getState().scan.status === "running";
-        set({ result, isNewForAll: result !== null, step: isLooking ? "looking" : firstStep(result) });
+        set({ result, isNewForAll: result !== null && !result.is_older, step: isLooking ? "looking" : firstStep(result) });
       } catch (error) {
         set({ step: "start", note: { key: "start_failed", params: { error: textOf(error) } } });
       }
@@ -330,7 +335,8 @@ export const useSimple = create<SimpleState>()((set, get) => {
       set({ view: "all", isAllBuilt: true, note: null });
       await saving;
       const app = useAppStore.getState();
-      if (result !== null && (isNewForAll || app.manifest.path === null)) {
+      // The marks in a list of an older version ask for less proof: nobody gets them unasked.
+      if (result !== null && !result.is_older && (isNewForAll || app.manifest.path === null)) {
         set({ isNewForAll: false });
         await app.loadManifest(result.list_path);
       }
