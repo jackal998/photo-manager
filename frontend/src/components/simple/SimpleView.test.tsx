@@ -102,6 +102,67 @@ describe("the question", () => {
   });
 });
 
+describe("the question, while it still reads the list", () => {
+  const D = { "D:": { kind: "bin", size: 5000 } } as const;
+  const old = overview([pair("a.jpg"), pair("b.jpg")], { drives: D });
+  const yes = () => screen.getByTestId(SIMPLE_YES);
+  const soon = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 30))));
+
+  it("does not go on with the older list when the user looks at another window meanwhile", async () => {
+    let answer: () => void = () => undefined;
+    const now = overview([pair("a.jpg")], { drives: D });
+    show(old, { step: "found" });
+    api.getBinRoom.mockResolvedValue({ "D:": 5000 });
+    api.getCleaning.mockReturnValue(new Promise((resolve) => (answer = () => resolve({ found: now }))));
+    fireEvent.click(screen.getByTestId(SIMPLE_CLEAR));
+    fireEvent.focus(window);
+    await soon();
+    expect(yes()).toBeDisabled();
+    answer();
+    await press(SIMPLE_YES);
+    expect(clear).toHaveBeenLastCalledWith(expect.objectContaining({ files: 1 }));
+  });
+
+  it("is not opened for an answer by what the question before it was still looking at", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      show(old, { step: "found" });
+      api.getBinRoom.mockResolvedValue({ "D:": 1000 });
+      fireEvent.click(screen.getByTestId(SIMPLE_CLEAR));
+      await vi.waitFor(() => expect(yes()).toBeEnabled());
+      await act(async () => void fireEvent.focus(window));
+      fireEvent.click(screen.getByTestId(SIMPLE_NOT_NOW));
+      api.getCleaning.mockReturnValue(new Promise(() => undefined));
+      fireEvent.click(screen.getByTestId(SIMPLE_CLEAR));
+      await act(async () => void (await vi.advanceTimersByTimeAsync(10_000)));
+      expect(yes()).toBeDisabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cannot be answered while a part of the list is missing", () => {
+    const rest = { videos: 0, kept: 0, kinds: { same_file: { files: 1, bytes: 1000 } } };
+    show(overview([pair("a.jpg")], { rest }), { step: "found", isAsking: true, rooms: {} });
+    expect(yes()).toBeDisabled();
+    act(() => useSimple.setState({ result: overview([pair("a.jpg")]) }));
+    expect(yes()).toBeEnabled();
+  });
+});
+
+describe("an answer that takes long", () => {
+  it.each([
+    ["when the app is opened", { step: "wait", open: async () => undefined }],
+    ["on the way back from All tools", { step: "found", isOld: true }],
+  ] as const)("does not leave the page empty %s", async (_, over) => {
+    show(overview([pair("a.jpg")]), over);
+    expect(screen.queryByText("One moment…")).toBeNull();
+    expect(await screen.findByText("One moment…")).toBeVisible();
+    act(() => useSimple.setState({ step: "found", isOld: false }));
+    expect(screen.queryByText("One moment…")).toBeNull();
+  });
+});
+
 describe("the question that closes by itself", () => {
   it("does not bring its ticks into the next one", async () => {
     const onStick = pair("x.jpg", { copy: file("X:\\x.jpg"), drive: "X:" });
@@ -236,8 +297,10 @@ describe("numbers that may still change", () => {
   });
 
   it("are not kept back when the list cannot be read, and what went wrong before comes first", () => {
-    show(overview([pair("a.jpg")]), { step: "found", isUnread: true });
+    show(overview([pair("a.jpg")]), { step: "found", unread: "busy" });
     expect(screen.getByTestId(SIMPLE_NOTE)).toHaveTextContent("The last result cannot be read right now");
+    act(() => useSimple.setState({ unread: "damaged" }));
+    expect(screen.getByTestId(SIMPLE_NOTE)).toHaveTextContent("is damaged");
     act(() => useSimple.setState({ note: { key: "run_no_room" } }));
     expect(screen.getByTestId(SIMPLE_NOTE)).not.toHaveTextContent("cannot be read");
   });

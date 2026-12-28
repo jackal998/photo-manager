@@ -6,6 +6,7 @@ import { renderHook } from "@testing-library/react";
 
 import { CONNECTION_LOST_MSG } from "@/hooks/useScanSSE";
 import { totalsOf } from "@/lib/simple/numbers";
+import { questionOf } from "@/lib/simple/question";
 import { overview, pair, PLACES } from "@/lib/simple/testFixtures";
 import type { Overview } from "@/lib/simple/types";
 
@@ -121,7 +122,7 @@ describe("a list that cannot be read for a while", () => {
   beforeEach(() => void vi.useFakeTimers());
   afterEach(async () => {
     stop();
-    useSimple.setState({ isUnread: false });
+    useSimple.setState({ unread: null });
     await vi.advanceTimersByTimeAsync(5000); // nothing waits any more
     vi.useRealTimers();
   });
@@ -130,9 +131,9 @@ describe("a list that cannot be read for a while", () => {
     found = overview([pair("a.jpg")], { last: { ...LAST, interrupted: true } });
     api.getCleaning.mockRejectedValueOnce(busy).mockRejectedValueOnce(busy);
     await state().open();
-    expect(state()).toMatchObject({ step: "start", isUnread: true, places: PLACES, note: null });
+    expect(state()).toMatchObject({ step: "start", unread: "busy", places: PLACES, note: null });
     await vi.advanceTimersByTimeAsync(5000);
-    expect(state()).toMatchObject({ step: "done", isUnread: false, isNewForAll: true, result: found });
+    expect(state()).toMatchObject({ step: "done", unread: null, isNewForAll: true, result: found });
     expect(api.getCleaning).toHaveBeenCalledTimes(3);
   });
 
@@ -149,10 +150,10 @@ describe("a list that cannot be read for a while", () => {
     await state().open();
     api.getCleaning.mockRejectedValueOnce(busy);
     await state().refresh();
-    expect(state()).toMatchObject({ step: "found", isUnread: true, result: found });
+    expect(state()).toMatchObject({ step: "found", unread: "busy", result: found });
     found = overview([pair("b.jpg")]);
     await vi.advanceTimersByTimeAsync(5000);
-    expect(state()).toMatchObject({ step: "found", isUnread: false, result: found });
+    expect(state()).toMatchObject({ step: "found", unread: null, result: found });
   });
 
   it("does not make a search that has ended look like one that failed", async () => {
@@ -163,9 +164,30 @@ describe("a list that cannot be read for a while", () => {
     api.getCleaning.mockRejectedValueOnce(busy).mockRejectedValueOnce(busy);
     scan({ status: "finished", outputPath: PLACES.list_path });
     await vi.advanceTimersByTimeAsync(10);
-    expect(state()).toMatchObject({ step: "start", isUnread: true, note: null });
+    expect(state()).toMatchObject({ step: "start", unread: "busy", note: null });
     await vi.advanceTimersByTimeAsync(5000);
-    expect(state()).toMatchObject({ step: "found", isUnread: false, isNewForAll: true, result: found });
+    expect(state()).toMatchObject({ step: "found", unread: null, isNewForAll: true, result: found });
+  });
+
+  it("is not read again and again when it is damaged", async () => {
+    await state().open();
+    api.getCleaning.mockRejectedValue(new Error('HTTP 422: {"code":"list_damaged"}'));
+    for (const read of [() => state().refresh(), () => state().open()]) {
+      await read();
+      expect(state().unread).toBe("damaged");
+      const calls = api.getCleaning.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(api.getCleaning.mock.calls.length).toBe(calls);
+    }
+    expect(state().step).toBe("start");
+  });
+
+  it("closes the question with the same words", async () => {
+    await state().open();
+    api.getCleaning.mockRejectedValueOnce(busy);
+    state().ask(true);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(state()).toMatchObject({ step: "found", isAsking: false, unread: "busy", note: null });
   });
 
   it("still leads to a clearing that runs", async () => {
@@ -173,19 +195,32 @@ describe("a list that cannot be read for a while", () => {
     api.getClearing.mockResolvedValueOnce(ended({ running: true })).mockResolvedValueOnce(ended());
     found = overview([], { last: LAST });
     await state().open();
-    expect(state()).toMatchObject({ step: "done", isUnread: false });
+    expect(state()).toMatchObject({ step: "done", unread: null });
   });
 });
 
 describe("a disk that answers late", () => {
-  it("is asked again: a copy may be too large for its bin", async () => {
-    const whole = overview([pair("a.jpg")], { too_large: 1 });
-    api.getCleaning.mockImplementation(async (_path, part) => ({
-      found: part === "question" ? whole : overview([pair("a.jpg"), pair("b.jpg")], { too_large: null }),
-    }));
-    await state().open();
-    await vi.waitFor(() => expect(state().result).toEqual(whole));
-    expect(api.getCleaning).toHaveBeenCalledTimes(2);
+  it("is asked again after a pause, and less often the longer it takes", async () => {
+    vi.useFakeTimers();
+    try {
+      const whole = overview([pair("a.jpg")], { too_large: 1 });
+      const late = () => overview([pair("a.jpg"), pair("b.jpg")], { too_large: null });
+      api.getCleaning.mockImplementation(async () => ({ found: late() }));
+      await state().open();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(api.getCleaning).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(api.getCleaning.mock.calls.length).toBeLessThan(15);
+      expect(api.getCleaning.mock.calls.map(([, part]) => part)).not.toContain("question");
+      api.getCleaning.mockImplementation(async () => ({ found: whole }));
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(state().result).toEqual(whole);
+      const calls = api.getCleaning.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(api.getCleaning.mock.calls.length).toBe(calls);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -258,7 +293,43 @@ describe("a long list, which comes in two pieces", () => {
     api.getCleaning.mockRejectedValue(new Error("locked database"));
     state().ask(true);
     await vi.waitFor(() => expect(state().isAsking).toBe(false));
-    expect(state()).toMatchObject({ step: "found", note: { key: "run_failed" } });
+    expect(state()).toMatchObject({ step: "found", unread: "busy", note: null });
+    api.getCleaning.mockResolvedValue({ found: list });
+    await vi.waitFor(() => expect(state().unread).toBeNull(), 3000);
+  });
+
+  it("does not put a part of the list in the place of the whole one while it asks", async () => {
+    await state().open();
+    let late: () => void = () => undefined;
+    const part = firstOf(found!);
+    api.getCleaning.mockImplementationOnce(() => new Promise((resolve) => (late = () => resolve({ found: part }))));
+    const refreshed = state().refresh("first");
+    await vi.waitFor(() => expect(api.getCleaning.mock.lastCall?.[1]).toBe("first"));
+    state().ask(true);
+    await vi.waitFor(() => expect(state().rooms).toEqual({}));
+    late();
+    await refreshed;
+    expect(state().result?.rest).toBeNull();
+    state().ask(false);
+  });
+
+  it("does not go back to an older list when the question was closed", async () => {
+    await state().open();
+    let late: () => void = () => undefined;
+    const old = found;
+    api.getCleaning.mockImplementation(
+      (_path, part) => part === "question" ? new Promise((resolve) => (late = () => resolve({ found: old }))) : later()
+    );
+    state().ask(true);
+    await vi.waitFor(() => expect(asked()).toContain("question"));
+    state().ask(false);
+    const other = overview([pair("new.jpg")], { list_path: "D:\\other.sqlite" });
+    useSimple.setState({ result: other });
+    late(); // it read the list that is not shown any more, and does so once more
+    await vi.waitFor(() => expect(asked().filter((part) => part === "question")).toHaveLength(2));
+    late();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(state().result).toBe(other);
   });
 
   it("does not let the rest that comes late bring back what the user kept meanwhile", async () => {
@@ -378,30 +449,59 @@ describe("the room in the Recycle Bin", () => {
     expect(state().result?.drives["D:"].kind).toBe("gone");
   });
 
-  it("looks until Windows is done with emptying the bin", async () => {
-    vi.useFakeTimers();
-    // "a.jpg" has 1000 bytes. Twice the same answer does not mean that Windows is done.
-    useSimple.setState({ result: overview([pair("a.jpg")], { drives: D }), isAsking: true, rooms: { "D:": 0 } });
-    const before = api.getBinRoom.mock.calls.length;
-    for (const room of [0, 0, 4900]) api.getBinRoom.mockResolvedValueOnce({ "D:": room });
-    const followed = state().followBins();
-    await vi.runAllTimersAsync();
-    await followed;
-    expect(state().rooms).toEqual({ "D:": 4900 });
-    expect(api.getBinRoom.mock.calls.length - before).toBe(3);
-    vi.useRealTimers();
-  });
-
-  it("does not take an old answer that comes late", async () => {
+  /** The question is open, and has said that "a.jpg" with its 1000 bytes has no room. */
+  async function askAboutAFullBin(): Promise<void> {
     found = overview([pair("a.jpg")], { drives: D });
     await state().open();
-    let late: (rooms: object) => void = () => undefined;
-    api.getBinRoom.mockReturnValueOnce(new Promise((resolve) => (late = resolve))).mockResolvedValueOnce({ "D:": 1 });
-    const first = state().lookAtBins();
-    await state().lookAtBins();
-    late({ "D:": 4000 });
-    await first;
-    expect(state().rooms).toEqual({ "D:": 1 });
+    api.getBinRoom.mockResolvedValue({ "D:": 0 });
+    state().ask(true);
+    await vi.waitFor(() => expect(state().rooms).toEqual({ "D:": 0 }));
+    api.getBinRoom.mockClear();
+  }
+
+  it("looks until Windows is done with emptying the bin", async () => {
+    await askAboutAFullBin();
+    vi.useFakeTimers();
+    try {
+      // Twice the same answer does not mean that Windows is done.
+      for (const room of [0, 0, 4900]) api.getBinRoom.mockResolvedValueOnce({ "D:": room });
+      const followed = state().followBins();
+      await vi.runAllTimersAsync();
+      await followed;
+      expect(state().rooms).toEqual({ "D:": 4900 });
+      expect(api.getBinRoom).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks one thing after the other, so that no old answer comes late", async () => {
+    await askAboutAFullBin();
+    let answer: (rooms: object) => void = () => undefined;
+    api.getBinRoom.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    void state().followBins();
+    await vi.waitFor(() => expect(api.getBinRoom).toHaveBeenCalledTimes(1));
+    const second = state().followBins();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(api.getBinRoom).toHaveBeenCalledTimes(1);
+    answer({ "D:": 1 });
+    await vi.waitFor(() => expect(api.getBinRoom).toHaveBeenCalledTimes(2));
+    answer({ "D:": 4000 });
+    await second;
+    expect(state().rooms).toEqual({ "D:": 4000 });
+  });
+
+  it("reads the list again when the user is back and a disk had been late", async () => {
+    const late = overview([pair("a.jpg")], { drives: { "D:": { kind: "late", size: null } }, too_large: null });
+    await state().open();
+    api.getCleaning.mockResolvedValueOnce({ found: late });
+    state().ask(true);
+    await vi.waitFor(() => expect(state().rooms).toEqual({}));
+    expect(questionOf(state().result!, state().rooms!)).toMatchObject({ files: 0, gone: [], unknown: [{ files: 1 }] });
+    found = overview([pair("a.jpg")], { drives: D });
+    api.getBinRoom.mockResolvedValue({ "D:": 4000 });
+    await state().followBins();
+    expect(questionOf(state().result!, state().rooms!)).toMatchObject({ files: 1, unknown: [] });
   });
 });
 

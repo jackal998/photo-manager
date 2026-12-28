@@ -38,12 +38,23 @@ const POLL_MS = 400;
 const BIN_POLL_MS = 2000;
 /** To confirm "Empty Recycle Bin", and for Windows to do it. */
 const BIN_POLLS = 45;
+/** Between two looks at a disk that is late. */
+const LATE_MS = 1000;
+const LATE_AT_MOST_MS = 16_000;
 /** The list could not be read: it may be in use. */
 const READ_AGAIN_MS = 1000;
 /** The app answers again within this time, or it is not there any more. One question is no
  *  proof: the computer may have slept since the last answer. */
 const ANSWERS_WITHIN_MS = 10_000;
 const MISSED_AT_LEAST = 4;
+
+/** One question, from "Clear" until it is closed. */
+interface Asked {
+  /** What it reads, one after the other: the list first, then the bins. */
+  reading: Promise<void>;
+  /** How often the user came back to it. */
+  returns: number;
+}
 
 interface SimpleState {
   view: "simple" | "all";
@@ -57,8 +68,8 @@ interface SimpleState {
   result: Overview | null;
   /** The page is shown again, and its numbers may be old until the list is read. */
   isOld: boolean;
-  /** The list cannot be read now. It is tried again until it can. */
-  isUnread: boolean;
+  /** The list cannot be read. One that is in use is tried again until it can. */
+  unread: "busy" | "damaged" | null;
   /** The full screen does not show this result yet. */
   isNewForAll: boolean;
   search: SearchProgress | null;
@@ -76,7 +87,7 @@ interface SimpleState {
   open(): Promise<void>;
   /** Show the list as it is now. With all pairs here, none of them goes away for a moment. */
   refresh(part?: Part): Promise<void>;
-  /** What the first answer left out. While the user is asked, the question reads it. */
+  /** The pairs that the first answer left out. While the user is asked, the question reads them. */
   readRest(): Promise<void>;
   toAll(options?: { similar: boolean }): Promise<void>;
   toSimple(): void;
@@ -89,15 +100,16 @@ interface SimpleState {
   stopSearch(): Promise<void>;
   keepToo(pair: Pair, keep: boolean): Promise<void>;
   ask(isAsking: boolean): void;
-  /** Look into the Recycle Bins before the question. */
-  lookAtBins(): Promise<void>;
-  /** The same when the user is back from emptying one: for a while, or until everything fits. */
+  /** The user is back from emptying a Recycle Bin: look into them for a while, or until everything fits. */
   followBins(): Promise<void>;
   clear(agreed: Agreed): Promise<void>;
   stopClearing(): void;
 }
 
 const textOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** Then to read it again is of no use. */
+const isDamaged = (error: unknown): boolean => textOf(error).includes("list_damaged");
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -114,10 +126,6 @@ function noteOf(error: string): Note {
 const firstStep = (result: Overview | null) =>
   result?.last?.interrupted && !result.is_older ? "done" : homeOf(result);
 
-/** Pairs are missing, or a disk had not said how much its bin holds. */
-const isInPart = (result: Overview | null): result is Overview =>
-  result !== null && (result.rest !== null || result.too_large === null);
-
 /** The full screen, by its address: http://127.0.0.1:…/?all */
 const opensAll = (): boolean => new URLSearchParams(window.location.search).has("all");
 
@@ -126,15 +134,16 @@ const withKept = (result: Overview, path: string, kept: boolean): Overview => ({
   pairs: result.pairs.map((pair) => (pair.copy.path === path ? { ...pair, kept } : pair)),
 });
 
-export const useSimple = create<SimpleState>()((set, get) => {
+export const useSimple = create<SimpleState>()((set, get, store) => {
   // One after the other: the last answer about a file must be the last one saved.
   let saving: Promise<void> = Promise.resolve();
   let notSaved = 0;
-  let looks = 0;
-  let follows = 0;
+  /** The question on the page. What was read for another one counts for nothing. */
+  let asked: Asked | null = null;
   let returns = 0;
   let isReadingRest = false;
   let isTryingAgain = false;
+  let isWaitingForDisk = false;
   let readingPlaces: Promise<void> | null = null;
 
   /** The list of the full screen, when its scan looked for copies; otherwise the own one. One of
@@ -170,21 +179,34 @@ export const useSimple = create<SimpleState>()((set, get) => {
       (!isOther &&
         (step === "start" || (step === "look" && files + kept > 0) || (step === "done" && result?.last != null)));
     const home = before === null ? firstStep(result) : homeOf(result);
-    set({ result, isUnread: false, step: stays ? step : home });
+    set({ result, unread: null, step: stays ? step : home });
   }
 
-  /** The list is in use, or damaged. The page says so, and shows it as soon as it can. */
-  async function tryAgain(): Promise<void> {
-    set({ isUnread: true });
+  /** The page says so. A list in use is shown as soon as it can be read; a damaged one stays so. */
+  async function cannotRead(error: unknown): Promise<void> {
+    set({ unread: isDamaged(error) ? "damaged" : "busy" });
     if (isTryingAgain) return;
     isTryingAgain = true;
-    while (get().isUnread) {
+    while (get().unread === "busy") {
       await wait(READ_AGAIN_MS);
-      const { isUnread, step, search } = get();
+      const { unread, step, search } = get();
       // A search or a clearing reads the list when it ends.
-      if (isUnread && step !== "clearing" && search === null) await get().refresh();
+      if (unread === "busy" && step !== "clearing" && search === null) await get().refresh();
     }
     isTryingAgain = false;
+  }
+
+  /** A disk has never said how much its bin holds. Less and less often: it may never do so. */
+  async function waitForDisk(): Promise<void> {
+    if (isWaitingForDisk) return;
+    isWaitingForDisk = true;
+    for (let pause = LATE_MS; get().result?.too_large === null; pause = Math.min(2 * pause, LATE_AT_MOST_MS)) {
+      await wait(pause);
+      const { result, unread, step, search, isAsking } = get();
+      const isFree = unread === null && step !== "clearing" && search === null && !isAsking;
+      if (isFree && result?.too_large === null) await get().refresh();
+    }
+    isWaitingForDisk = false;
   }
 
   /** The numbers of the page may be old: it shows none until the list is read. */
@@ -198,25 +220,49 @@ export const useSimple = create<SimpleState>()((set, get) => {
 
   /** The complete list as it is now, and every drive of it: what the question is about.
    *  False when the question is closed by then, or there is nothing to ask. */
-  async function readForQuestion(look: number): Promise<boolean> {
+  async function readForQuestion(mine: Asked): Promise<boolean> {
     const { result: before } = get();
-    const giveUp = (note: Note): boolean => {
-      get().ask(false);
-      set({ note });
-      return false;
-    };
     let now: Overview | null = null;
     try {
       const read = async () => (await api.getCleaning(before?.list_path, "question")).found;
       await update(read, (found) => {
         now = found;
-        if (look === looks) show(found);
+        if (asked === mine) show(found);
       });
     } catch (error) {
-      return look === looks && giveUp({ key: "run_failed", params: { error: textOf(error) } });
+      if (asked !== mine) return false;
+      get().ask(false);
+      set({ note: null }); // an older one would stand in front of this
+      void cannotRead(error);
+      return false;
     }
-    if (look !== looks) return false;
-    return now !== null && totalsOf(now).files > 0 ? true : giveUp({ key: "run_changed" });
+    if (asked !== mine) return false;
+    if (now !== null && totalsOf(now).files > 0) return true;
+    get().ask(false);
+    set({ note: { key: "run_changed" } });
+    return false;
+  }
+
+  /** How much room is in each bin whose size is known. */
+  async function lookAtBins(mine: Asked): Promise<void> {
+    if (asked !== mine) return;
+    const drives = Object.entries(get().result?.drives ?? {})
+      .filter(([, { kind, size }]) => kind === "bin" && size !== null)
+      .map(([drive]) => drive);
+    // Without an answer nobody knows, and nothing goes into these bins.
+    const rooms = drives.length === 0 ? {} : await api.getBinRoom(drives).catch(() => null);
+    if (asked !== mine) return;
+    if (rooms !== null && drives.some((drive) => !(drive in rooms))) {
+      // A bin was turned off since: then the question is another one.
+      if (!(await readForQuestion(mine))) return;
+    }
+    set({ rooms: rooms ?? {} });
+  }
+
+  /** The list for the question once more, when a disk was late: it may have answered by now. */
+  async function readLateDisks(mine: Asked): Promise<void> {
+    const isLate = Object.values(get().result?.drives ?? {}).some(({ kind }) => kind === "late");
+    if (asked === mine && isLate) await readForQuestion(mine);
   }
 
   /** Again only when it failed. */
@@ -281,6 +327,12 @@ export const useSimple = create<SimpleState>()((set, get) => {
     set({ result: read, isNewForAll: true, step: isDone ? "done" : homeOf(read), note: noteOfEnd() });
   }
 
+  store.subscribe(({ result }, before) => {
+    if (result === before.result || result === null) return;
+    if (result.rest !== null) void get().readRest();
+    if (result.too_large === null) void waitForDisk();
+  });
+
   return {
     view: opensAll() ? "all" : "simple",
     isAllBuilt: opensAll(),
@@ -290,7 +342,7 @@ export const useSimple = create<SimpleState>()((set, get) => {
     choice: { chosen: [], added: [] },
     result: null,
     isOld: false,
-    isUnread: false,
+    unread: null,
     isNewForAll: false,
     search: null,
     isStopping: false,
@@ -306,9 +358,9 @@ export const useSimple = create<SimpleState>()((set, get) => {
         // The names of the drives may come late, when one of them is asleep.
         const places = placesRead();
         places.catch(() => undefined);
-        let isUnread = false;
-        const reading = readResult().catch(() => {
-          isUnread = true;
+        let failure: unknown = null;
+        const reading = readResult().catch((error: unknown) => {
+          failure = error;
           return null;
         });
         const [result, clearing] = await Promise.all([reading, api.getClearing()]);
@@ -318,16 +370,16 @@ export const useSimple = create<SimpleState>()((set, get) => {
           await finishClearing(clearing.list_path);
           return;
         }
-        if (result === null && !isUnread) await places;
+        if (result === null && failure === null) await places;
         // A search of the full screen may be running, before this page was opened first.
         const isLooking = useAppStore.getState().scan.status === "running";
         set({
           result,
-          isNewForAll: isUnread || (result !== null && !result.is_older),
+          isNewForAll: failure !== null || (result !== null && !result.is_older),
           step: isLooking ? "looking" : firstStep(result),
         });
-        if (!isUnread) return;
-        void tryAgain();
+        if (failure === null) return;
+        void cannotRead(failure);
         await places;
       } catch (error) {
         set({ step: "start", note: { key: "start_failed", params: { error: textOf(error) } } });
@@ -346,26 +398,28 @@ export const useSimple = create<SimpleState>()((set, get) => {
           // The question has read the list later than this.
           if (!get().isAsking) show(now, isSearchOver);
         });
-      } catch {
+      } catch (error) {
         // The last numbers stay: there are no others.
         if (isSearchOver) set({ step: "start" });
-        void tryAgain();
+        void cannotRead(error);
       }
     },
 
     async readRest() {
       if (isReadingRest) return;
       isReadingRest = true;
-      const isWanted = () => isInPart(get().result) && !get().isAsking;
+      const isWanted = () => (get().result?.rest ?? null) !== null && !get().isAsking;
       while (isWanted()) {
         try {
           await saving;
           const { result } = get();
-          // The question waits for the disks, the others do not.
-          const part = result?.too_large === null ? "question" : "all";
-          const { found } = await api.getCleaning(result?.list_path, part);
+          const { found } = await api.getCleaning(result?.list_path, "all");
           if (get().result === result && isWanted()) show(found);
-        } catch {
+        } catch (error) {
+          if (isDamaged(error)) {
+            void cannotRead(error);
+            break;
+          }
           await wait(READ_AGAIN_MS);
         }
       }
@@ -488,41 +542,32 @@ export const useSimple = create<SimpleState>()((set, get) => {
     },
 
     ask(isAsking) {
-      looks += 1;
-      const look = looks;
+      asked = null;
       set({ isAsking, rooms: null });
-      if (isAsking) void readForQuestion(look).then((isOpen) => (isOpen ? get().lookAtBins() : undefined));
-      else void get().readRest();
-    },
-
-    async lookAtBins() {
-      looks += 1;
-      const look = looks;
-      const drives = Object.entries(get().result?.drives ?? {})
-        .filter(([, { kind, size }]) => kind === "bin" && size !== null)
-        .map(([drive]) => drive);
-      if (drives.length === 0) return set({ rooms: {} });
-      // Without an answer nobody knows, and nothing goes into these bins.
-      const rooms = await api.getBinRoom(drives).catch(() => null);
-      if (look !== looks) return;
-      if (rooms !== null && drives.some((drive) => !(drive in rooms))) {
-        // A bin was turned off since: then the question is another one.
-        if (!(await readForQuestion(look))) return;
-      }
-      set({ rooms: rooms ?? {} });
+      if (!isAsking) return void get().readRest();
+      const mine: Asked = { reading: Promise.resolve(), returns: 0 };
+      asked = mine;
+      mine.reading = readForQuestion(mine).then((isOpen) => (isOpen ? lookAtBins(mine) : undefined));
     },
 
     async followBins() {
-      follows += 1;
-      const follow = follows;
-      for (let at = 0; at < BIN_POLLS; at += 1) {
-        await get().lookAtBins();
-        const { isAsking, result, rooms } = get();
-        if (!isAsking || result === null || follow !== follows) return;
+      const mine = asked;
+      if (mine === null) return;
+      mine.returns += 1;
+      const at = mine.returns;
+      const isOver = () => asked !== mine || at !== mine.returns;
+      mine.reading = mine.reading.then(() => readLateDisks(mine));
+      for (let polls = 0; polls < BIN_POLLS; polls += 1) {
+        mine.reading = mine.reading.then(() => lookAtBins(mine));
+        await mine.reading;
+        const { result, rooms } = get();
+        if (isOver() || result === null) return;
         const { waiting, unknown } = questionOf(result, rooms ?? {});
-        if (waiting.length + unknown.length === 0) return;
+        // A disk that is late again is not asked each time: that would wake a NAS as well.
+        const isShort = [...waiting, ...unknown].some(({ drives: [drive] }) => result.drives[drive]?.kind === "bin");
+        if (!isShort) return;
         await wait(BIN_POLL_MS);
-        if (!get().isAsking || follow !== follows) return;
+        if (isOver()) return;
       }
     },
 
@@ -530,6 +575,7 @@ export const useSimple = create<SimpleState>()((set, get) => {
       const { result } = get();
       // Never on a part of the list.
       if (result === null || result.rest !== null) return;
+      asked = null;
       set({
         isAsking: false,
         isStopping: false,
@@ -562,9 +608,6 @@ export const useSimple = create<SimpleState>()((set, get) => {
   };
 });
 
-useSimple.subscribe(({ result, readRest }, before) => {
-  if (result !== before.result && isInPart(result)) void readRest();
-});
 
 /** Follow the search that the store of the app runs. Returns the way to end that. */
 export function followSearch(): () => void {
@@ -601,7 +644,7 @@ async function searchEnded(): Promise<void> {
       keptNow: [],
       tab: "examples",
       step: homeOf(found),
-      isUnread: false,
+      unread: null,
       note: null,
     });
   } catch {

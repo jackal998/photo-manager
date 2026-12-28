@@ -27,7 +27,8 @@ export interface Pair {
   unit: number | null;
 }
 
-export type BinKind = "bin" | "nas_bin" | "gone";
+/** "late": a disk of this computer that has not answered. Nothing goes there until it does. */
+export type BinKind = "bin" | "nas_bin" | "gone" | "late";
 
 export interface Drive {
   kind: BinKind;
@@ -82,7 +83,7 @@ export interface Overview {
   /** They seem to be copies, but the scan could not prove it. */
   not_proven: number;
   /** Copies that Windows would delete for good: larger than the Recycle Bin of their drive.
-   *  Null while a disk has not said how much its bin holds. The "question" always knows. */
+   *  Null while a disk has never said how much its bin holds. */
   too_large: number | null;
   other_marks: number;
   pairs: Pair[];

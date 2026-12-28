@@ -41,7 +41,9 @@ const rowsOf = (pairs: Pair[]): Row[] => {
 };
 
 /** Windows may delete for good what is in a bin longest when more goes in than fits. */
-function whatFits(pairs: Pair[], hasLimit: (drive: string) => boolean, rooms: Rooms): [Pair[], Pair[]] {
+function whatFits(pairs: Pair[], drives: Overview["drives"], rooms: Rooms): [Pair[], Pair[]] {
+  const isLate = (drive: string) => drives[drive]?.kind === "late";
+  const hasLimit = (drive: string) => drives[drive]?.kind === "bin" && drives[drive].size !== null;
   const units = new Map<string | number, Pair[]>();
   for (const pair of pairs) {
     const key = pair.unit ?? pair.copy.path;
@@ -52,7 +54,7 @@ function whatFits(pairs: Pair[], hasLimit: (drive: string) => boolean, rooms: Ro
   const later: Pair[] = [];
   for (const unit of units.values()) {
     const { drive } = unit[0];
-    left[drive] ??= hasLimit(drive) ? (rooms[drive] ?? 0) : Infinity;
+    left[drive] ??= isLate(drive) ? -1 : hasLimit(drive) ? (rooms[drive] ?? 0) : Infinity;
     const needs = unit.reduce((sum, pair) => sum + bytesOf(pair), 0);
     const isIn = needs <= left[drive];
     if (isIn) left[drive] -= needs;
@@ -62,8 +64,7 @@ function whatFits(pairs: Pair[], hasLimit: (drive: string) => boolean, rooms: Ro
 }
 
 export function questionOf({ pairs, drives }: Pick<Overview, "pairs" | "drives">, rooms: Rooms = {}): Question {
-  const hasLimit = (drive: string) => drives[drive]?.kind === "bin" && drives[drive].size !== null;
-  const [now, later] = whatFits(pairs.filter((pair) => !pair.kept), hasLimit, rooms);
+  const [now, later] = whatFits(pairs.filter((pair) => !pair.kept), drives, rooms);
   const isKnown = (row: Row) => typeof rooms[row.drives[0]] === "number";
   const kindOf = (row: Row) => drives[row.drives[0]]?.kind ?? "gone";
   const rows = rowsOf(now);

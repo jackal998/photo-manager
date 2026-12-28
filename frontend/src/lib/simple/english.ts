@@ -24,6 +24,7 @@ export const ENGLISH = {
   "web.simple.start_back": "Back to the last result",
   "web.simple.start_stopped": "Stopped. Nothing was deleted.",
   "web.simple.unread": "The last result cannot be read right now. Another program may be using it. This page tries again by itself.",
+  "web.simple.damaged": "The last result is damaged and cannot be shown. Your photos and videos are not touched by this.",
   "web.simple.disk_late": "A drive has not answered yet. Files that its Recycle Bin has no room for will stay, so the numbers may still change.",
   "web.simple.old_h": "The last result is from an older version of the app",
   "web.simple.old_p": "The app now checks more strictly what is really a copy. So that nothing is lost, one new search is needed before anything can be cleared.",

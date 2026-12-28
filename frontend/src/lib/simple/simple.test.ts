@@ -112,6 +112,14 @@ describe("the question", () => {
     });
   });
 
+  it("lets nothing go on a disk that has not answered, however small it is", () => {
+    const empty = pair("empty.jpg", { copy: file("E:\\empty.jpg", { bytes: 0 }), drive: "E:" });
+    const drives = { "D:": { kind: "bin", size: null }, "E:": { kind: "late", size: null } } as const;
+    const question = questionOf({ pairs: [pair("a.jpg"), empty], drives });
+    expect(agreed(question, new Set(["E:"]))).toMatchObject({ files: 1, forGood: 0 });
+    expect(question).toMatchObject({ mode: "bin", gone: [], unknown: [{ drives: ["E:"], files: 1 }] });
+  });
+
   it("takes a drive it knows nothing about for one without a bin", () => {
     expect(questionOf({ pairs: [on("Q:")], drives: {} }).mode).toBe("gone");
   });

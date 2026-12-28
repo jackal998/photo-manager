@@ -1,6 +1,6 @@
 // The simple way: one step at a time. All steps show the numbers of one result.
 
-import { useEffect, type KeyboardEvent } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 
 import { useSimple } from "@/store/simple";
 import { SIMPLE_VIEW } from "@/testids";
@@ -13,6 +13,7 @@ import { LookStep } from "./LookStep";
 import "./simple.css";
 import { OlderStep } from "./OlderStep";
 import { StartStep } from "./StartStep";
+import { useSimpleText } from "./useSimpleText";
 
 /** A held key must not press the next button as well. */
 function onlyOnce(event: KeyboardEvent) {
@@ -41,6 +42,23 @@ function CurrentStep({ isTextReady }: { isTextReady: boolean }) {
   return <FoundStep result={result} />;
 }
 
+const WAIT_MS = 300;
+
+/** The page has nothing to show yet. That is said only when it takes long. */
+function Wait() {
+  const { say } = useSimpleText();
+  const [isLong, setIsLong] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setIsLong(true), WAIT_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <p className="simple-wait" role="status">
+      {isLong && say("wait")}
+    </p>
+  );
+}
+
 export function SimpleView({ isTextReady = true }: { isTextReady?: boolean }) {
   const step = useSimple((s) => s.step);
   const result = useSimple((s) => s.result);
@@ -53,16 +71,19 @@ export function SimpleView({ isTextReady = true }: { isTextReady?: boolean }) {
   }, []);
   // Old numbers are not seen, but the heading can have the focus.
   return (
-    <div
-      className="simple"
-      data-testid={SIMPLE_VIEW}
-      data-step={step}
-      aria-busy={isOld}
-      style={isOld ? { opacity: 0, pointerEvents: "none" } : undefined}
-      onKeyDownCapture={onlyOnce}
-    >
-      <CurrentStep isTextReady={isTextReady} />
-      {result !== null && <ClearQuestion result={result} />}
-    </div>
+    <>
+      <div
+        className="simple"
+        data-testid={SIMPLE_VIEW}
+        data-step={step}
+        aria-busy={isOld}
+        style={isOld ? { opacity: 0, pointerEvents: "none" } : undefined}
+        onKeyDownCapture={onlyOnce}
+      >
+        <CurrentStep isTextReady={isTextReady} />
+        {result !== null && <ClearQuestion result={result} />}
+      </div>
+      {isTextReady && (isOld || step === "wait") && <Wait />}
+    </>
   );
 }
