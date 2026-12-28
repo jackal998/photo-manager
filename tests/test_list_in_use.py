@@ -95,6 +95,22 @@ def test_a_copy_waits_for_a_held_list_only_so_long(tmp_path, monkeypatch, held):
     assert {file.name for file in tmp_path.iterdir()} == before
 
 
+def test_a_new_copy_is_not_mixed_with_what_an_older_list_of_that_name_left(tmp_path):
+    """Catches: the save says that it worked, and the copy opens with the old content."""
+    path, target = _list_of_one_pair(tmp_path), tmp_path / "copy.sqlite"
+    with closing(sqlite3.connect(target)) as old:
+        old.execute("PRAGMA journal_mode = WAL")
+        old.execute("CREATE TABLE something (x)")
+        old.commit()
+        left = Path(f"{target}-wal").read_bytes()
+    target.unlink()
+    Path(f"{target}-wal").write_bytes(left)
+
+    save_manifest(path, str(target))
+
+    assert len(load_review(str(target))["groups"]) == 1
+
+
 def test_an_execute_waits_once_for_a_list_that_stays_held(tmp_path, monkeypatch):
     monkeypatch.setattr(list_file, "WAIT_SECONDS", 1)
     monkeypatch.setattr(list_file, "_WAIT_AGAIN_SECONDS", 0, raising=False)

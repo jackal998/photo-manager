@@ -286,11 +286,14 @@ describe("Execute", () => {
   });
 
   describe("right after a Skip that is not saved yet", () => {
-    async function executeAfterSkip(meanwhile: () => void, trouble: Trouble = null): Promise<void> {
+    async function executeAfterSkip(
+      meanwhile: () => void,
+      { trouble = null as Trouble, marked = ["/dup2"], skipped = ["/dup1", "/other1"] } = {}
+    ): Promise<void> {
       await open();
-      void store().setDecisions(["/dup2"], "delete");
+      void store().setDecisions(marked, "delete");
       await answerAll();
-      void store().removeFromList(["/dup1", "/other1"]);
+      void store().removeFromList(skipped);
       void store().executeDecisions();
       meanwhile();
       await settle();
@@ -314,8 +317,20 @@ describe("Execute", () => {
       expect(shown()).toBe(read(saved().view()));
     });
 
+    it("deletes nothing when the marked files are now a group of their own", async () => {
+      // The question that belongs to a whole group was not asked: there was none.
+      const marked = ["/dup2", "/other2"];
+      const regroup = () => {
+        const [first, best2] = ["/best1", "/best2"].map((path) => saved().rows.find((row) => row.path === path)!);
+        best2.group = first.group;
+      };
+      await executeAfterSkip(regroup, { marked, skipped: ["/dup1"] });
+      expect(store().execute.executeError).toBe("409 Conflict: list_changed");
+      expect(saved().deleted).toEqual([]);
+    });
+
     it("says that a change was not saved when the Skip was not", async () => {
-      await executeAfterSkip(() => {}, "refused");
+      await executeAfterSkip(() => {}, { trouble: "refused" });
       expect(store().execute.executeError).toBe("409 Conflict: marks_not_saved");
       expect(saved().deleted).toEqual([]);
     });

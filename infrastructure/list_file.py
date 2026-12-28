@@ -71,6 +71,10 @@ def copy_list(conn: sqlite3.Connection, target: str) -> None:
     part = f"{target}.{uuid.uuid4().hex}.tmp"
     try:
         _copy(conn, part)
+        # Left by an older list of that name, they would be taken for a part of the new one.
+        # SQLite removes them, too, when it makes a list.
+        for old in (f"{target}-journal", f"{target}-wal", f"{target}-shm"):
+            Path(old).unlink(missing_ok=True)
         os.replace(part, target)
     finally:
         for left in (part, f"{part}-journal", f"{part}-wal", f"{part}-shm"):

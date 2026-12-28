@@ -56,7 +56,7 @@ import { ALSO, saidOf } from "../lib/apiErrorText";
 import { bulkApplyToast } from "../lib/bulkApplyToast";
 import { unconfirmedLocks } from "../lib/confirmedLocks";
 import { frozenAsOne } from "../lib/frozenAsOne";
-import { hasSameFiles, listState } from "../lib/listState";
+import { hasSameGroups, listState } from "../lib/listState";
 import { normalizePrunePref } from "../lib/prune";
 import type { PrunePref } from "../lib/prune";
 import { chosenFiles, clipMarkOf, clipsOnSkip } from "../lib/clipsInList";
@@ -858,7 +858,7 @@ export const useAppStore = create<AppStore>()(
           const failed = failedSaves();
           await saving;
           const { groups } = get().manifest;
-          if (!hasSameFiles(groups, agreedGroups)) {
+          if (!hasSameGroups(groups, agreedGroups)) {
             const isSaved = failedSaves() === failed;
             throw new Error(isSaved ? LIST_CHANGED : "409 Conflict: marks_not_saved");
           }
