@@ -6,7 +6,7 @@ import { openRecycleBin } from "@/api/client";
 import type { TextKey } from "@/lib/simple/english";
 import { count, size } from "@/lib/simple/format";
 import { doneHeading } from "@/lib/simple/looking";
-import { totalsOf } from "@/lib/simple/numbers";
+import { bytesInBins, totalsOf } from "@/lib/simple/numbers";
 import type { Cleared, Overview, Reason } from "@/lib/simple/types";
 import { useSimple } from "@/store/simple";
 import { SIMPLE_GO_ON, SIMPLE_KEPT, SIMPLE_OPEN_BIN, SIMPLE_OTHER, SIMPLE_SIMILAR } from "@/testids";
@@ -26,6 +26,9 @@ const REASONS: Record<Reason, TextKey> = {
   interrupted: "not_11",
 };
 
+/** There is nothing to go on with after an older version. */
+const OLDER_REASONS: Record<Reason, TextKey> = { ...REASONS, away: "old_away", no_room: "old_no_room" };
+
 export function LeftBox({ result, last }: { result: Overview; last: Cleared }) {
   const { say, drive } = useSimpleText();
   const ask = useSimple((s) => s.ask);
@@ -33,7 +36,7 @@ export function LeftBox({ result, last }: { result: Overview; last: Cleared }) {
   const rows = [
     ...Object.entries(last.left).map(([reason, files]) => ({
       files: files ?? 0,
-      text: say(REASONS[reason as Reason]),
+      text: say((result.is_older ? OLDER_REASONS : REASONS)[reason as Reason]),
     })),
     ...Object.entries(last.left_drives).map(([name, files]) => ({
       files,
@@ -66,14 +69,11 @@ export function LeftBox({ result, last }: { result: Overview; last: Cleared }) {
 }
 
 /** Where the files are now. Only the Recycle Bin of this computer still needs a step. */
-export function SpaceBox({ last }: { last: Cleared }) {
+function SpaceBox({ last }: { last: Cleared }) {
   const { say, drive } = useSimpleText();
   const places = Object.entries(last.places).filter(([, place]) => place.bytes > 0);
   if (places.length === 0) return null;
-  // A bin that is too small keeps only what it holds.
-  const inBin = places
-    .filter(([, place]) => place.kind === "bin")
-    .reduce((sum, [, place]) => sum + Math.min(place.bytes, place.size ?? place.bytes), 0);
+  const inBin = bytesInBins(last);
   const others = places.filter(([, place]) => place.kind !== "bin");
   const lines = others.map(([name, place]) => (
     <p key={name}>

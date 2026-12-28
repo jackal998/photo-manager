@@ -236,7 +236,7 @@ export const useSimple = create<SimpleState>()((set, get) => {
         if (result === null) await places;
         // A search of the full screen may be running, before this page was opened first.
         const isLooking = useAppStore.getState().scan.status === "running";
-        set({ result, isNewForAll: result !== null, step: isLooking ? "looking" : firstStep(result) });
+        set({ result, isNewForAll: result !== null && !result.is_older, step: isLooking ? "looking" : firstStep(result) });
       } catch (error) {
         set({ step: "start", note: { key: "start_failed", params: { error: textOf(error) } } });
       }

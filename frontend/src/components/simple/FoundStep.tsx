@@ -190,7 +190,8 @@ export function NothingStep({ result }: { result: Overview }) {
   const otherPlaces = useSimple((s) => s.otherPlaces);
   const lookAt = useSimple((s) => s.lookAt);
   const { kept } = useMemo(() => totalsOf(result), [result]);
-  const why = result.too_large > 0 ? "none_large" : "none_p";
+  const why =
+    result.too_large > 0 ? say("none_large", { n: result.too_large }) : say("none_p", { n: result.looked_at });
   return (
     <>
       <main className="main">
@@ -205,7 +206,7 @@ export function NothingStep({ result }: { result: Overview }) {
                 <div>
                   <Heading className="hero small">{say("none_h")}</Heading>
                   <p className="lead">
-                    {kept > 0 ? say("see_keep_p", { n: kept }) : say(why, { n: result.looked_at })}
+                    {kept > 0 ? say("see_keep_p", { n: kept }) : why}
                   </p>
                 </div>
               </div>

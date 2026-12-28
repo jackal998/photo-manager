@@ -96,9 +96,11 @@ describe("opening", () => {
     api.getCleaning.mockImplementation(async (path?: string) => ({ found: path ? old : found }));
     await state().open();
     expect(state()).toMatchObject({ step: "found", result: found });
-    found = null;
-    await state().refresh();
-    expect(state()).toMatchObject({ step: "older", result: old });
+    // Both older, and no list of its own: the one that is open.
+    for (found of [older(), null]) {
+      await state().refresh();
+      expect(state()).toMatchObject({ step: "older", result: old });
+    }
   });
 
   it("goes on with a clearing that runs, as after the page was loaded again", async () => {
@@ -460,6 +462,20 @@ describe("clearing", () => {
 });
 
 describe("the full screen", () => {
+  it("is not read again when it shows the list that counts, after an older result", async () => {
+    const loadManifest = vi.fn();
+    useAppStore.setState({ loadManifest });
+    const current = overview([pair("a.jpg")], { list_path: "D:\\now.sqlite" });
+    api.getCleaning.mockImplementation(async (path?: string) => ({ found: path ? current : older() }));
+    await state().open();
+    await state().toAll();
+    useAppStore.setState((app) => ({ manifest: { ...app.manifest, path: "D:\\now.sqlite" } }));
+    state().toSimple();
+    await vi.waitFor(() => expect(state().result).toBe(current));
+    await state().toAll();
+    expect(loadManifest).not.toHaveBeenCalled();
+  });
+
   it("is not given a list by itself whose marks an older version set", async () => {
     const loadManifest = vi.fn();
     useAppStore.setState({ loadManifest });

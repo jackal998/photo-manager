@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { file, overview, pair, PLACES } from "@/lib/simple/testFixtures";
-import type { Overview } from "@/lib/simple/types";
+import type { Cleared, Overview } from "@/lib/simple/types";
 import { useSimple } from "@/store/simple";
 import {
   SIMPLE_AGAIN,
@@ -18,6 +18,7 @@ import {
   SIMPLE_NO_ROOM,
   SIMPLE_NOT_NOW,
   SIMPLE_OPEN_BIN,
+  SIMPLE_OTHER,
   SIMPLE_PAIR,
   SIMPLE_SUM,
   SIMPLE_YES,
@@ -159,6 +160,7 @@ describe("copies that are too large for the bin", () => {
   it("are not denied when nothing else can go", () => {
     show(overview([], { too_large: 1 }), { step: "nothing" });
     expect(screen.queryByText(/None of the 100 files is a certain copy/)).toBeNull();
+    expect(screen.getByText("1 copy is too large for the Recycle Bin, so it stays.")).toBeInTheDocument();
     expect(screen.getByText("1 copy that is too large")).toBeInTheDocument();
   });
 });
@@ -185,6 +187,44 @@ describe("a result of an older version", () => {
     expect(screen.getByText("The clearing was interrupted before these were done")).toBeInTheDocument();
     expect(screen.getByTestId(SIMPLE_OPEN_BIN)).toBeInTheDocument();
     expect(screen.queryByTestId(SIMPLE_GO_ON)).toBeNull();
+    expect(screen.queryByText(/A copy of each one is still there/)).toBeNull();
+    expect(screen.queryByText(/then choose “Empty Recycle Bin”/)).toBeNull();
+  });
+
+  const cleared = (places: Cleared["places"], left: Cleared["left"] = {}): Cleared =>
+    ({ files: 2, bytes: 4096, places, left, left_drives: {} });
+
+  it("warns before a bin is emptied, and says what cannot be put back", () => {
+    const last = cleared({
+      "H:": { kind: "nas_bin", size: null, bytes: 2048 },
+      "X:": { kind: "gone", size: null, bytes: 1024 },
+    });
+    show(overview([], { is_older: true, scanned, last }), { step: "older" });
+    expect(screen.getByRole("heading", { name: "Do not empty the recycle bin yet" })).toBeInTheDocument();
+    expect(screen.getByText("home (H:): 2 KB went to the recycle bin on the NAS.")).toBeInTheDocument();
+    expect(screen.getByText("Drive (X:): 1 KB was deleted for good and cannot be put back.")).toBeInTheDocument();
+    // The one on the desktop holds none of them.
+    expect(screen.queryByTestId(SIMPLE_OPEN_BIN)).toBeNull();
+  });
+
+  it("promises no way back for files that were deleted for good", () => {
+    const last = cleared({ "X:": { kind: "gone", size: null, bytes: 4096 } });
+    show(overview([], { is_older: true, scanned, last }), { step: "older" });
+    expect(screen.getByText(/checked less strictly/)).toBeInTheDocument();
+    expect(screen.queryByText(/recycle bin/i)).toBeNull();
+  });
+
+  it("gives no advice that needs a button of another page", () => {
+    show(overview([], { is_older: true, scanned, last: cleared({}, { no_room: 1, away: 2 }) }), { step: "older" });
+    expect(screen.getByText("There was no room for them in the Recycle Bin")).toBeInTheDocument();
+    expect(screen.getByText("Its drive or folder did not answer")).toBeInTheDocument();
+  });
+
+  it("leads to the places when nobody knows where it looked", () => {
+    show(overview([], { is_older: true, scanned: { folders: [], at: null } }), { step: "older" });
+    expect(screen.queryByTestId(SIMPLE_AGAIN)).toBeNull();
+    expect(screen.queryByText(/Looked through/)).toBeNull();
+    expect(screen.getByTestId(SIMPLE_OTHER)).toHaveClass("pri");
   });
 });
 

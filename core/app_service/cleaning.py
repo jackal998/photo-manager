@@ -230,9 +230,9 @@ def _files_of(pairs: list[Pair]) -> set[str]:
 def older_list(list_path: str) -> dict[str, Any] | None:
     """In place of :func:`overview`, for a list whose copies were proven by an older version: where
     that looked, and what became of its last clearing. Nothing in it can go. None when its scan
-    did not look for copies."""
+    did not look for copies, and for a list of a newer version."""
     scanned = read_scanned(list_path)
-    if read_copies(list_path) is None or scanned.get("proof") == PROOF:
+    if read_copies(list_path) is None or (scanned.get("proof") or 0) >= PROOF:
         return None
     nothing = dict.fromkeys(("alike", "unsure", "not_proven", "too_large", "other_marks"), 0)
     return {

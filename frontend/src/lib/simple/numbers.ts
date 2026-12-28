@@ -1,7 +1,7 @@
 // Every number of the simple way comes from the pairs, so that "keep this one too"
 // changes all of them at once.
 
-import { KINDS, type Kind, type Overview, type Pair } from "./types";
+import { KINDS, type Cleared, type Kind, type Overview, type Pair } from "./types";
 
 export interface Sum {
   files: number;
@@ -47,6 +47,12 @@ export function totalsOf(result: Pick<Overview, "pairs" | "looked_at" | "deleted
   const stay = Math.max(0, result.looked_at - result.deleted - all.files);
   return { ...all, videos, kept, stay, kinds };
 }
+
+/** What can still be in the Recycle Bins: one that is too small keeps only what it holds. */
+export const bytesInBins = (last: Cleared): number =>
+  Object.values(last.places)
+    .filter((place) => place.kind === "bin")
+    .reduce((sum, place) => sum + Math.min(place.bytes, place.size ?? place.bytes), 0);
 
 /** The step the app opens on. */
 export function homeOf(result: Overview | null): "start" | "older" | "found" | "nothing" | "done" {
