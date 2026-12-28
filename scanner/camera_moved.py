@@ -41,6 +41,10 @@ _DARK_EDGES_MIN = 0.75
 _DETAIL_LEVELS = 2
 _DETAIL_CELLS = 64
 
+# ``shared_detail`` compares cells of this many pixels, one by one.
+_CELL = 8
+_CELL_FIT = 0.5
+
 
 class Scene:
     """One picture, from its grey signature (:mod:`scanner.grey_store`). What a comparison
@@ -61,6 +65,10 @@ class Scene:
     @cached_property
     def edges(self) -> _Prepared:
         return _Prepared(_edges(self._picture))
+
+    @cached_property
+    def fine(self) -> np.ndarray:
+        return _edges(self._picture).astype(np.float32)
 
     @cached_property
     def has_detail(self) -> bool:
@@ -86,6 +94,41 @@ def surely_same_scene(a: Scene, b: Scene, *, dark: bool) -> bool:
         and a.has_detail and b.has_detail
         and _best(a.edges, b.edges)[0] >= (_DARK_EDGES_MIN if dark else _FAR_EDGES_MIN)
     )
+
+
+def shared_detail(a: Scene, b: Scene) -> float:
+    """How much of what there is to see is in both pictures: the share of the cells with detail
+    that look alike in both, laid over each other where the edges fit best.
+
+    :func:`fit` weighs strong edges more. The dark frame of a screen, or the bench below it,
+    then says "one scene" whatever the screen shows. Here every cell counts the same."""
+    _, down, right = _best(a.edges, b.edges)
+    (top, rows), (left, columns) = _cells_shared(down), _cells_shared(right)
+
+    def cells(picture: np.ndarray, y: int, x: int) -> tuple[np.ndarray, np.ndarray]:
+        part = picture[y:y + rows * _CELL, x:x + columns * _CELL]
+        part = part.reshape(rows, _CELL, columns, _CELL).swapaxes(1, 2).reshape(rows * columns, -1)
+        part = part - part.mean(1, keepdims=True)
+        return part, (part * part).mean(1)
+
+    here, power = cells(a.fine, top, left)
+    richest, best = power, np.zeros(len(power))
+    for dy in (-1, 0, 1):  # perspective, or a thing that moved a little
+        for dx in (-1, 0, 1):
+            there, other = cells(b.fine, top - down + dy, left - right + dx)
+            best = np.maximum(best, (here * there).mean(1) / np.sqrt(np.maximum(power * other, 1e-3)))
+            if dy == dx == 0:
+                richest = np.maximum(power, other)
+    detail = richest >= _DETAIL_LEVELS ** 2
+    return float((best[detail] >= _CELL_FIT).mean()) if detail.any() else 1.0
+
+
+def _cells_shared(shift: int) -> tuple[int, int]:
+    """``(first pixel, number of cells)`` of the shared part along one side, with a pixel to
+    spare all around."""
+    first, last = max(shift, 0) + 1, _SIDE + min(shift, 0) - 1
+    count = (last - first) // _CELL
+    return first + (last - first - count * _CELL) // 2, count
 
 
 def _edges(picture: np.ndarray) -> np.ndarray:

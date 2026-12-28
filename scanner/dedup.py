@@ -64,7 +64,7 @@ from scanner.grey_store import GREY_SIDE, GREY_SIG_BYTES, GreySig
 from scanner.hash_search import _near_dup_neighbors, far_pairs
 from scanner.thumb_store import Thumb
 from scanner.media import RAW_EXTENSIONS, is_video
-from scanner.one_scene import links_that_hold
+from scanner.one_scene import Link, links_that_hold, only_a_frame
 from scanner.other_shot import is_other_shot
 from scanner.walker import FileRecord
 
@@ -471,11 +471,13 @@ def classify(
     # union-find edges (#538 — a true transitive closure, decoupled from
     # classification so a genuine near-dup is never orphaned; #824 — plus the
     # complementary edges for exact buckets that get no dedup decision).
-    phash_edges, phash_hints, dhash_apart = _classify_phash(
+    scene, when = _scenes(records), _dates(records)
+    phash_edges, phash_hints, second_look = _classify_phash(
         records, rows, threshold, source_priority, mean_color_threshold,
         min_phash_entropy_bits, dhash_threshold, min_phash_dimension,
         min_phash_quality,
         screenshot_demotion=screenshot_demotion,
+        only_framed=lambda links, given: only_a_frame(links, given, scene, when, cancelled),
     )
 
     # Pass 3: remaining unclassified files — all sources treated equally
@@ -500,11 +502,10 @@ def classify(
     skipped_pairs = _assign_group_ids(rows, pair_edges + phash_edges)
     if burst_stacks:
         _mark_burst_stacks(rows)
-    scene = _scenes(records)
     burst_edges = _burst_edges(records) if group_bursts else []
     if burst_edges:
         whole_bursts = _whole_bursts(rows, pair_edges, burst_edges)
-        skipped_pairs = _join_shots(rows, pair_edges, burst_edges, BURST_JOIN_REASON, burst_edges, scene, cancelled)
+        skipped_pairs = _join_shots(rows, pair_edges, burst_edges, BURST_JOIN_REASON, burst_edges, scene, when, cancelled)
         if burst_stacks:
             # The whole burst, also where it is in several groups now: it keeps all its frames.
             _mark_burst_stacks(rows, whole_bursts, spare_exact=True)
@@ -512,7 +513,7 @@ def classify(
     moved_edges = _moved_edges(
         rows,
         chain(
-            ((a, b, same_scene) for a, b in dhash_apart),
+            ((a, b, same_scene) for a, b in second_look),
             _far_candidates(
                 records, rows, threshold, min_phash_entropy_bits, min_phash_dimension,
                 min_phash_quality, progress,
@@ -522,7 +523,7 @@ def classify(
         cancelled,
     )
     if moved_edges:
-        skipped_pairs = _join_shots(rows, pair_edges, moved_edges, MOVED_JOIN_REASON, burst_edges, scene, cancelled)
+        skipped_pairs = _join_shots(rows, pair_edges, moved_edges, MOVED_JOIN_REASON, burst_edges, scene, when, cancelled)
     _note_other_shots(records, rows)
     for path in skipped_pairs:
         rows[path].reason += _PAIR_SKIPPED_SUFFIX
@@ -665,7 +666,8 @@ def _classify_phash(
     min_phash_dimension: int = 128,
     min_phash_quality: float = 16.0,
     screenshot_demotion: bool = True,
-) -> tuple[list[Edge], list[Hint]]:
+    only_framed: Callable[[list[Link], list[Link]], set[Link]] = lambda links, given: set(),
+) -> tuple[list[Edge], list[Hint], list[tuple[HashResult, HashResult]]]:
     """Group by pHash; classify FORMAT_DUPLICATE and REVIEW_DUPLICATE, and
     return the pHash union-find edges — near-duplicate (#538) plus
     complementary exact-bucket (#824) — and the low-confidence hints (GROUPING
@@ -724,12 +726,14 @@ def _classify_phash(
     # Near-duplicate scan: compare all pairs with hamming distance ≤ threshold.
     # Returns the union-find edges (#538 — a true transitive closure, decoupled
     # from classification).
-    near_edges, near_hints, dhash_apart = _classify_near_duplicates(
+    given = [(a, b) for a, b, _ in exact_edges + _row_edges(rows)]
+    near_edges, near_hints, second_look = _classify_near_duplicates(
         candidates, rows, threshold, source_priority, mean_color_threshold,
         dhash_threshold,
         screenshot_demotion=screenshot_demotion,
+        only_framed=lambda links: only_framed(links, given),
     )
-    return exact_edges + near_edges, hints + near_hints, dhash_apart
+    return exact_edges + near_edges, hints + near_hints, second_look
 
 
 # Pixel-identity gate for an EXACT format duplicate (pHash 0, different bytes).
@@ -1288,7 +1292,12 @@ def _mean_color_passes(a: HashResult, b: HashResult, threshold: int) -> bool:
 # joined views that have nothing in common (a walk through a park, the sea in two years).
 # Now two groups are joined only when each part of the one fits each part of the other
 # (``_join_shots``, scanner/one_scene.py). Content groups and delete marks stay as they were.
-GROUPING_STRATEGY_VERSION = "24"
+# "25": what is around a picture is not the picture. Slides shot from one seat, or the pages
+# of one screen, had one group because of the frame they share. Pictures shot more than a
+# minute apart now need detail that agrees nearly everywhere (``only_a_frame`` for the content
+# groups, ``links_that_hold`` for the rest). A pair refused by the first is no duplicate; it
+# gets the second look of "21".
+GROUPING_STRATEGY_VERSION = "25"
 
 
 def _classify_near_duplicates(
@@ -1299,9 +1308,10 @@ def _classify_near_duplicates(
     mean_color_threshold: int = 30,
     dhash_threshold: int = 10,
     screenshot_demotion: bool = True,
-) -> tuple[list[Edge], list[Hint]]:
+    only_framed: Callable[[list[Link]], set[Link]] = lambda links: set(),
+) -> tuple[list[Edge], list[Hint], list[tuple[HashResult, HashResult]]]:
     """Flag pHash pairs with hamming distance 1–threshold as REVIEW_DUPLICATE,
-    and return their ``(edges, hints)``.
+    and return their ``(edges, hints, pairs for a second look)``.
 
     #538 — edge collection is DECOUPLED from classification. Every pair that
     passes the distance + dHash (#524) gates (and the mean-colour gate, #462,
@@ -1315,6 +1325,9 @@ def _classify_near_duplicates(
     GROUPING "10" — a ``low`` pair is a hint: it writes no row and no edge
     (Principle A). Only ``high`` pairs classify, so a hint never claims a row
     that a later high pair could have flagged.
+
+    GROUPING "25" — neither does a pair that ``only_framed`` names: too little of the two
+    pictures is alike. It gets a second look, like a pair whose dHash disagrees.
     """
     if not _IMAGEHASH_AVAILABLE:
         return [], [], []
@@ -1335,7 +1348,8 @@ def _classify_near_duplicates(
 
     edges: list[Edge] = []
     hints: list[Hint] = []
-    dhash_apart: list[tuple[HashResult, HashResult]] = []
+    second_look: list[tuple[HashResult, HashResult]] = []
+    near: list[tuple[HashResult, HashResult, int, str]] = []
     for i, (hr_a, hash_a) in enumerate(hashes):
         # hr_a may already be classified — it still serves as a comparator so
         # transitively-similar files connect into one component.
@@ -1351,7 +1365,7 @@ def _classify_near_duplicates(
             # The pair gets a second look at the end (``_moved_edges``).
             vote = _dhash_vote(hr_a, hr_b, dhash_threshold)
             if vote == "disagree":
-                dhash_apart.append((hr_a, hr_b))
+                second_look.append((hr_a, hr_b))
                 continue
             # #462 mean-colour gate, GROUPING 16: read only for the pHash-only
             # fallback (dHash unavailable). Two agreeing structures are one
@@ -1370,38 +1384,49 @@ def _classify_near_duplicates(
                 detail += f", {note}" if note is not None else ", dHash unavailable"
                 hints.append((str(hr_a.record.path), str(hr_b.record.path), detail))
                 continue
-            # #538 — record the union-find edge for EVERY surviving high pair,
-            # decoupled from the in-rows classification guard below. The edge
-            # stands even when hr_b is already classified (exactly the case the
-            # old top-of-loop guard dropped → orphan). Redundant edges are
-            # union-find no-ops.
-            edges.append((str(hr_a.record.path), str(hr_b.record.path), confidence))
-            # Classification (unchanged from pre-#538): flag the lower-priority
-            # side, but only when hr_b is still unclassified — so the
-            # REVIEW_DUPLICATE / match_confidence assignment is byte-identical.
-            if str(hr_b.record.path) in rows:
-                continue
-            ordered = sorted(
-                [hr_a, hr_b],
-                key=lambda h: (
-                    _priority(h.record.source_label, source_priority),
-                    _pixel_rank(h),  # GROUPING 17: the larger picture keeps
-                    str(h.record.path),  # deterministic on same-priority (#792)
-                ),
+            near.append((hr_a, hr_b, distance, confidence))
+
+    nearest_first = sorted(
+        (distance, *sorted((str(hr_a.record.path), str(hr_b.record.path))))
+        for hr_a, hr_b, distance, _ in near
+    )
+    framed = only_framed([(a, b) for _, a, b in nearest_first])
+    for hr_a, hr_b, distance, confidence in near:
+        if tuple(sorted((str(hr_a.record.path), str(hr_b.record.path)))) in framed:
+            second_look.append((hr_a, hr_b))
+            continue
+        # #538 — record the union-find edge for EVERY surviving high pair,
+        # decoupled from the in-rows classification guard below. The edge
+        # stands even when hr_b is already classified (exactly the case the
+        # old top-of-loop guard dropped → orphan). Redundant edges are
+        # union-find no-ops.
+        edges.append((str(hr_a.record.path), str(hr_b.record.path), confidence))
+        # Classification (unchanged from pre-#538): flag the lower-priority
+        # side, but only when hr_b is still unclassified — so the
+        # REVIEW_DUPLICATE / match_confidence assignment is byte-identical.
+        if str(hr_b.record.path) in rows:
+            continue
+        ordered = sorted(
+            [hr_a, hr_b],
+            key=lambda h: (
+                _priority(h.record.source_label, source_priority),
+                _pixel_rank(h),  # GROUPING 17: the larger picture keeps
+                str(h.record.path),  # deterministic on same-priority (#792)
+            ),
+        )
+        flagged = ordered[1]
+        flagged_key = str(flagged.record.path)
+        if flagged_key not in rows:
+            rows[flagged_key] = _make_row(
+                flagged,
+                "REVIEW_DUPLICATE",
+                duplicate_of=str(ordered[0].record.path),
+                hamming=distance,
+                reason=f"near-duplicate (hamming={distance}) of "
+                       f"{ordered[0].record.path.name}",
+                match_confidence=confidence,
             )
-            flagged = ordered[1]
-            flagged_key = str(flagged.record.path)
-            if flagged_key not in rows:
-                rows[flagged_key] = _make_row(
-                    flagged,
-                    "REVIEW_DUPLICATE",
-                    duplicate_of=str(ordered[0].record.path),
-                    hamming=distance,
-                    reason=f"near-duplicate (hamming={distance}) of "
-                           f"{ordered[0].record.path.name}",
-                    match_confidence=confidence,
-                )
-    return edges, hints, dhash_apart
+    return edges, hints, second_look
 
 
 def _edge_confidence(vote: str, note: Optional[str]) -> str:
@@ -1597,6 +1622,10 @@ def _scenes(records: list[HashResult]) -> Callable[[str], Optional[Scene]]:
     return lru_cache(maxsize=1024)(scene)  # about 60 KB a picture
 
 
+def _dates(records: list[HashResult]) -> dict[str, datetime]:
+    return {str(hr.record.path): hr.exif_date for hr in records if hr.exif_date is not None}
+
+
 _LINKS_OF_A_GROUP = 8
 
 
@@ -1651,6 +1680,7 @@ def _join_shots(
     reason: str,
     burst_edges: list[Edge],
     scene: Callable[[str], Optional[Scene]],
+    when: dict[str, datetime],
     cancelled: Callable[[], bool],
 ) -> list[str]:
     """GROUPING 20 to 22: merge the groups that ``shot_edges`` link (a burst, or a
@@ -1672,6 +1702,7 @@ def _join_shots(
         content_group,
         [(a, b) for a, b, _ in burst_edges],
         scene,
+        when,
         cancelled,
     )
     shot_edges = [(a, b, "high") for a, b in links]
