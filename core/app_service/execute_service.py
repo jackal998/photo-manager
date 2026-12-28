@@ -41,7 +41,7 @@ from core.app_service.lock_gate import (
 )
 from core.app_service.path_safety import below_by_name, is_foreign_share, is_under_roots, split_by_roots, without_foreign_shares
 from infrastructure.delete_service import GONE_FOR_GOOD, NO_BIN_HERE, DeleteService
-from infrastructure.deleted_places import AWAY, BIN, RealDrives
+from infrastructure.deleted_places import AWAY, BIN, MISSED, RealDrives
 from infrastructure.logging import write_delete_log
 from infrastructure.manifest_repository import DecisionWrite, DeleteSession, ManifestRepository
 
@@ -69,6 +69,7 @@ _IN_THE_LOG = {
     NO_BIN_HERE: "Windows has no Recycle Bin for this file: not deleted",
     PLACE_CHANGED: "its folder leads to another drive by now: not deleted",
     AWAY: "its drive did not answer: not deleted",
+    MISSED: "a file before it did not land in the Recycle Bin of its drive: not deleted",
 }
 
 
@@ -541,7 +542,8 @@ def execute_decisions(
                 if not is_gone(path):
                     raise
                 error, stopped_by = str(exc) or type(exc).__name__, exc
-            if error is not None and not is_gone(path):
+            # What Windows says of the bin counts also when nobody can look for the file any more.
+            if error is not None and error != GONE_FOR_GOOD and not is_gone(path):
                 failed[path] = error
                 continue
             success_paths.append(path)

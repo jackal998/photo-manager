@@ -280,7 +280,7 @@ describe("caution role on the execute banners", () => {
     );
     expect(linesOf(EXECUTE_RESULT_GONE)).toEqual([expect.stringMatching(/^C:\/a.jpg — .*gone for good\.$/)]);
     expect(screen.getByTestId(EXECUTE_RESULT_GONE)).not.toHaveTextContent("Press Execute again");
-    expect(screen.getByTestId(EXECUTE_RESULT_GONE)).toHaveTextContent("asks you before");
+    expect(screen.getByTestId(EXECUTE_RESULT_GONE)).toHaveTextContent("open it again");
   });
 
   it("names only the last file as the one where it stopped", () => {

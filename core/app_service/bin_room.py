@@ -16,7 +16,8 @@ from collections.abc import Collection, Iterable, Mapping
 import time
 
 from infrastructure.delete_service import NO_BIN_HERE
-from infrastructure.deleted_places import AWAY, BIN, GONE, DriveBin, bin_rooms, drive_bins
+from infrastructure.deleted_places import AWAY, BIN, GONE, MISSED, DriveBin, bin_rooms, drive_bins
+from infrastructure.to_bin import is_only_online
 
 # Why a file that was to go is still there. The windows have the words for them. Only with NO_ROOM
 # it helps to empty the Recycle Bin.
@@ -26,7 +27,7 @@ TOO_LARGE = "too_large"  # larger than the whole bin: Windows deletes it for goo
 NO_BIN = "no_bin"  # is there, or not any more, and nobody agreed to delete it for good
 PLACE_CHANGED = "place_changed"  # its folder leads to another drive since the user was asked
 # NO_BIN_HERE: Windows itself said so of this file, although its drive has a bin.
-REASONS = (NO_ROOM, ROOM_UNKNOWN, TOO_LARGE, NO_BIN, NO_BIN_HERE, AWAY, PLACE_CHANGED)
+REASONS = (NO_ROOM, ROOM_UNKNOWN, TOO_LARGE, NO_BIN, NO_BIN_HERE, AWAY, MISSED, PLACE_CHANGED)
 
 # Asking Windows takes longer the more a bin holds, so it gets at most this part of the time.
 _LOOK_EVERY_S = 5.0
@@ -132,7 +133,9 @@ class AgreedBins:
         # Of a drive with a bin nobody was asked: not the answer of our page.
         self._for_good = frozenset(drive for drive in for_good if self._kinds.get(drive) == GONE)
         self._has_room: set[str] = set()
-        self._over = {drive: AWAY for drive, found in (*others.items(), *bins.items()) if found.kind == AWAY}
+        self._over = {
+            drive: found.kind for drive, found in (*others.items(), *bins.items()) if found.kind in (AWAY, MISSED)
+        }
         self._misses: Counter[str] = Counter()
 
     def kind_of(self, drive: str) -> str:
@@ -198,8 +201,19 @@ class AgreedBins:
             found = self._bin_now(drive)  # last: the look above can take long
             if found.kind == GONE:
                 self._over[drive] = NO_BIN
+            elif found.kind == MISSED:  # in another list, meanwhile
+                self._over[drive] = MISSED
             if drive in self._over:
                 return self._over[drive]
             if found.holds is not None and together[path] > found.holds:
                 return TOO_LARGE
+            if found.kind == BIN and any(map(_stays_online, together)):  # or the photo goes, and its clip stays
+                return NO_BIN_HERE
         return None if has_room else self.room.why_not(drive)
+
+
+def _stays_online(path: str) -> bool:
+    try:
+        return is_only_online(path)
+    except OSError:  # it went already, or its own delete will tell
+        return False

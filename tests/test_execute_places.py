@@ -763,15 +763,38 @@ def test_the_first_file_that_misses_the_bin_is_the_last_that_goes(drives, monkey
         raise GoneForGood(None, "not in the bin", path)
 
     monkeypatch.setattr(delete_service, "send2trash", miss)
-    monkeypatch.setattr(deleted_places, "_MISSED", set())
+    monkeypatch.setattr(deleted_places, "_have_missed", set())
     answer = execute_decisions(drives.path, allowed_roots=[str(drives.folder)])
     assert [Path(path).name for path in answer["gone_with_error"]] == ["1.jpg"]
     assert (answer["success_paths"], answer["stopped"]) == (answer["gone_with_error"], True)
     assert drives.on_disk() == {"D/kept.jpg", "D/2.jpg", "D/3.jpg"}
     assert Path(answer["past_bin"]).name == "1.jpg"
     asked = drives.asked()["D"]
-    assert (asked["files"], asked["kind"]) == (2, "gone"), "the next time the user is asked first"
-    assert drives.execute() == {"D/2.jpg": "no_bin", "D/3.jpg": "no_bin"}
+    assert (asked["files"], asked["kind"]) == (2, "missed")
+    assert drives.execute(for_good=["D"]) == {"D/2.jpg": "missed", "D/3.jpg": "missed"}
+
+
+def test_a_file_that_missed_the_bin_ends_it_also_when_its_folder_is_gone_with_it(drives, monkeypatch):
+    """Catches: nobody can look for the file, so it is called a failed delete and the next one goes."""
+    drives.write("D/a/1.jpg", "D/b/2.jpg")
+
+    def miss(path):
+        shutil.rmtree(Path(path).parent)
+        raise GoneForGood(None, "not in the bin", path)
+
+    monkeypatch.setattr(delete_service, "send2trash", miss)
+    monkeypatch.setattr(deleted_places, "_have_missed", set())
+    answer = execute_decisions(drives.path, allowed_roots=[str(drives.folder)])
+    assert Path(answer["past_bin"]).name == "1.jpg" and answer["stopped"]
+    assert drives.on_disk() == {"D/kept.jpg", "b/2.jpg"}
+
+
+def test_a_photo_stays_when_its_clip_is_only_online(drives, monkeypatch):
+    """Catches: the photo goes, and then Windows is not asked to delete the clip, so it stays alone."""
+    drives.write("D/live.jpg", "D/live.mov", "D/other.jpg")
+    monkeypatch.setattr(bin_room, "is_only_online", lambda path: path.endswith(".mov"))
+    assert drives.execute() == {"D/live.jpg": "no_bin_here", "D/live.mov": "clip_photo_not_deleted"}
+    assert drives.on_disk() == {"D/kept.jpg", "D/live.jpg", "D/live.mov"}
 
 
 def test_a_yes_for_a_drive_that_has_a_bin_does_not_count(drives, monkeypatch):

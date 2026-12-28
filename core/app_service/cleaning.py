@@ -39,6 +39,7 @@ from infrastructure.deleted_places import (
     AWAY,
     BIN,
     GONE,
+    MISSED,
     DriveBin,
     RealDrives,
     bin_has_missed,
@@ -502,7 +503,7 @@ class _Clearing:
             or len(self._going) != self._progress.total
             or used.keys() & left
             or any(self._bins[drive].kind == GONE for drive in used.keys() - for_good)
-            or any(self._bins[drive].kind == AWAY for drive in used)
+            or any(self._bins[drive].kind in (AWAY, MISSED) for drive in used)
             or is_parted
         ):
             raise ValueError(LIST_CHANGED)
@@ -679,7 +680,7 @@ class _Clearing:
         # its drive.
         left_drives = self._left_drives()
         for drive in list(left_drives):
-            if reason := {BIN: self._agreed.room.why_not(drive), AWAY: AWAY}.get(self._bins[drive].kind):
+            if reason := {BIN: self._agreed.room.why_not(drive), AWAY: AWAY, MISSED: MISSED}.get(self._bins[drive].kind):
                 left[reason] += left_drives.pop(drive)
         places = {one_name(drive): dict(place) for drive, place in self._before.get("places", {}).items()}
         for drive in {self._drives[path] for path in self._going}:

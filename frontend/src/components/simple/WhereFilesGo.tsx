@@ -10,10 +10,10 @@ import "./simple.css";
 import { useSimpleText } from "./useSimpleText";
 
 /** What has to wait, why, and the one thing the user can do about it. */
-function Waiting({ rows, why }: { rows: Row[]; why: "room" | "unsaid" | "large" | "away" }) {
+function Waiting({ rows, why }: { rows: Row[]; why: "room" | "unsaid" | "large" | "away" | "missed" }) {
   const { say, drives } = useSimpleText();
   return (
-    <div className="nb" data-testid={why === "away" ? SIMPLE_AWAY : SIMPLE_NO_ROOM}>
+    <div className="nb" data-testid={why === "away" || why === "missed" ? SIMPLE_AWAY : SIMPLE_NO_ROOM}>
       <Glyph name="info" size={22} />
       <div className="flex flex-col" style={{ gap: 6 }}>
         <b className="text-[15px]">
@@ -44,7 +44,7 @@ interface WhereFilesGoProps {
 
 export function WhereFilesGo({ question, ticked, onTick }: WhereFilesGoProps) {
   const { say, drives } = useSimpleText();
-  const { mode, waiting, unknown, large, away } = question;
+  const { mode, waiting, unknown, large, away, missed } = question;
   const inAll = { size: size(question.bytes) };
 
   const row = (row: Row, glyph: "bin" | "nas", about: string) => (
@@ -117,6 +117,7 @@ export function WhereFilesGo({ question, ticked, onTick }: WhereFilesGoProps) {
       {unknown.length > 0 && <Waiting rows={unknown} why="unsaid" />}
       {large.length > 0 && <Waiting rows={large} why="large" />}
       {away.length > 0 && <Waiting rows={away} why="away" />}
+      {missed.length > 0 && <Waiting rows={missed} why="missed" />}
     </>
   );
 }

@@ -771,7 +771,7 @@ def test_the_clearing_stops_at_a_file_that_misses_the_bin_and_leaves_one_that_wo
         shutil.move(path, bin_folder)
 
     monkeypatch.setattr(delete_service, "send2trash", trash)
-    monkeypatch.setattr(deleted_places, "_MISSED", set())
+    monkeypatch.setattr(deleted_places, "_have_missed", set())
     with pytest.raises(OSError, match=r"^gone_for_good:.*d\.jpg$"):
         shelf.clear()
     assert shelf.on_disk() == {"a.jpg", "b.jpg", "e.jpg"}
@@ -780,6 +780,10 @@ def test_the_clearing_stops_at_a_file_that_misses_the_bin_and_leaves_one_that_wo
     assert Path(last["past_bin"]).name == "d.jpg"
     [place] = last["places"].values()
     assert place["bytes"] * 2 == last["bytes"], "only c.jpg is in the bin"
+    # The next one needs no better luck: the bin of this drive is not used again.
+    with pytest.raises(ValueError, match="list_changed"):
+        shelf.clear()
+    assert shelf.on_disk() == {"a.jpg", "b.jpg", "e.jpg"}
 
 
 def test_only_where_the_user_said_yes_or_the_nas_keeps_it_may_windows_go_past_its_bin(make, monkeypatch):

@@ -66,9 +66,12 @@ describe("the question", () => {
     expect(screen.getByTestId(SIMPLE_YES)).toBeDisabled();
   });
 
-  it("names the files on a drive that does not answer, with nothing to tick", () => {
-    show(overview([onStick], { drives: { "X:": { kind: "away", size: null } } }), { step: "found", isAsking: true, rooms: {} });
-    expect(screen.getByTestId(SIMPLE_AWAY)).toHaveTextContent("1 file is on a drive that does not answer");
+  it.each([
+    ["away", "1 file is on a drive that does not answer"],
+    ["missed", "1 file is on a drive whose Recycle Bin did not take a file"],
+  ] as const)("names the files on a drive where nothing can go, with nothing to tick: %s", (kind, words) => {
+    show(overview([onStick], { drives: { "X:": { kind, size: null } } }), { step: "found", isAsking: true, rooms: {} });
+    expect(screen.getByTestId(SIMPLE_AWAY)).toHaveTextContent(words);
     expect(screen.queryByTestId(SIMPLE_GONE_TICK)).toBeNull();
     expect(screen.getByTestId(SIMPLE_YES)).toBeDisabled();
   });

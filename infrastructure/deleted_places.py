@@ -25,6 +25,7 @@ BIN = "bin"
 NAS_BIN = "nas_bin"
 GONE = "gone"
 AWAY = "away"  # nobody could look: it does not answer
+MISSED = "missed"  # has a bin, but a file did not land in it: see bin_has_missed
 
 # The recycle folder of a share on a Synology NAS.
 _NAS_BIN_FOLDER = "#recycle"
@@ -154,7 +155,7 @@ class RealDrives:
         """Not on a network drive: each look costs time there, and Windows does not follow a link
         that lies on a share."""
         kind = self.bins[drive].kind
-        return kind == BIN or (kind == GONE and (sys.platform != "win32" or drive_type(drive) in _DRIVES_HERE))
+        return kind in (BIN, MISSED) or (kind == GONE and (sys.platform != "win32" or drive_type(drive) in _DRIVES_HERE))
 
 
 def _leads_elsewhere(folder: str) -> bool:
@@ -222,19 +223,19 @@ def drive_bins(drives: list[str]) -> dict[str, DriveBin]:
     when the user would agree to it, because nobody can tell him what becomes of it."""
     found = ask_all(drive_bin, drives, lambda drive: DriveBin(AWAY))
     return {
-        drive: DriveBin(GONE) if one.kind == BIN and drive in _MISSED else one
+        drive: DriveBin(MISSED) if one.kind == BIN and drive in _have_missed else one
         for drive, one in zip(drives, found, strict=True)
     }
 
 
 # Drives with a bin that a file did not land in, although it should have.
-_MISSED: set[str] = set()
+_have_missed: set[str] = set()
 
 
 def bin_has_missed(drive: str) -> None:
-    """From now on nothing goes there before the user agrees that it may be gone for good. What
-    the app knows of this bin is wrong, and it cannot find out why. Forgotten with the app."""
-    _MISSED.add(drive)
+    """From now on nothing goes there, also not with a yes of the user: what the app knows of this
+    bin is wrong, so it cannot tell him what becomes of his files. Forgotten with the app."""
+    _have_missed.add(drive)
 
 
 def bin_rooms(drives: list[str]) -> dict[str, int | None]:

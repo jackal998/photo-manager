@@ -46,6 +46,7 @@ const KEPT: readonly string[] = [
   "no_bin",
   "no_bin_here",
   "away",
+  "missed",
   "place_changed",
   "locked_meanwhile",
   "handled_meanwhile",
@@ -103,6 +104,11 @@ function reasonText(reason: string, t: ReturnType<typeof useT>): string {
       return t(
         "web.execute_dialog.reason.no_bin_here",
         "Windows cannot put this file into the Recycle Bin and would have deleted it for good. Its path may be too long, or it may only be online (OneDrive): move it to a folder with a shorter path, or download it first."
+      );
+    case "missed":
+      return t(
+        "web.execute_dialog.reason.missed",
+        "A file before it did not land in the Recycle Bin of this drive. Look whether that Recycle Bin is large enough, then close the app and open it again."
       );
     case "away":
       return t(
@@ -203,7 +209,7 @@ export function ExecuteResultSummary({
                   )
                 : t(
                     "web.execute_dialog.gone_past_bin_stopped",
-                    "The app stopped there and deleted nothing more. The Recycle Bin of this drive does not work as it should. Until you close the app, it asks you before it deletes anything on this drive for good."
+                    "The app stopped there and deletes nothing more on this drive. Look whether its Recycle Bin is large enough, then close the app and open it again."
                   )}
             </p>
           )}

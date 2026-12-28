@@ -21,6 +21,7 @@ const REASONS: Record<Reason, TextKey> = {
   decided: "not_7",
   no_record: "not_8",
   away: "not_9",
+  missed: "not_17",
   no_room: "not_10",
   interrupted: "not_11",
   no_bin: "not_12",

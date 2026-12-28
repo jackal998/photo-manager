@@ -27,8 +27,10 @@ export interface Pair {
   unit: number | null;
 }
 
-/** "away": the drive does not answer. Nothing there can go, and nothing went. */
-export type BinKind = "bin" | "nas_bin" | "gone" | "away";
+/** Nothing can go there: "away", the drive does not answer; "missed", a file did not land in its
+ *  Recycle Bin, and that is so until the app is closed. */
+export type StuckKind = "away" | "missed";
+export type BinKind = "bin" | "nas_bin" | "gone" | StuckKind;
 
 export interface Drive {
   kind: BinKind;
@@ -43,6 +45,7 @@ export type Reason =
   | "not_allowed"
   | "decided"
   | "away"
+  | "missed"
   | "no_record"
   | "no_room"
   | "room_unknown"

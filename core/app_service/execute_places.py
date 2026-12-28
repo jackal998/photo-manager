@@ -9,7 +9,7 @@ from typing import Any, Protocol
 
 from core.app_service.bin_room import NO_BIN, NO_ROOM, PLACE_CHANGED, ROOM_UNKNOWN, TOO_LARGE, AgreedBins
 from core.app_service.live_clips import ClipsOfExecute
-from infrastructure.deleted_places import AWAY, GONE, RealDrives, bin_has_missed
+from infrastructure.deleted_places import AWAY, GONE, MISSED, RealDrives, bin_has_missed
 
 
 class Places(Protocol):
@@ -60,8 +60,8 @@ class PlacesOfExecute:
         # What stays from the start. The rest goes, unless something changes meanwhile.
         self.staying = self._without_room(size_of)
         for path, drive in self._drives.items():
-            if self._bins[drive].kind == AWAY:
-                self.staying[path] = AWAY
+            if self._bins[drive].kind in (AWAY, MISSED):
+                self.staying[path] = self._bins[drive].kind
             elif self._bins[drive].kind == GONE and drive not in for_good:
                 self.staying[path] = NO_BIN
 
