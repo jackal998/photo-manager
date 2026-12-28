@@ -103,6 +103,9 @@ describe("the search", () => {
       auto_select_enabled: true,
       auto_select_aggressive_delete: true,
     });
+    // Catches: a rule switched off in the full window changed what this page calls a copy.
+    expect(request.auto_select_confirm_below).toBe("high");
+    expect(request.auto_select_rules).toEqual({});
   });
 
   it("opens the new result", async () => {

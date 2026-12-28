@@ -255,6 +255,44 @@ def test_a_list_whose_scan_did_not_look_for_copies_offers_nothing(tmp_path):
     assert cleaning.overview(str(tmp_path / "old.sqlite")) is None
 
 
+def test_the_numbers_of_a_large_list_take_no_longer_than_finding_its_pairs(tmp_path):
+    """Catches: with 12,000 copies the page came after 13 seconds instead of 1.3, because a step
+    for each file went through all copies."""
+    names = [(str(tmp_path / f"{at}.jpg"), str(tmp_path / f"{at} (1).jpg")) for at in range(10_000)]
+    rows = [
+        ManifestRow(source_path=path, source_label="s", action="EXACT" if path == copy else "", source_hash=stays,
+                    phash=None, hamming_distance=None, duplicate_of=None, reason="", group_id=stays,
+                    file_size_bytes=1, score=0.5)
+        for stays, copy in names for path in (stays, copy)
+    ]
+    out = tmp_path / "list.sqlite"
+    write_manifest(rows, out, keepers=set(), non_keepers_for_delete={copy for _, copy in names},
+                   copies=[Copy(copy, stays, SAME_FILE) for stays, copy in names], folders=[str(tmp_path)])
+
+    def seconds(read) -> float:
+        started = time.perf_counter()
+        read(str(out))
+        return time.perf_counter() - started
+
+    assert len(cleaning.overview(str(out))["pairs"]) == 10_000
+    assert min(seconds(cleaning.overview) for _ in range(2)) < 4 * min(seconds(cleaning.find) for _ in range(2))
+
+
+def test_a_list_from_a_scan_that_asked_for_less_proof_needs_a_new_search(tmp_path, monkeypatch):
+    """Catches: a copy with 5 stars of its own went, because the list was written before ratings
+    counted."""
+    _photo(tmp_path / "a.jpg", 1)
+    shutil.copy(tmp_path / "a.jpg", tmp_path / "b.jpg")
+    with monkeypatch.context() as earlier:
+        earlier.setattr(copies_facts, "PROOF", None)
+        out = _simple_scan(tmp_path)
+    assert cleaning.overview(out) is None
+    with pytest.raises(ValueError, match="list_changed"):
+        cleaning.clear(out, [str(tmp_path)], cleaning.Progress(out, 1), [str(tmp_path / "b.jpg")], ())
+    assert {path.name for path in tmp_path.glob("*.jpg")} == {"a.jpg", "b.jpg"}
+    assert len(cleaning.find(_simple_scan(tmp_path))[0]) == 1
+
+
 def test_a_scan_without_delete_marks_did_not_look_for_copies(tmp_path):
     _photo(tmp_path / "a.jpg", 1)
     shutil.copy(tmp_path / "a.jpg", tmp_path / "b.jpg")
@@ -263,20 +301,32 @@ def test_a_scan_without_delete_marks_did_not_look_for_copies(tmp_path):
     assert cleaning.overview(str(out)) is None
 
 
-def test_a_group_the_user_decided_offers_no_suggestion(make):
-    shelf = make({"small.jpg": ("a.jpg", SMALLER)}, suggested=("small.jpg",))
-    _keep_group(shelf, "small.jpg")
+@pytest.mark.parametrize("why", [SMALLER, SAME_PHOTO], ids=["a smaller version", "every pixel is equal"])
+def test_a_copy_that_is_not_proven_stays_and_is_named(make, why):
+    """Catches: a photo with a small difference goes, and nobody was asked about it."""
+    shelf = make({"b.jpg": ("a.jpg", SAME_FILE), "seems.jpg": ("a.jpg", why)}, suggested=("seems.jpg",))
+    assert shelf.going() == {"b.jpg": ("a.jpg", SAME_FILE)}
+    result = cleaning.overview(shelf.list)
+    assert (result["not_proven"], result["alike"], result["unsure"]) == (1, 0, 0)
+    set_decisions(shelf.list, {shelf.full("seems.jpg"): "delete"})  # "Keep best" in the full window
+    assert shelf.going() == {"b.jpg": ("a.jpg", SAME_FILE)}
+    result = cleaning.overview(shelf.list)
+    assert (result["not_proven"], result["alike"], result["other_marks"]) == (0, 0, 1)
+    shelf.clear()
+    assert shelf.on_disk() == {"a.jpg", "seems.jpg"}
+
+
+def test_a_copy_goes_only_for_a_file_that_is_proven_to_be_the_same(make):
+    """``b`` only seems to be ``a``. So ``c`` may go for ``b`` while that stays, never for ``a``."""
+    shelf = make({"c.jpg": ("b.jpg", SAME_FILE), "b.jpg": ("a.jpg", SMALLER)}, suggested=("b.jpg",))
+    assert shelf.going() == {"c.jpg": ("b.jpg", SAME_FILE)}
+    set_decisions(shelf.list, {shelf.full("b.jpg"): "delete"})
     assert shelf.going() == {}
 
 
-def test_a_suggested_smaller_copy_is_offered_with_the_marked_ones(make):
-    shelf = make({"b.jpg": ("a.jpg", SAME_FILE), "small.jpg": ("a.jpg", SMALLER)}, suggested=("small.jpg",))
-    assert shelf.going() == {"b.jpg": ("a.jpg", SAME_FILE), "small.jpg": ("a.jpg", SMALLER)}
-
-
-def test_the_copy_of_a_smaller_copy_shows_the_file_that_really_stays(make):
-    shelf = make({"c.jpg": ("b.jpg", SAME_FILE), "b.jpg": ("a.jpg", SMALLER)}, suggested=("b.jpg",))
-    assert shelf.going() == {"c.jpg": ("a.jpg", SMALLER), "b.jpg": ("a.jpg", SMALLER)}
+def test_the_copy_of_a_copy_shows_the_file_that_really_stays(make):
+    shelf = make({"c.jpg": ("b.jpg", SAME_FILE), "b.jpg": ("a.jpg", SAME_PHOTO)})
+    assert shelf.going() == {"c.jpg": ("a.jpg", SAME_PHOTO), "b.jpg": ("a.jpg", SAME_PHOTO)}
 
 
 @pytest.mark.parametrize("change", [
@@ -376,7 +426,7 @@ def test_a_clip_stays_with_a_photo_that_was_refused(make):
 
 
 def test_a_clip_of_two_photos_stays_with_the_one_that_was_kept(make):
-    shelf = make({**LIVE, "two/live 2.jpg": ("one/live.jpg", SMALLER)})
+    shelf = make({**LIVE, "two/live 2.jpg": ("one/live.jpg", SAME_PHOTO)})
     cleaning.keep_too(shelf.list, shelf.full("two/live 2.jpg"), True)
     assert set(shelf.going()) == {"two/live.jpg"}
 
@@ -395,11 +445,11 @@ def test_a_file_too_large_for_the_bin_is_not_offered(make, monkeypatch):
 
 
 def test_clearing_moves_the_copies_to_the_bin(make, bin_folder):
-    shelf = make({"b.jpg": ("a.jpg", SAME_FILE), "small.jpg": ("a.jpg", SMALLER)}, suggested=("small.jpg",))
+    shelf = make({"b.jpg": ("a.jpg", SAME_FILE), "c.jpg": ("a.jpg", SAME_PHOTO)})
     last = shelf.clear()
     assert shelf.on_disk() == {"a.jpg"}
-    assert {p.name for p in bin_folder.iterdir()} == {"b.jpg", "small.jpg"}
-    assert (last["files"], last["bytes"], last["left"]) == (2, 140, {})
+    assert {p.name for p in bin_folder.iterdir()} == {"b.jpg", "c.jpg"}
+    assert (last["files"], last["bytes"], last["left"]) == (2, 100, {})
     assert shelf.going() == {}
 
 
@@ -508,22 +558,11 @@ def test_nothing_goes_outside_the_folders_of_the_list(make):
     assert shelf.on_disk() == {"a.jpg", "b.jpg"}
 
 
-def test_a_stopped_clearing_leaves_no_mark_that_nobody_set(make):
-    """Execute in the full window would act on it."""
-    shelf = make({f"{n}.jpg": ("a.jpg", SMALLER) for n in range(3)}, suggested=("0.jpg", "1.jpg", "2.jpg"))
-    progress = cleaning.Progress(shelf.list, 3)
-    shelf.clear(progress=progress, look=lambda pair: progress.stop.set())
-    assert set(shelf.marks().values()) == {""}
-    shelf.execute()
-    assert len(shelf.on_disk()) == 3
-
-
 def _keep_group(shelf, name):
     with sqlite3.connect(shelf.list) as conn:
         conn.execute("UPDATE migration_manifest SET group_handled = 1, user_decision = ''")
 
 
-@pytest.mark.parametrize("suggested", [(), ("y.jpg",)], ids=["marked by the scan", "suggested"])
 @pytest.mark.parametrize("say", [
     pytest.param(lambda s, name: set_decisions(s.list, {s.full(name): "ignore"}), id="skip"),
     pytest.param(lambda s, name: set_locks(s.list, {s.full(name): True}), id="lock"),
@@ -531,8 +570,8 @@ def _keep_group(shelf, name):
     pytest.param(_keep_group, id="keep all"),
 ])
 @pytest.mark.parametrize("has_two_rounds", [False, True])
-def test_what_the_user_says_during_the_clearing_counts(make, monkeypatch, suggested, say, has_two_rounds):
-    shelf = make({"b.jpg": ("a.jpg", SAME_FILE), "y.jpg": ("a.jpg", SMALLER)}, suggested=suggested)
+def test_what_the_user_says_during_the_clearing_counts(make, monkeypatch, say, has_two_rounds):
+    shelf = make({"b.jpg": ("a.jpg", SAME_FILE), "y.jpg": ("a.jpg", SAME_PHOTO)})
     if has_two_rounds:
         monkeypatch.setattr(cleaning, "drive_of", lambda path: Path(path).name[0])
         monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(GONE if drive == "y" else BIN))
@@ -612,7 +651,7 @@ def test_a_new_scan_during_the_clearing_ends_it(make):
     def look(pair):
         with sqlite3.connect(shelf.list) as conn:  # the file of a new scan has no such note
             conn.execute("DELETE FROM list_settings WHERE key = 'cleared'")
-            conn.execute("UPDATE list_settings SET value = '{\"folders\": [], \"at\": \"later\"}' WHERE key = 'scanned'")
+            conn.execute("UPDATE list_settings SET value = '{\"folders\": [], \"at\": \"later\", \"proof\": 1}' WHERE key = 'scanned'")
         return None
 
     with pytest.raises(ValueError, match="list_changed"):
@@ -628,7 +667,7 @@ def test_a_new_scan_while_windows_is_asked_gets_no_note_of_the_old_clearing(make
     def scan_meanwhile(drives):
         shelf.write(set())
         with sqlite3.connect(shelf.list) as conn:
-            conn.execute("UPDATE list_settings SET value = '{\"folders\": [], \"at\": \"later\"}' WHERE key = 'scanned'")
+            conn.execute("UPDATE list_settings SET value = '{\"folders\": [], \"at\": \"later\", \"proof\": 1}' WHERE key = 'scanned'")
         return dict.fromkeys(drives, 1000)
 
     monkeypatch.setattr(bin_room, "bin_rooms", scan_meanwhile)
@@ -731,7 +770,7 @@ def test_two_photos_that_share_a_clip_go_only_together(make, small_bin, monkeypa
     """Catches: the clip fits with the first photo and goes, and the second one stays without it."""
     shelf = make({
         "two/live.jpg": ("one/live.jpg", SAME_FILE), "two/live.mov": ("one/live.mov", SAME_FILE),
-        "two/live2.jpg": ("one/live.jpg", SMALLER), "b.jpg": ("a.jpg", SAME_FILE),
+        "two/live2.jpg": ("one/live.jpg", SAME_PHOTO), "b.jpg": ("a.jpg", SAME_FILE),
     })
     monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(BIN, 1000))
     units = {Path(pair["copy"]["path"]).name: pair["unit"] for pair in cleaning.overview(shelf.list)["pairs"]}

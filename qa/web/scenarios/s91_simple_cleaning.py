@@ -3,15 +3,17 @@
 WEB-ONLY. What only a live run settles: a real scan writes down which file each copy was
 compared with, the window shows exactly those, and only those go (R-CLEAN rules).
 
-Fixture: qa/web/_simple_photos.py — 9 copies of three kinds, and two photos of one place.
+Fixture: qa/web/_simple_photos.py — 7 copies of two kinds, 3 smaller versions of photos, and two photos
+of one place.
 
   1. The app opens on the simple way. One button searches the ticked folder.
-  2. The result names 9 files; nothing is deleted, and the look-alikes stay.
-  3. "Keep this one too" on one pair: every number says 8, the pair stays in its place.
+  2. The result names the 7 copies; nothing is deleted. The look-alikes stay, and so do the
+     smaller versions: that they are copies is not proven.
+  3. "Keep this one too" on one pair: every number says 5, the pair stays in its place.
   4. The question says Recycle Bin; "Not now" has the focus and changes nothing.
      With a full bin (the numbers of the bin are made up in the browser) it cannot be
      answered with yes; back from the emptied bin it can.
-  5. After the yes, exactly the 8 shown files are gone, the kept copy is not.
+  5. After the yes, exactly the 5 shown files are gone, the kept copy is not.
   6. The page loaded again opens on that result. "All tools" shows the same list, and the
      way back leads here again.
   7. The list is put back to how it is when the app is killed in the middle of that clearing
@@ -30,7 +32,7 @@ from playwright.sync_api import Page, Route, expect
 
 from infrastructure.copies_facts import read_cleared, write_cleared
 from qa.web._pw import PWContext
-from qa.web._simple_photos import COPIES, write_photos
+from qa.web._simple_photos import COPIES, SMALLER, write_photos
 from qa.web.testid_constants import (
     MAIN_STATUS_BAR,
     MENU_SIMPLE,
@@ -74,7 +76,7 @@ def _expect_step(page: Page, step: str, timeout: float = 10_000) -> None:
 
 
 def _going(page: Page) -> set[str]:
-    """The files that would go, from both pages of examples."""
+    """The files that would go, from all pages of examples."""
     paths: set[str] = set()
     while True:
         for card in page.get_by_test_id(SIMPLE_PAIR).all():
@@ -151,9 +153,10 @@ def run(*, base_url: str) -> None:
             page.goto(_SIMPLE)
             page.get_by_test_id(SIMPLE_START).click()
             _expect_step(page, "found", timeout=60_000)
-            expect(page.get_by_test_id(SIMPLE_KIND)).to_have_count(3)
+            expect(page.get_by_test_id(SIMPLE_KIND)).to_have_count(2)
             expect(page.get_by_test_id(SIMPLE_CLEAR)).to_contain_text(f"{COPIES} files")
             expect(page.get_by_text("2 photos that look alike")).to_be_visible()
+            expect(page.get_by_text(f"{SMALLER} photos that seem to be copies")).to_be_visible()
 
             going = _look(page)
             _ask_with_a_full_bin(ctx)
@@ -170,6 +173,7 @@ def run(*, base_url: str) -> None:
             gone = before - {str(path) for path in photos.rglob("*.jpg")}
             print(f"probe_status: s91 {len(gone)} files gone, {len(going)} were shown")
             assert gone == going, f"other files are gone than shown: {gone ^ going}"
+            assert not any(Path(path).name.startswith("sent_") for path in gone), "a smaller version is gone"
             expect(page.get_by_test_id(SIMPLE_OPEN_BIN)).to_be_visible()
 
             page.reload()

@@ -6,17 +6,15 @@ import { KINDS, type Kind, type Pair } from "./types";
 export const KIND_TEXTS: Record<Kind, { name: TextKey; about: TextKey }> = {
   same_file: { name: "k1", about: "k1_d" },
   same_photo: { name: "k2", about: "k2_d" },
-  smaller: { name: "k3", about: "k3_d" },
 };
 
 export const REASONS: Record<Kind, TextKey> = {
   same_file: "see_r1",
   same_photo: "see_r2",
-  smaller: "see_r3",
 };
 
 export const PAGE = 6;
-const OF_EACH_KIND = 2;
+const OF_EACH_KIND = 3;
 
 /** The same text gives the same numbers: "Previous" must show the same examples again. */
 function randomFrom(text: string): () => number {
@@ -41,7 +39,7 @@ function shuffled<T>(items: readonly T[], random: () => number): T[] {
   return mixed;
 }
 
-/** Pages of 6, two of each kind; when a kind runs out, the others fill up. `seed` is the
+/** Pages of 6, three of each kind; when a kind runs out, the others fill up. `seed` is the
  * moment of the search. */
 export function examples(pairs: readonly Pair[], seed: string): Pair[] {
   const random = randomFrom(seed);
@@ -69,20 +67,8 @@ export function examples(pairs: readonly Pair[], seed: string): Pair[] {
   return order;
 }
 
-const pixels = (file: Pair["copy"]): number => (file.width ?? 0) * (file.height ?? 0);
-
-function shrinkOf(pair: Pair): number {
-  const small = pixels(pair.copy);
-  return small === 0 ? 0 : pixels(pair.stays) / small;
-}
-
 const BY_PATH = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
-/** Smaller copies: the largest difference first. The others by folder and name. */
-export function ofKind(pairs: readonly Pair[], kind: Kind): Pair[] {
-  const some = pairs.filter((pair) => pair.why === kind);
-  const byPath = (a: Pair, b: Pair) => BY_PATH.compare(a.copy.path, b.copy.path);
-  return kind === "smaller"
-    ? some.sort((a, b) => shrinkOf(b) - shrinkOf(a) || byPath(a, b))
-    : some.sort(byPath);
-}
+/** By folder and name. */
+export const ofKind = (pairs: readonly Pair[], kind: Kind): Pair[] =>
+  pairs.filter((pair) => pair.why === kind).sort((a, b) => BY_PATH.compare(a.copy.path, b.copy.path));
