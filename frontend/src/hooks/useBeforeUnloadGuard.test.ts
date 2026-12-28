@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useBeforeUnloadGuard } from "./useBeforeUnloadGuard";
 import { useAppStore } from "../store/useAppStore";
-import { inOrder } from "../store/writeQueue";
+import { inOrder, saveInOrder } from "../store/writeQueue";
 
 function setStatus(status: string): void {
   const prev = useAppStore.getState().scan;
@@ -45,17 +45,26 @@ describe("useBeforeUnloadGuard", () => {
     }
   );
 
-  it("blocks unload while a mark is not saved yet", async () => {
+  it("blocks unload while a mark is not saved yet, also in a list that was open before", async () => {
+    renderHook(() => useBeforeUnloadGuard());
+    let answer = () => {};
+    const saving = saveInOrder("/before.sqlite", () => new Promise<void>((done) => (answer = done)));
+    expect(useAppStore.getState().manifest.path).not.toBe("/before.sqlite");
+    expect(dispatchBeforeUnload()).toBe(true);
+    answer();
+    await saving;
+    expect(dispatchBeforeUnload()).toBe(false);
+  });
+
+  it("does not block unload while the list is only read", async () => {
     renderHook(() => useBeforeUnloadGuard());
     const { manifest } = useAppStore.getState();
     useAppStore.setState({ manifest: { ...manifest, path: "/list.sqlite" } });
     let answer = () => {};
-    const saving = inOrder("/list.sqlite", () => new Promise<void>((done) => (answer = done)));
-    expect(dispatchBeforeUnload()).toBe(true);
-    answer();
-    await saving;
-    await Promise.resolve();
+    const reading = inOrder("/list.sqlite", () => new Promise<void>((done) => (answer = done)));
     expect(dispatchBeforeUnload()).toBe(false);
+    answer();
+    await reading;
     useAppStore.setState({ manifest });
   });
 

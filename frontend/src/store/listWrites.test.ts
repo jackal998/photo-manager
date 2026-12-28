@@ -285,6 +285,42 @@ describe("Execute", () => {
     expect(shown()).toBe(read(saved().view()));
   });
 
+  describe("right after a Skip that is not saved yet", () => {
+    async function executeAfterSkip(meanwhile: () => void, trouble: Trouble = null): Promise<void> {
+      await open();
+      void store().setDecisions(["/dup2"], "delete");
+      await answerAll();
+      void store().removeFromList(["/dup1", "/other1"]);
+      void store().executeDecisions();
+      meanwhile();
+      await settle();
+      await step(trouble);
+      await answerAll();
+    }
+
+    it("goes on when only the numbers of the groups are new", async () => {
+      await executeAfterSkip(() => {});
+      expect(store().execute.executeError).toBeNull();
+      expect(saved().deleted).toEqual(["/dup2"]);
+      expect(shown()).toBe("1: best2 other2");
+    });
+
+    it("says that the list has changed when another window changed it", async () => {
+      await executeAfterSkip(() => {
+        saved().rows.find((row) => row.path === "/best2")!.decision = "delete";
+      });
+      expect(store().execute.executeError).toBe("409 Conflict: list_changed");
+      expect(saved().deleted).toEqual([]);
+      expect(shown()).toBe(read(saved().view()));
+    });
+
+    it("says that a change was not saved when the Skip was not", async () => {
+      await executeAfterSkip(() => {}, "refused");
+      expect(store().execute.executeError).toBe("409 Conflict: marks_not_saved");
+      expect(saved().deleted).toEqual([]);
+    });
+  });
+
   describe("whose answer is older than a mark that was pressed meanwhile", () => {
     const marksShown = () => shownRow("/dup1").user_decision;
 
@@ -345,6 +381,8 @@ describe("Execute", () => {
         expect(shown()).toBe("1: best1 dup1 other1");
         expect(server.travelling[0].route).toBe("/api/manifest");
         await step(trouble);
+        // No question about files that are left alone when nobody can read which these are.
+        expect(server.travelling.length).toBe(trouble === null ? 1 : 0);
         await answerAll();
         expect(shown()).toBe(read(saved().view()));
         expect(store().execute.executeError).toBe(message);
@@ -475,9 +513,73 @@ describe("Remove, in the question about files that are left alone", () => {
     expect(shown()).toBe(read(saved().view()));
     expect(store().execute.prunePrompt?.plain).toEqual(["/other2"]);
   });
+
+  it("leaves the other chosen files chosen", async () => {
+    await open();
+    store().setSelection(["/other1", "/dup2"]);
+    void store().applyPrune(["/other1"]);
+    await answerAll();
+    expect(store().selection.selectedPaths).toEqual(["/dup2"]);
+  });
 });
 
 describe("Skip now", () => {
+  describe("while the server is still at it", () => {
+    const chosen = () => store().selection.selectedPaths;
+    async function skip(...paths: string[]) {
+      await open();
+      store().setSelection(paths);
+      void store().removeFromList(["/dup1"], [], { undoable: true });
+    }
+
+    it("a second press leaves the Undo as it is", async () => {
+      await skip("/dup1");
+      void store().removeFromList(["/dup1"], [], { undoable: true });
+      await answerAll();
+      void store().undoSkipNow();
+      await answerAll();
+      expect(shown()).toBe("1: best1 dup1 other1\n2: best2 dup2 other2");
+      expect(read(saved().view())).toBe(shown());
+    });
+
+    it("no other press reaches the file, which nobody sees", async () => {
+      await skip("/dup1");
+      // As when a menu was open since before.
+      void store().setDecisions(["/dup1", "/dup2"], "delete");
+      void store().setLocks(["/dup1", "/dup2"], true);
+      await answerAll();
+      const { decision, locked } = saved().rows.find((row) => row.path === "/dup1")!;
+      expect([decision, locked]).toEqual(["", false]);
+      expect(shownRow("/dup2")).toMatchObject({ user_decision: "delete", is_locked: true });
+    });
+
+    it("only the files that stay are still chosen", async () => {
+      await skip("/dup1", "/dup2");
+      expect(chosen()).toEqual(["/dup2"]);
+      store().toggleSelection("/other1"); // Ctrl+click
+      await answerAll();
+      expect(chosen()).toEqual(["/dup2", "/other1"]);
+    });
+
+    it("the file is chosen again when it comes back", async () => {
+      await skip("/dup2", "/dup1");
+      await settle();
+      await step("refused");
+      await answerAll();
+      expect(chosen()).toEqual(["/dup2", "/dup1"]);
+      expect(store().selection.anchorPath).toBe("/dup1");
+    });
+
+    it("but not when the user has chosen others by then", async () => {
+      await skip("/dup2", "/dup1");
+      store().setSelection(["/other1"]);
+      await settle();
+      await step("refused");
+      await answerAll();
+      expect(chosen()).toEqual(["/other1"]);
+    });
+  });
+
   it.each([
     ["saved", null, "1: best1 other1"],
     ["not saved", "refused", "1: best1 dup1 other1"],
@@ -1017,8 +1119,11 @@ class RandomUser {
   /** The next press after a read that failed: nothing goes wrong any more. */
   async pressAtLast(): Promise<void> {
     this.witness.messagesEnd();
-    this.story.push("lock /best1");
-    void this.lock(["/best1"], true);
+    const path = store().manifest.groups[0]?.items[0].file_path;
+    this.story.push(path === undefined ? "open again" : `lock ${path}`);
+    // A press goes only to files that the window shows.
+    if (path === undefined) void store().loadManifest(store().manifest.path!);
+    else void this.lock([path], true);
     await settle();
     while (server.travelling.length > 0) {
       this.move(server.travelling[0], null);

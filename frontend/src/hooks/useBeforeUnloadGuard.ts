@@ -1,5 +1,5 @@
 // useBeforeUnloadGuard — warn before leaving the tab while a scan is running, or while a mark
-// or "Keep this one too" of the simple cleanup is not saved yet: the page shows it already.
+// in any list or "Keep this one too" of the simple cleanup is not saved yet: the page shows it already.
 //
 // Web port of the Qt MainWindow close-guard (#468): the desktop pops a
 // "Scan in progress" Yes/No QMessageBox from closeEvent when scan_running
@@ -46,14 +46,13 @@ import { useEffect } from "react";
 
 import { useSimple } from "../store/simple";
 import { useAppStore } from "../store/useAppStore";
-import { writesOnTheirWay } from "../store/writeQueue";
+import { isSaving } from "../store/writeQueue";
 
 export function useBeforeUnloadGuard(): void {
   useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => {
-      const { scan, manifest } = useAppStore.getState();
-      const isSaving = manifest.path !== null && writesOnTheirWay(manifest.path) !== null;
-      if (scan.status !== "running" && !isSaving && useSimple.getState().unsaved === 0) return;
+      const { scan } = useAppStore.getState();
+      if (scan.status !== "running" && !isSaving() && useSimple.getState().unsaved === 0) return;
       // Arm the browser-native confirm. Modern browsers ignore custom text and
       // show a generic prompt; preventDefault() is the canonical trigger and is
       // what sets event.defaultPrevented — the signal the QA scenario observes.

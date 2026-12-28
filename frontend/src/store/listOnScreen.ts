@@ -26,7 +26,7 @@ import {
   type Change,
 } from "../lib/patchGroups";
 import type { AppStore, ImmerSetFn, ManifestState } from "./types";
-import { inOrder, tasksStarted, writesOnTheirWay } from "./writeQueue";
+import { inOrder, saveInOrder, tasksStarted, writesOnTheirWay } from "./writeQueue";
 
 type StoreChange = (state: AppStore) => void;
 
@@ -236,7 +236,7 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
     confirmed = serverHas(list);
     waiting = [...waiting, entry];
     show(changedHere(shown, change, args.said), args.pressed);
-    return inOrder(list, async () => {
+    return saveInOrder(list, async () => {
       try {
         // Of a list that was closed meanwhile nobody has kept what the server said.
         const isRead = mustKnow && (inDoubt.has(list) || !isOpen(list));

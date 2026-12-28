@@ -182,7 +182,10 @@ def run(*, base_url: str) -> None:
             page.route("**/api/remove", lambda route: held.append(route))  # a drive that has not answered yet
             item.click()
             page.get_by_test_id(row_file_testid(gid, _Q95)).wait_for(state="detached", timeout=5_000)
-            page.wait_for_timeout(100)
+            assert _open_list_menu_item(page).get_attribute("data-disabled") is not None, (
+                "a file that has left the screen must not stay selected"
+            )
+            page.keyboard.press("Escape")
             assert _Q95 in _basename_decisions(_get_manifest(base_url, db_path)), "saved too early to tell"
             held[0].continue_()
             page.unroute("**/api/remove")

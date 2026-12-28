@@ -256,13 +256,13 @@ describe("another way of grouping", () => {
     expectSaved();
   });
 
-  it("shows a mark from a menu that was opened before the file left the list", async () => {
+  it("marks nothing from a menu that was opened before the file left the list", async () => {
     void store().changeGrouping(STRICT);
     await answerAll();
     expect(shown().join()).not.toContain("alone1");
     void store().setDecisions(["/alone1"], "delete");
     await answerAll();
-    expect(shown().at(-1)).toMatch(/^-1: alone1!/);
+    expect(list.rows.find(({ path }) => path === "/alone1")!.decision).toBe("");
     expectSaved();
   });
 

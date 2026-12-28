@@ -13,16 +13,29 @@ const TABLE = Uint32Array.from({ length: 256 }, (_, byte) => {
   return value;
 });
 
-export function listState(groups: readonly Group[]): number {
+function linesOf(groups: readonly Group[], isOfFiles: boolean): string[] {
   const lines: string[] = [];
   for (const group of groups) {
     // It was marked and is no more: the server leaves it out then.
     if (!isListed(group) && group.items.every((row) => row.user_decision === "")) continue;
-    lines.push(`${group.group_number}\t${group.handled ? 1 : 0}`);
+    if (!isOfFiles) lines.push(`${group.group_number}\t${group.handled ? 1 : 0}`);
     for (const row of group.items) {
       lines.push(`${row.file_path}\t${row.user_decision}\t${row.is_locked ? 1 : 0}`);
     }
   }
+  return lines;
+}
+
+/** Whether both show the same files with the same marks and locks. Their groups can have
+ *  other numbers: these change when a group before them goes. */
+export function hasSameFiles(one: readonly Group[], other: readonly Group[]): boolean {
+  if (one === other) return true;
+  const [lines, others] = [linesOf(one, true).sort(), linesOf(other, true).sort()];
+  return lines.length === others.length && lines.every((line, i) => line === others[i]);
+}
+
+export function listState(groups: readonly Group[]): number {
+  const lines = linesOf(groups, false);
   const bytes = new TextEncoder().encode(lines.join("\n"));
   let crc = 0xffffffff;
   // By index: `for…of` takes five times as long over the 2 MB of a long list.
