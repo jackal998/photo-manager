@@ -73,13 +73,23 @@ def test_the_sentence_puts_the_right_photo_first_and_parts_help_the_small_thing(
     assert [names[photo] for photo in library.rank(Clue("blue"), blue, 1.0)[:2]] == ["c.jpg", "corner.jpg"]
 
 
-def test_a_photo_the_user_refused_goes_last_and_an_example_brings_its_like(tmp_path, photos):
+def test_a_wanted_photo_brings_its_like_and_a_refused_one_pushes_its_like_away(tmp_path, photos):
     _photo(photos / "a2.jpg", (190, 40, 50))
+    _photo(photos / "b2.jpg", (40, 160, 50))
     library, names = _read(tmp_path / "store", photos, ColourModel())
     number = {name: photo for photo, name in names.items()}
     found = library.rank(Clue(like=[number["a.jpg"]], unlike=[number["b.jpg"]]), None)
     assert {names[photo] for photo in found[:2]} == {"a.jpg", "a2.jpg"}
-    assert names[found[-1]] == "b.jpg"
+    assert {names[photo] for photo in found[-2:]} == {"b.jpg", "b2.jpg"}
+
+
+def test_a_photo_the_user_answered_for_makes_room_for_one_not_seen_yet(tmp_path, photos):
+    _photo(photos / "a2.jpg", (201, 31, 31))
+    library, names = _read(tmp_path / "store", photos, ColourModel())
+    ranked = library.rank(Clue("red"), np.array([1, 0, 0, 0], np.float32))
+    number = {name: photo for photo, name in names.items()}
+    shown = {names[photo] for group in library.moments(ranked, 9, [number["a.jpg"]]) for photo in group}
+    assert shown == {"b.jpg", "c.jpg", "corner.jpg"}
 
 
 def test_a_stopped_run_goes_on_and_reads_no_photo_twice(tmp_path, photos):

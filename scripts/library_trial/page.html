@@ -16,7 +16,8 @@
   .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px; font-size:14px; color:var(--muted) }
   .dot { width:26px; height:26px; padding:0; border-radius:50% }
   .dot[aria-pressed=true] { box-shadow:0 0 0 2px var(--app),0 0 0 4px var(--ink) }
-  .picked { display:flex; gap:6px; flex-wrap:wrap }
+  .picked { display:flex; gap:6px; overflow-x:auto; flex:1; min-width:0; padding:2px }
+  .picked button { flex:none }
   .picked button { padding:0; border-width:3px; line-height:0; border-radius:8px; overflow:hidden }
   .picked img { width:46px; height:46px; object-fit:cover }
   .yes { border-color:var(--yes) !important } .no { border-color:var(--no) !important }
@@ -36,20 +37,21 @@
 <header>
   <form id="ask"><input id="text" autocomplete="off" autofocus><button id="go"></button><button type="button" id="clear"></button></form>
   <div class="row"><span id="colourLabel"></span><span id="colours" style="display:flex;gap:6px;flex-wrap:wrap"></span></div>
-  <div class="row"><span id="told" role="status"></span><span class="picked" id="picked"></span><button type="button" id="language" style="margin-left:auto"></button></div>
+  <div class="row"><span id="told" role="status"></span><span id="noted"></span><button type="button" id="language" style="margin-left:auto"></button></div>
+  <div class="row"><span class="picked" id="picked"></span></div>
 </header>
 <div id="note"></div>
 <main id="found"></main>
 <dialog id="big"><div id="frames"></div><p id="path"></p><button id="close"></button></dialog>
 <script>
 const WORDS = {
-  zh: { title:"找照片試用", hint:"想到什麼就打什麼，例如：白天的城市風景", go:"找", clear:"重新開始", colour:"主要顏色", like:"像這張", unlike:"不要這種",
+  zh: { title:"找照片試用", hint:"想到什麼就打什麼，例如：白天的城市風景", go:"找", clear:"重新開始", colour:"主要顏色", like:"像這張", unlike:"不要這種", only:"只找類似的", marked:(y,n)=>`記住了 ${y} 張對的、${n} 張不要的，下面是還沒看過的`,
         more:n=>`另有 ${n} 張很像的`, told:(p,ms)=>`共 ${p} 張照片和影片，花了 ${ms} 毫秒`, about:p=>`共 ${p} 張照片和影片`, close:"關閉", other:"English",
-        start:"打一句話，或選一個顏色。看到對的按「像這張」，不對的按「不要這種」，結果會跟著變。找不到時換個說法，或用英文再試一次。", failed:"沒有成功，試用程式可能已經關閉。", open:"放大", drop:"取消這張", picture:"照片",
+        start:"打一句話，或選一個顏色。看到對的按「像這張」，它會收到上面，下面換成還沒看過的。前面都不對時，按再多也沒用，換個說法或用英文再試。", failed:"沒有成功，試用程式可能已經關閉。", open:"放大", drop:"取消這張", picture:"照片",
         colours:["紅","橙","黃","綠","青","藍","紫","粉紅","棕","黑","灰","白"] },
-  en: { title:"Search trial", hint:"Type whatever comes to mind, for example: a city by day", go:"Find", clear:"Start over", colour:"Main colour", like:"Like this", unlike:"Not this",
+  en: { title:"Search trial", hint:"Type whatever comes to mind, for example: a city by day", go:"Find", clear:"Start over", colour:"Main colour", like:"Like this", unlike:"Not this", only:"Similar to this", marked:(y,n)=>`${y} right and ${n} wrong ones noted. Below is what you have not seen`,
         more:n=>`${n} more that look the same`, told:(p,ms)=>`${p} photos and videos, took ${ms} ms`, about:p=>`${p} photos and videos`, close:"Close", other:"中文",
-        start:"Type a sentence or pick a colour. Press “Like this” on the right ones and “Not this” on the wrong ones, and the results follow. If nothing fits, say it in other words.", failed:"That did not work. The trial program may be closed.", open:"Larger", drop:"Take this one out", picture:"photo",
+        start:"Type a sentence or pick a colour. Press “Like this” on the right ones: they move to the top and new ones take their place. When none of the first ones is right, more answers do not help. Say it in other words.", failed:"That did not work. The trial program may be closed.", open:"Larger", drop:"Take this one out", picture:"photo",
         colours:["red","orange","yellow","green","teal","blue","purple","pink","brown","black","grey","white"] } };
 const NAMES = WORDS.en.colours, PAINT = ["#d33a2c","#ee8a26","#f2cf3b","#4c9a49","#2fa7a0","#3470c4","#8353b5","#f09dbb","#8a5a35","#1d1b19","#949494","#ffffff"];
 const $ = id => document.getElementById(id);
@@ -72,9 +74,10 @@ function mark(id, kind) {
   if (!was) clue[kind].push(id);
   find();
 }
+function similar(id) { clue = { text:"", like:[id], unlike:[], colour:"" }; $("text").value = ""; find(); scrollTo(0, 0); }
 function card(id, alike) {
   const pick = (kind) => make("button", { textContent:words[kind], ariaPressed:String(clue[kind].includes(id)), onclick:() => mark(id, kind) });
-  const caption = make("figcaption", {}, pick("like"), pick("unlike"));
+  const caption = make("figcaption", {}, pick("like"), pick("unlike"), make("button", { textContent:words.only, onclick:() => similar(id) }));
   const figure = make("figure", {}, make("button", { ariaLabel:words.open, onclick:() => enlarge(id) }, shot(id)), caption);
   if (alike.length) caption.append(make("button", { textContent:words.more(alike.length), onclick:e => { e.target.remove(); figure.after(...alike.map(x => card(x, []))); } }));
   return figure;
@@ -83,6 +86,7 @@ function draw() {
   $("found").replaceChildren(...groups.map(([first, ...alike]) => card(first, alike)));
   $("note").textContent = groups.length ? "" : words.start;
   $("told").textContent = ms === null ? words.about(photos.toLocaleString()) : words.told(photos.toLocaleString(), ms);
+  $("noted").textContent = clue.like.length + clue.unlike.length ? words.marked(clue.like.length, clue.unlike.length) : "";
   $("picked").replaceChildren(...["like","unlike"].flatMap(kind => clue[kind].map(id =>
     make("button", { className:kind === "like" ? "yes" : "no", title:words.drop, ariaLabel:words.drop, onclick:() => mark(id, kind) }, shot(id)))));
 }

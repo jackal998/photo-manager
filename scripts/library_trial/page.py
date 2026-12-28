@@ -45,7 +45,8 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
         clue = Clue(asked.text.strip(), asked.like, asked.unlike, asked.colour)
         start = time.perf_counter()
         with one_at_a_time:
-            groups = library.moments(library.rank(clue, model.sentence(clue.text) if clue.text else None), _SHOWN)
+            ranked = library.rank(clue, model.sentence(clue.text) if clue.text else None)
+            groups = library.moments(ranked, _SHOWN, clue.like + clue.unlike)
             took = (time.perf_counter() - start) * 1000
             if clue.text:
                 with (folder / "answers.jsonl").open("a", encoding="utf-8") as out:
