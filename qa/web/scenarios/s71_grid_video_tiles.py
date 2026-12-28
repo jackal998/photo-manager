@@ -43,14 +43,12 @@ GROUP_ROW_NOT_SELECTABLE:
 
 THUMBNAIL_SOURCE:
     FileRow.thumbnail_url is built for every row, video included
-    (/api/image?...&size=512). #734 added a Shell/WIC rescue attempt
-    (flags=0) so video paths resolve to a real decoded frame instead of the
-    grey placeholder; the tile renders that frame as a poster <img> (testid
-    "{tile}-poster") behind the ▶ glyph until the user clicks. This scenario
-    asserts the poster resolves (naturalWidth > 0) pre-click, then asserts
-    the <video> element that mounts after the click — codec-independent
-    either way since the endpoint always serves valid JPEG bytes (real frame
-    or placeholder fallback).
+    (/api/image?...&size=512); the tile shows it as a poster <img> (testid
+    "{tile}-poster") behind the ▶ glyph until the user clicks. The server
+    takes the first frame with ffmpeg, or asks Windows for its preview, and
+    answers 404 when neither has one. The browser then takes the frame
+    itself. The scenario answers 404 for one of the two files, so both ways
+    run where ffmpeg is there; each poster must have the shape of the clip.
 
 CLICK_TO_MOUNT_BROADCAST:
     Faithful to Qt (preview_pane.py:347 thumbnail-until-click): each video
@@ -74,6 +72,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import tempfile
 import urllib.parse
@@ -183,6 +182,11 @@ def run(*, base_url: str) -> None:
 
         with PWContext(base_url=base_url) as ctx:
             page = ctx.new_page()
+            no_picture = {"detail": {"code": "no_picture"}}
+            page.route(
+                re.compile(rf"/api/image\?.*{re.escape(_TWIN_NAME)}"),
+                lambda route: route.fulfill(status=404, json=no_picture),
+            )
             page.goto("/")
 
             run_scan(
@@ -268,18 +272,15 @@ def run(*, base_url: str) -> None:
                 f"click; found {n_tile_containers}."
             )
 
-            # ── Assert each tile's poster <img> resolves (#734) ──────────────
-            # Codec-independent: on CI without a working Shell/WIC video
-            # rescue the endpoint still serves the placeholder JPEG, which is
-            # a valid (if grey) image — naturalWidth > 0 either way. What this
-            # catches is the poster <img> being absent, broken, or never
-            # resolving at all (e.g. a dropped testid or a 404 on thumbnail_url).
+            # ── Assert each tile's poster shows the clip (#734) ──────────────
+            # Catches: no poster, or the square icon of the file type, or the
+            # grey square of the server in its place.
             for tile_testid in tile_testids:
                 poster_testid = f"{tile_testid}-poster"
                 page.wait_for_function(
                     """(tid) => {
                         const el = document.querySelector('[data-testid="' + tid + '"]');
-                        return el && el.complete && el.naturalWidth > 0;
+                        return el && el.complete && el.naturalWidth > el.naturalHeight;
                     }""",
                     arg=poster_testid,
                     timeout=10_000,

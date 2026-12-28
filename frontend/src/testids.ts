@@ -208,6 +208,8 @@ export const PREVIEW_HEVC_HINT_NEVER = "preview-hevc-hint-never";
 export const PREVIEW_RESIZE_HANDLE = "preview-resize-handle";
 export const FULLRES_DIALOG = "fullres-dialog";
 export const FULLRES_IMAGE = "fullres-image";
+/** The small picture, until the full one is read. */
+export const FULLRES_SMALL = "fullres-small";
 export const FULLRES_TITLE_BAR = "fullres-title-bar";
 export const FULLRES_RESIZE_HANDLE = "fullres-resize-handle";
 export const CONTEXT_MENU = "context-menu";

@@ -11,15 +11,18 @@ from __future__ import annotations
 
 import atexit
 from collections import OrderedDict
+from collections.abc import Iterator
 import ctypes
 import sys
 from dataclasses import dataclass
 import hashlib
 import io
+import itertools
 import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from pathlib import Path
 from typing import Any, Callable
 import uuid
@@ -33,6 +36,7 @@ from loguru import logger
 
 from infrastructure.app_data import app_data_root
 from infrastructure.housekeeping import is_cache_file, mark_used, trim_cache
+from scanner.media import is_video
 from scanner.thumbnail import (
     THUMBNAIL_SIDE,
     draft_target as _draft_target,
@@ -117,24 +121,16 @@ def _make_placeholder_jpeg() -> bytes:
 _PLACEHOLDER_JPEG: bytes = _make_placeholder_jpeg()
 
 
-# ── IShellItemImageFactory::GetImage flags (shellapi.h SIIGBF_*) ──────────
-_SIIGBF_RESIZETOFIT = 0x00
+# ── IShellItemImageFactory::GetImage flags (shobjidl_core.h SIIGBF_*) ─────
+# THUMBNAILONLY: without it Windows answers with the icon of the file type when it has
+# no picture. Every video then showed the same icon, and it was stored as its thumbnail.
 _SIIGBF_BIGGERSIZEOK = 0x01
 _SIIGBF_THUMBNAILONLY = 0x08
-_SIIGBF_SCALEUP = 0x10
 
-# Ordered GetImage flag combos to try per requested size, thumbcache-hit
-# fast path first, ending with a bare-RESIZETOFIT rescue. The rescue exists
-# because the Media Foundation video thumbnail provider (no Explorer
-# thumbcache entry) rejects BIGGERSIZEOK|SCALEUP with hr=0x80004005 (E_FAIL)
-# but succeeds with flags=0 — measured against a VP9-in-MP4 sample and a
-# 139 MB NAS HEVC .MOV, both returning real decoded frames. Attempt 1 fails
-# with hr=0x80030002 (STG_E_FILENOTFOUND) when there is no thumbcache entry.
-# Images still resolve at attempt 1 or 2; the rescue is unreached for them.
+# The second one for a provider that refuses the other hint.
 _SHELL_GETIMAGE_FLAG_ATTEMPTS: tuple[int, ...] = (
-    _SIIGBF_RESIZETOFIT | _SIIGBF_THUMBNAILONLY | _SIIGBF_BIGGERSIZEOK | _SIIGBF_SCALEUP,
-    _SIIGBF_RESIZETOFIT | _SIIGBF_BIGGERSIZEOK | _SIIGBF_SCALEUP,
-    _SIIGBF_RESIZETOFIT,
+    _SIIGBF_THUMBNAILONLY | _SIIGBF_BIGGERSIZEOK,
+    _SIIGBF_THUMBNAILONLY,
 )
 
 
@@ -273,6 +269,12 @@ def _compute_cache_key(path: str, size_key: int, source_mtime_ns: int = 0) -> st
     return hashlib.sha1(sig).hexdigest()
 
 
+def _picture_key(path: str, side: int, source_mtime_ns: int) -> str:
+    """Of the stored picture. That of a video has another one than up to now, when what was
+    stored for it could be the icon of its type."""
+    return _compute_cache_key(f"{path}|video" if is_video(path) else path, side, source_mtime_ns)
+
+
 def _stat_mtime_ns(path: str) -> int:
     """Best-effort source-file mtime_ns; 0 if the stat fails (e.g. deleted)."""
     try:
@@ -391,6 +393,51 @@ class _MtimeStatCache:
 _mtime_cache = _MtimeStatCache()
 
 
+class NoLongerWanted(Exception):
+    """Nobody waits for the picture any more."""
+
+
+class _Turns:
+    """Who may decode now: large pictures in the order they were asked for, then the newest
+    small one, because those before it may have left the screen.
+
+    A HEIC photo takes several threads. When six were decoded at once, they held one another
+    up and the first came as late as the last. So no more start than half of the processor
+    can work on, and always one."""
+
+    def __init__(self, threads: int) -> None:
+        self._free = threads
+        self._running = 0
+        self._changed = threading.Condition()
+        self._waiting: list[tuple[bool, int]] = []
+        self._numbers = itertools.count()
+
+    @contextmanager
+    def turn(self, *, is_large: bool, threads: int) -> Iterator[None]:
+        with self._changed:
+            number = next(self._numbers)
+            me = (is_large, -number if is_large else number)
+            self._waiting.append(me)
+            self._changed.wait_for(
+                lambda: max(self._waiting) == me and (threads <= self._free or not self._running)
+            )
+            self._waiting.remove(me)
+            self._take(threads)
+        try:
+            yield
+        finally:
+            with self._changed:
+                self._take(-threads)
+
+    def _take(self, threads: int) -> None:
+        self._free -= threads
+        self._running += 1 if threads > 0 else -1
+        self._changed.notify_all()
+
+
+_HEIC_TURNS = _Turns((os.cpu_count() or 2) // 2)
+
+
 def _source_mtime_ns(path: str) -> int:
     """Source-file mtime_ns, TTL-cached per path (see :class:`_MtimeStatCache`)."""
     return _mtime_cache.get(path)
@@ -485,8 +532,18 @@ class _ByteBudgetLRUCache:
 class ImageService:
     """High-level image service with memory/disk cache and multiple loaders."""
 
-    def __init__(self, settings: object | None = None, status_reporter: Any | None = None) -> None:
-        """Initialize caches and optional decoder capabilities from settings."""
+    def __init__(
+        self,
+        settings: object | None = None,
+        status_reporter: Any | None = None,
+        first_frame: Callable[[str, int], bytes | None] = lambda path, side: None,
+    ) -> None:
+        """Initialize caches and optional decoder capabilities from settings.
+
+        ``first_frame`` gives a JPEG of the first picture of a video, or None."""
+        self._first_frame = first_frame
+        # Videos without a picture: asking Windows again takes up to a second each time.
+        self._without_picture: set[str] = set()
         self._status_reporter = status_reporter
         # Queue for migration-time messages produced before a reporter is
         # attached. Production constructs ImageService in main.py BEFORE
@@ -627,8 +684,12 @@ class ImageService:
         size: int,
         quality: int = 85,
         source_mtime_ns: int | None = None,
+        is_wanted: Callable[[], bool] = lambda: True,
     ) -> bytes:
-        """Return JPEG bytes for the web image endpoint.
+        """Return JPEG bytes for the web image endpoint: empty for a video that nobody here
+        can take a picture from.
+
+        ``is_wanted`` is asked before a long decode; raises :class:`NoLongerWanted`.
 
         Thin wrapper over ``_get_image`` — reuses the existing mem/disk cache,
         the _FULLRES_DECODE_SEM (acquired inside _load_via_rawpy for size==0),
@@ -642,7 +703,7 @@ class ImageService:
         stats ``resolved`` for path validation) to avoid a second stat of the
         same source file; ``None`` computes it internally.
         """
-        return self._get_image(path, size, source_mtime_ns)
+        return self._get_image(path, size, source_mtime_ns, is_wanted)
 
     def image_disk_cache_path(
         self, path: str, size: int, source_mtime_ns: int | None = None
@@ -661,8 +722,7 @@ class ImageService:
         """
         if source_mtime_ns is None:
             source_mtime_ns = _source_mtime_ns(path)
-        key = _compute_cache_key(path, size, source_mtime_ns)
-        return self._versioned_disk_path / f"{key}.jpg"
+        return self._versioned_disk_path / f"{_picture_key(path, size, source_mtime_ns)}.jpg"
 
     def keep_thumbnail(self, path: str, source_mtime_ns: int, jpeg: bytes) -> bool:
         """Store a review thumbnail the scan already made, so the first
@@ -689,6 +749,7 @@ class ImageService:
         path: str,
         requested_side: int,
         source_mtime_ns: int | None = None,
+        is_wanted: Callable[[], bool] = lambda: True,
     ) -> bytes:
         """Get image via memory/disk cache or load and cache it.
 
@@ -700,7 +761,9 @@ class ImageService:
         """
         if source_mtime_ns is None:
             source_mtime_ns = _source_mtime_ns(path)
-        key = _compute_cache_key(path, requested_side, source_mtime_ns)
+        key = _picture_key(path, requested_side, source_mtime_ns)
+        if is_video(path) and key in self._without_picture:
+            return b""
 
         # Determine which cache tier to consult (thumb vs preview)
         cache = self._thumb_cache if requested_side > 0 and requested_side <= _THUMB_SIDE_THRESHOLD else self._preview_cache
@@ -726,7 +789,14 @@ class ImageService:
                 pass
 
         # Load from source
-        jpeg = self._load_from_source(path, requested_side)
+        jpeg = self._load_from_source(path, requested_side, is_wanted)
+        if is_video(path):
+            # Here an icon was stored before, see _SIIGBF_THUMBNAILONLY.
+            old_key = _compute_cache_key(path, requested_side, source_mtime_ns)
+            (self._versioned_disk_path / f"{old_key}.jpg").unlink(missing_ok=True)
+            if not jpeg:
+                self._without_picture.add(key)
+                return b""
         if not jpeg:
             jpeg = _PLACEHOLDER_JPEG
         else:
@@ -739,12 +809,16 @@ class ImageService:
         return jpeg
 
     # pylint: disable=too-many-return-statements,too-many-branches
-    def _load_from_source(self, path: str, requested_side: int) -> bytes | None:
+    def _load_from_source(
+        self, path: str, requested_side: int, is_wanted: Callable[[], bool] = lambda: True
+    ) -> bytes | None:
         """Try Pillow-HEIF, then Pillow generic or Windows Shell/WIC as applicable."""
         ext = Path(path).suffix.lower()
+        if is_video(path):
+            return self._first_frame(path, requested_side) or self._load_via_shell_thumbnail(path, requested_side)
         # 0) Prefer Pillow-HEIF for HEIC/HEIF when available
         if ext in {".heic", ".heif"} and self._pillow_available and self._pillow_heif_available:
-            jpeg = self._load_via_pillow(path, requested_side)
+            jpeg = self._load_heic(path, requested_side, is_wanted)
             if jpeg:
                 return jpeg
             try:
@@ -785,17 +859,43 @@ class ImageService:
             logger.debug("Shell/WIC thumbnail failed for {}: {}", path, ex)
             return None
 
-    def _load_via_pillow_generic(self, path: str, requested_side: int) -> bytes | None:
-        """Load any image with Pillow, return JPEG bytes or None on failure."""
+    def _load_heic(self, path: str, requested_side: int, is_wanted: Callable[[], bool]) -> bytes | None:
+        """Only the decoding needs a turn: a slow drive must hold up nobody else."""
+        try:
+            data = Path(path).read_bytes()
+        except OSError as ex:
+            logger.debug("Reading {} failed: {}", path, ex)
+            return None
+
+        @contextmanager
+        def turn() -> Iterator[None]:
+            is_large = requested_side == 0 or requested_side > THUMBNAIL_SIDE
+            with _HEIC_TURNS.turn(is_large=is_large, threads=heif.decoding_threads(data)):
+                if not is_wanted():
+                    raise NoLongerWanted(path)
+                yield
+
+        return self._load_via_pillow_generic(path, requested_side, io.BytesIO(data), turn())
+
+    def _load_via_pillow_generic(
+        self,
+        path: str,
+        requested_side: int,
+        opened: io.BytesIO | None = None,
+        decoding: AbstractContextManager | None = None,
+    ) -> bytes | None:
+        """Load any image with Pillow, return JPEG bytes or None on failure. ``opened`` is
+        the content of the file when it was read already; ``decoding`` is held meanwhile."""
         if not self._pillow_available:
             return None
         try:
             assert Image is not None
-            with Image.open(path) as im:
+            with Image.open(opened or path) as im:
                 if requested_side > 0:
                     # A no-op on anything but JPEG; see draft_target.
                     im.draft("RGB", _draft_target(im.size, requested_side))
-                turn_upright(im)
+                with decoding or nullcontext():
+                    turn_upright(im)
                 # The copy is also detached from the file: pillow-heif decodes
                 # a HEIC holding several images again on every load(), which
                 # would undo the resize and then fail.
@@ -803,13 +903,6 @@ class ImageService:
         except (OSError, ValueError) as ex:
             logger.debug("Pillow generic load failed for {}: {}", path, ex)
             return None
-
-    def _load_via_pillow(self, path: str, requested_side: int) -> bytes | None:
-        """Load image with Pillow (HEIF supported if pillow-heif is registered).
-
-        Returns JPEG bytes or None on failure.
-        """
-        return self._load_via_pillow_generic(path, requested_side)
 
     def _load_via_rawpy(
         self, path: str, requested_side: int

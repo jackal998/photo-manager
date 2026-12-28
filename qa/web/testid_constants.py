@@ -789,6 +789,7 @@ FULLRES_DIALOG = "fullres-dialog"
 """Full-resolution image viewer dialog."""
 
 FULLRES_IMAGE = "fullres-image"
+FULLRES_SMALL = "fullres-small"
 """The <img> element inside the full-res dialog."""
 
 FULLRES_TITLE_BAR = "fullres-title-bar"

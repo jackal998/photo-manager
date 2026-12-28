@@ -16,6 +16,7 @@
 
 import { useRef, useState, useCallback, useMemo } from "react";
 
+import { StillImage } from "@/components/StillImage";
 import {
   Dialog,
   DialogContent,
@@ -584,7 +585,8 @@ export function ExecuteDialog() {
             className="w-56 flex-shrink-0 flex flex-col items-center justify-start gap-2 rounded border border-hairline p-3 bg-panel"
           >
             {previewThumbnailUrl !== null ? (
-              <img
+              <StillImage
+                key={previewThumbnailUrl}
                 data-testid={EXECUTE_PREVIEW_IMAGE}
                 src={previewThumbnailUrl}
                 alt={t("web.execute_dialog.preview_alt", "Preview")}

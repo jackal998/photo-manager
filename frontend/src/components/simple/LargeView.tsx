@@ -12,7 +12,7 @@ import type { Pair, PhotoFile } from "@/lib/simple/types";
 import { useSimple } from "@/store/simple";
 import { SIMPLE_LARGE, SIMPLE_LARGE_KEEP } from "@/testids";
 import { Band, Glyph } from "./parts";
-import { LARGE, PairPicture, useReadAhead } from "./Pictures";
+import { LARGE, LargePicture, PairPicture, useReadAhead } from "./Pictures";
 import { useReason, useSimpleText } from "./useSimpleText";
 
 /** Only what the video tile reads. */
@@ -31,9 +31,13 @@ function Half({ pair, side }: { pair: Pair; side: "stays" | "copy" }) {
     <section className="lgc">
       <div className="im">
         {file.video ? (
-          <VideoTile key={file.path} row={asRow(file)} isWhole playLabel={say("big_play")} />
+          <>
+            {/* Its own tile has the sign to play. */}
+            <PairPicture file={file} fallback={<span />} />
+            <VideoTile key={file.path} row={asRow(file)} isWhole playLabel={say("big_play")} />
+          </>
         ) : (
-          <PairPicture file={file} size={LARGE} />
+          <LargePicture file={file} />
         )}
       </div>
       <Band pair={pair} side={side} />
@@ -71,12 +75,11 @@ export function LargeView({ pairs, at, onMove, onClose }: LargeViewProps) {
   const keep = useRef<HTMLButtonElement>(null);
   const view = useRef<HTMLDivElement>(null);
   const pair = pairs[at];
-  useReadAhead(
-    [pairs[at + 1], pairs[at - 1]].flatMap((one) =>
-      one === undefined ? [] : [one.stays, one.copy].filter((file) => !file.video)
-    ),
-    LARGE
-  );
+  const photosAt = (number: number) => {
+    const one = pairs[number];
+    return one === undefined ? [] : [one.stays, one.copy].filter((file) => !file.video);
+  };
+  useReadAhead(photosAt(at), [...photosAt(at + 1), ...photosAt(at - 1)], LARGE);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

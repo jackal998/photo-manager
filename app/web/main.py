@@ -72,10 +72,10 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # executable in a frozen build. A missing file yields an empty
     # JsonSettings, so the defaults are unchanged on a fresh install.
     settings = load_settings()
-    image_service = _img_svc_mod.ImageService(settings)
-    app.state.image_service = image_service
     transcode_service = _transcode_svc_mod.TranscodeService(settings)
     app.state.transcode_service = transcode_service
+    image_service = _img_svc_mod.ImageService(settings, first_frame=transcode_service.first_frame)
+    app.state.image_service = image_service
     # On its own thread: the window must not wait for it.
     threading.Thread(
         target=clean_up,

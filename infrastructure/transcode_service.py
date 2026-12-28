@@ -77,6 +77,10 @@ TRANSCODE_RECIPE_VERSION = "1"
 # the #853 ffprobe verdict share it (#862).
 _TRANSCODE_SEM = threading.BoundedSemaphore(2)
 
+# Pictures of videos do not wait behind a transcode, which can take minutes.
+_FRAME_SEM = threading.BoundedSemaphore(2)
+_FRAME_TIMEOUT_S = 10
+
 # Per-cache-key locks: serialise concurrent requests for the same source.
 # The outer lock protects _KEY_LOCKS itself; inner locks protect individual
 # transcode operations.
@@ -408,6 +412,27 @@ class TranscodeService:
             # here too and not only at the next start.
             self.trim_disk_cache()
             return out_path
+
+    def first_frame(self, source: str, side: int) -> bytes | None:
+        """JPEG of the first picture of a video, ``side`` px at most (0: its own size). None
+        without ffmpeg, or when it cannot read the file."""
+        if self._ffmpeg is None:
+            return None
+        size = ["-vf", f"scale='min({side},iw)':'min({side},ih)':force_original_aspect_ratio=decrease"] if side else []
+        command = [
+            self._ffmpeg, "-nostdin", "-v", "error", "-i", source, "-map", "0:v:0", "-frames:v", "1", *size,
+            "-pix_fmt", "yuvj420p", "-q:v", "3", "-c:v", "mjpeg", "-f", "image2pipe", "-",
+        ]
+        try:
+            with _FRAME_SEM:
+                done = subprocess.run(
+                    command, shell=False, timeout=_FRAME_TIMEOUT_S, check=False,
+                    capture_output=True, creationflags=_CREATE_NO_WINDOW,
+                )
+        except (OSError, subprocess.SubprocessError) as ex:
+            logger.debug("No picture of {}: {}", source, ex)
+            return None
+        return done.stdout or None
 
     def trim_disk_cache(self) -> int:
         """Remove old videos from the cache; returns the bytes freed."""

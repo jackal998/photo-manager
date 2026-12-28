@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import closing
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
@@ -381,3 +382,15 @@ def test_the_files_of_one_live_photo_carry_its_identifier(tmp_path):
              for group in load_review(str(path))["groups"] for row in group["items"]}
     assert len(shown) == 9
     assert {name: capture for name, capture in shown.items() if capture} == {"x/1.heic": "LIVE", "y/1.mov": "LIVE"}
+
+
+def test_the_clip_of_a_live_photo_shows_its_photo(tmp_path):
+    """The small picture of the photo is there at once. That of a clip is read from the video."""
+    path = tmp_path / "m.sqlite"
+    write_manifest([
+        _row("x/1.heic", content_identifier="LIVE"), _row("x/1.mov", content_identifier="LIVE"),
+        _row("x/2.mov", content_identifier="VIDEO ONLY"), _row("x/3.mov"),
+    ], path)
+    [group] = load_review(str(path))["groups"]
+    shown = {row["file_path"]: parse_qs(urlsplit(row["thumbnail_url"]).query)["path"] for row in group["items"]}
+    assert shown == {"x/1.heic": ["x/1.heic"], "x/1.mov": ["x/1.heic"], "x/2.mov": ["x/2.mov"], "x/3.mov": ["x/3.mov"]}

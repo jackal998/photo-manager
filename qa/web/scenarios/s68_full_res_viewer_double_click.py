@@ -14,7 +14,8 @@ Qt intent:
 Web-observable assertions (PASS gates):
   1. After double-clicking ``preview-single-image``, ``fullres-dialog`` becomes
      visible and ``fullres-image`` is present — proves PreviewPane.onDoubleClick
-     → store.openFullRes wired the viewer up.
+     → store.openFullRes wired the viewer up. Until the full picture is read,
+     the small one stands in the same place and size.
   2. The viewer region's text/aria-label contains the selected file's basename
      ("neardup_00_q95.jpg").
   3. SOFT probe: after the full-res image loads, the title shows
@@ -50,11 +51,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 import shutil
 import urllib.request
 import urllib.parse
 from pathlib import Path
+
+from playwright.sync_api import Route, expect
 
 from qa.web._pw import PWContext
 from qa.web._invariants import click_row, run_scan
@@ -62,6 +66,7 @@ from qa.web.testid_constants import (
     PREVIEW_SINGLE_IMAGE,
     FULLRES_DIALOG,
     FULLRES_IMAGE,
+    FULLRES_SMALL,
     MAIN_RESULT_TREE,
     row_file_testid,
 )
@@ -147,12 +152,27 @@ def run(*, base_url: str) -> int:
             preview_tile.wait_for(state="visible", timeout=10_000)
 
             # ── Double-click the PREVIEW TILE (D2: tile, not the row) ────────
+            # The full picture is held back, as when a large HEIC is decoded.
+            held: list[Route] = []
+            full = re.compile(r"/api/image\?.*&size=0$")
+            page.route(full, lambda route: held.append(route))
             preview_tile.dblclick()
 
             # ── PASS GATE: the full-res viewer opened ────────────────────────
             fullres_dialog = page.get_by_test_id(FULLRES_DIALOG)
             fullres_dialog.wait_for(state="visible", timeout=10_000)
+
+            # ── The small picture stands there at once, as large as the full one ──
+            small = page.get_by_test_id(FULLRES_SMALL)
+            small.wait_for(state="visible", timeout=10_000)
+            expect(page.get_by_test_id(FULLRES_IMAGE)).to_be_hidden()
+            before = small.bounding_box()
+            assert len(held) == 1, f"The full picture was asked for {len(held)} times."
+            held[0].continue_()
             page.get_by_test_id(FULLRES_IMAGE).wait_for(state="visible", timeout=10_000)
+            expect(small).to_have_count(0)
+            after = page.get_by_test_id(FULLRES_IMAGE).bounding_box()
+            assert before == after, f"The picture jumps from {before} to {after} when the full one is read."
             print("probe_status: full_res_viewer_opened=True")
 
             # ── Filename assertion (the viewer identifies the right file) ────

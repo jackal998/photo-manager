@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import anyio.from_thread
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 
 from app.web.routes._path_guard import validate_under_roots
+from infrastructure.image_service import NoLongerWanted
 
 router = APIRouter()
 
@@ -21,6 +23,13 @@ _DEFAULT_THUMB_SIDE = 256
 # unaffected — their decode already runs through the ImageService tile path
 # which keeps peak RAM bounded by the requested size.
 _FULLRES_MAX_SOURCE_BYTES: int = 40 * 1024 * 1024  # 40 MiB
+
+
+def _is_waited_for(request: Request) -> bool:
+    """False once the page has dropped the picture."""
+    # The first time it may only take in the request itself.
+    anyio.from_thread.run(request.is_disconnected)
+    return not anyio.from_thread.run(request.is_disconnected)
 
 
 @router.get("/api/image")
@@ -43,7 +52,9 @@ def get_image(
     Path validation uses THREE distinct status codes — do not collapse:
     - 400: empty or malformed path string
     - 403: path resolves outside every allowed root (traversal guard)
-    - 404: path is under an allowed root but does not exist on disk
+    - 404: path is under an allowed root but does not exist on disk, or it is a video that
+      nothing here can take a picture from (``no_picture``): the page then shows its own tile
+      and the first frame that the browser reads itself
 
     ``size == 0`` requests the full-resolution decode.  Source files
     larger than ``_FULLRES_MAX_SOURCE_BYTES`` return 413 before decoding.
@@ -100,9 +111,14 @@ def get_image(
     # whole handler is off the event loop). The WIC path inside image_service
     # internally re-dispatches to its own STA-initialised _wic_executor, so WIC
     # COM objects still run on an STA thread regardless of the caller. See #790.
-    jpeg: bytes = svc.get_image_bytes(
-        str(resolved), size, quality, source_mtime_ns
-    )
+    try:
+        jpeg: bytes = svc.get_image_bytes(
+            str(resolved), size, quality, source_mtime_ns, lambda: _is_waited_for(request)
+        )
+    except NoLongerWanted:
+        return Response(status_code=503)
+    if not jpeg:
+        raise HTTPException(status_code=404, detail={"code": "no_picture"})
 
     # -- ETag from disk-cache file mtime_ns + size -----------------------
     # The disk-cache file itself is keyed on (path, size, source_mtime_ns), so
