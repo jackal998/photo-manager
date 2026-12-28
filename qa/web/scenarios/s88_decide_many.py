@@ -144,6 +144,9 @@ def _names_on_page(page) -> list[str]:
 def _expect_fits(page, width: int, height: int, groups: int) -> None:
     """Step 2: no part of the page is outside the window, and every picture is drawn."""
     page.set_viewport_size({"width": width, "height": height})
+    # The page still shows the old layout, ready to accept, until it has measured the new window.
+    shown = page.locator(f'[data-testid="{MANY_VIEW}"] [data-path]')
+    expect(shown).to_have_count(2 * groups)
     expect(page.get_by_test_id(MANY_VIEW)).to_have_attribute("data-accepts", "true")
     seen = page.get_by_test_id(MANY_VIEW).evaluate(
         """(root) => ({
