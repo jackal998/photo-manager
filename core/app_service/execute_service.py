@@ -85,7 +85,6 @@ def _under_roots(paths: Collection[str], allowed_roots: list[str], verb: str) ->
 def _load_decided_rows(
     manifest_path: str,
     scope_paths: list[str] | None,
-    suggested: Collection[str] = (),
 ) -> tuple[list[str], list[str], list[str], list[str]]:
     """Return (delete_paths, ignore_paths, locked_delete_paths, locked_ignore_paths).
 
@@ -105,7 +104,6 @@ def _load_decided_rows(
         manifest_path: Absolute path to the manifest sqlite.
         scope_paths: Optional whitelist of paths to restrict the query to.
             None means all decided rows.
-        suggested: Paths without a decision that count as decided 'delete'.
 
     Returns:
         Four lists:
@@ -128,7 +126,7 @@ def _load_decided_rows(
                 GROUP BY group_id
                 HAVING COUNT(*) >= 2
             ) reviewed ON m.group_id = reviewed.group_id
-            WHERE m.outcome = '' AND COALESCE(m.user_decision, '') IN ('delete', 'ignore', '')
+            WHERE m.outcome = '' AND m.user_decision IN ('delete', 'ignore')
             """
         ).fetchall()
     finally:
@@ -144,7 +142,7 @@ def _load_decided_rows(
     for source_path, user_decision, is_locked_val in rows:
         if scope_set is not None and source_path not in scope_set:
             continue
-        if user_decision == "delete" or (not user_decision and source_path in suggested):
+        if user_decision == "delete":
             if is_locked_val:
                 locked_delete_paths.append(source_path)
             else:
@@ -228,9 +226,7 @@ def _transition_outcome(
         )
 
 
-def _recheck_reason(
-    session: DeleteSession, path: str, confirmed: frozenset[str], suggested: Collection[str] = ()
-) -> str | None:
+def _recheck_reason(session: DeleteSession, path: str, confirmed: frozenset[str]) -> str | None:
     """Why ``path`` must not be deleted now, or None when it may be (A9, D6).
 
     A row locked after the gate is kept unless ``confirmed`` holds it. A row
@@ -238,7 +234,7 @@ def _recheck_reason(
     is one the user has since given another decision (#1028).
     """
     states = session.row_states(path)
-    if not any(decision == "delete" or (not decision and path in suggested) for _, _, decision in states):
+    if not any(decision == "delete" for _, _, decision in states):
         return ROW_DECISION_CHANGED
     for is_locked, outcome, _ in states:
         if outcome != "":
@@ -278,7 +274,6 @@ def execute_decisions(
     reason_to_leave: Callable[[str], str | None] | None = None,
     after_each: Callable[[str, bool], None] | None = None,
     should_stop: Callable[[], bool] = lambda: False,
-    suggested: Collection[str] = (),
     stays: Mapping[str, tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Execute all decided rows in the manifest.
@@ -308,8 +303,6 @@ def execute_decisions(
             was deleted.
         should_stop: Asked before each file to delete. True leaves this one and all
             that follow as they are; they are in no list of the answer.
-        suggested: Files that go without a delete mark in the list: the user agreed to
-            them elsewhere. A mark written before would outlive a stop or a crash.
         stays: For the record of deleted files: the file that stays in place of each, and
             why the first is a copy. None takes what the scan wrote down.
 
@@ -334,7 +327,7 @@ def execute_decisions(
         ignore_paths,
         locked_delete_paths,
         locked_ignore_paths,
-    ) = _load_decided_rows(manifest_path, scope_paths, frozenset(suggested))
+    ) = _load_decided_rows(manifest_path, scope_paths)
 
     # --- Path-safety filter (#985: BEFORE the lock gate) -----------------
     # Check every candidate source_path against allowed_roots BEFORE the lock
@@ -413,7 +406,7 @@ def execute_decisions(
 
             # A9 (D6): re-check the row's lock, outcome and decision right before its
             # file call. A row changed after the gate is left alone and reported.
-            skip_reason = _recheck_reason(session, path, confirmed, suggested) or clips.reason_to_stay(
+            skip_reason = _recheck_reason(session, path, confirmed) or clips.reason_to_stay(
                 path, failed, missing, db_write_failed
             )
             if skip_reason is None and reason_to_leave is not None:

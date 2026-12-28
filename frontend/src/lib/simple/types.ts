@@ -1,8 +1,8 @@
 // What GET /api/cleaning says (core/app_service/cleaning.py).
 
-export type Kind = "same_file" | "same_photo" | "smaller";
+export type Kind = "same_file" | "same_photo";
 
-export const KINDS: readonly Kind[] = ["same_file", "same_photo", "smaller"];
+export const KINDS: readonly Kind[] = ["same_file", "same_photo"];
 
 export interface PhotoFile {
   path: string;
@@ -65,6 +65,8 @@ export interface Overview {
   deleted: number;
   alike: number;
   unsure: number;
+  /** They seem to be copies, but the scan could not prove it. */
+  not_proven: number;
   other_marks: number;
   pairs: Pair[];
   drives: Record<string, Drive>;

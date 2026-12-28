@@ -83,6 +83,9 @@ def find(list_path: str) -> tuple[list[Pair], list[PhotoRecord]] | None:
     """The pairs, and all files of the list that are in a group. None for a list whose scan
     did not look for copies.
 
+    A copy that the scan only suggests is no step between two files either: what is proven
+    to be equal to it is not proven to be equal to the file it seems to be a copy of.
+
     Always in the wide way of grouping: a stricter one can leave a copy alone, away from
     the file that stays."""
     copies = read_copies(list_path)
@@ -90,9 +93,9 @@ def find(list_path: str) -> tuple[list[Pair], list[PhotoRecord]] | None:
         return None
     records = list(ManifestRepository().load(list_path, DEFAULT_GROUPING))
     done = set((read_cleared(list_path) or {}).get("refused", ()))
-    copies = {path: copy for path, copy in copies.items() if path not in done}
+    copies = {path: copy for path, copy in copies.items() if copy.is_marked and path not in done}
     here = {record.file_path: record for record in records}
-    going = {path for path, copy in copies.items() if path in here and _is_offered(here[path], copy)}
+    going = {path for path in copies if path in here and _is_leaving(here[path])}
     kept = read_kept(list_path)
     pairs = _pairs(here, copies, kept, going)
     leaving = {pair.copy.file_path for pair in pairs if not pair.is_kept}
@@ -116,16 +119,8 @@ def _pairs(
     return found
 
 
-def _is_offered(record: PhotoRecord, copy: Copy) -> bool:
-    """A mark that the user took away, or an answer to keep the file, stands."""
-    if record.is_locked:
-        return False
-    if record.user_decision == "delete":
-        return True
-    return not copy.is_marked and not record.user_decision and not record.group_handled
-
-
 def _is_leaving(record: PhotoRecord) -> bool:
+    """The mark of the scan: one that the user took away, or a lock, stands."""
     return record.user_decision == "delete" and not record.is_locked
 
 
@@ -202,9 +197,11 @@ def overview(list_path: str) -> dict[str, Any] | None:
     pairs, bins = _for_the_bins(pairs)
     unit_of = {pair.copy.file_path: at for at, unit in enumerate(_units(pairs)) if len(unit) > 1 for pair in unit}
     copies = {one.copy.file_path for pair in pairs for one in pair.with_clips}
+    suggested = {path for path, copy in (read_copies(list_path) or {}).items() if not copy.is_marked}
+    not_proven = {r.file_path for r in records if r.file_path in suggested and not _is_leaving(r)}
     groups: dict[int, list[PhotoRecord]] = defaultdict(list)
     for record in records:
-        if record.file_path not in copies and not is_video(record.file_path):
+        if record.file_path not in copies | not_proven and not is_video(record.file_path):
             groups[record.group_number].append(record)
     alike = [photo for photos in groups.values() if len(photos) > 1 for photo in photos]
     unsure = sum(photo.action == "EXACT" and photo.match_confidence == "low" for photo in alike)
@@ -214,6 +211,7 @@ def overview(list_path: str) -> dict[str, Any] | None:
         **_counts(list_path),
         "alike": len(alike) - unsure,
         "unsure": unsure,
+        "not_proven": len(not_proven),
         "other_marks": sum(_is_leaving(r) and r.file_path not in copies for r in records),
         "pairs": [_shown(pair, unit_of.get(pair.copy.file_path)) for pair in pairs],
         "drives": {drive: {"kind": found.kind, "size": found.holds} for drive, found in bins.items()},
@@ -287,11 +285,9 @@ def keep_too(list_path: str, path: str, keep: bool) -> None:
     pair = next((one for one in pairs if one.copy.file_path == path), None)
     if pair is None:
         raise KeyError(path)
-    copies = read_copies(list_path) or {}
     paths = [one.copy.file_path for one in pair.with_clips]
-    marks = {one: "" if keep or not copies[one].is_marked else "delete" for one in paths}
     write_kept(list_path, paths, keep)
-    set_decisions(list_path, marks, confirmed_locked=paths, lock_after=dict.fromkeys(paths, keep))
+    set_decisions(list_path, dict.fromkeys(paths, "" if keep else "delete"), confirmed_locked=paths, lock_after=dict.fromkeys(paths, keep))
 
 
 # ------------------------------------------------------------------------ clearing
@@ -391,8 +387,7 @@ def _without_what_was_emptied(places: dict[str, dict[str, Any]]) -> bool:
 
 
 class _Clearing:
-    """One run of :func:`clear`. It writes no delete mark: one that outlives the run would
-    be carried out by the next Execute, which does not look at the file that stays."""
+    """One run of :func:`clear`."""
 
     def __init__(
         self,
@@ -491,7 +486,6 @@ class _Clearing:
             reason_to_leave=self._reason_to_leave,
             after_each=self._after,
             should_stop=self._progress.stop.is_set,
-            suggested=batch,
             stays={path: (self._going[path].stays.file_path, self._going[path].why) for path in batch},
         )
         for path in set(result["missing"]) - set(self._gone):  # a damaged list can name one twice
@@ -550,8 +544,7 @@ class _Clearing:
     def _states(self, ids: Collection[int] = ()) -> dict[str, tuple]:
         """What the list says now, of these rows or of all. By number: there is no index of the
         paths, and a list can have 100,000."""
-        sql = "SELECT source_path, id, outcome, COALESCE(user_decision, ''), is_locked, group_handled " \
-              "FROM migration_manifest"
+        sql = "SELECT source_path, id, outcome, COALESCE(user_decision, ''), is_locked FROM migration_manifest"
         if ids:
             sql += f" WHERE id IN ({', '.join('?' * len(ids))})"
         with closing(open_to_read(self._list_path)) as conn:
@@ -565,14 +558,11 @@ class _Clearing:
         copy, stays = pair.copy.file_path, pair.stays.file_path
         if copy not in states or stays not in states:
             return LIST_CHANGED
-        _, outcome, decision, is_locked, _ = states[stays]
+        _, outcome, decision, is_locked = states[stays]
         if outcome == "deleted" or (decision == "delete" and not is_locked):
             return DECIDED
-        _, outcome, decision, is_locked, is_handled = states[copy]
-        changed = bool(outcome or is_locked) or decision == "ignore" or (
-            not decision and (pair.copy.user_decision == "delete" or bool(is_handled))
-        )
-        return DECIDED if changed else None
+        _, outcome, decision, is_locked = states[copy]
+        return DECIDED if outcome or is_locked or decision != "delete" else None
 
     def _is_same_list(self) -> bool:
         return read_scanned(self._list_path) == self._scanned

@@ -42,7 +42,7 @@ def _files() -> dict[str, dict]:
 
 def test_the_line_is_on_the_disk_before_the_file_goes(make, monkeypatch, tmp_path_factory):  # noqa: F811
     trash = tmp_path_factory.mktemp("trash")
-    shelf = make({"京都 IMG_1.jpg": ("a.jpg", SAME_FILE), "small.jpg": ("a.jpg", SMALLER)}, suggested=("small.jpg",))
+    shelf = make({"京都 IMG_1.jpg": ("a.jpg", SAME_FILE), "other data.jpg": ("a.jpg", SAME_PHOTO)})
     hashes = {name: compute_sha256(shelf.folder / name) for name in ("a.jpg", "京都 IMG_1.jpg")}
 
     def send(path):
@@ -58,7 +58,7 @@ def test_the_line_is_on_the_disk_before_the_file_goes(make, monkeypatch, tmp_pat
     assert (first["sha256"], first["bytes"]) == (hashes["京都 IMG_1.jpg"], len("京都 IMG_1.jpg".encode()) * 10)
     assert first["stays"] == {"path": shelf.full("a.jpg"), "sha256": hashes["a.jpg"]}
     assert first["modified"] and first["taken"] is None
-    assert files["small.jpg"]["copy"] == "smaller"
+    assert files["other data.jpg"]["copy"] == "same_photo"
     assert "京都".encode() in record_path().read_bytes(), "a person can read it too"
 
 

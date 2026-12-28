@@ -1,4 +1,4 @@
-"""A folder as a user may have it: photos, copies of all three kinds, and two look-alikes.
+"""A folder as a user may have it: photos, copies of both kinds, smaller versions, and two look-alikes.
 Used by web scenario s91."""
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ SAME_FILES = 5
 SMALLER = 3
 # Each pair of write_metadata_twins is one photo with other details.
 SAME_PHOTOS = 1
-COPIES = SAME_FILES + SMALLER + SAME_PHOTOS
+COPIES = SAME_FILES + SAME_PHOTOS
 
 
 def _dated(minute: int) -> Image.Exif:
@@ -25,7 +25,7 @@ def _dated(minute: int) -> Image.Exif:
 
 
 def write_photos(folder: Path) -> None:
-    """Write 9 copies, the photos they were made from, and 2 photos of one place."""
+    """Write 6 copies and 3 smaller versions, the photos they were made from, and 2 photos of one place."""
     album, sent, twins = (folder / name for name in ("album", "sent", "twins"))
     for made in (album, sent, twins):
         made.mkdir(parents=True)

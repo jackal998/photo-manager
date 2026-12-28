@@ -102,23 +102,20 @@ describe("the page of pairs", () => {
   const many = (why: Kind, count: number): Pair[] =>
     Array.from({ length: count }, (_, at) => pair(`${why}_${at}.jpg`, { why }));
 
-  it("shows two of each kind, every pair once, and the same again for the same search", () => {
-    const pairs = [...many("same_file", 20), ...many("same_photo", 3), ...many("smaller", 9)];
+  it("shows three of each kind, every pair once, and the same again for the same search", () => {
+    const pairs = [...many("same_file", 20), ...many("same_photo", 4)];
     const order = examples(pairs, "2026-12-27T14:05:00");
     const kinds = order.slice(0, PAGE).map((one) => one.why).sort();
-    expect(kinds).toEqual(["same_file", "same_file", "same_photo", "same_photo", "smaller", "smaller"]);
-    expect(new Set(order.map((one) => one.copy.path)).size).toBe(32);
-    expect(order).toHaveLength(32);
+    expect(kinds).toEqual(["same_file", "same_file", "same_file", "same_photo", "same_photo", "same_photo"]);
+    expect(new Set(order.map((one) => one.copy.path)).size).toBe(24);
+    expect(order).toHaveLength(24);
     expect(examples(pairs, "2026-12-27T14:05:00")).toEqual(order);
   });
 
-  it("shows the smallest copies first, and other kinds by name as a person counts", () => {
-    const small = (name: string, width: number) =>
-      pair(name, { why: "smaller", copy: file(`D:\\${name}`, { width, height: 750 }) });
-    const pairs = [small("half.jpg", 2000), small("tiny.jpg", 1000), pair("10.jpg"), pair("9.jpg")];
-    const names = (kind: Kind) => ofKind(pairs, kind).map((one) => one.copy.path.split("\\").pop());
-    expect(names("smaller")).toEqual(["tiny.jpg", "half.jpg"]);
-    expect(names("same_file")).toEqual(["9.jpg", "10.jpg"]);
+  it("shows the files of a kind by name as a person counts", () => {
+    const pairs = [pair("10.jpg"), pair("8.jpg", { why: "same_photo" }), pair("9.jpg")];
+    const names = ofKind(pairs, "same_file").map((one) => one.copy.path.split("\\").pop());
+    expect(names).toEqual(["9.jpg", "10.jpg"]);
   });
 });
 
