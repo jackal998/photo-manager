@@ -127,8 +127,9 @@ def bin_used(drive: str) -> int | None:
 
 def used_by_its_notes(disk: str) -> int | None:
     """The same from the folder of the bin, for a disk of which Windows does not say it, as it
-    may be while nothing was ever deleted there. Beside each deleted file lies a note, "$I...",
-    with its size in the second eight bytes."""
+    may be while nothing was ever deleted there. Beside each deleted file, "$R...", lies
+    a note, "$I...", with its size in the second eight bytes. Some notes stay when the file
+    is long gone."""
     try:
         users = [entry.path for entry in os.scandir(os.path.join(disk, "$Recycle.Bin")) if entry.is_dir()]
     except FileNotFoundError:
@@ -138,12 +139,14 @@ def used_by_its_notes(disk: str) -> int | None:
     total = 0
     for folder in users:
         try:
-            notes = [entry.path for entry in os.scandir(folder) if entry.name.upper().startswith("$I")]
+            names = {entry.name.upper() for entry in os.scandir(folder)}
         except OSError:  # of another user
             continue
-        for note in notes:
+        for name in names:
+            if not name.startswith("$I") or f"$R{name[2:]}" not in names:
+                continue
             try:
-                with open(note, "rb") as file:
+                with open(os.path.join(folder, name), "rb") as file:
                     total += int.from_bytes(file.read(16)[8:], "little")
             except OSError:  # gone since
                 continue

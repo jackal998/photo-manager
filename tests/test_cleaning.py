@@ -798,9 +798,10 @@ def test_a_disk_of_which_windows_says_nothing_is_looked_at(tmp_path):
     folder.mkdir(parents=True)
     (folder / "desktop.ini").write_bytes(b"x" * 100)
     assert deleted_places.used_by_its_notes(str(tmp_path)) == 0, "the folder of an empty bin"
-    for name, size in (("$IABC.jpg", 3_000_000_000), ("$IDEF.jpg", 7)):
+    for name, size in (("$IABC.JPG", 3_000_000_000), ("$IDEF.JPG", 7), ("$IOLD.JPG", 10**12)):
         (folder / name).write_bytes((2).to_bytes(8, "little") + size.to_bytes(8, "little") + b"date and name")
-    (folder / "$RABC.jpg").write_bytes(b"the file")
+    (folder / "$RABC.JPG").write_bytes(b"the file")
+    (folder / "$RDEF.JPG").mkdir()  # a folder that was deleted; and the third file is long gone
     assert deleted_places.used_by_its_notes(str(tmp_path)) == 3_000_000_007
     assert deleted_places.used_by_its_notes(str(tmp_path / "no disk")) is None
 
