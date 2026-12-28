@@ -3,6 +3,7 @@
 import { Undo2 } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { StillImage } from "@/components/StillImage";
 import { isNotKnown, type Message } from "@/lib/decide/session";
 import { cn } from "@/lib/utils";
 import { useDecideView } from "@/store/decideView";
@@ -23,7 +24,7 @@ function SmallPictures({ message }: { message: Message }) {
           key={row.file_path}
           className="flex h-[26px] overflow-hidden rounded-[4px] border border-[#d8c9ae]"
         >
-          <img
+          <StillImage
             src={row.thumbnail_url}
             alt=""
             draggable={false}

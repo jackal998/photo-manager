@@ -1,7 +1,7 @@
 // File row inside a group: thumbnail + metadata columns + decision + lock.
 
 import type { MouseEvent } from "react";
-import { useState } from "react";
+import { StillImage } from "@/components/StillImage";
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n/useT";
 import { useDateLocale } from "@/i18n/useDateLocale";
@@ -117,10 +117,6 @@ export function FileRow({ row, groupId, groupNumber, columnWidths, visibleCols, 
   // A row staged for deletion gets the soft red wash and a struck-through
   // filename, so the lowest-salience decision on screen becomes the loudest.
   const isDeleting = row.user_decision === "delete";
-  // A thumbnail that fails to decode falls back to the warm hatch rather than
-  // to the browser's broken-image glyph (REPLY §"Thumbnail (R6)"). Held as
-  // state because the failure only becomes known when the <img> errors.
-  const [thumbFailed, setThumbFailed] = useState(false);
 
   function handleClick(e: MouseEvent) {
     // Ctrl/Cmd toggles, Shift extends a range; a plain click replaces. The
@@ -207,11 +203,19 @@ export function FileRow({ row, groupId, groupNumber, columnWidths, visibleCols, 
           metrics.thumb
         )}
       >
-        {thumbFailed ? (
+        <StillImage
+          loading="lazy"
+          src={row.thumbnail_url}
+          width={metrics.thumbWidth}
+          height={metrics.thumbWidth}
+          alt={row.basename}
+          className="object-cover w-full h-full"
+          // A thumbnail that fails to decode falls back to the warm hatch rather
+          // than to the browser's broken-image glyph (REPLY §"Thumbnail (R6)").
           // Video without a usable thumbnail keeps the hatch and gains the
           // hairline ▷. Decorative: the row's name cell already says what the
           // file is, so a screen reader reading "play" here would be noise.
-          row.media_type === "video" && (
+          fallback={row.media_type === "video" && (
             <span
               aria-hidden="true"
               data-thumb-fallback="video"
@@ -219,18 +223,8 @@ export function FileRow({ row, groupId, groupNumber, columnWidths, visibleCols, 
             >
               ▷
             </span>
-          )
-        ) : (
-          <img
-            loading="lazy"
-            src={row.thumbnail_url}
-            width={metrics.thumbWidth}
-            height={metrics.thumbWidth}
-            alt={row.basename}
-            onError={() => setThumbFailed(true)}
-            className="object-cover w-full h-full"
-          />
-        )}
+          )}
+        />
       </div>
 
       {/* Name + folder */}

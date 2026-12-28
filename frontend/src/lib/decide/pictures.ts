@@ -41,7 +41,7 @@ function read(url: string, row: DecideRow, get: Get): Shown {
   if (picture.state !== "ready") return picture;
   return isStandIn(picture.size, row)
     ? { state: "failed" }
-    : { state: "ready", url, size: picture.size };
+    : { state: "ready", url: picture.url ?? url, size: picture.size };
 }
 
 /** The best of `urls` that is read. Failed only when none of them can be read. */
@@ -80,7 +80,7 @@ export function closeUpPicture(
  * are from before the photo was turned upright, so they take the shape of the
  * picture that is shown.
  */
-export function originalSize(row: DecideRow, shown: Size): Size {
+export function originalSize(row: Pick<DecideRow, "pixel_width" | "pixel_height">, shown: Size): Size {
   const { pixel_width: width, pixel_height: height } = row;
   if (!width || !height) return shown;
   const isTurned = width > height !== shown.width > shown.height && width !== height;

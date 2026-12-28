@@ -135,10 +135,8 @@ export function LookStep({ result }: { result: Overview }) {
       .filter((pair) => pair !== undefined);
   const pairs = pairsAt(page);
   const pages = Math.ceil(order.paths.length / PAGE);
-  useReadAhead(
-    [...pairsAt(page + 1), ...(page > 0 ? pairsAt(page - 1) : [])].flatMap((pair) => [pair.stays, pair.copy]),
-    SMALL
-  );
+  const filesAt = (number: number) => (number < 0 ? [] : pairsAt(number).flatMap((pair) => [pair.stays, pair.copy]));
+  useReadAhead(filesAt(page), [...filesAt(page + 1), ...filesAt(page - 1)], SMALL);
 
   const pictureAt = (at: number) => grid.current?.querySelectorAll<HTMLElement>(".pp > button")[at];
   const turned = useRef(false);
