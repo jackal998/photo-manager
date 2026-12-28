@@ -20,7 +20,8 @@ and one photo like no other), then thirty pairs.
      mark of the first round.
   8. A decision for the whole burst, in the list and in the view, and then the stricter way:
      the message names no group, and Undo brings back every mark, lock and answer in the file,
-     also of the photo that is in no group now.
+     also of the photo that is in no group now. The message can be read in windows of 560 and
+     420 pixels.
 """
 from __future__ import annotations
 
@@ -294,10 +295,13 @@ def _undo_in_the_other_way(page, db_path: str) -> None:
     expect(toast).to_contain_text("Your last decision:")
     expect(toast).to_contain_text("Now grouping look-alikes.")
     expect(page.get_by_test_id(MAIN_TOAST_GROUPING_UNDO)).to_be_visible()
+    _nothing_cut_off(page, toast)
     with page.expect_response(lambda r: "/api/decision" in r.url) as answer:
         page.get_by_test_id(MAIN_TOAST_UNDO).click()
     assert answer.value.ok, answer.value.text()
-    expect(toast).to_have_count(0)
+    # The change of grouping is still there to take back.
+    expect(toast).not_to_contain_text("Your last decision:")
+    expect(toast).to_contain_text("Now grouping look-alikes.")
     after = _all_saved(db_path)
     print(f"probe_status: s87 undone in the list, saved = {after}")
     assert after == before
@@ -323,6 +327,25 @@ def _undo_in_the_other_way(page, db_path: str) -> None:
     after = _all_saved(db_path)
     print(f"probe_status: s87 undone in the view, saved = {after}")
     assert after == before
+
+
+def _nothing_cut_off(page, toast) -> None:
+    """Both sentences and both buttons can be read in a narrow window."""
+    toast.hover()  # Its time stands still.
+    for width in (560, 420):
+        page.set_viewport_size({"width": width, "height": 800})
+        page.wait_for_timeout(100)
+        cut = toast.evaluate(
+            "(box) => [...box.querySelectorAll('span, button')]"
+            ".filter((el) => el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0"
+            " || el.getBoundingClientRect().right > window.innerWidth"
+            " || el.getBoundingClientRect().right > box.getBoundingClientRect().right)"
+            ".map((el) => el.textContent)"
+        )
+        print(f"probe_status: s87 message at {width}: cut off {cut}")
+        assert not cut, f"cut off at {width} pixels: {cut}"
+    page.set_viewport_size({"width": 1280, "height": 800})
+    toast.hover()
 
 
 def _open_view(page) -> None:
