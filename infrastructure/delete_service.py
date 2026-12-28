@@ -3,6 +3,9 @@
 ``DeleteService.delete_to_recycle`` sends files to the recycle bin and reports
 per-path results. Callers own the lock and outcome decisions: the Execute path
 goes through ``core.app_service.execute_service``.
+
+A file for which Windows has no bin stays, unless the caller says that the user agreed to
+lose it for good: see ``infrastructure.to_bin``.
 """
 
 from __future__ import annotations
@@ -11,10 +14,15 @@ from collections.abc import Callable
 import os
 
 from loguru import logger
-from send2trash import send2trash
 
 from core.services.interfaces import DeleteResult
+from infrastructure.to_bin import GoneForGood, NoBinForIt
+from infrastructure.to_bin import to_bin as send2trash
 from infrastructure.winerror_reasons import decode_winerror
+
+# Reasons in ``DeleteResult.failed``. The first file is still there, the second is not.
+NO_BIN_HERE = "no_bin_here"
+GONE_FOR_GOOD = "gone_for_good"
 
 
 def _decoded_reason(fallback: str, *exceptions: BaseException) -> str:
@@ -44,8 +52,13 @@ class DeleteService:
         """Register a callable to release UI-held file handles before deletion."""
         self._handle_releaser = releaser
 
-    def delete_to_recycle(self, paths: list[str]) -> DeleteResult:
-        """Send files to recycle bin and report per-path results."""
+    def delete_to_recycle(self, paths: list[str], may_be_for_good: bool = False) -> DeleteResult:
+        """Send files to recycle bin and report per-path results.
+
+        ``may_be_for_good``: also where there is no bin for them, as the user agreed.
+        """
+        # Only then a second argument, so that a stand-in for the call needs just the path.
+        agreed = (True,) if may_be_for_good else ()
         # Release any UI-held file handles (e.g., preview/video) before deleting
         try:
             if self._handle_releaser is not None:
@@ -70,22 +83,28 @@ class DeleteService:
                 # Try different approaches for non-ASCII paths
                 # Method 1: Try with normalized path
                 try:
-                    send2trash(normalized_path)
+                    send2trash(normalized_path, *agreed)
                     success.append(p)
+                except NoBinForIt:
+                    logger.warning("Windows has no Recycle Bin for {}: it stays", p)
+                    failed.append((p, NO_BIN_HERE))
+                except GoneForGood:
+                    logger.error("{} is gone, but not in the Recycle Bin", p)
+                    failed.append((p, GONE_FOR_GOOD))
                 except (UnicodeEncodeError, OSError) as ex:
                     logger.warning(
                         "Failed to delete with normalized path {}: {}", normalized_path, ex
                     )
                     # Method 2: Try with original path
                     try:
-                        send2trash(p)
+                        send2trash(p, *agreed)
                         success.append(p)
                     except (UnicodeEncodeError, OSError) as ex2:
                         logger.warning("Failed to delete with original path {}: {}", p, ex2)
                         # Method 3: Try with absolute path
                         try:
                             abs_path = os.path.abspath(p)
-                            send2trash(abs_path)
+                            send2trash(abs_path, *agreed)
                             success.append(p)
                         except (UnicodeEncodeError, OSError) as ex3:
                             logger.error(
