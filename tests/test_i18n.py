@@ -173,11 +173,8 @@ def test_real_en_catalog_loads_in_repo() -> None:
     test-time rather than at app startup."""
     repo_root = Path(__file__).resolve().parent.parent
     tr = Translator("en", repo_root / "translations")
-    # Spot-check a key from each major namespace.
-    assert tr.t("menu.file.scan_sources")
-    assert tr.t("scan_dialog.title")
-    assert tr.t("execute_dialog.title")
-    assert tr.t("main_window.title") == "Photo Manager"
+    assert tr.t("web.toolbar.scan") == "Scan"
+    assert tr.t("manifest_summary.exact") == "exact duplicates"
 
 
 def test_real_zh_tw_catalog_loads_in_repo() -> None:
@@ -187,8 +184,8 @@ def test_real_zh_tw_catalog_loads_in_repo() -> None:
     repo_root = Path(__file__).resolve().parent.parent
     tr = Translator("zh_TW", repo_root / "translations")
     # Spot-check that zh_TW is loaded (not falling through to English).
-    assert tr.t("menu.file.scan_sources") == "掃描來源…"
-    assert tr.t("scan_dialog.title") == "掃描來源"
+    assert tr.t("web.toolbar.scan") == "掃描"
+    assert tr.t("manifest_summary.exact") == "完全重複"
 
 
 def test_zh_tw_has_every_key_present_in_english() -> None:

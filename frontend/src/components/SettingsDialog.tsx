@@ -125,7 +125,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
             className="flex items-center gap-2 text-sm"
             title={t(
               "web.settings.prune_singletons_desc",
-              "Whether singleton groups are pruned after a scan. Config key: ui.prune_singletons"
+              "Execute or Skip can leave only one file of a group. This sets whether that file then leaves the list too. The file itself stays on disk. Config key: ui.prune_singletons"
             )}
           >
             <span className="min-w-0">

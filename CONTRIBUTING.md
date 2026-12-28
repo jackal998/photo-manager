@@ -78,13 +78,14 @@ from `GET /api/i18n/{locale}` and looks keys up with the `useT` hook.
 ### When you add or change a UI string
 
 1. **Add the English value to [`translations/en.yml`](translations/en.yml)**
-   under the appropriate namespace. Keys are dotted (`menu.file.scan_sources`),
+   under the appropriate namespace. Keys are dotted (`web.toolbar.scan`),
    lowercase, snake_case. Conventions live in [`docs/i18n.md`](docs/i18n.md).
-2. **Look up the string via `t("your.key")`** in the code:
-   ```python
-   from infrastructure.i18n import t
+2. **Look up the string via `t("web.your.key", "English text")`** in the
+   component:
+   ```tsx
+   const t = useT();
 
-   raise HTTPException(status_code=400, detail=t("scan.invalid_path"))
+   <Button>{t("web.scan.cancel", "Cancel")}</Button>
    ```
 3. **Add the same key to every other `translations/*.yml`** with a
    translated value. If you don't speak the target language, leave the

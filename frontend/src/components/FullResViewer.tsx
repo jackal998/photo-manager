@@ -377,7 +377,7 @@ export function FullResViewer() {
                       onClick={handleReveal}
                       className="px-4 py-2 bg-white text-neutral-900 rounded font-medium text-sm hover:bg-neutral-200 transition-colors"
                     >
-                      {t("web.fullres.open_in_default_app", "Open in default app")}
+                      {t("web.fullres.show_in_explorer", "Show in Explorer")}
                     </button>
                   </div>
                 )}
