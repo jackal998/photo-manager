@@ -341,7 +341,7 @@ def execute_decisions(
             that follow as they are; they are in no list of the answer.
         stays: For the record of deleted files: the file that stays in place of each, and
             why the first is a copy. None takes what the scan wrote down.
-        for_good: The drives, as ``deleted_places.drive_of`` names them, where the user
+        for_good: The drives, as ``deleted_places.RealDrives`` names them, where the user
             agreed that files are gone for good. On any other drive a file goes only into
             a bin that is there and has room for it, and else stays with its mark; its
             reason in ``failed`` is one of core/app_service/bin_room.py.

@@ -9,7 +9,7 @@ from typing import Any, Protocol
 
 from core.app_service.bin_room import NO_BIN, NO_ROOM, AgreedBins
 from core.app_service.live_clips import ClipsOfExecute
-from infrastructure.deleted_places import AWAY, GONE, drive_bins, drive_of
+from infrastructure.deleted_places import AWAY, GONE, RealDrives
 
 
 class Places(Protocol):
@@ -39,8 +39,9 @@ class PlacesOfExecute:
         for_good: Collection[str] = (),
     ) -> None:
         self._clips = clips
-        self._drives = {path: drive_of(path) for path in order}
-        self._bins = drive_bins(sorted(set(self._drives.values())))
+        real = RealDrives(order)
+        self._drives = {path: real.of(path) for path in order}
+        self._bins = {drive: real.bins[drive] for drive in set(self._drives.values())}
         self._agreed = AgreedBins(self._bins, for_good)
         # What stays from the start. The rest goes, unless something changes meanwhile.
         self.staying = self._without_room(size_of)

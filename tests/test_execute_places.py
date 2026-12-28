@@ -7,6 +7,7 @@ A folder stands for a drive here: "D", "NAS" and "STICK" below the folder of the
 from __future__ import annotations
 
 from contextlib import closing
+import os
 from pathlib import Path
 import shutil
 import sqlite3
@@ -16,7 +17,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from app.web.main import create_app
-from core.app_service import bin_room, execute_places, execute_service
+from core.app_service import bin_room, execute_service
 from core.app_service.execute_service import execute_decisions, look_before_execute
 from core.app_service.review_service import saved_list_state
 from infrastructure import delete_service, deleted_places
@@ -37,7 +38,8 @@ class Drives:
         self.bin.mkdir()
         self.bins = dict(BINS)
         self._monkeypatch = monkeypatch
-        monkeypatch.setattr(execute_places, "drive_of", self.drive_of)
+        monkeypatch.setattr(deleted_places, "drive_of", self.drive_of)
+        monkeypatch.setattr(deleted_places, "_disk_of", self.drive_of, raising=False)
         monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: self.bins[drive])
         monkeypatch.setattr(deleted_places, "bin_used", lambda drive: sum(f.stat().st_size for f in self.bin.iterdir()))
         monkeypatch.setattr(delete_service, "send2trash", lambda path: shutil.move(path, self.bin))
@@ -46,7 +48,10 @@ class Drives:
         monkeypatch.setattr(bin_room, "_AGAIN_AFTER_S", 0, raising=False)
 
     def drive_of(self, path: str) -> str:
-        return Path(path).relative_to(self.folder).parts[0]
+        for folder in (self.folder, self.folder.resolve()):
+            if Path(path).is_relative_to(folder):
+                return Path(path).relative_to(folder).parts[0]
+        raise AssertionError(path)
 
     def write(self, *names: str, **sizes: int) -> Drives:
         """Files marked for delete, 50 bytes each or as in ``sizes`` (by the name without its end),
@@ -54,7 +59,7 @@ class Drives:
         rows = []
         for name in ("D/kept.jpg", *names):
             file = self.folder / name
-            file.parent.mkdir(exist_ok=True)
+            file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(b"x" * sizes.get(file.stem, 50))
             rows.append(ManifestRow(
                 source_path=str(file), source_label="s", action="", source_hash=name, phash=None,
@@ -163,6 +168,81 @@ def test_a_bin_of_which_nobody_can_say_how_full_it_is_takes_nothing(drives, monk
     drives.write("D/a.jpg")
     assert (drives.asked()["D"]["waiting_files"], drives.asked()["D"]["is_known"]) == (1, False)
     assert drives.execute() == {"D/a.jpg": "no_room"}
+
+
+# ------------------------------------------------- a folder that is somewhere else
+
+
+def link(here: Path, to: Path) -> None:
+    to.mkdir(parents=True, exist_ok=True)
+    here.parent.mkdir(exist_ok=True)
+    if os.name == "nt":  # needs no special right, a symbolic link does
+        import _winapi
+
+        _winapi.CreateJunction(str(to), str(here))
+    else:
+        here.symlink_to(to, target_is_directory=True)
+
+
+def test_a_folder_that_leads_to_a_place_without_a_bin_goes_by_that_place(drives):
+    """Catches: "to the Recycle Bin", says the window, as the path begins with C:, and the only
+    copy on the NAS behind this folder is gone for good."""
+    link(drives.folder / "D/pictures", drives.folder / "STICK/2020")
+    (drives.folder / "STICK/2020/trip").mkdir()
+    drives.write("D/a.jpg", "D/pictures/trip/b.jpg")
+    asked = drives.asked()
+    assert (asked["D"]["files"], asked["STICK"]["files"], asked["STICK"]["kind"]) == (1, 1, "gone")
+    assert drives.execute() == {"D/pictures/trip/b.jpg": "no_bin"}
+    assert drives.execute(for_good=["STICK"]) == {}
+
+
+def test_a_folder_that_leads_to_another_disk_uses_the_room_of_that_disk(drives):
+    """Catches: the bin of the small disk behind the folder runs over, and Windows deletes for good."""
+    link(drives.folder / "D/pictures", drives.folder / "SMALL")
+    drives.bins |= {"D": DriveBin(BIN, 100_000), "SMALL": DriveBin(BIN, 60)}
+    drives.write("D/pictures/b.jpg", "D/pictures/c.jpg")
+    assert drives.asked()["SMALL"]["waiting_files"] == 1
+    assert drives.execute() == {"D/pictures/c.jpg": "no_room"}
+
+
+def test_a_folder_of_which_nobody_can_say_where_it_leads_has_no_bin(drives, monkeypatch):
+    link(drives.folder / "D/odd", drives.folder / "STICK")
+    odd = str(drives.folder / "D/odd")
+    drives.bins[odd] = DriveBin(GONE)
+    drives.write("D/odd/a.jpg")
+    monkeypatch.setattr(deleted_places, "_disk_of", lambda path: None)
+    assert drives.asked() == {odd: {**drives.asked()[odd], "kind": "gone", "files": 1}}, "it has the name of the folder"
+    assert drives.execute() == {"D/odd/a.jpg": "no_bin"}
+    assert drives.execute(for_good=[odd]) == {}
+
+
+def test_a_folder_that_leads_to_a_nas_that_is_away_is_asked_about_once(drives, monkeypatch):
+    """Catches: each folder below it waits for the NAS again."""
+    link(drives.folder / "D/nas", drives.folder / "NAS")
+    drives.write(*(f"D/nas/{n}.jpg" for n in range(3)), "D/z.jpg")
+    for n in range(3):
+        (drives.folder / f"NAS/{n}").mkdir()
+    drives.bins["NAS"] = DriveBin(AWAY)
+    asked = []
+    real = deleted_places.os.lstat
+    monkeypatch.setattr(deleted_places.os, "lstat", lambda path: asked.append(str(path)) or real(path))
+    found = deleted_places.RealDrives([])
+    assert {found.of(str(drives.folder / f"D/nas/{n}/x.jpg")) for n in range(3)} == {"NAS"}
+    assert not [path for path in asked if Path(path).name in ("0", "1", "2")]
+    assert set(drives.execute().values()) == {"away"} and not (drives.folder / "D/z.jpg").exists()
+
+
+def test_a_folder_that_leads_somewhere_on_this_computer(tmp_path):
+    """The same with the answers of this computer itself, on Windows too."""
+    link(tmp_path / "here", tmp_path / "there/deep")
+    drives = deleted_places.RealDrives([])
+    assert drives.of(str(tmp_path / "here/a.jpg")) == deleted_places.drive_of(str(tmp_path.resolve() / "a.jpg"))
+
+
+def test_a_share_keeps_the_spelling_of_its_name():
+    """Catches: upper case makes STRASSE of straße, which is another share, or none."""
+    names = [deleted_places.one_name(name) for name in ("\\\\nas\\straße", "\\\\NAS\\Straße", "\\\\nas\\strasse", "d:", "D:")]
+    assert names == ["\\\\nas\\straße", "\\\\nas\\straße", "\\\\nas\\strasse", "D:", "D:"]
 
 
 # ------------------------------------------------------------------- the room
@@ -386,7 +466,7 @@ def test_an_error_in_the_look_at_the_drives_stops_execute(drives, monkeypatch):
 
     drives.write("D/1.jpg", "D/2.jpg", "D/3.jpg")
     with monkeypatch.context() as at_the_start:
-        at_the_start.setattr(execute_places, "drive_bins", broken)
+        at_the_start.setattr(deleted_places, "drive_bins", broken)
         with pytest.raises(RuntimeError, match="new thread"):
             drives.execute()
     assert len(drives.on_disk()) == 4

@@ -4,15 +4,18 @@
 bin for a network drive or a USB stick and deletes at once; a NAS may keep a bin of its
 own. And a bin has a size: when more goes in, Windows may remove for good what lies in it
 longest, now or later; one file larger than the bin it deletes for good at once.
+
+A path that begins with C: need not lie there: see RealDrives.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 import ctypes
 from dataclasses import dataclass
 import os
 import shutil
+import stat
 import sys
 from threading import Thread
 import time
@@ -31,6 +34,10 @@ _DRIVE_FIXED = 3
 _DRIVE_NETWORK = 4
 _POLICIES_KEY = r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer"
 _VOLUMES_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume"
+
+# The mark of a folder that only leads to another place: a link, a junction, a mounted disk. The
+# folders of OneDrive carry a mark as well, without this bit.
+_LEADS_ELSEWHERE = 0x20000000
 
 # A network drive that is switched off keeps a question waiting for half a minute.
 _PATIENCE_S = 3.0
@@ -72,13 +79,108 @@ class DriveBin:
         return None if self.size is None else self.size - self.size // 100
 
 
+# How the name of each share was first written.
+_names: dict[str, str] = {}
+
+
+def one_name(drive: str) -> str:
+    """One spelling for one drive, as "d:" and "D:" are the same. A share keeps its first one,
+    and is not asked in another: upper case makes STRASSE of "straße", which is another share."""
+    return drive.upper() if len(drive) == 2 else _names.setdefault(drive.lower(), drive)
+
+
 def drive_of(path: str) -> str:
-    """ "D:" or "\\\\SERVER\\SHARE": in upper case, as "d:" and "D:" are one drive."""
-    return os.path.splitdrive(path)[0].upper()
+    """ "D:" or "\\\\nas\\photo", by the name of ``path``. Asks no disk."""
+    return one_name(os.path.splitdrive(path)[0])
+
+
+class RealDrives:
+    """On which drive files really lie, and the bin of each drive. Asks for each thing once.
+
+    A folder below C: can be another disk, or lead to one, or to a NAS. Then its files go into
+    the bin of that place, if it has one. A disk without a letter has the name of its folder."""
+
+    def __init__(self, paths: Iterable[str]) -> None:
+        self.bins: dict[str, DriveBin] = {}
+        self._drives: dict[tuple[str, str], str] = {}
+        self._ask({drive_of(path) for path in paths})
+
+    def of(self, path: str) -> str:
+        named = drive_of(path)
+        self._ask({named})
+        return self._of_folder(os.path.dirname(path), named)
+
+    def kind_of(self, path: str) -> str:
+        return self.bins[self.of(path)].kind
+
+    def _ask(self, drives: set[str]) -> None:
+        if new := sorted(drives - self.bins.keys()):
+            self.bins |= drive_bins(new)
+
+    def _of_folder(self, folder: str, named: str) -> str:
+        if (folder, named) in self._drives:
+            return self._drives[folder, named]
+        above = os.path.dirname(folder)
+        drive = named if above == folder else self._of_folder(above, named)
+        # Only below a disk with a bin: each look costs time on a NAS, and Windows does not follow
+        # a link that lies on a share.
+        if above != folder and self.bins[drive].kind == BIN and _leads_elsewhere(folder):
+            [drive] = ask_all(_place_of, [folder], lambda one: one)
+            self._ask({drive})
+        self._drives[folder, named] = drive
+        return drive
+
+
+def _leads_elsewhere(folder: str) -> bool:
+    try:
+        info = os.lstat(folder)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True  # it may
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_reparse_tag", 0) & _LEADS_ELSEWHERE)
+
+
+def _place_of(folder: str) -> str:
+    """The drive that ``folder`` leads to. The folder itself when nobody can say: it is taken for
+    a drive without a bin then."""
+    try:
+        # Of a link to a NAS, Windows only says that the link lies on C:.
+        found = _disk_of(folder if _volume_of(folder) else os.path.realpath(folder, strict=True))
+    except OSError:
+        return folder
+    return folder if found is None else found
+
+
+def _disk_of(path: str) -> str | None:
+    """The drive of ``path``, which goes through no link: also of a disk that has no letter."""
+    if sys.platform != "win32":
+        return drive_of(path)
+    kernel32 = ctypes.windll.kernel32
+    root = ctypes.create_unicode_buffer(max(260, len(path) + 2))
+    if not kernel32.GetVolumePathNameW(path.rstrip("\\") + "\\", root, len(root)):
+        return None
+    # A disk can have a letter and folders as well. It has only one bin, so it gets one name.
+    names, length = ctypes.create_unicode_buffer(32_768), ctypes.c_uint32()
+    volume = _volume_of(root.value)
+    if volume and kernel32.GetVolumePathNamesForVolumeNameW(volume, names, len(names), ctypes.byref(length)):
+        if all_names := [name for name in names[: length.value].split("\0") if name]:
+            return one_name(min(all_names, key=len).rstrip("\\"))
+    return one_name(root.value.rstrip("\\"))
+
+
+def _volume_of(place: str) -> str | None:
+    """The name that Windows itself has for the disk whose first folder is ``place``. None when a
+    disk does not begin there."""
+    if sys.platform != "win32":
+        return None
+    name = ctypes.create_unicode_buffer(64)
+    place = place.rstrip("\\") + "\\"
+    return name.value if ctypes.windll.kernel32.GetVolumeNameForVolumeMountPointW(place, name, len(name)) else None
 
 
 def drive_bin(drive: str) -> DriveBin:
-    """The bin of ``drive``, as :func:`drive_of` names it, on this computer."""
+    """The bin of ``drive``, as :class:`RealDrives` names it, on this computer."""
     if sys.platform != "win32":
         return DriveBin(BIN)
     kind = drive_type(drive)
@@ -204,10 +306,10 @@ def _bin_settings(drive: str) -> dict[str, int] | None:
     does not know the disk."""
     import winreg
 
-    name = ctypes.create_unicode_buffer(64)
-    if not ctypes.windll.kernel32.GetVolumeNameForVolumeMountPointW(drive + "\\", name, len(name)):
+    name = _volume_of(drive)
+    if name is None:
         return None
-    volume = name.value[name.value.find("{") : name.value.find("}") + 1]
+    volume = name[name.find("{") : name.find("}") + 1]
     found = {}
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, rf"{_VOLUMES_KEY}\{volume}") as key:
