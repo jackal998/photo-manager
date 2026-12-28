@@ -45,6 +45,7 @@ from qa.web.testid_constants import (
     DECIDE_SUMMARY_GO_ON,
     DECIDE_UNDO,
     DECIDE_VIEW,
+    MAIN_BULK_VERB_KEEP,
     MAIN_GO_ON,
     MAIN_GROUPING_BUTTON,
     MAIN_GROUPING_LOOK_ALIKES,
@@ -285,30 +286,29 @@ def _undo_in_the_other_way(page, db_path: str) -> None:
     set_row_decision(page, row_decision_testid("1", "a01_p3.jpg"), "Delete")
     before = _all_saved(db_path)
 
-    # In the list. Both sentences are up, and each has its own Undo.
-    with page.expect_response(lambda r: "/api/action/" in r.url) as answer:
-        page.get_by_test_id(group_keep_best_testid("1")).click()
-    assert answer.value.ok, answer.value.text()
-    assert _all_saved(db_path) != before
-    _choose(page, MAIN_GROUPING_LOOK_ALIKES)
-    toast = page.get_by_test_id(MAIN_TOAST)
-    expect(toast).to_contain_text("Your last decision:")
-    expect(toast).to_contain_text("Now grouping look-alikes.")
-    expect(page.get_by_test_id(MAIN_TOAST_GROUPING_UNDO)).to_be_visible()
-    _nothing_cut_off(page, toast)
-    with page.expect_response(lambda r: "/api/decision" in r.url) as answer:
-        page.get_by_test_id(MAIN_TOAST_UNDO).click()
-    assert answer.value.ok, answer.value.text()
-    # The change of grouping is still there to take back.
-    expect(toast).not_to_contain_text("Your last decision:")
-    expect(toast).to_contain_text("Now grouping look-alikes.")
-    after = _all_saved(db_path)
-    print(f"probe_status: s87 undone in the list, saved = {after}")
-    assert after == before
+    # In the list. Keep best locks the best photo and leaves the mark.
+    left = "Now grouping look-alikes. 1 file to delete, 1 not in this list.·Undo"
+    _undo_in_the_list(
+        page,
+        db_path,
+        group_keep_best_testid("1"),
+        "Your last decision: 1 of 5 files marked for delete.",
+        "No mark changed: still 1 file to delete, 1 not in this list.",
+        left,
+    )
+    # The toolbar takes the mark away, of a photo that is in no group after the change.
+    page.get_by_test_id(row_file_testid("1", "a01_p3.jpg")).click(position={"x": 200, "y": 20})
+    _undo_in_the_list(
+        page,
+        db_path,
+        MAIN_BULK_VERB_KEEP,
+        "1 file set to Keep",
+        "No mark changed.",
+        f"Undone: your last decision is taken back{left}",
+    )
 
     # In the view, which offers it without a time limit. The marked photo is kept, so it is in
     # no group of the stricter way.
-    _choose(page, MAIN_GROUPING_LOOK_ALIKES_AND_BURSTS)
     _open_view(page)
     _decide_group(page, 1, "a")
     page.keyboard.press("Escape")
@@ -327,6 +327,32 @@ def _undo_in_the_other_way(page, db_path: str) -> None:
     after = _all_saved(db_path)
     print(f"probe_status: s87 undone in the view, saved = {after}")
     assert after == before
+
+
+def _undo_in_the_list(
+    page, db_path: str, button: str, decided: str, regrouped: str, undone: str
+) -> None:
+    """Press the button, change the way, Undo, and go back to the wider way."""
+    before = _all_saved(db_path)
+    with page.expect_response(lambda r: r.request.method in ("POST", "PATCH")) as answer:
+        page.get_by_test_id(button).click()
+    assert answer.value.ok, answer.value.text()
+    assert _all_saved(db_path) != before
+    _choose(page, MAIN_GROUPING_LOOK_ALIKES)
+    # Both sentences are up, and each has its own Undo.
+    toast = page.get_by_test_id(MAIN_TOAST)
+    expect(toast).to_have_text(f"{decided}·UndoNow grouping look-alikes. {regrouped}·Undo")
+    expect(page.get_by_test_id(MAIN_TOAST_GROUPING_UNDO)).to_be_visible()
+    _nothing_cut_off(page, toast)
+    with page.expect_response(lambda r: "/api/decision" in r.url) as answer:
+        page.get_by_test_id(MAIN_TOAST_UNDO).click()
+    assert answer.value.ok, answer.value.text()
+    # The change of grouping is still there to take back, with the marks of now.
+    expect(toast).to_have_text(undone)
+    after = _all_saved(db_path)
+    print(f"probe_status: s87 undone in the list, saved = {after}")
+    assert after == before
+    _choose(page, MAIN_GROUPING_LOOK_ALIKES_AND_BURSTS)
 
 
 def _nothing_cut_off(page, toast) -> None:

@@ -666,6 +666,28 @@ describe("the last decision when the other way comes with a read of the list", (
   });
 });
 
+describe("a group before the decided one leaves the list", () => {
+  const leaves: [string, () => void][] = [
+    [
+      "in another window",
+      () => {
+        for (const row of list.rows) if (row.group === "a") row.outcome = "ignored";
+        void store().readSuggestions();
+      },
+    ],
+    ["here, by a Skip that has no message", () => void store().removeFromList(["/a1", "/a2"])],
+  ];
+  it.each(leaves)("%s: the message names the decided group by its new number", async (_, leave) => {
+    void store().keepBest(3, { askAboutLocks: false }); // z1 and z2
+    await answerAll();
+    expect(store().toast).toMatchObject({ kind: "keep-best", groupNumber: 3 });
+    leave();
+    await answerAll();
+    expect(store().groupDecision?.groupNumber).toBe(2);
+    expect(store().toast).toMatchObject({ kind: "keep-best", groupNumber: 2 });
+  });
+});
+
 describe("Undo and a file that is alone here, and was changed in another window", () => {
   const alone = () => list.rows.find(({ path }) => path === "/alone1")!;
   const changes: [string, () => void][] = [
@@ -806,8 +828,7 @@ describe("any order of presses, answers and failures", () => {
     });
     const { groupDecision, toast } = store();
     const about = groupDecision?.after.map((r) => r.file_path);
-    // A Skip of a whole group counts the numbers again, and the message keeps the old one.
-    if (about !== undefined && !did.includes("skip")) {
+    if (about !== undefined) {
       const itemsOf = (g: Group) => g.items.map((r) => r.file_path);
       const own = store().manifest.groups.find((g) => String(itemsOf(g)) === String(about));
       expect(groupDecision?.groupNumber, did.join()).toBe(own?.group_number ?? null);

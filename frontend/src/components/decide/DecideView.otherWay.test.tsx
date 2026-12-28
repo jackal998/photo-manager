@@ -4,6 +4,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { Toast } from "@/components/Toast";
 import { DecideManyView } from "@/components/decideMany/DecideManyView";
 import { useDecideMany } from "@/store/decideMany";
 import { useDecideView } from "@/store/decideView";
@@ -16,6 +17,7 @@ import {
   DECIDE_SUMMARY,
   DECIDE_SUMMARY_GO_ON,
   DECIDE_UNDO,
+  MAIN_TOAST,
 } from "@/testids";
 import { DecideView } from "./DecideView";
 import { LIST, look, openGroup, press, setUp, tearDown, wait } from "./viewFixture";
@@ -65,6 +67,7 @@ async function openList(way: string, rows: SavedRow[]): Promise<void> {
     <>
       <DecideView />
       <DecideManyView />
+      <Toast />
     </>
   );
 }
@@ -243,4 +246,53 @@ it("a pair that is kept again after another window changed the way gets no mark 
   await go();
   await undo();
   expect(marks()).toEqual(["/c2"]);
+});
+
+/** The whole message in the list, without its buttons. */
+const inList = () =>
+  screen.getByTestId(MAIN_TOAST).textContent?.replace(/·Undo/g, "|").replace(/\|$/, "");
+const pressed = async (action: () => unknown) => {
+  void act(() => void action());
+  await go();
+};
+const MARKED = BURST.map((row) =>
+  row.path.endsWith("2") ? { ...row, decision: "delete" as const } : row
+);
+
+it("the change of grouping counts the marks again after the Undo of Keep best", async () => {
+  await openList(WIDE, BURST);
+  await pressed(() => store().keepBest(1, { askAboutLocks: false }));
+  await changeInList(STRICT);
+  expect(inList()).toBe(
+    "Your last decision: 2 of 4 files marked for delete.|" +
+      "Now grouping look-alikes. No mark changed: still 2 files to delete."
+  );
+  await pressed(() => store().undoGroupDecision());
+  expect(inList()).toBe("Now grouping look-alikes. No file is marked for delete.");
+});
+
+it("and after the Undo of Keep all, also a marked file that is in no group now", async () => {
+  await openList(WIDE, [...MARKED, { ...file("x2", "burst", "x"), decision: "delete" }]);
+  await pressed(() => store().keepAllUnmarked(1));
+  await changeInList(STRICT);
+  await pressed(() => store().undoGroupDecision());
+  expect(inList()).toBe("Now grouping look-alikes. 3 files to delete, 1 not in this list.");
+});
+
+it("and when the change was taken back before", async () => {
+  await openList(WIDE, MARKED.slice(0, 3));
+  await pressed(() => store().keepAllUnmarked(1));
+  await changeInList(STRICT);
+  await pressed(() => store().changeGrouping(WIDE, true));
+  await pressed(() => store().undoGroupDecision());
+  expect(inList()).toBe("Now grouping look-alikes and bursts. 1 file to delete.");
+});
+
+it("and after the Undo of a toolbar mark", async () => {
+  await openList(WIDE, BURST);
+  act(() => store().setSelection(["/b2", "/c2"]));
+  await pressed(() => store().applyBulkDecision("delete"));
+  await changeInList(STRICT);
+  await pressed(() => store().undoBulk());
+  expect(inList()).toBe("Now grouping look-alikes. No file is marked for delete.");
 });

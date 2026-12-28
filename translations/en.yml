@@ -584,6 +584,12 @@ web:
     regrouped_not_in_list_singular: "Now grouping {w}. No mark changed: still 1 file to delete, {m} not in this list."
     regrouped_not_in_list_plural: "Now grouping {w}. No mark changed: still {n} files to delete, {m} not in this list."
     regrouped_back: "Grouping {w} again. No mark changed."
+    # The same after an Undo of what was decided before the change: marks have changed.
+    regrouped_undone: "Now grouping {w}. No file is marked for delete."
+    regrouped_undone_singular: "Now grouping {w}. 1 file to delete."
+    regrouped_undone_plural: "Now grouping {w}. {n} files to delete."
+    regrouped_undone_not_in_list_singular: "Now grouping {w}. 1 file to delete, {m} not in this list."
+    regrouped_undone_not_in_list_plural: "Now grouping {w}. {n} files to delete, {m} not in this list."
     # Slice TB reuses the same single slot for the toolbar's bulk verbs. Their
     # selection can span groups, so the sentence names the VERB instead of a
     # group — {verb} is interpolated from web.decision.*, the one decision

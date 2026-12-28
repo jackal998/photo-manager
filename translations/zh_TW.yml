@@ -478,6 +478,12 @@ web:
     regrouped_not_in_list_singular: "已改依「{w}」分組。標記沒有改變：仍有 1 個檔案待刪除，其中 {m} 個不在清單中。"
     regrouped_not_in_list_plural: "已改依「{w}」分組。標記沒有改變：仍有 {n} 個檔案待刪除，其中 {m} 個不在清單中。"
     regrouped_back: "已回到依「{w}」分組。標記沒有改變。"
+    # 改變分組後又復原了先前的決定：標記已有改變。
+    regrouped_undone: "目前依「{w}」分組。沒有檔案標記為刪除。"
+    regrouped_undone_singular: "目前依「{w}」分組。有 1 個檔案待刪除。"
+    regrouped_undone_plural: "目前依「{w}」分組。有 {n} 個檔案待刪除。"
+    regrouped_undone_not_in_list_singular: "目前依「{w}」分組。有 1 個檔案待刪除，其中 {m} 個不在清單中。"
+    regrouped_undone_not_in_list_plural: "目前依「{w}」分組。有 {n} 個檔案待刪除，其中 {m} 個不在清單中。"
     # slice TB 的工具列批次動作共用同一個插槽。選取範圍可能跨群組，所以句子改
     # 為說出「動作」；{verb} 由 web.decision.* 帶入，與列控制項、右鍵選單同一套
     # 用語。

@@ -23,10 +23,11 @@
 // There is no toast QUEUE: a second keep-best replaces this one (see
 // `KeepBestToast` in store/types.ts for why).
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { regroupedText } from "@/components/grouping/groupingText";
 import { useT } from "@/i18n/useT";
 import { LIST_ENGLISH } from "@/lib/decide/english";
+import { deleteTotals } from "@/lib/deleteTotals";
 import { isKnownWay } from "@/lib/regroup";
 import { isGroupToast } from "@/store/decidedGroup";
 import { useAppStore } from "@/store/useAppStore";
@@ -46,6 +47,17 @@ export function Toast() {
   const undoSkipNow = useAppStore((s) => s.undoSkipNow);
   const changeGrouping = useAppStore((s) => s.changeGrouping);
   const grouping = useAppStore((s) => s.manifest.grouping);
+
+  // Counted from the list and not kept: a marked file that is in no group comes with the read
+  // after the Undo.
+  const regrouping = toast?.regrouped ?? toast;
+  const groupsAfterUndo = useAppStore((s) =>
+    regrouping?.isBeforeUndo === true ? s.manifest.groups : null
+  );
+  const totals = useMemo(
+    () => (groupsAfterUndo === null ? null : deleteTotals(groupsAfterUndo)),
+    [groupsAfterUndo]
+  );
 
   const [paused, setPaused] = useState(false);
   // Milliseconds still owed when the timer was last paused. Tracked rather
@@ -113,7 +125,7 @@ export function Toast() {
   let message: string;
   const isRegrouped = toast.kind === "regrouped" || toast.kind === "regrouped-back";
   if (isRegrouped && isKnownWay(grouping)) {
-    message = regroupedText(toast, grouping, t);
+    message = regroupedText(toast, grouping, t, totals);
   } else if (isGroupToast(toast) && toast.groupNumber === null) {
     // No group has exactly these files in the way of grouping in use.
     const params = { d: toast.affectedCount, m: toast.totalCount ?? 0 };
@@ -288,7 +300,7 @@ export function Toast() {
         />
         {regrouped !== undefined && isKnownWay(grouping) && (
           <ToastLine
-            message={regroupedText(regrouped, grouping, t)}
+            message={regroupedText(regrouped, grouping, t, totals)}
             note={null}
             onUndo={goBack(regrouped)}
             undoTestid={MAIN_TOAST_GROUPING_UNDO}

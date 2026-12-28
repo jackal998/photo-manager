@@ -151,7 +151,11 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
     if (!isNew && also === undefined) return;
     frozenAsOne(groups);
     set((state) => {
-      if (isNew) Object.assign(state.manifest, { groups, ...totalsOf(groups) });
+      if (isNew) {
+        Object.assign(state.manifest, { groups, ...totalsOf(groups) });
+        // Every group after one that has left the list has another number now.
+        renumberDecision(state, groups);
+      }
       also?.(state);
     });
   }
@@ -365,11 +369,8 @@ function totalsOf(groups: readonly Group[]): Pick<ManifestState, "totalGroups" |
 /** What a read says about the list as a whole. */
 export const headOf =
   ({ grouping }: ManifestResponse): StoreChange =>
-  (state) => {
-    if (state.manifest.grouping === grouping) return;
-    state.manifest.grouping = grouping;
-    // Changed in another window, or by a change whose answer was lost.
-    renumberDecision(state, state.manifest.groups);
+  ({ manifest }) => {
+    manifest.grouping = grouping;
   };
 
 /** Questions, messages and Undo are about the list that was open until now. */

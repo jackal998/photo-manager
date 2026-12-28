@@ -4,7 +4,8 @@ import type { AppStore, UndoToast } from "./types";
 
 /**
  * After an Undo: what there is to say about it, in place of the message that offered it.
- * The message about a change of the way of grouping stays, with its own Undo.
+ * The message about a change of the way of grouping stays, with its own Undo, and says no
+ * more that no mark has changed.
  *
  * @param said null: the list shows it. When it does not, for the files are in no group in
  *   this way of grouping, that it worked is said after all.
@@ -21,6 +22,7 @@ export function showUndone(
     (group) => isListed(group) && group.items.some((row) => changed.has(row.file_path))
   );
   const regrouped = state.toast?.regrouped;
+  if (regrouped !== undefined) regrouped.isBeforeUndo = true;
   const now = said ?? (isSeen ? null : undoneToast(nextToastId, { restored: 0, left: 0 }));
   if (now === null) {
     state.toast = regrouped ?? null;
