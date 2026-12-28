@@ -372,6 +372,16 @@ export const useSimple = create<SimpleState>()((set, get) => {
     async lookAtBins() {
       looks += 1;
       const look = looks;
+      const readAgain = async () => {
+        const { result: before } = get();
+        const result = await readSaved().catch(() => null);
+        if (look === looks && result !== null && result.list_path === before?.list_path) set({ result });
+      };
+      // A drive that did not answer when the page was read may be there now.
+      if (Object.values(get().result?.drives ?? {}).some(({ kind }) => kind === "away")) {
+        await readAgain();
+        if (look !== looks) return;
+      }
       const drives = Object.entries(get().result?.drives ?? {})
         .filter(([, { kind, size }]) => kind === "bin" && size !== null)
         .map(([drive]) => drive);
@@ -381,10 +391,8 @@ export const useSimple = create<SimpleState>()((set, get) => {
       if (look !== looks) return;
       if (rooms !== null && drives.some((drive) => !(drive in rooms))) {
         // A bin was turned off since: then the question is another one.
-        const { result: before } = get();
-        const result = await readSaved().catch(() => null);
+        await readAgain();
         if (look !== looks) return;
-        if (result !== null && result.list_path === before?.list_path) set({ result });
       }
       set({ rooms: rooms ?? {} });
     },

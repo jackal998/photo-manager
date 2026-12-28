@@ -24,6 +24,8 @@ export interface Question extends Sum {
   waiting: Row[];
   /** Nobody can say how much room there is: these stay as well. */
   unknown: Row[];
+  /** Their drive does not answer: these stay too, and there is nothing to tick. */
+  away: Row[];
 }
 
 const together = (rows: Row[]): Row => ({
@@ -63,13 +65,16 @@ function whatFits(pairs: Pair[], hasLimit: (drive: string) => boolean, rooms: Ro
 
 export function questionOf({ pairs, drives }: Pick<Overview, "pairs" | "drives">, rooms: Rooms = {}): Question {
   const hasLimit = (drive: string) => drives[drive]?.kind === "bin" && drives[drive].size !== null;
-  const [now, later] = whatFits(pairs.filter((pair) => !pair.kept), hasLimit, rooms);
+  const kindOf = (drive: string) => drives[drive]?.kind ?? "away";
+  const open = pairs.filter((pair) => !pair.kept);
+  const [now, later] = whatFits(open.filter((pair) => kindOf(pair.drive) !== "away"), hasLimit, rooms);
   const isKnown = (row: Row) => typeof rooms[row.drives[0]] === "number";
   return {
-    ...inKinds(rowsOf(now), (drive) => drives[drive]?.kind ?? "gone"),
+    ...inKinds(rowsOf(now), kindOf),
     pairs: now,
     waiting: rowsOf(later).filter(isKnown),
     unknown: rowsOf(later).filter((row) => !isKnown(row)),
+    away: rowsOf(open.filter((pair) => kindOf(pair.drive) === "away")),
   };
 }
 
@@ -91,18 +96,25 @@ export function questionOfExecute(found: Readonly<Record<string, ExecuteDrive>>)
       .filter((drive) => found[drive].is_known === isKnown)
       .map((drive) => ({ drives: [drive], files: found[drive].waiting_files, bytes: found[drive].waiting_bytes }))
       .filter(isThere);
-  const now = names.map((drive) => ({ drives: [drive], files: found[drive].files, bytes: found[drive].bytes }));
+  const isAway = (row: Row) => found[row.drives[0]].kind === "away";
+  const now = names
+    .map((drive) => ({ drives: [drive], files: found[drive].files, bytes: found[drive].bytes }))
+    .filter(isThere);
   return {
-    ...inKinds(now.filter(isThere), (drive) => found[drive].kind),
+    ...inKinds(now.filter((row) => !isAway(row)), (drive) => found[drive].kind),
     pairs: [],
     waiting: waiting(true),
     unknown: waiting(false),
+    away: now.filter(isAway),
   };
 }
 
 /** All of it goes to the Recycle Bin of this computer, and has room there. */
-export const isOnlyBin = ({ mode, waiting, unknown }: Question): boolean =>
-  mode === "bin" && waiting.length + unknown.length === 0;
+export const isOnlyBin = (question: Question): boolean => question.mode === "bin" && !isShort(question);
+
+/** Some files stay for now. Later there may be room, or their drive answers. */
+export const isShort = ({ waiting, unknown, away }: Question): boolean =>
+  waiting.length + unknown.length + away.length > 0;
 
 function inKinds(rows: Row[], kindOf: (drive: string) => BinKind) {
   const each = rows.filter((row) => kindOf(row.drives[0]) === "bin");

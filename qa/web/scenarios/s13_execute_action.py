@@ -21,7 +21,7 @@ Web slice:
   4. Right-click each of the 5 file rows → CTX_SET_ACTION_DELETE via context menu.
   5. GET /api/manifest → assert every item has user_decision == 'delete'.
   6. open_execute_dialog(page) → wait EXECUTE_DIALOG visible.
-  6b. Drives without a Recycle Bin and files that do not fit (R-EXEC-5), with a faked
+  6b. Drives without a Recycle Bin or without an answer, and files that do not fit (R-EXEC-5), with a faked
       answer of the server: nothing goes without the tick, Cancel forgets it, and the
       request names the ticked drive. No file is touched.
   7. Click EXECUTE_BTN_EXECUTE → all-delete safety gate fires:
@@ -194,6 +194,7 @@ from qa.web.testid_constants import (
     EXECUTE_RESULT_MISSING,
     EXECUTE_RESULT_FAILED,
     MAIN_LANG_TOGGLE,
+    SIMPLE_AWAY,
     SIMPLE_GONE_TICK,
     SIMPLE_NO_ROOM,
     row_file_testid,
@@ -626,6 +627,7 @@ def _check_places(page, execute_btn, paths: list[str]) -> None:
     drives = {
         "C:": nothing | {"kind": "bin", "waiting_files": 3, "waiting_bytes": 9_000_000},
         "D:": nothing | {"kind": "gone", "files": 2, "bytes": 5_000_000},
+        "N:": nothing | {"kind": "away", "files": 4, "bytes": 8_000_000},
     }
     page.route(re.compile(r"/api/execute/question$"), lambda route: route.fulfill(json={"drives": drives}))
     sent: list[dict] = []
@@ -640,6 +642,8 @@ def _check_places(page, execute_btn, paths: list[str]) -> None:
     sheet = page.get_by_test_id(EXECUTE_ALL_DELETE_CONFIRM)
     yes = page.get_by_test_id(EXECUTE_ALL_DELETE_CONFIRM_YES)
     expect(page.get_by_test_id(SIMPLE_NO_ROOM)).to_contain_text("3 files do not fit")
+    expect(page.get_by_test_id(SIMPLE_AWAY)).to_contain_text("4 files are on a drive that does not answer")
+    expect(page.get_by_test_id(SIMPLE_GONE_TICK)).to_have_count(1)
     expect(sheet).to_contain_text("has no recycle bin")
     expect(sheet).not_to_contain_text("can be restored")
     expect(yes).to_be_disabled()

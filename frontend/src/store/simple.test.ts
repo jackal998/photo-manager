@@ -166,6 +166,16 @@ describe("the room in the Recycle Bin", () => {
     expect(state().result?.drives["D:"].kind).toBe("gone");
   });
 
+  it("reads the list again when a drive did not answer, which may be there now", async () => {
+    found = overview([pair("a.jpg")], { drives: { "D:": { kind: "away", size: null } } });
+    await state().open();
+    found = overview([pair("a.jpg")], { drives: D });
+    api.getBinRoom.mockResolvedValueOnce({ "D:": 4000 });
+    state().ask(true);
+    await vi.waitFor(() => expect(state().rooms).toEqual({ "D:": 4000 }));
+    expect(state().result?.drives["D:"].kind).toBe("bin");
+  });
+
   it("looks until Windows is done with emptying the bin", async () => {
     vi.useFakeTimers();
     // "a.jpg" has 1000 bytes. Twice the same answer does not mean that Windows is done.

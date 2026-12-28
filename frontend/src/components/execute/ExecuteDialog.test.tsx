@@ -36,6 +36,7 @@ import {
   EXECUTE_RESULT_MISSING,
   EXECUTE_RESULT_FAILED,
   EXECUTE_RESULT_STAYED,
+  SIMPLE_AWAY,
   SIMPLE_GONE_TICK,
   SIMPLE_NO_ROOM,
   executeAllDeleteJumpTestid,
@@ -1031,6 +1032,18 @@ describe("ExecuteDialog", () => {
     expect(screen.getByTestId(EXECUTE_ALL_DELETE_CONFIRM_YES)).toHaveTextContent("2 of them for good");
     await press(EXECUTE_ALL_DELETE_CONFIRM_YES);
     expect(mock.mock.calls).toEqual([[{ agreed: agreed(), forGood: ["D:"] }]]);
+  });
+
+  it("offers no tick for a drive that does not answer, and never names it", async () => {
+    const mock = execute();
+    answers({ "D:": drive({ files: 1, bytes: 10 }), "N:": drive({ kind: "away", files: 2, bytes: 20 }) });
+    openDialog([MIXED_GROUP]);
+    render(<ExecuteDialog />);
+    await press(EXECUTE_BTN_EXECUTE);
+    expect(screen.getByTestId(SIMPLE_AWAY)).toHaveTextContent("2 files are on a drive that does not answer");
+    expect(screen.queryByTestId(SIMPLE_GONE_TICK)).not.toBeInTheDocument();
+    await press(EXECUTE_ALL_DELETE_CONFIRM_YES);
+    expect(mock.mock.calls).toEqual([[{ agreed: agreed() }]]);
   });
 
   it("a tick is for one question: the next one starts without it", async () => {

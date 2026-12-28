@@ -15,12 +15,11 @@ from collections import Counter
 from collections.abc import Collection, Iterable, Mapping
 import time
 
-from infrastructure.deleted_places import BIN, GONE, DriveBin, bin_now, bin_rooms
+from infrastructure.deleted_places import AWAY, BIN, GONE, DriveBin, bin_rooms, drive_bins
 
-# Why a file that was to go is still there. The windows have the words for them.
+# Why a file that was to go is still there; AWAY is one more. The windows have the words for them.
 NO_ROOM = "no_room"  # in the Recycle Bin
 NO_BIN = "no_bin"  # is there, or not any more, and nobody agreed to delete it for good
-AWAY = "away"  # a drive, a network place or a folder that does not answer
 
 # Asking Windows takes longer the more a bin holds, so it gets at most this part of the time.
 _LOOK_EVERY_S = 5.0
@@ -99,7 +98,7 @@ class BinRoom:
 
 class AgreedBins:
     """The bins of one run, as the user agreed to them. ``for_good``: the drives where he
-    agreed that files are gone for good.
+    agreed that files are gone for good. That does not count for one that did not answer.
 
     Whether a bin is there takes about a thousandth of a second to see, so that is looked at
     for each file. How full it is can take seconds: see BinRoom."""
@@ -108,7 +107,7 @@ class AgreedBins:
         self.room = BinRoom(drive for drive, found in bins.items() if found.kind == BIN and found.size is not None)
         self._for_good = frozenset(for_good)
         self._has_room: set[str] = set()
-        self._over: dict[str, str] = {}
+        self._over = {drive: AWAY for drive, found in bins.items() if found.kind == AWAY}
 
     def is_over(self, drive: str, path: str) -> str | None:
         """Why ``path`` stays, when that is known without a look. Once a bin is not there any
@@ -128,9 +127,9 @@ class AgreedBins:
         if has_room:
             self._has_room.update(needs)
         if drive not in self._for_good:
-            found = bin_now(drive)  # last: the look above can take long
-            if found is None or found.kind == GONE:
-                self._over[drive] = AWAY if found is None else NO_BIN
+            found = drive_bins([drive])[drive]  # last: the look above can take long
+            if found.kind in (AWAY, GONE):
+                self._over[drive] = AWAY if found.kind == AWAY else NO_BIN
                 return self._over[drive]
             if found.holds is not None and together[path] > found.holds:
                 return NO_ROOM

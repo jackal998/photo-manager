@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 
-import { agreed, questionOf } from "@/lib/simple/question";
+import { agreed, isShort, questionOf } from "@/lib/simple/question";
 import type { Overview } from "@/lib/simple/types";
 import { useSimple } from "@/store/simple";
 import { SIMPLE_NOT_NOW, SIMPLE_QUESTION, SIMPLE_YES } from "@/testids";
@@ -24,17 +24,17 @@ export function ClearQuestion({ result }: { result: Overview }) {
   const [ticked, setTicked] = useState(NONE);
   const question = useMemo(() => questionOf(result, rooms ?? {}), [result, rooms]);
   const yes = agreed(question, ticked);
-  const { mode, waiting, unknown } = question;
+  const { mode } = question;
   const isLooking = rooms === null;
 
   // Back from the window of the Recycle Bin: there may be room now.
-  const isShort = waiting.length + unknown.length > 0;
+  const isWaiting = isShort(question);
   useEffect(() => {
-    if (!isAsking || !isShort) return undefined;
+    if (!isAsking || !isWaiting) return undefined;
     const look = () => void followBins();
     window.addEventListener("focus", look);
     return () => window.removeEventListener("focus", look);
-  }, [isAsking, isShort, followBins]);
+  }, [isAsking, isWaiting, followBins]);
 
   const close = () => {
     setTicked(NONE);

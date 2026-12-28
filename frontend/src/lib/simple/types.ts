@@ -27,7 +27,8 @@ export interface Pair {
   unit: number | null;
 }
 
-export type BinKind = "bin" | "nas_bin" | "gone";
+/** "away": the drive does not answer. Nothing there can go, and nothing went. */
+export type BinKind = "bin" | "nas_bin" | "gone" | "away";
 
 export interface Drive {
   kind: BinKind;

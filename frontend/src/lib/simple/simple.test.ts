@@ -93,8 +93,13 @@ describe("the question", () => {
     });
   });
 
-  it("takes a drive it knows nothing about for one without a bin", () => {
-    expect(questionOf({ pairs: [on("Q:")], drives: {} }).mode).toBe("gone");
+  it.each([
+    ["does not answer", { "Q:": { kind: "away", size: null } }],
+    ["it knows nothing about", {}],
+  ] as [string, Record<string, Drive>][])("offers no tick for a drive that %s, and takes nothing there", (_, more) => {
+    const question = questionOf({ pairs: [on("D:"), on("Q:")], drives: { "D:": BIN, ...more } });
+    expect(question).toMatchObject({ mode: "bin", files: 1, gone: [], away: [{ drives: ["Q:"], files: 1 }] });
+    expect(agreed(question, new Set(["Q:"]))).toEqual({ files: 1, paths: ["D:\\a.jpg"], forGood: 0, goneDrives: [] });
   });
 });
 

@@ -4,28 +4,28 @@
 import { openRecycleBin } from "@/api/client";
 import { size } from "@/lib/simple/format";
 import type { Question, Row } from "@/lib/simple/question";
-import { SIMPLE_GONE_TICK, SIMPLE_NO_ROOM } from "@/testids";
+import { SIMPLE_AWAY, SIMPLE_GONE_TICK, SIMPLE_NO_ROOM } from "@/testids";
 import { Glyph } from "./parts";
 import "./simple.css";
 import { useSimpleText } from "./useSimpleText";
 
-/** What has to wait, and the one thing the user can do about it. */
-function NoRoom({ waiting, isKnown }: { waiting: Row[]; isKnown: boolean }) {
+/** What has to wait, why, and the one thing the user can do about it. */
+function Waiting({ rows, why }: { rows: Row[]; why: "room" | "unsaid" | "away" }) {
   const { say, drives } = useSimpleText();
   return (
-    <div className="nb" data-testid={SIMPLE_NO_ROOM}>
+    <div className="nb" data-testid={why === "away" ? SIMPLE_AWAY : SIMPLE_NO_ROOM}>
       <Glyph name="info" size={22} />
       <div className="flex flex-col" style={{ gap: 6 }}>
         <b className="text-[15px]">
-          {say(isKnown ? "conf_room_h" : "conf_unsaid_h", { n: waiting.reduce((sum, row) => sum + row.files, 0) })}
+          {say(`conf_${why}_h`, { n: rows.reduce((sum, row) => sum + row.files, 0) })}
         </b>
-        {waiting.map((row) => (
+        {rows.map((row) => (
           <p key={row.drives[0]}>
             {drives(row.drives)} · {say("conf_n", { n: row.files, size: size(row.bytes) })}
           </p>
         ))}
-        <p>{say(isKnown ? "conf_room_d" : "conf_unsaid_d")}</p>
-        <div hidden={!isKnown}>
+        <p>{say(why === "room" ? "conf_room_d" : "conf_unsaid_d")}</p>
+        <div hidden={why !== "room"}>
           <button type="button" className="bt sm" onClick={() => void openRecycleBin().catch(() => undefined)}>
             {say("done_bin_btn")}
           </button>
@@ -44,7 +44,7 @@ interface WhereFilesGoProps {
 
 export function WhereFilesGo({ question, ticked, onTick }: WhereFilesGoProps) {
   const { say, drives } = useSimpleText();
-  const { mode, waiting, unknown } = question;
+  const { mode, waiting, unknown, away } = question;
   const inAll = { size: size(question.bytes) };
 
   const row = (row: Row, glyph: "bin" | "nas", about: string) => (
@@ -113,8 +113,9 @@ export function WhereFilesGo({ question, ticked, onTick }: WhereFilesGoProps) {
           </div>
         );
       })}
-      {waiting.length > 0 && <NoRoom waiting={waiting} isKnown />}
-      {unknown.length > 0 && <NoRoom waiting={unknown} isKnown={false} />}
+      {waiting.length > 0 && <Waiting rows={waiting} why="room" />}
+      {unknown.length > 0 && <Waiting rows={unknown} why="unsaid" />}
+      {away.length > 0 && <Waiting rows={away} why="away" />}
     </>
   );
 }

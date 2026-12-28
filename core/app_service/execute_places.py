@@ -9,7 +9,7 @@ from typing import Any
 
 from core.app_service.bin_room import NO_BIN, NO_ROOM, AgreedBins
 from core.app_service.live_clips import ClipsOfExecute
-from infrastructure.deleted_places import GONE, drive_bins, drive_of
+from infrastructure.deleted_places import AWAY, GONE, drive_bins, drive_of
 
 
 class PlacesOfExecute:
@@ -31,7 +31,9 @@ class PlacesOfExecute:
         # What stays from the start. The rest goes, unless something changes meanwhile.
         self.staying = self._without_room(size_of)
         for path, drive in self._drives.items():
-            if self._bins[drive].kind == GONE and drive not in for_good:
+            if self._bins[drive].kind == AWAY:
+                self.staying[path] = AWAY
+            elif self._bins[drive].kind == GONE and drive not in for_good:
                 self.staying[path] = NO_BIN
 
     def _without_room(self, size_of: Callable[[str], int]) -> dict[str, str]:

@@ -9,6 +9,7 @@ import { useSimple } from "@/store/simple";
 import {
   SIMPLE_CLEAR,
   SIMPLE_GO_ON,
+  SIMPLE_AWAY,
   SIMPLE_GONE_TICK,
   SIMPLE_KEEP,
   SIMPLE_KEPT,
@@ -62,6 +63,13 @@ describe("the question", () => {
 
   it("cannot be answered with yes while nothing would go", () => {
     show(overview([onStick], { drives }), { step: "found", isAsking: true, rooms: {} });
+    expect(screen.getByTestId(SIMPLE_YES)).toBeDisabled();
+  });
+
+  it("names the files on a drive that does not answer, with nothing to tick", () => {
+    show(overview([onStick], { drives: { "X:": { kind: "away", size: null } } }), { step: "found", isAsking: true, rooms: {} });
+    expect(screen.getByTestId(SIMPLE_AWAY)).toHaveTextContent("1 file is on a drive that does not answer");
+    expect(screen.queryByTestId(SIMPLE_GONE_TICK)).toBeNull();
     expect(screen.getByTestId(SIMPLE_YES)).toBeDisabled();
   });
 

@@ -21,6 +21,7 @@ from typing import TypeVar
 BIN = "bin"
 NAS_BIN = "nas_bin"
 GONE = "gone"
+AWAY = "away"  # nobody could look: it does not answer
 
 # The recycle folder of a share on a Synology NAS.
 _NAS_BIN_FOLDER = "#recycle"
@@ -83,30 +84,27 @@ def drive_bin(drive: str) -> DriveBin:
     kind = drive_type(drive)
     if kind == _DRIVE_FIXED:
         return _windows_bin(drive)
+    if not os.path.isdir(drive + "\\"):
+        return DriveBin(AWAY)  # a share that cannot be reached may have a bin all the same
     # On a stick such a folder is only a copy: nobody puts files there.
     has_nas_bin = kind == _DRIVE_NETWORK and os.path.isdir(f"{drive}\\{_NAS_BIN_FOLDER}")
     return DriveBin(NAS_BIN if has_nas_bin else GONE)
 
 
 def drive_bins(drives: list[str]) -> dict[str, DriveBin]:
-    """The bin of each drive. One that does not answer is taken for one without a bin: then
-    the user has to agree before anything there goes."""
-    return dict(zip(drives, ask_all(drive_bin, drives, lambda drive: DriveBin(GONE)), strict=True))
-
-
-def bin_now(drive: str) -> DriveBin | None:
-    """The same right now, while files go: None when the drive does not answer."""
-    return ask_all(drive_bin, [drive], lambda drive: None)[0]
+    """The bin of each drive. AWAY for one that does not answer: nothing there may go, also
+    when the user would agree to it, because nobody can tell him what becomes of it."""
+    return dict(zip(drives, ask_all(drive_bin, drives, lambda drive: DriveBin(AWAY)), strict=True))
 
 
 def bin_rooms(drives: list[str]) -> dict[str, int | None]:
     """How many bytes still fit in the bin of each of these disks, or None when nobody can say
     now. Without a disk that has no bin (any more) or one of unknown size."""
-    bins = dict(zip(drives, ask_all(drive_bin, drives, lambda drive: None), strict=True))
-    sizes = {drive: found.holds for drive, found in bins.items() if found and found.kind == BIN and found.holds}
+    bins = drive_bins(drives)
+    sizes = {drive: found.holds for drive, found in bins.items() if found.kind == BIN and found.holds}
     used = bins_used(list(sizes), _BIN_PATIENCE_S)
     rooms = {drive: None if (taken := used[drive]) is None else max(0, size - taken) for drive, size in sizes.items()}
-    return rooms | {drive: None for drive, found in bins.items() if found is None}
+    return rooms | {drive: None for drive, found in bins.items() if found.kind == AWAY}
 
 
 def bins_used(drives: list[str], patience: float | None = None) -> dict[str, int | None]:

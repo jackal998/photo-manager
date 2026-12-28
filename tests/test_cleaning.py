@@ -26,7 +26,7 @@ from core.app_service.scan_runner import run_pipeline
 from core.services.auto_select import SMALLER_COPY_REASON, copies_of_kept
 from infrastructure import copies_facts, delete_service, deleted_places
 from infrastructure.copies_facts import SAME_FILE, SAME_PHOTO, SMALLER, Copy
-from infrastructure.deleted_places import BIN, GONE, NAS_BIN, DriveBin, bin_used, drive_bin
+from infrastructure.deleted_places import AWAY, BIN, GONE, NAS_BIN, DriveBin, bin_used, drive_bin
 from scanner.dedup import ManifestRow
 from scanner.manifest import write_manifest
 from tests.test_jpeg_live_identity import CID, _apple_note, _cid_entry
@@ -733,6 +733,22 @@ def test_what_cannot_come_back_goes_last_or_not_at_all(make, monkeypatch):
     assert shelf.on_disk() == {"a.jpg", "X0.jpg", "X1.jpg"}
 
 
+def test_a_drive_that_does_not_answer_keeps_its_copies_also_when_it_is_named(make, monkeypatch):
+    """Catches: a NAS that sleeps is taken for a drive without a bin, and one tick deletes for good."""
+    shelf = make({name: ("a.jpg", SAME_FILE) for name in ("X0.jpg", "Y0.jpg", "Y1.jpg")})
+    monkeypatch.setattr(cleaning, "drive_of", lambda path: Path(path).name[0])
+    monkeypatch.setattr(deleted_places, "_PATIENCE_S", 0.2)
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: time.sleep(1) if drive == "Y" else DriveBin(BIN))
+    assert cleaning.overview(shelf.list)["drives"]["Y"]["kind"] == "away"
+    with pytest.raises(ValueError, match="list_changed"):  # the page then reads the list again
+        shelf.clear(for_good=["Y"])
+    assert len(shelf.on_disk()) == 4
+
+    last = shelf.clear("X0.jpg")
+    assert (last["files"], last["left"], last["left_drives"]) == (1, {"away": 2}, {})
+    assert shelf.on_disk() == {"a.jpg", "Y0.jpg", "Y1.jpg"}
+
+
 # ------------------------------------------------------------ the room in the bin
 
 
@@ -1049,16 +1065,18 @@ def test_the_bin_is_promised_only_where_windows_keeps_one(monkeypatch, is_fixed,
     monkeypatch.setattr(deleted_places, "_are_bins_off", lambda: False)
     monkeypatch.setattr(deleted_places.shutil, "disk_usage", lambda drive: SimpleNamespace(total=100 * 1024**3))
     monkeypatch.setattr(deleted_places, "_bin_settings", lambda drive: settings)
+    monkeypatch.setattr(deleted_places.os.path, "isdir", lambda path: path == "Q:\\")
     assert drive_bin("Q:") == expected
 
 
 def test_a_share_with_a_recycle_folder_keeps_what_is_deleted(monkeypatch, tmp_path):
     monkeypatch.setattr(deleted_places.sys, "platform", "win32")
     monkeypatch.setattr(deleted_places, "drive_type", lambda drive: 2 if drive == "S:" else 4)
-    monkeypatch.setattr(deleted_places.os.path, "isdir", lambda path: path in ("Q:\\#recycle", "S:\\#recycle"))
+    monkeypatch.setattr(deleted_places.os.path, "isdir", lambda path: path in ("Q:\\", "Q:\\#recycle", "R:\\", "S:\\", "S:\\#recycle"))
     assert drive_bin("Q:") == DriveBin(NAS_BIN)
     assert drive_bin("R:") == DriveBin(GONE)
     assert drive_bin("S:") == DriveBin(GONE), "a stick with a copy of the share: nothing puts files in that folder"
+    assert drive_bin("T:") == DriveBin(AWAY), "a share that cannot be reached: it may have such a folder"
 
 
 @pytest.mark.skipif(os.name != "nt", reason="asks Windows itself; elsewhere there is nobody to ask")
@@ -1077,9 +1095,9 @@ def test_windows_knows_the_bin_of_its_own_disk(monkeypatch):
 
 
 def test_a_drive_that_does_not_answer_keeps_nobody_waiting(monkeypatch):
-    """A NAS that is switched off. It then counts as a drive without a bin, so the user has to agree."""
+    """A NAS that is switched off. Nobody could look, so it is not taken for a drive without a bin."""
     monkeypatch.setattr(deleted_places, "_PATIENCE_S", 0.2)
     monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: time.sleep(5) if drive == "J:" else DriveBin(BIN))
     started = time.monotonic()
-    assert deleted_places.drive_bins(["D:", "J:"]) == {"D:": DriveBin(BIN), "J:": DriveBin(GONE)}
+    assert deleted_places.drive_bins(["D:", "J:"]) == {"D:": DriveBin(BIN), "J:": DriveBin(AWAY)}
     assert time.monotonic() - started < 3

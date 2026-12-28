@@ -16,7 +16,7 @@ from pathlib import Path
 import threading
 from typing import Any
 
-from core.app_service.bin_room import AWAY, NO_BIN, NO_ROOM, AgreedBins
+from core.app_service.bin_room import NO_BIN, NO_ROOM, AgreedBins
 from core.app_service.gc_pause import no_garbage_collection
 from core.app_service.review_service import set_decisions
 from core.models import PhotoRecord
@@ -33,7 +33,7 @@ from infrastructure.copies_facts import (
     write_cleared,
     write_kept,
 )
-from infrastructure.deleted_places import BIN, GONE, DriveBin, bins_used, drive_bins, drive_of
+from infrastructure.deleted_places import AWAY, BIN, GONE, DriveBin, bins_used, drive_bins, drive_of
 from infrastructure.list_settings import DEFAULT_GROUPING
 from infrastructure.manifest_repository import DecisionWrite, ManifestRepository
 from scanner.hasher import compute_sha256
@@ -458,6 +458,7 @@ class _Clearing:
             or len(self._going) != self._progress.total
             or used.keys() & left
             or any(self._bins[drive].kind == GONE for drive in used.keys() - for_good)
+            or any(self._bins[drive].kind == AWAY for drive in used)
             or is_parted
         ):
             raise ValueError(LIST_CHANGED)
@@ -583,10 +584,12 @@ class _Clearing:
         known = _FINAL | {DECIDED, NO_RECORD, AWAY, NO_ROOM, NO_BIN}
         left = Counter(reason if reason in known else NOT_ALLOWED for reason in self._reasons.values())
         left[STOPPED] = len(self._going) - len(self._gone) - len(self._reasons)
-        # The user leaves out only drives without a bin. The rest waits for room in one.
+        # The user leaves out only drives without a bin. The rest waits for room in one, or for
+        # its drive.
         left_drives = self._left_drives()
-        for drive in [drive for drive in left_drives if self._bins[drive].kind == BIN]:
-            left[NO_ROOM] += left_drives.pop(drive)
+        for drive in list(left_drives):
+            if reason := {BIN: NO_ROOM, AWAY: AWAY}.get(self._bins[drive].kind):
+                left[reason] += left_drives.pop(drive)
         places = {drive: dict(place) for drive, place in self._before.get("places", {}).items()}
         for drive in {drive_of(path) for path in self._going}:
             found = self._bins[drive]

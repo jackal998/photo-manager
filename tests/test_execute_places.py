@@ -257,6 +257,20 @@ def test_a_bin_turned_off_since_the_question_keeps_the_files(drives):
     assert drives.execute() == {"NAS/1.jpg": "no_bin"}
 
 
+def test_a_drive_that_does_not_answer_keeps_its_files_also_when_it_is_named(client, drives, monkeypatch):
+    """Catches: the NAS sleeps, so it is taken for a drive without a bin; one tick, and what
+    would have gone to its recycle folder is gone for good."""
+    monkeypatch.setattr(deleted_places, "_PATIENCE_S", 0.2)
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: time.sleep(1) if drive == "NAS" else drives.bins[drive])
+    drives.write("D/a.jpg", "NAS/1.jpg", "NAS/2.jpg")
+    assert (drives.asked()["NAS"]["kind"], drives.asked()["NAS"]["files"]) == ("away", 2)
+    # It wakes up while the files go: the user was still not told what becomes of them.
+    drives.when_gone("a.jpg", lambda: monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(GONE)))
+    answer = client.post("/api/execute", json={"manifest_path": drives.path, "for_good": ["NAS"]}).json()
+    assert {reason for _, reason in answer["failed"]} == {"away"}
+    assert drives.on_disk() == {"D/kept.jpg", "NAS/1.jpg", "NAS/2.jpg"}
+
+
 def test_a_drive_that_does_not_answer_while_files_go_keeps_them(drives, monkeypatch):
     """Catches: no answer is taken for "go on". And each of the next files waits for it again."""
     monkeypatch.setattr(deleted_places, "_PATIENCE_S", 0.2)

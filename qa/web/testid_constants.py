@@ -1463,6 +1463,7 @@ SIMPLE_QUESTION = "simple-question"
 SIMPLE_NOT_NOW = "simple-not-now"
 SIMPLE_YES = "simple-yes"
 SIMPLE_NO_ROOM = "simple-no-room"
+SIMPLE_AWAY = "simple-away"
 SIMPLE_GONE_TICK = "simple-gone-tick"
 
 SIMPLE_GO_ON = "simple-go-on"

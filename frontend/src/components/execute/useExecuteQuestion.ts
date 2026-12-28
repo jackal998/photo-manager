@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { agreed as agreedTo, isOnlyBin } from "@/lib/simple/question";
+import { agreed as agreedTo, isOnlyBin, isShort } from "@/lib/simple/question";
 import { lookBeforeExecute, type ExecuteQuestion } from "@/store/executeQuestion";
 import { textOf } from "@/store/listOnScreen";
 import { useAppStore } from "@/store/useAppStore";
@@ -65,9 +65,9 @@ export function useExecuteQuestion() {
 
   // Back from the window of the Recycle Bin: there may be room now.
   const question = asked?.found?.question ?? null;
-  const isShort = question !== null && question.waiting.length + question.unknown.length > 0;
+  const isWaiting = question !== null && isShort(question);
   useEffect(() => {
-    if (asked === null || !isShort) return undefined;
+    if (asked === null || !isWaiting) return undefined;
     const look = () => {
       const now = (turn.current += 1);
       lookBeforeExecute(asked.scopePaths).then(
@@ -77,7 +77,7 @@ export function useExecuteQuestion() {
     };
     window.addEventListener("focus", look);
     return () => window.removeEventListener("focus", look);
-  }, [asked, isShort]);
+  }, [asked, isWaiting]);
 
   const confirm = useCallback(() => {
     if (asked === null || asked.found === null) return;
