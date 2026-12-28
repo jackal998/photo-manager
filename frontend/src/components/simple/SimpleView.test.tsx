@@ -66,12 +66,12 @@ describe("the question", () => {
     expect(screen.getByTestId(SIMPLE_YES)).toBeDisabled();
   });
 
-  it.each([
-    ["away", "1 file is on a drive that does not answer"],
-    ["missed", "1 file is on a drive whose Recycle Bin did not take a file"],
-  ] as const)("names the files on a drive where nothing can go, with nothing to tick: %s", (kind, words) => {
-    show(overview([onStick], { drives: { "X:": { kind, size: null } } }), { step: "found", isAsking: true, rooms: {} });
-    expect(screen.getByTestId(SIMPLE_AWAY)).toHaveTextContent(words);
+  it("names the files on a drive where nothing can go, with nothing to tick", () => {
+    const stuck = { "X:": { kind: "away", size: null }, "D:": { kind: "missed", size: 9000 } } as const;
+    show(overview([onStick, pair("a.jpg")], { drives: stuck }), { step: "found", isAsking: true, rooms: {} });
+    const [away, missed] = screen.getAllByTestId(SIMPLE_AWAY);
+    expect(away).toHaveTextContent("1 file is on a drive that does not answer");
+    expect(missed).toHaveTextContent("1 file is on a drive whose Recycle Bin did not take a file");
     expect(screen.queryByTestId(SIMPLE_GONE_TICK)).toBeNull();
     expect(screen.getByTestId(SIMPLE_YES)).toBeDisabled();
   });
