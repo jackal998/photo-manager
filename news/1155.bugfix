@@ -1,0 +1,1 @@
+The scan no longer goes into folders that are only a link to another folder (Windows junctions), and the scan log names the ones it left out (#964).
