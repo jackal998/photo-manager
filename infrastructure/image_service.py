@@ -133,6 +133,21 @@ _SHELL_GETIMAGE_FLAG_ATTEMPTS: tuple[int, ...] = (
     _SIIGBF_THUMBNAILONLY | _SIIGBF_BIGGERSIZEOK,
     _SIIGBF_THUMBNAILONLY,
 )
+# WTS_E_FAILEDEXTRACTION: no picture can be taken from the file, however it is asked for.
+_NO_PICTURE_IN_FILE = 0x8004B200
+
+
+def _bitmaps(get_image: Callable[[int, int], tuple[int, Any]], sides: list[int]) -> Iterator[Any]:
+    """The preview of Windows in each of these sizes. ``get_image(side, flags)`` gives the
+    HRESULT and the bitmap; each question takes about 0.2 seconds."""
+    for side in sides:
+        for flags in _SHELL_GETIMAGE_FLAG_ATTEMPTS:
+            result, bitmap = get_image(side, flags)
+            if result == 0 and bitmap:
+                yield bitmap
+                break
+            if result & 0xFFFFFFFF == _NO_PICTURE_IN_FILE:
+                return
 
 
 # ── Windows COM STA executor for WIC/Shell calls ──────────────────────────
@@ -1119,17 +1134,12 @@ class ImageService:
             requested = side if side and side > 0 else 1024
             size_candidates = [512, 1024] if requested <= 512 else [1024, 512]
 
-            def _try_get_image(request_px: int) -> bytes | None:
-                size = SIZE(request_px, request_px)
-                hbm_local = wintypes.HBITMAP()
-                for flags in _SHELL_GETIMAGE_FLAG_ATTEMPTS:
-                    hbm_local = wintypes.HBITMAP()
-                    hr_local = get_image_fn(ppsi, size, flags, ctypes.byref(hbm_local))
-                    if hr_local == 0 and hbm_local:
-                        break
-                else:
-                    return None
+            def _get_image(request_px: int, flags: int) -> tuple[int, wintypes.HBITMAP]:
+                bitmap = wintypes.HBITMAP()
+                result = get_image_fn(ppsi, SIZE(request_px, request_px), flags, ctypes.byref(bitmap))
+                return result, bitmap
 
+            def _to_jpeg(hbm_local: wintypes.HBITMAP) -> bytes | None:
                 # Convert HBITMAP to PIL Image → JPEG bytes
                 class BITMAPINFOHEADER(ctypes.Structure):
                     """Bitmap header structure."""
@@ -1218,8 +1228,8 @@ class ImageService:
                     if hbm_local:
                         gdi32.DeleteObject(hbm_local)
 
-            for candidate in size_candidates:
-                jpeg_result = _try_get_image(candidate)
+            for bitmap in _bitmaps(_get_image, size_candidates):
+                jpeg_result = _to_jpeg(bitmap)
                 if jpeg_result:
                     try:
                         release_fn(ppsi)

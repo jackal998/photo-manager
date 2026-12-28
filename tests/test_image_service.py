@@ -1478,3 +1478,18 @@ def test_an_icon_that_is_in_use_does_not_cost_the_picture(clip, monkeypatch):
     svc = ImageService(first_frame=lambda path, side, is_wanted: _make_jpeg(40, 30))
     monkeypatch.setattr(Path, "unlink", MagicMock(side_effect=PermissionError("in use")))
     assert svc.get_image_bytes(clip, 512, source_mtime_ns=5) == _make_jpeg(40, 30)
+
+
+def test_windows_is_asked_once_when_it_says_that_a_video_has_no_picture():
+    """Catches: 0.9 seconds for each such video instead of 0.2, for four times the same no."""
+    refused, unknown = -0x7FFB4E00, -0x7FFFBFFB  # as COM gives them: 0x8004B200, 0x80004005
+    asked = []
+
+    def windows(answers):
+        asked.clear()
+        return lambda px, flags: asked.append((px, flags)) or answers.pop(0)
+
+    assert list(svc_mod._bitmaps(windows([(refused, None)]), [512, 1024])) == []
+    assert len(asked) == 1
+    assert list(svc_mod._bitmaps(windows([(unknown, None), (0, "small"), (0, "large")]), [512, 1024])) == ["small", "large"]
+    assert [px for px, _ in asked] == [512, 512, 1024]
