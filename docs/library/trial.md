@@ -117,6 +117,35 @@ up to 3 of 10 of the topic). Right photos among the first 20 **not marked yet**:
   how many.
 - Names of places from coordinates are not in the trial. They need the list of GeoNames, which is not agreed yet.
 
+### From a topic to one particular thing
+
+On the real library the owner went from motorcycles to red ones to one model, and after the first picks nothing
+came closer. The same was seen with 158 photos of 30 things ([DreamBooth](https://huggingface.co/datasets/google/dreambooth),
+CC BY 4.0) among the others: type 狗, 玩具, 鞋子 ..., and want one of 29 particular ones. Share of its photos among
+the first 20:
+
+| Picks | 0 | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|---|
+| Directions always from the best 200 (before) | 40% | 60% | 72% | 66% | 70% | 70% |
+| Directions from a smaller part after each pick | 40% | 56% | 67% | 83% | 89% | 89% |
+
+- The third pick undid the second, because the kinds never got finer. The wide topics above stay as they were
+  (32% after five picks).
+- One "like this" on a right photo found all others of the same thing, also with a topic, a direction and wrong
+  photos beside it. So when one right photo is in sight, that button is the shortest way.
+- These things differ more than two models of a motorcycle. Whether the model sees that is not known; only the
+  real library can tell.
+
+### Raw photos
+
+They are read by the scan's own way. A raw photo that looks the same as its JPG or HEIC is shown once, and the
+other is behind "more that look the same"; the page now shows the kind of every file. `count` tells for each kind how many
+are in the list, were read, could not be read, and look the same as a file of another kind:
+
+```bash
+python -m scripts.library_trial count path/to/list.sqlite
+```
+
 ### The text half in full size
 
 The half that reads the sentence comes in a small form (0.3 GB) and in full size (1.1 GB). Same photos, same

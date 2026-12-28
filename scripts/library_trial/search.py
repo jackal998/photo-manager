@@ -6,7 +6,8 @@ narrows it: another sentence, a year, a direction picked from the results, a rig
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+import os
 import re
 import sqlite3
 
@@ -22,7 +23,10 @@ _LIKE_WEIGHT, _UNLIKE_WEIGHT, _DIRECTION_WEIGHT, _NAME_WEIGHT = 2.0, 0.7, 1.5, 2
 _NAME_SHARE = 0.5
 # Two pictures at least this near are shown as one.
 _SAME_MOMENT = 0.93
-_DIRECTIONS, _DIRECTION_POOL, _DIRECTION_LEAST = 6, 200, 3
+_DIRECTIONS, _DIRECTION_LEAST = 6, 3
+# The directions are the kinds among this many of the best photos. Every answer takes a smaller part of
+# them, so that the kinds get finer; with a fixed number the third pick undid the second.
+_DIRECTION_POOL, _FINER, _FINEST = 200, 0.4, 24
 _LOAD_ROWS = 20_000
 # How little the common traits of the library are toned down; smaller learns narrower things.
 _SHRINK = 10
@@ -116,6 +120,24 @@ class Library:
         found = np.array([len(name) > 1 and name in path for path in self._paths], bool)
         return found if found.sum() <= _NAME_SHARE * len(found) else np.zeros(len(found), bool)
 
+    def kind(self, photo: int) -> str:
+        """The ending of the file, such as DNG."""
+        return os.path.splitext(self._paths[self._row_of[photo]])[1].lstrip(".").upper()
+
+    def folded(self) -> dict[str, tuple[int, int]]:
+        """For each kind of file, how many there are and how many look the same as one of another kind.
+
+        On the page such a photo may be behind the other one, under "more that look the same".
+        """
+        kinds = np.array([self.kind(photo) for photo in self.ids.tolist()])
+        found = {}
+        for kind in sorted(set(kinds.tolist())):
+            own, other = self._mean[kinds == kind], self._mean[kinds != kind].T
+            twins = sum(int(((own[at:at + 512] @ other).max(axis=1) >= _SAME_MOMENT).sum())
+                        for at in range(0, len(own), 512)) if other.size else 0
+            found[kind] = (len(own), twins)
+        return found
+
     def undated(self) -> int:
         return int((self._days == 0).sum())
 
@@ -140,9 +162,14 @@ class Library:
                 groups.append([photo])
         return groups
 
-    def directions(self, ranked: list[int]) -> list[list[int]]:
-        """The kinds of photos among the best ones, each with its most typical photo first."""
-        pool = ranked[:_DIRECTION_POOL]
+    def directions(self, ranked: list[int], picked: int = 0) -> list[list[int]]:
+        """The kinds of photos among the best ones, each with its most typical photo first.
+
+        ``picked`` is how often the user has narrowed the search by example already. A series counts
+        as one photo, else one afternoon would fill all the kinds.
+        """
+        most = max(_FINEST, round(_DIRECTION_POOL * _FINER ** picked))
+        pool = [group[0] for group in self.moments(ranked, most)]
         if len(pool) < _DIRECTIONS * _DIRECTION_LEAST:
             return []
         vectors = _unit(self._vectors(pool) - self._centre)

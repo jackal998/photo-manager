@@ -4,6 +4,7 @@
     python -m scripts.library_trial read LIST|FOLDER  read photos, can be stopped and goes on
     python -m scripts.library_trial page              open the page on this computer
     python -m scripts.library_trial judge             print how well it did, numbers only
+    python -m scripts.library_trial count [LIST]      print what was read, by kind of file
 """
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ _PORT = 8766
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("what", choices=("model", "read", "page", "judge"))
+    parser.add_argument("what", choices=("model", "read", "page", "judge", "count"))
     parser.add_argument("source", nargs="?", type=Path)
     parser.add_argument("--folder", type=Path, default=app_data_root() / "library-trial")
     parser.add_argument("--full", action="store_true", help="with model: also the large text half, 1.1 GB")
@@ -36,6 +37,11 @@ def main() -> int:
     with closing(traces.open_store(folder, models.NAME)) as db:
         if asked.what == "read":
             return _read(db, model, asked.source)
+        if asked.what == "count":
+            print("\n".join(traces.counts(db, asked.source)))
+            for kind, (count, twins) in page.load(folder, models.WIDTH).folded().items():
+                print(f"{kind}: on the page {count:,}, looks the same as a file of another kind {twins:,}")
+            return 0
         library = page.load(folder, models.WIDTH)
         print(f"{len(library.ids):,} photos and videos, {library.traces:,} traces")
         if asked.what == "judge":

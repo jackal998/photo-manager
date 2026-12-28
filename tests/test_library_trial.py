@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import closing
 import sqlite3
+import struct
 
 from fastapi.testclient import TestClient
 import numpy as np
@@ -185,15 +186,28 @@ def test_a_year_and_a_folder_name_narrow_a_topic(tmp_path, photos):
     assert names[library.rank(Clue(names=["old school"]))[0]] == "far.jpg"
 
 
-def test_a_mixed_result_is_offered_as_kinds_and_a_picked_kind_comes_first(tmp_path, photos):
-    for name, colour in (("r", RED), ("g", GREEN), ("b", BLUE)):
-        for n in range(8):
-            _photo(photos / f"{name}{n}.jpg", tuple(min(255, part + 3 * n) for part in colour))
-    library, names = _read(tmp_path / "store", photos, ColourModel())
-    kinds = library.directions(library.rank(Clue()))
-    green = next(kind for kind in kinds if names[kind[0]].startswith("g"))
-    first = [names[photo] for photo in library.rank(Clue(directions=[green]))[:8]]
-    assert sum(name.startswith(("g", "b.")) for name in first) == 8
+def _library_of_kinds():
+    """Five kinds of 40 photos, each kind made of four narrower ones of 10. The id says which: 1-10, 11-20, ..."""
+    dice, width = np.random.default_rng(1), 64
+    kinds, narrow = dice.normal(size=(5, width)), dice.normal(size=(20, width))
+    vectors = [kinds[n // 40] + 0.8 * narrow[n // 10] + 0.6 * dice.normal(size=width) for n in range(200)]
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript(traces._SCHEMA)
+        for photo, vector in enumerate(vectors, 1):
+            db.execute("INSERT INTO photo VALUES (?, ?, NULL, ?, 'all')",
+                       (photo, f"{photo}.jpg", np.ones(12, np.float32).tobytes()))
+            db.execute("INSERT INTO trace VALUES (?, 0, 0, ?)",
+                       (photo, traces._packed(vector / np.linalg.norm(vector))))
+        return Library(db, width)
+
+
+def test_picking_kinds_leads_from_everything_to_one_narrow_kind():
+    library = _library_of_kinds()
+    wanted, picked = set(range(51, 61)), []
+    for _ in range(4):
+        kinds = library.directions(library.rank(Clue(directions=picked)), len(picked))
+        picked.append(max(kinds, key=lambda kind: len(wanted & set(kind)) / len(kind)))
+    assert wanted == set(library.rank(Clue(directions=picked))[:10])
 
 
 def test_judge_counts_what_the_user_said_and_prints_no_clue(tmp_path, photos, capsys):
@@ -211,3 +225,41 @@ def test_judge_counts_what_the_user_said_and_prints_no_clue(tmp_path, photos, ca
     said = capsys.readouterr().out
     assert "found 1 of 2 clues, steps to narrow it: middle 3" in said
     assert "red" not in said.replace("narrowed", "")
+
+
+def test_every_pick_offers_finer_kinds():
+    library = _library_of_kinds()
+    seen = [sum(map(len, library.directions(library.rank(Clue()), picked))) for picked in (0, 1, 2, 5)]
+    assert seen[0] > seen[1] > seen[2] >= seen[3] > 0
+
+
+def _raw_photo(path, side=256):
+    """A DNG as a camera writes it, without a finished picture inside: grey values behind a colour filter."""
+    pixels = np.full((side, side), 9000, "<u2")
+    pixels[::2, ::2] = 40000
+    pixels = pixels.tobytes()
+    matrix = struct.pack("<18i", *(part for row in range(9) for part in (int(row % 4 == 0), 1)))
+    tags = [(254, 4, 1, 0), (256, 4, 1, side), (257, 4, 1, side), (258, 3, 1, 16), (259, 3, 1, 1), (262, 3, 1, 32803),
+            (271, 2, 5, b"Test\0"), (272, 2, 5, b"Test\0"), (273, 4, 1, None), (274, 3, 1, 1), (277, 3, 1, 1),
+            (278, 4, 1, side), (279, 4, 1, len(pixels)), (33421, 3, 2, 2 | 2 << 16), (33422, 1, 4, 0x02010100),
+            (50706, 1, 4, 0x00000401), (50708, 2, 5, b"Test\0"), (50717, 4, 1, 65535), (50721, 10, 9, matrix),
+            (50778, 3, 1, 21)]
+    after = 8 + 2 + 12 * len(tags) + 4
+    extra, body = b"", b""
+    room = sum(len(value) + len(value) % 2 for *_, value in tags if isinstance(value, bytes))
+    for tag, kind, count, value in tags:
+        if isinstance(value, bytes):
+            extra, value = extra + value + b"\0" * (len(value) % 2), after + len(extra)
+        body += struct.pack("<HHII", tag, kind, count, after + room if value is None else value)
+    path.write_bytes(b"II*\0" + struct.pack("<IH", 8, len(tags)) + body + bytes(4) + extra + pixels)
+
+
+def test_a_raw_photo_is_read_and_counted_by_its_kind(tmp_path, photos):
+    _raw_photo(photos / "camera.DNG")
+    store = tmp_path / "store"
+    library, names = _read(store, photos, ColourModel())
+    raw = next(photo for photo, name in names.items() if name == "camera.DNG")
+    assert library.kind(raw) == "DNG"
+    assert library.folded()["DNG"][0] == 1
+    with closing(traces.open_store(store, "colours")) as db:
+        assert ".dng: all 1, in the list 1" in traces.counts(db, photos)

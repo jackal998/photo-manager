@@ -6,7 +6,7 @@ where it was. The order is mixed, so a part of the library is already a fair sam
 """
 from __future__ import annotations
 
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -87,6 +87,17 @@ def add(db: sqlite3.Connection, files: list[tuple[str, str | None]]) -> None:
     random.Random(0).shuffle(files)
     with db:
         db.executemany("INSERT OR IGNORE INTO photo (path, taken) VALUES (?, ?)", files)
+
+
+def counts(db: sqlite3.Connection, source: Path | None = None) -> list[str]:
+    """How many files of each kind were read, wait, or could not be read, and are in the list. No names."""
+    found: dict[str, Counter] = {}
+    for path, _ in files_of(source) if source else ():
+        found.setdefault(os.path.splitext(path)[1].lower() or "none", Counter())["in the list"] += 1
+    for path, state in db.execute("SELECT path, state FROM photo"):
+        found.setdefault(os.path.splitext(path)[1].lower() or "none", Counter())[state] += 1
+    return [f"{kind}: " + ", ".join(f"{state} {count:,}" for state, count in sorted(states.items()))
+            for kind, states in sorted(found.items())]
 
 
 def read_wholes(db: sqlite3.Connection, model) -> None:

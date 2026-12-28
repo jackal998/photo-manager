@@ -33,6 +33,8 @@
   dialog img { max-width:100%; max-height:70vh; display:block; margin:auto }
   dialog p { overflow-wrap:anywhere; font-size:14px; color:var(--muted) }
   h2 { font-size:15px; font-weight:600; margin:0 0 8px }
+  figure > button { position:relative }
+  .kind { position:absolute; right:6px; bottom:6px; padding:1px 7px; border-radius:6px; background:#1d1b19cc; color:#fff; font-size:12px }
   #ways { padding:14px 20px 0 } #ways:empty { display:none }
   #ways div { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:10px; max-width:900px }
   #ways div button { padding:4px; border-radius:12px; display:grid; grid-template-columns:1fr 1fr; gap:3px }
@@ -60,7 +62,7 @@
 const WORDS = {
   zh: { title:"找照片試用", hint:"先打一個主題，模糊也可以，例如：實驗", go:"找", clear:"重新開始", colour:"主要顏色", like:"像這張", unlike:"不要這種", only:"只找類似的",
         more:"再加一句提示，縮小範圍，例如：2012、實驗袍、學校名", add:"加上", ways:"想找的比較像哪一種？點一個就會往那邊靠，可以一直點下去", way:"方向",
-        alike:n=>`另有 ${n} 張很像的`, told:(p,ms,all)=>`${all ? "共" : "剩"} ${p} 張照片和影片，最像的在前面，花了 ${ms} 毫秒`, about:p=>`共 ${p} 張照片和影片`, close:"關閉", other:"English",
+        alike:(n,kinds)=>`另有 ${n} 張很像的（${kinds}）`, told:(p,ms,all)=>`${all ? "共" : "剩"} ${p} 張照片和影片，最像的在前面，花了 ${ms} 毫秒`, about:p=>`共 ${p} 張照片和影片`, close:"關閉", other:"English",
         named:n=>`資料夾或檔名有這個詞：${n} 張`, undated:n=>`另有 ${n} 張沒有日期，沒有列入`, found:"找到了", lost:"找不到，放棄", noted:"記下了，換下一個主題吧。",
         day:"同一天", month:"同一個月", year:"同一年",
         start:"先打一個主題。結果太雜時，挑一個方向、加一句提示，或按「像這張」「不要這種」，每一步都會再縮小。找到或放棄時按右邊的按鈕，就會記下來。",
@@ -68,14 +70,14 @@ const WORDS = {
         colours:["紅","橙","黃","綠","青","藍","紫","粉紅","棕","黑","灰","白"] },
   en: { title:"Search trial", hint:"Start with a topic, a vague one is fine, for example: experiment", go:"Find", clear:"Start over", colour:"Main colour", like:"Like this", unlike:"Not this", only:"Similar to this",
         more:"Add a hint to narrow it, for example: 2012, lab coat, name of a school", add:"Add", ways:"Which kind comes closer? Pick one to go that way, as often as you like", way:"direction",
-        alike:n=>`${n} more that look the same`, told:(p,ms,all)=>`${p} photos and videos${all ? "" : " left"}, the closest first, took ${ms} ms`, about:p=>`${p} photos and videos`, close:"Close", other:"中文",
+        alike:(n,kinds)=>`${n} more that look the same (${kinds})`, told:(p,ms,all)=>`${p} photos and videos${all ? "" : " left"}, the closest first, took ${ms} ms`, about:p=>`${p} photos and videos`, close:"Close", other:"中文",
         named:n=>`in the name of a folder or file: ${n}`, undated:n=>`${n} without a date are left out`, found:"Found it", lost:"Not found, give up", noted:"Noted. On to the next topic.",
         day:"Same day", month:"Same month", year:"Same year",
         start:"Start with a topic. If the results are too mixed, pick a direction, add a hint, or press “Like this” and “Not this”. Every step narrows it. Press the button on the right when you found it or give up, and it is noted.",
         none:"Nothing fits. Take one condition out.", failed:"That did not work. The trial program may be closed.", open:"Larger", drop:"Take out", picture:"photo",
         colours:["red","orange","yellow","green","teal","blue","purple","pink","brown","black","grey","white"] } };
 const NAMES = WORDS.en.colours, PAINT = ["#d33a2c","#ee8a26","#f2cf3b","#4c9a49","#2fa7a0","#3470c4","#8353b5","#f09dbb","#8a5a35","#1d1b19","#949494","#ffffff"];
-const NOTHING = { groups:[], directions:[], named:[], undated:0, ms:null, left:0 }, $ = id => document.getElementById(id);
+const NOTHING = { groups:[], kinds:{}, directions:[], named:[], undated:0, ms:null, left:0 }, $ = id => document.getElementById(id);
 const fresh = (text = "") => ({ text, hints:[], like:[], unlike:[], directions:[], colour:"" });
 let words = WORDS[navigator.language.startsWith("zh") ? "zh" : "en"], photos = 0, turn = 0, seen = NOTHING, clue = fresh(), message = "";
 const steps = () => clue.hints.length + clue.like.length + clue.unlike.length + clue.directions.length + (clue.colour ? 1 : 0);
@@ -94,8 +96,8 @@ function card(id, alike) {
   const act = (label, onclick) => make("button", { textContent:label, onclick });
   const caption = make("figcaption", {}, act(words.like, () => mark(id, "like")), act(words.unlike, () => mark(id, "unlike")),
     act(words.only, () => { clue = fresh(); clue.like = [id]; $("text").value = ""; find(); scrollTo(0, 0); }));
-  const figure = make("figure", {}, make("button", { ariaLabel:words.open, onclick:() => enlarge(id) }, shot(id)), caption);
-  if (alike.length) caption.append(act(words.alike(alike.length), e => { e.target.remove(); figure.after(...alike.map(x => card(x, []))); }));
+  const figure = make("figure", {}, make("button", { ariaLabel:words.open, onclick:() => enlarge(id) }, shot(id), make("span", { className:"kind", textContent:seen.kinds[id] || "" })), caption);
+  if (alike.length) caption.append(act(words.alike(alike.length, [...new Set(alike.map(x => seen.kinds[x]))].join(" ")), e => { e.target.remove(); figure.after(...alike.map(x => card(x, []))); }));
   return figure;
 }
 function chip(onclick, ...inside) { return make("button", { type:"button", className:"chip", title:words.drop, onclick }, ...inside, "×"); }

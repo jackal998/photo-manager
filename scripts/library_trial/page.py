@@ -61,12 +61,13 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
                         asked.like, asked.unlike, asked.directions, asked.colour)
             ranked = library.rank(clue)
             groups = library.moments(ranked, _SHOWN, asked.like + asked.unlike)
-            directions = library.directions(ranked)
+            directions = library.directions(ranked, len(asked.directions) + bool(asked.like))
             named = [int(library.named(name).sum()) for name in names]
             took = (time.perf_counter() - start) * 1000
             if asked.text.strip():
                 _note(folder / "answers.jsonl", asked)
-        return {"groups": groups, "directions": directions, "ms": round(took), "left": len(ranked),
+        kinds = {photo: library.kind(photo) for group in groups for photo in group}
+        return {"groups": groups, "kinds": kinds, "directions": directions, "ms": round(took), "left": len(ranked),
                 "named": [[name, count] for name, count in zip(names, named) if count],
                 "undated": library.undated() if times else 0}
 
