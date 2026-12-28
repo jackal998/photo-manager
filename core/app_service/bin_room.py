@@ -117,7 +117,7 @@ class AgreedBins:
         return NO_ROOM if self.room.is_full(drive) and path not in self._has_room else None
 
     def reason_to_stay(self, drive: str, path: str, together: Mapping[str, int]) -> str | None:
-        """Asked right before ``path`` goes, after all else: None when it goes where the user
+        """Asked right before ``path`` goes, after all that takes time: None when it goes where the user
         agreed to. ``together``: the bytes of the files that go with it or stay with it, and
         its own. The first of them takes the room for all."""
         if drive in self._over:

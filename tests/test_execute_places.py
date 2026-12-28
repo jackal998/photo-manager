@@ -308,23 +308,23 @@ def test_the_place_is_looked_at_after_all_else(drives, monkeypatch):
     assert drives.execute() == {"NAS/1.jpg": "no_bin"}
 
 
-def test_a_file_that_is_locked_while_it_is_written_down_takes_no_room_in_the_bin(drives, monkeypatch):
-    """Catches: the bin has room for one file, the locked one is counted in, and the other stays."""
-    from core.app_service.deleted_files import DeletedFiles
+def test_a_lock_set_during_the_last_look_keeps_the_file(drives, monkeypatch):
+    """Catches: Windows takes seconds to say how full the bin is, the user locks the photo in that
+    time, and it goes all the same."""
     drives.write("D/1.jpg", "D/2.jpg")
-    # At the start there is room for both. Then another program takes the room of one.
-    drives.bins["D"] = DriveBin(BIN, 110)
-    really = DeletedFiles.is_written
+    drives.bins["D"] = DriveBin(BIN, 1000)
+    looks = []
 
-    def slow(self, path):
-        if path.endswith("1.jpg"):
-            (drives.bin / "by another program").write_bytes(b"x" * 50)
+    def slow(names):
+        looks.append(names)
+        if len(looks) == 2:  # the first is before the first file
             with closing(sqlite3.connect(drives.path)) as conn, conn:
-                conn.execute("UPDATE migration_manifest SET is_locked = 1 WHERE source_path = ?", (path,))
-        return really(self, path)
+                conn.execute("UPDATE migration_manifest SET is_locked = 1 WHERE source_path LIKE '%1.jpg'")
+        return dict.fromkeys(names, 1000)
 
-    monkeypatch.setattr(DeletedFiles, "is_written", slow)
-    assert drives.execute() == {"D/1.jpg": "locked_meanwhile"}
+    monkeypatch.setattr(bin_room, "bin_rooms", slow)
+    answer = execute_decisions(drives.path, allowed_roots=[str(drives.folder)])
+    assert answer["failed"] == [[str(drives.folder / "D/1.jpg"), "locked_meanwhile"]]
     assert drives.on_disk() == {"D/kept.jpg", "D/1.jpg"}
 
 

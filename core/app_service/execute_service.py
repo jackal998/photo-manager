@@ -345,7 +345,8 @@ def execute_decisions(
             agreed that files are gone for good. On any other drive a file goes only into
             a bin that is there and has room for it, and else stays with its mark; its
             reason in ``failed`` is one of core/app_service/bin_room.py.
-        last_look: Asked after all else, right before a file goes, like ``reason_to_leave``.
+        last_look: Like ``reason_to_leave``, but asked once the file is written down. Only its
+            row is read again after that, right before it goes.
             For a caller that knows the bins itself: then they are not looked at here.
 
     Returns:
@@ -493,12 +494,13 @@ def execute_decisions(
                 skip_reason = reason_to_leave(path)
             if skip_reason is None and not record.is_written(path):
                 skip_reason = ROW_NOT_RECORDED
-            # Writing it down can read a whole video from a slow drive. A lock that the user
-            # set in that time counts too, and so does a bin that was turned off.
-            if skip_reason is None:
-                skip_reason = _recheck_reason(session, path, confirmed)
+            # Writing it down can read a whole video from a slow drive, and Windows can take
+            # seconds to say how full a bin is. What the user did in that time counts too, so
+            # the row, which is read at once, comes last.
             if skip_reason is None and last_look is not None:
                 skip_reason = last_look(path)
+            if skip_reason is None:
+                skip_reason = _recheck_reason(session, path, confirmed)
             if skip_reason is not None:
                 failed[path] = skip_reason
                 logger.warning("Skipped delete of {}: {}", path, skip_reason)

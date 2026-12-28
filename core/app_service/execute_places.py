@@ -49,7 +49,8 @@ class PlacesOfExecute:
         return self.staying.get(path) or self._agreed.is_over(self._drives[path], path)
 
     def last_look(self, path: str) -> str | None:
-        """Why ``path`` must not go now. Nothing may be done between this and its delete."""
+        """Why ``path`` must not go now. Nothing slow may be done between this and
+        its delete."""
         together = {one: size_on_disk(one) for one in self._clips.together(path)}
         return self._agreed.reason_to_stay(self._drives[path], path, together)
 
