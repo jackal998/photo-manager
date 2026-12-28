@@ -28,6 +28,7 @@ from typing import Any
 from loguru import logger
 
 from core.app_service.deleted_files import DeletedFiles
+from core.app_service.execute_places import PlacesOfExecute, size_on_disk
 from core.app_service.live_clips import ClipsOfExecute
 from core.app_service.lock_gate import (
     LockVerdict,
@@ -275,6 +276,8 @@ def execute_decisions(
     after_each: Callable[[str, bool], None] | None = None,
     should_stop: Callable[[], bool] = lambda: False,
     stays: Mapping[str, tuple[str, str]] | None = None,
+    for_good: Collection[str] = (),
+    last_look: Callable[[str], str | None] | None = None,
 ) -> dict[str, Any]:
     """Execute all decided rows in the manifest.
 
@@ -282,7 +285,8 @@ def execute_decisions(
         manifest_path: Absolute path to the manifest sqlite.
         scope_paths: Optional subset of paths to execute (None = every
             decided row the review shows; see _load_decided_rows).
-        recycle: True = send2trash; False = os.unlink.
+        recycle: True = send2trash; False = os.unlink, for good and without a look at
+            the bins. No request can ask for that; only tests do.
         confirmed_locked: Locked rows decided delete or ignore (#972) that the
             user confirmed by name (A8). Each named row is unlocked in the same
             write as its outcome, so a row whose action does not apply keeps its
@@ -305,6 +309,12 @@ def execute_decisions(
             that follow as they are; they are in no list of the answer.
         stays: For the record of deleted files: the file that stays in place of each, and
             why the first is a copy. None takes what the scan wrote down.
+        for_good: The drives, as ``deleted_places.drive_of`` names them, where the user
+            agreed that files are gone for good. On any other drive a file goes only into
+            a bin that is there and has room for it, and else stays with its mark; its
+            reason in ``failed`` is one of core/app_service/bin_room.py.
+        last_look: Asked after all else, right before a file goes, like ``reason_to_leave``.
+            For a caller that knows the bins itself: then they are not looked at here.
 
     Returns:
         Dict with keys: success_paths, failed, ignored, missing, log_path,
@@ -380,6 +390,11 @@ def execute_decisions(
     # R-REVIEW-7: a clip goes after the photos of its Live Photo, and only with them.
     clips = ClipsOfExecute(manifest_path, [*safe_delete_paths, *failed])
     order = clips.after_their_photos(safe_delete_paths)
+    places = PlacesOfExecute(order, clips, size_on_disk, for_good) if recycle and last_look is None else None
+    if places is not None:
+        last_look = places.last_look
+    # The record holds only what is really tried.
+    tried = [path for path in order if places is None or path not in places.staying]
 
     def told(paths: Iterable[str]) -> Iterable[str]:
         """``paths``; the record and ``after_each`` hear of each when the loop is done with it."""
@@ -394,7 +409,7 @@ def execute_decisions(
 
     with (
         repo.delete_session(manifest_path, verb="execute_delete") as session,
-        DeletedFiles(manifest_path, order, stays) as record,
+        DeletedFiles(manifest_path, tried, stays) as record,
     ):
         for path in told(order):
             if not os.path.exists(path):
@@ -406,13 +421,17 @@ def execute_decisions(
 
             # A9 (D6): re-check the row's lock, outcome and decision right before its
             # file call. A row changed after the gate is left alone and reported.
-            skip_reason = _recheck_reason(session, path, confirmed) or clips.reason_to_stay(
-                path, failed, missing, db_write_failed
+            skip_reason = (
+                _recheck_reason(session, path, confirmed)
+                or (places.reason_known(path) if places is not None else None)
+                or clips.reason_to_stay(path, failed, missing, db_write_failed)
             )
             if skip_reason is None and reason_to_leave is not None:
                 skip_reason = reason_to_leave(path)
             if skip_reason is None and not record.is_written(path):
                 skip_reason = ROW_NOT_RECORDED
+            if skip_reason is None and last_look is not None:
+                skip_reason = last_look(path)
             if skip_reason is not None:
                 failed[path] = skip_reason
                 logger.warning("Skipped delete of {}: {}", path, skip_reason)
@@ -496,6 +515,27 @@ def execute_decisions(
         "groups": groups,
         "db_write_failed": db_write_failed,
     }
+
+
+def look_before_execute(
+    manifest_path: str, scope_paths: list[str] | None, allowed_roots: list[str]
+) -> dict[str, Any]:
+    """What would become of the files that ``execute_decisions`` would delete now, drive by
+    drive, locked ones too. Changes nothing. Can take seconds, see ``bin_rooms``."""
+    _require_manifest(manifest_path)
+    ManifestRepository().ensure_schema(manifest_path)
+    paths, _, locked, _ = _load_decided_rows(manifest_path, scope_paths)
+    paths = _under_roots(paths + locked, allowed_roots, "a look at the drive")
+    conn = _connect(manifest_path)
+    try:
+        sizes = dict(conn.execute("SELECT source_path, COALESCE(file_size_bytes, 0) FROM migration_manifest"))
+    finally:
+        conn.close()
+    clips = ClipsOfExecute(manifest_path, paths)
+    places = PlacesOfExecute(
+        clips.after_their_photos(paths), clips, lambda path: sizes.get(path) or size_on_disk(path)
+    )
+    return {"drives": places.as_question(sizes)}
 
 
 def remove_from_review(

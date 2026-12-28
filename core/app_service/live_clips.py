@@ -212,6 +212,7 @@ class ClipsOfExecute:
         """``planned``: all files this Execute is to delete, with those it refuses."""
         # One file can be in two groups. Then it is a clip in each of them.
         self._captures_of: dict[str, list[_Capture]] = defaultdict(list)
+        self._beside: dict[str, list[str]] = {}
         # A list without clips is not read once more.
         if not any(map(is_video, planned)):
             return
@@ -230,6 +231,18 @@ class ClipsOfExecute:
         for capture in captures.values():
             for clip in capture.clips:
                 self._captures_of[clip].append(capture)
+        live_photos: dict[tuple[str, str], dict[str, None]] = defaultdict(dict)
+        for path, _, capture_id, _ in rows:
+            if path in planned:
+                live_photos[capture_id, _folder_of(path)][path] = None
+        for files in live_photos.values():
+            if any(map(is_video, files)):
+                self._beside.update(dict.fromkeys(files, list(files)))
+
+    def together(self, path: str) -> list[str]:
+        """The files that go or stay as one: ``path``, and the planned files of the same Live
+        Photo in its folder. Two photos (a HEIC and a JPG) can share a clip."""
+        return self._beside.get(path, [path])
 
     def after_their_photos(self, paths: list[str]) -> list[str]:
         """``paths`` with each clip straight after the last photo of its Live Photo.

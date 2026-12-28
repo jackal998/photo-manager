@@ -94,6 +94,11 @@ def drive_bins(drives: list[str]) -> dict[str, DriveBin]:
     return dict(zip(drives, ask_all(drive_bin, drives, lambda drive: DriveBin(GONE)), strict=True))
 
 
+def bin_now(drive: str) -> DriveBin | None:
+    """The same right now, while files go: None when the drive does not answer."""
+    return ask_all(drive_bin, [drive], lambda drive: None)[0]
+
+
 def bin_rooms(drives: list[str]) -> dict[str, int | None]:
     """How many bytes still fit in the bin of each of these disks, or None when nobody can say
     now. Without a disk that has no bin (any more) or one of unknown size."""

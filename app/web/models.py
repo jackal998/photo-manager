@@ -34,12 +34,21 @@ from core.services.auto_select_rules import DEFAULT_RULES, RuleToggles, resolve_
 # ---------------------------------------------------------------------------
 
 
+class ExecuteQuestionRequest(BaseModel):
+    """Body for POST /api/execute/question."""
+
+    manifest_path: str
+    scope_paths: list[str] | None = None
+
+
 class ExecuteRequest(BaseModel):
     """Body for POST /api/execute."""
 
     manifest_path: str
     scope_paths: list[str] | None = None
-    recycle: bool = True
+    # The drives without a recycle bin that the user ticked. On any other drive a file goes
+    # only into a bin, or stays.
+    for_good: list[str] = []
     # A8: the locked rows the user confirmed by name (no boolean force). A
     # locked row in scope that is not named answers 409 locked_paths.
     confirmed_locked: list[str] = []

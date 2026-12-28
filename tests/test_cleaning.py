@@ -830,8 +830,8 @@ def test_the_end_is_written_down_before_the_bin_is_asked_again(make, small_bin, 
     assert seen[0]["files"] == 1
 
 
-@pytest.mark.parametrize("change", ["another program", "the bin is off"])
-def test_a_bin_that_fills_up_meanwhile_ends_the_clearing(make, small_bin, monkeypatch, change):
+@pytest.mark.parametrize(("change", "reason"), [("another program", "no_room"), ("the bin is off", "no_bin")])
+def test_a_bin_that_fills_up_meanwhile_ends_the_clearing(make, small_bin, monkeypatch, change, reason):
     """Catches: the first files of this clearing are gone for good, though the page says they can come back."""
     shelf = make({"0.jpg": ("a.jpg", SAME_FILE), "1.jpg": ("a.jpg", SAME_FILE)})
 
@@ -845,8 +845,35 @@ def test_a_bin_that_fills_up_meanwhile_ends_the_clearing(make, small_bin, monkey
 
     last = shelf.clear(look=look)
     assert shelf.on_disk() == {"a.jpg", "1.jpg"}
-    assert (last["files"], last["left"]) == (1, {"no_room": 1})
+    assert (last["files"], last["left"]) == (1, {reason: 1})
     assert set(shelf.going()) == {"1.jpg"}, "it is offered again"
+
+
+@pytest.mark.parametrize(("then", "reason"), [
+    pytest.param(lambda drive: DriveBin(GONE), "no_bin", id="switched off"),
+    pytest.param(lambda drive: time.sleep(1), "away", id="no answer"),
+])
+def test_a_nas_that_loses_its_bin_meanwhile_ends_the_clearing(make, monkeypatch, then, reason):
+    """Catches: the page says that the files go to the recycle bin of the NAS, and they are gone for good."""
+    monkeypatch.setattr(deleted_places, "_PATIENCE_S", 0.2)
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(NAS_BIN))
+    shelf, seen = make(THREE), []
+
+    def look(pair):
+        seen.append(pair)
+        if len(seen) == 2:
+            monkeypatch.setattr(deleted_places, "drive_bin", then)
+        return None
+
+    last = shelf.clear(look=look)
+    assert shelf.on_disk() == {"a.jpg", "1.jpg", "2.jpg"}
+    assert (last["files"], last["left"]) == (1, {reason: 2})
+    assert len(seen) == 2, "the rest is not read any more: it stays anyway"
+
+    # The user agrees to it now: the page must not say that these lie in a bin.
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(GONE))
+    [place] = shelf.clear(for_good=[""] if os.name != "nt" else [os.path.splitdrive(shelf.list)[0].upper()])["places"].values()
+    assert (place["kind"], place["bytes"]) == (GONE, 100)
 
 
 def test_a_live_photo_without_room_for_its_clip_stays_whole(make, small_bin, monkeypatch):

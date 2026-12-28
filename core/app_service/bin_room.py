@@ -1,4 +1,7 @@
-"""The room left in the Recycle Bins while files go in.
+"""Whether files still go where the user agreed to: into a Recycle Bin that is there, with room.
+
+Both the simple way (cleaning.py) and Execute (execute_places.py) ask here right before each
+file goes.
 
 Windows may make room in a bin that is too full: then it deletes for good what lies in it
 longest, which can be what the user threw away last week, or the first files of this very
@@ -9,10 +12,15 @@ So no more goes in than fits, and what others put in meanwhile is looked at agai
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 import time
 
-from infrastructure.deleted_places import bin_rooms
+from infrastructure.deleted_places import BIN, GONE, DriveBin, bin_now, bin_rooms
+
+# Why a file that was to go is still there. The windows have the words for them.
+NO_ROOM = "no_room"  # in the Recycle Bin
+NO_BIN = "no_bin"  # is there, or not any more, and nobody agreed to delete it for good
+AWAY = "away"  # a drive, a network place or a folder that does not answer
 
 # Asking Windows takes longer the more a bin holds, so it gets at most this part of the time.
 _LOOK_EVERY_S = 5.0
@@ -34,9 +42,28 @@ class BinRoom:
         if late := [drive for drive in names if found.get(drive, 0) is None]:  # a busy computer
             found |= self._look(late)
         self._left = {drive: found.get(drive) or 0 for drive in names}
+        # Nobody can say how full they are: nothing goes in.
+        self.unknown = {drive for drive in names if found.get(drive, 0) is None}
 
     def holds(self, bytes_by_drive: Mapping[str, int]) -> bool:
         return all(size <= self._left.get(drive, size) for drive, size in bytes_by_drive.items())
+
+    def has_limit(self, drive: str) -> bool:
+        return drive in self._left
+
+    def is_full(self, drive: str) -> bool:
+        return drive in self._full
+
+    def which_fit(self, needs: Iterable[tuple[str, int]]) -> list[bool]:
+        """Of these (drive, bytes), in this order, which ones fit. A large one that does not
+        leaves the room to those after it."""
+        left = dict(self._left)
+        fits = []
+        for drive, size in needs:
+            fits.append(size <= left.get(drive, size))
+            if fits[-1] and drive in left:
+                left[drive] -= size
+        return fits
 
     def take(self, drive: str, size: int) -> bool:
         """Whether ``size`` more bytes fit now. After the first no, the bin takes nothing more."""
@@ -68,3 +95,43 @@ class BinRoom:
         pause = 0 if None in found.values() else _PAUSE_PER_LOOK * (now - started)
         self._next_look = now + max(_LOOK_EVERY_S, pause)
         return found
+
+
+class AgreedBins:
+    """The bins of one run, as the user agreed to them. ``for_good``: the drives where he
+    agreed that files are gone for good.
+
+    Whether a bin is there takes about a thousandth of a second to see, so that is looked at
+    for each file. How full it is can take seconds: see BinRoom."""
+
+    def __init__(self, bins: Mapping[str, DriveBin], for_good: Collection[str]) -> None:
+        self.room = BinRoom(drive for drive, found in bins.items() if found.kind == BIN and found.size is not None)
+        self._for_good = frozenset(for_good)
+        self._has_room: set[str] = set()
+        self._over: dict[str, str] = {}
+
+    def is_over(self, drive: str, path: str) -> str | None:
+        """Why ``path`` stays, when that is known without a look. Once a bin is not there any
+        more, or full, nothing goes there in this run."""
+        if drive in self._over:
+            return self._over[drive]
+        return NO_ROOM if self.room.is_full(drive) and path not in self._has_room else None
+
+    def reason_to_stay(self, drive: str, path: str, together: Mapping[str, int]) -> str | None:
+        """Asked right before ``path`` goes, after all else: None when it goes where the user
+        agreed to. ``together``: the bytes of the files that go with it or stay with it, and
+        its own. The first of them takes the room for all."""
+        if drive in self._over:
+            return self._over[drive]
+        needs = {one: size for one, size in together.items() if one not in self._has_room}
+        has_room = not needs or self.room.take(drive, sum(needs.values()))
+        if has_room:
+            self._has_room.update(needs)
+        if drive not in self._for_good:
+            found = bin_now(drive)  # last: the look above can take long
+            if found is None or found.kind == GONE:
+                self._over[drive] = AWAY if found is None else NO_BIN
+                return self._over[drive]
+            if found.holds is not None and together[path] > found.holds:
+                return NO_ROOM
+        return None if has_room else NO_ROOM
