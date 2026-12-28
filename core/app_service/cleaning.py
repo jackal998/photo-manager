@@ -229,13 +229,15 @@ _FIRST_EXAMPLES = 2 * PAGE
 
 
 def _for_the_bins(
-    pairs: list[Pair], ask: Callable[[list[str]], dict[str, DriveBin]]
-) -> tuple[list[Pair], dict[str, DriveBin]]:
+    pairs: list[Pair], ask: Callable[[list[str]], Mapping[str, DriveBin | None]]
+) -> tuple[list[Pair], Mapping[str, DriveBin | None]]:
     """Without those larger than the Recycle Bin of their drive, which Windows would delete
-    for good; and the bin of each drive that ``ask`` knows."""
+    for good; and what ``ask`` says of the drives, None for one that has not answered yet."""
     units = [(drive_of(unit[0].copy.file_path), unit) for unit in _units(pairs)]
     bins = ask(sorted({drive for drive, _ in units}))
-    holds = {drive: found.holds for drive, found in bins.items() if found.kind == BIN and found.holds is not None}
+    holds = {
+        drive: found.holds for drive, found in bins.items() if found and found.kind == BIN and found.holds is not None
+    }
     too_large = {
         pair.copy.file_path
         for drive, unit in units
@@ -291,14 +293,15 @@ def overview(list_path: str, part: Part = "question") -> dict[str, Any] | None:
         "alike": len(alike) - unsure,
         "unsure": unsure,
         "not_proven": len(not_proven),
-        "too_large": len(too_large),
+        # None while a disk has not said how much its bin holds.
+        "too_large": None if None in bins.values() else len(too_large),
         "other_marks": sum(r.is_leaving and r.file_path not in counted for r in records),
         "pairs": [_shown(pair, units.get(_live_photo(pair)), details) for pair in pairs],
         # The places in "pairs" in the order of the examples.
         "examples": list(in_order),
         # The sums of the pairs that are not in "pairs"; None when all are.
         "rest": rest,
-        "drives": {drive: {"kind": found.kind, "size": found.holds} for drive, found in bins.items()},
+        "drives": {drive: {"kind": found.kind, "size": found.holds} for drive, found in bins.items() if found},
         "last": listed.last,
     }
 

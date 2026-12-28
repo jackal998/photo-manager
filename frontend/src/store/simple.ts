@@ -38,8 +38,8 @@ const POLL_MS = 400;
 const BIN_POLL_MS = 2000;
 /** To confirm "Empty Recycle Bin", and for Windows to do it. */
 const BIN_POLLS = 45;
-/** The rest of the pairs could not be read: the list may be in use. */
-const REST_AGAIN_MS = 1000;
+/** The list could not be read: it may be in use. */
+const READ_AGAIN_MS = 1000;
 /** The app answers again within this time, or it is not there any more. One question is no
  *  proof: the computer may have slept since the last answer. */
 const ANSWERS_WITHIN_MS = 10_000;
@@ -57,6 +57,8 @@ interface SimpleState {
   result: Overview | null;
   /** The page is shown again, and its numbers may be old until the list is read. */
   isOld: boolean;
+  /** The list cannot be read now. It is tried again until it can. */
+  isUnread: boolean;
   /** The full screen does not show this result yet. */
   isNewForAll: boolean;
   search: SearchProgress | null;
@@ -72,9 +74,9 @@ interface SimpleState {
   note: Note | null;
 
   open(): Promise<void>;
-  /** Show the list as it is now. "all": it leaves no pair out, not even for a moment. */
+  /** Show the list as it is now. With all pairs here, none of them goes away for a moment. */
   refresh(part?: Part): Promise<void>;
-  /** The pairs that the first answer left out. While the user is asked, the question reads them. */
+  /** What the first answer left out. While the user is asked, the question reads it. */
   readRest(): Promise<void>;
   toAll(options?: { similar: boolean }): Promise<void>;
   toSimple(): void;
@@ -112,6 +114,10 @@ function noteOf(error: string): Note {
 const firstStep = (result: Overview | null) =>
   result?.last?.interrupted && !result.is_older ? "done" : homeOf(result);
 
+/** Pairs are missing, or a disk had not said how much its bin holds. */
+const isInPart = (result: Overview | null): result is Overview =>
+  result !== null && (result.rest !== null || result.too_large === null);
+
 /** The full screen, by its address: http://127.0.0.1:…/?all */
 const opensAll = (): boolean => new URLSearchParams(window.location.search).has("all");
 
@@ -128,6 +134,7 @@ export const useSimple = create<SimpleState>()((set, get) => {
   let follows = 0;
   let returns = 0;
   let isReadingRest = false;
+  let isTryingAgain = false;
   let readingPlaces: Promise<void> | null = null;
 
   /** The list of the full screen, when its scan looked for copies; otherwise the own one. One of
@@ -162,7 +169,22 @@ export const useSimple = create<SimpleState>()((set, get) => {
       (step === "looking" && !isSearchOver) ||
       (!isOther &&
         (step === "start" || (step === "look" && files + kept > 0) || (step === "done" && result?.last != null)));
-    set({ result, step: stays ? step : homeOf(result) });
+    const home = before === null ? firstStep(result) : homeOf(result);
+    set({ result, isUnread: false, step: stays ? step : home });
+  }
+
+  /** The list is in use, or damaged. The page says so, and shows it as soon as it can. */
+  async function tryAgain(): Promise<void> {
+    set({ isUnread: true });
+    if (isTryingAgain) return;
+    isTryingAgain = true;
+    while (get().isUnread) {
+      await wait(READ_AGAIN_MS);
+      const { isUnread, step, search } = get();
+      // A search or a clearing reads the list when it ends.
+      if (isUnread && step !== "clearing" && search === null) await get().refresh();
+    }
+    isTryingAgain = false;
   }
 
   /** The numbers of the page may be old: it shows none until the list is read. */
@@ -170,7 +192,7 @@ export const useSimple = create<SimpleState>()((set, get) => {
     returns += 1;
     const at = returns;
     set({ isOld: true });
-    await get().refresh();
+    await get().refresh("first");
     if (at === returns) set({ isOld: false });
   }
 
@@ -268,6 +290,7 @@ export const useSimple = create<SimpleState>()((set, get) => {
     choice: { chosen: [], added: [] },
     result: null,
     isOld: false,
+    isUnread: false,
     isNewForAll: false,
     search: null,
     isStopping: false,
@@ -283,48 +306,67 @@ export const useSimple = create<SimpleState>()((set, get) => {
         // The names of the drives may come late, when one of them is asleep.
         const places = placesRead();
         places.catch(() => undefined);
-        const [result, clearing] = await Promise.all([readResult(), api.getClearing()]);
+        let isUnread = false;
+        const reading = readResult().catch(() => {
+          isUnread = true;
+          return null;
+        });
+        const [result, clearing] = await Promise.all([reading, api.getClearing()]);
         // The page was loaded again in the middle of a clearing.
         if (clearing.running && clearing.list_path !== undefined) {
           set({ result, clearing, step: "clearing" });
           await finishClearing(clearing.list_path);
           return;
         }
-        if (result === null) await places;
+        if (result === null && !isUnread) await places;
         // A search of the full screen may be running, before this page was opened first.
         const isLooking = useAppStore.getState().scan.status === "running";
-        set({ result, isNewForAll: result !== null && !result.is_older, step: isLooking ? "looking" : firstStep(result) });
+        set({
+          result,
+          isNewForAll: isUnread || (result !== null && !result.is_older),
+          step: isLooking ? "looking" : firstStep(result),
+        });
+        if (!isUnread) return;
+        void tryAgain();
+        await places;
       } catch (error) {
         set({ step: "start", note: { key: "start_failed", params: { error: textOf(error) } } });
       }
     },
 
-    async refresh(part) {
+    async refresh(part = get().result?.rest === null ? "all" : "first") {
       if (useAppStore.getState().scan.status === "running") {
         set({ step: "looking" });
         return;
       }
       // A search that ended while the full screen was shown.
       const isSearchOver = get().step === "looking";
-      // Without an answer the last numbers stay: there are no others.
-      await update(() => readResult(part), (now) => {
-        // The question has read the list later than this.
-        if (!get().isAsking) show(now, isSearchOver);
-      }).catch(() => undefined);
+      try {
+        await update(() => readResult(part), (now) => {
+          // The question has read the list later than this.
+          if (!get().isAsking) show(now, isSearchOver);
+        });
+      } catch {
+        // The last numbers stay: there are no others.
+        if (isSearchOver) set({ step: "start" });
+        void tryAgain();
+      }
     },
 
     async readRest() {
       if (isReadingRest) return;
       isReadingRest = true;
-      const isWanted = () => get().result?.rest != null && !get().isAsking;
+      const isWanted = () => isInPart(get().result) && !get().isAsking;
       while (isWanted()) {
         try {
           await saving;
           const { result } = get();
-          const { found } = await api.getCleaning(result?.list_path, "all");
+          // The question waits for the disks, the others do not.
+          const part = result?.too_large === null ? "question" : "all";
+          const { found } = await api.getCleaning(result?.list_path, part);
           if (get().result === result && isWanted()) show(found);
         } catch {
-          await wait(REST_AGAIN_MS);
+          await wait(READ_AGAIN_MS);
         }
       }
       isReadingRest = false;
@@ -521,7 +563,7 @@ export const useSimple = create<SimpleState>()((set, get) => {
 });
 
 useSimple.subscribe(({ result, readRest }, before) => {
-  if (result !== before.result && result?.rest != null) void readRest();
+  if (result !== before.result && isInPart(result)) void readRest();
 });
 
 /** Follow the search that the store of the app runs. Returns the way to end that. */
@@ -559,9 +601,12 @@ async function searchEnded(): Promise<void> {
       keptNow: [],
       tab: "examples",
       step: homeOf(found),
+      isUnread: false,
       note: null,
     });
-  } catch (failure) {
-    toStart({ key: "start_failed", params: { error: textOf(failure) } });
+  } catch {
+    // The search is over. Only its result cannot be read yet.
+    useSimple.setState({ result: null, isNewForAll: true, keptNow: [], tab: "examples", step: "start", note: null });
+    void useSimple.getState().refresh();
   }
 }

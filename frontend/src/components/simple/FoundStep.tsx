@@ -17,7 +17,7 @@ function StayBox({ result }: { result: Overview }) {
   const rows = [
     { files: result.alike, name: "stay_sim", about: "stay_sim_d" },
     { files: result.not_proven, name: "stay_seem", about: "stay_seem_d" },
-    { files: result.too_large, name: "stay_large", about: "stay_large_d" },
+    { files: result.too_large ?? 0, name: "stay_large", about: "stay_large_d" },
     { files: result.unsure, name: "stay_not", about: "stay_not_d" },
   ] as const;
   const shown = rows.filter((row) => row.files > 0);
@@ -187,8 +187,8 @@ export function NothingStep({ result }: { result: Overview }) {
   const otherPlaces = useSimple((s) => s.otherPlaces);
   const lookAt = useSimple((s) => s.lookAt);
   const { kept } = useMemo(() => totalsOf(result), [result]);
-  const why =
-    result.too_large > 0 ? say("none_large", { n: result.too_large }) : say("none_p", { n: result.looked_at });
+  const tooLarge = result.too_large ?? 0;
+  const why = tooLarge > 0 ? say("none_large", { n: tooLarge }) : say("none_p", { n: result.looked_at });
   return (
     <>
       <main className="main">

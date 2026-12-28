@@ -17,6 +17,7 @@ import {
   SIMPLE_NEXT,
   SIMPLE_NO_ROOM,
   SIMPLE_NOT_NOW,
+  SIMPLE_NOTE,
   SIMPLE_OPEN_BIN,
   SIMPLE_OTHER,
   SIMPLE_PAIR,
@@ -220,6 +221,25 @@ describe("copies that are too large for the bin", () => {
     expect(screen.queryByText(/None of the 100 files is a certain copy/)).toBeNull();
     expect(screen.getByText("1 copy is too large for the Recycle Bin, so it stays.")).toBeInTheDocument();
     expect(screen.getByText("1 copy that is too large")).toBeInTheDocument();
+  });
+});
+
+describe("numbers that may still change", () => {
+  it("are shown with the reason, on the page of pairs too", () => {
+    show(overview([pair("a.jpg")], { too_large: null }), { step: "found" });
+    expect(screen.getByTestId(SIMPLE_NOTE)).toHaveTextContent("A drive has not answered yet");
+    expect(screen.queryByText(/copies that are too large/)).toBeNull();
+    act(() => useSimple.setState({ step: "look" }));
+    expect(screen.getByTestId(SIMPLE_NOTE)).toHaveTextContent("A drive has not answered yet");
+    act(() => useSimple.setState({ result: overview([pair("a.jpg")]) }));
+    expect(screen.queryByTestId(SIMPLE_NOTE)).toBeNull();
+  });
+
+  it("are not kept back when the list cannot be read, and what went wrong before comes first", () => {
+    show(overview([pair("a.jpg")]), { step: "found", isUnread: true });
+    expect(screen.getByTestId(SIMPLE_NOTE)).toHaveTextContent("The last result cannot be read right now");
+    act(() => useSimple.setState({ note: { key: "run_no_room" } }));
+    expect(screen.getByTestId(SIMPLE_NOTE)).not.toHaveTextContent("cannot be read");
   });
 });
 

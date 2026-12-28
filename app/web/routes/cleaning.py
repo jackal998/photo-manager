@@ -58,7 +58,8 @@ def get_overview(request: Request, list_path: str = "", part: cleaning.Part = "q
     """What can be cleared in this list, by default the app's own; ``part`` says how much of it.
 
     ``{"found": null}`` when there is no such list, or its scan did not look for copies. A list
-    of an older version of the app has ``is_older``, and nothing to clear."""
+    of an older version of the app has ``is_older``, and nothing to clear. 503 when the list
+    cannot be read: it is in use, damaged, or no list."""
     path = list_path or cleaning.own_list()
     if not Path(path).is_file():
         return JSONResponse({"found": None})
@@ -66,9 +67,9 @@ def get_overview(request: Request, list_path: str = "", part: cleaning.Part = "q
         found = cleaning.overview(path, part)
         if found is None:
             return JSONResponse({"found": cleaning.older_list(path)})
-    except Exception as error:  # noqa: BLE001  (a file that is no list, or a damaged one)
+    except Exception as error:
         logger.warning("The list cannot be read: {}", error)
-        return JSONResponse({"found": None})
+        raise HTTPException(status_code=503, detail={"code": "list_unreadable"}) from error
     folders = {os.path.dirname(pair[side]["path"]) for pair in found["pairs"] for side in ("copy", "stays")}
     _merge_roots(request, sorted(str(Path(folder)) for folder in folders))
     request.app.state.opened_lists.add(list_key(path))

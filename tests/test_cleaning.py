@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import datetime
 import hashlib
 import json
@@ -1024,6 +1025,21 @@ def test_the_way_through_the_routes(client, make):
         "running": False, "list_path": shelf.list, "total": 1, "done": 1, "bytes": 50, "error": None,
     }
     assert shelf.on_disk() == {"a.jpg", "b.jpg"}
+
+
+def test_a_list_that_cannot_be_read_is_not_a_missing_one(client, make):
+    """Catches: while another program holds the list, or after it was damaged, the page asks
+    where to look as if there had never been a search."""
+    shelf = make({"b.jpg": ("a.jpg", SAME_FILE)})
+    with closing(sqlite3.connect(shelf.list, isolation_level=None)) as other:
+        other.execute("PRAGMA locking_mode = EXCLUSIVE")
+        other.execute("BEGIN EXCLUSIVE")
+        busy = client.get("/api/cleaning", params={"list_path": shelf.list})
+    assert (busy.status_code, busy.json()["detail"]) == (503, {"code": "list_unreadable"})
+    assert len(client.get("/api/cleaning", params={"list_path": shelf.list}).json()["found"]["pairs"]) == 1
+    damaged = shelf.folder / "damaged.sqlite"
+    damaged.write_bytes(b"no list" * 1000)
+    assert client.get("/api/cleaning", params={"list_path": str(damaged)}).status_code == 503
 
 
 def test_a_clearing_that_cannot_start_says_so(client, make):

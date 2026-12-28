@@ -115,6 +115,80 @@ describe("opening", () => {
   });
 });
 
+describe("a list that cannot be read for a while", () => {
+  const busy = new Error("HTTP 503: list_unreadable");
+  let stop: () => void = () => undefined;
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(async () => {
+    stop();
+    useSimple.setState({ isUnread: false });
+    await vi.advanceTimersByTimeAsync(5000); // nothing waits any more
+    vi.useRealTimers();
+  });
+
+  it("is told, and shown as soon as it can be read: nobody is asked to start all over", async () => {
+    found = overview([pair("a.jpg")], { last: { ...LAST, interrupted: true } });
+    api.getCleaning.mockRejectedValueOnce(busy).mockRejectedValueOnce(busy);
+    await state().open();
+    expect(state()).toMatchObject({ step: "start", isUnread: true, places: PLACES, note: null });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(state()).toMatchObject({ step: "done", isUnread: false, isNewForAll: true, result: found });
+    expect(api.getCleaning).toHaveBeenCalledTimes(3);
+  });
+
+  it("leaves the search alone that the user started instead", async () => {
+    api.getCleaning.mockRejectedValue(busy);
+    await state().open();
+    await state().startSearch(["D:\\"]);
+    api.getCleaning.mockImplementation(async () => ({ found }));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(state().step).toBe("looking");
+  });
+
+  it("does not leave the last numbers there without a word", async () => {
+    await state().open();
+    api.getCleaning.mockRejectedValueOnce(busy);
+    await state().refresh();
+    expect(state()).toMatchObject({ step: "found", isUnread: true, result: found });
+    found = overview([pair("b.jpg")]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(state()).toMatchObject({ step: "found", isUnread: false, result: found });
+  });
+
+  it("does not make a search that has ended look like one that failed", async () => {
+    stop = followSearch();
+    await state().open();
+    await state().startSearch(["D:\\"]);
+    found = overview([pair("new.jpg")], { scanned: { folders: ["D:\\"], at: "2026-12-28T00:00:00" } });
+    api.getCleaning.mockRejectedValueOnce(busy).mockRejectedValueOnce(busy);
+    scan({ status: "finished", outputPath: PLACES.list_path });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(state()).toMatchObject({ step: "start", isUnread: true, note: null });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(state()).toMatchObject({ step: "found", isUnread: false, isNewForAll: true, result: found });
+  });
+
+  it("still leads to a clearing that runs", async () => {
+    api.getCleaning.mockRejectedValueOnce(busy);
+    api.getClearing.mockResolvedValueOnce(ended({ running: true })).mockResolvedValueOnce(ended());
+    found = overview([], { last: LAST });
+    await state().open();
+    expect(state()).toMatchObject({ step: "done", isUnread: false });
+  });
+});
+
+describe("a disk that answers late", () => {
+  it("is asked again: a copy may be too large for its bin", async () => {
+    const whole = overview([pair("a.jpg")], { too_large: 1 });
+    api.getCleaning.mockImplementation(async (_path, part) => ({
+      found: part === "question" ? whole : overview([pair("a.jpg"), pair("b.jpg")], { too_large: null }),
+    }));
+    await state().open();
+    await vi.waitFor(() => expect(state().result).toEqual(whole));
+    expect(api.getCleaning).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("a long list, which comes in two pieces", () => {
   const REST = { videos: 0, kept: 0, kinds: { same_file: { files: 1, bytes: 1000 } } };
   /** Only the first pair of `whole`, and the sums of the others. */

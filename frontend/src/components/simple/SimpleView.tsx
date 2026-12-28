@@ -21,10 +21,10 @@ function onlyOnce(event: KeyboardEvent) {
 }
 
 function readWhereNumbersAre() {
-  const { step, result, isAsking, refresh } = useSimple.getState();
-  const hasNumbers = step === "found" || step === "nothing" || step === "look" || step === "done";
-  // With all pairs here, none of them goes away for a moment.
-  if (hasNumbers && !isAsking) void refresh(result?.rest === null ? "all" : "first");
+  const { step, isAsking, refresh } = useSimple.getState();
+  const hasResult =
+    step === "older" || step === "found" || step === "nothing" || step === "look" || step === "done";
+  if (hasResult && !isAsking) void refresh();
 }
 
 function CurrentStep({ isTextReady }: { isTextReady: boolean }) {

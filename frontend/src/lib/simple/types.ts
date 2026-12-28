@@ -81,8 +81,9 @@ export interface Overview {
   unsure: number;
   /** They seem to be copies, but the scan could not prove it. */
   not_proven: number;
-  /** Copies that Windows would delete for good: larger than the Recycle Bin of their drive. */
-  too_large: number;
+  /** Copies that Windows would delete for good: larger than the Recycle Bin of their drive.
+   *  Null while a disk has not said how much its bin holds. The "question" always knows. */
+  too_large: number | null;
   other_marks: number;
   pairs: Pair[];
   /** Places in `pairs`, in the order in which the page shows examples. */

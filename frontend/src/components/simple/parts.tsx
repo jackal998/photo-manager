@@ -4,7 +4,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 
 import { useSimpleText } from "./useSimpleText";
 import type { Pair } from "@/lib/simple/types";
-import { useSimple } from "@/store/simple";
+import { useSimple, type Note } from "@/store/simple";
 import { SIMPLE_ALL_TOOLS, SIMPLE_HEADING, SIMPLE_NOTE } from "@/testids";
 
 /** Drawn by design in a box of 14 or 22. */
@@ -82,10 +82,10 @@ export function TopBar({ left, hasAll = true }: { left?: ReactNode; hasAll?: boo
   );
 }
 
-/** What went wrong or was stopped, above the heading of a step. */
+/** What went wrong or was stopped, or why the numbers may still change, above the heading of a step. */
 export function NoteLine() {
   const { say } = useSimpleText();
-  const note = useSimple((s) => s.note);
+  const note = useSimple(noteOfPage);
   return (
     <div role="status" className={note === null ? "contents" : undefined}>
       {note !== null && (
@@ -95,6 +95,15 @@ export function NoteLine() {
       )}
     </div>
   );
+}
+
+const UNREAD: Note = { key: "unread" };
+const DISK_LATE: Note = { key: "disk_late" };
+
+function noteOfPage({ note, isUnread, result, step }: ReturnType<typeof useSimple.getState>): Note | null {
+  if (note !== null) return note;
+  if (isUnread) return UNREAD;
+  return result?.too_large === null && step !== "start" ? DISK_LATE : null;
 }
 
 /** Below a picture: what happens to it. */

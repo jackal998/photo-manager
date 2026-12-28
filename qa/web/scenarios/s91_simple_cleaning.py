@@ -24,6 +24,8 @@ of one place.
   9. A longer list comes in two pieces. While the browser holds the second one back, the page
      has the numbers of the whole list and the first examples, and the question cannot be
      answered. When it is here, no number has changed and every pair can be looked at.
+ 10. Another program holds the list while the page is loaded. The page says that it cannot be
+     read now, and shows the result by itself once it can.
 """
 from __future__ import annotations
 
@@ -231,6 +233,18 @@ def _look_again_after_an_update(page: Page, base_url: str, photos: Path) -> None
     expect(page.get_by_test_id(SIMPLE_KEPT)).to_be_visible()
 
 
+def _a_list_in_use(page: Page, base_url: str) -> None:
+    with closing(sqlite3.connect(_own_list(base_url), isolation_level=None)) as other:
+        other.execute("PRAGMA locking_mode = EXCLUSIVE")
+        other.execute("BEGIN EXCLUSIVE")
+        page.reload()
+        _expect_step(page, "start", timeout=30_000)
+        expect(page.get_by_test_id(SIMPLE_NOTE)).to_contain_text("cannot be read right now")
+    _expect_step(page, "found", timeout=30_000)
+    expect(page.get_by_test_id(SIMPLE_NOTE)).to_have_count(0)
+    expect(page.get_by_test_id(SIMPLE_CLEAR)).to_contain_text(f"{MORE} files")
+
+
 def run(*, base_url: str) -> None:
     """Search, look, keep one, agree, and compare what is left on the disk."""
     tmpdir = Path(tempfile.mkdtemp(prefix="qa_s91_"))
@@ -284,5 +298,6 @@ def run(*, base_url: str) -> None:
             _look_again_after_an_update(page, base_url, photos)
 
             _a_list_in_two_pieces(page, photos)
+            _a_list_in_use(page, base_url)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)

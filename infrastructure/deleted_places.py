@@ -97,17 +97,18 @@ def drive_bins(drives: list[str]) -> dict[str, DriveBin]:
     return dict(zip(drives, ask_all(drive_bin, drives, lambda drive: DriveBin(GONE)), strict=True))
 
 
-def disk_bins(drives: list[str]) -> dict[str, DriveBin]:
+def disk_bins(drives: list[str]) -> dict[str, DriveBin | None]:
     """The same for the disks of this computer only, at once: a NAS that sleeps takes seconds.
-    Without the others: only a disk has a bin with a size, so no number waits for them."""
-    found = ask_all(_disk_bin, drives, lambda drive: None, _AT_ONCE_S)
-    return {drive: one for drive, one in zip(drives, found, strict=True) if one is not None}
+    Without the others: only a disk has a bin with a size, so no number waits for them. None
+    for a disk that has not answered yet."""
+    found = ask_all(_disk_bin, drives, lambda drive: [None], _AT_ONCE_S)
+    return {drive: one for drive, some in zip(drives, found, strict=True) for one in some}
 
 
-def _disk_bin(drive: str) -> DriveBin | None:
+def _disk_bin(drive: str) -> list[DriveBin | None]:
     if sys.platform == "win32" and (drive.startswith("\\\\") or not is_fixed(drive)):
-        return None
-    return drive_bin(drive)
+        return []
+    return [drive_bin(drive)]
 
 
 def bin_rooms(drives: list[str]) -> dict[str, int | None]:

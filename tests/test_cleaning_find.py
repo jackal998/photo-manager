@@ -242,6 +242,25 @@ def test_the_first_answer_does_not_wait_for_a_drive_that_sleeps(large, monkeypat
     assert cleaning.overview(large, "question")["drives"]["F:"] == {"kind": GONE, "size": None}
 
 
+def test_the_first_answer_does_not_say_what_a_slow_disk_has_not_said_yet(large, monkeypatch):
+    """Catches: the page says that no copy is too large for the bin, and a moment later some are.
+    A NAS that sleeps leaves nothing open: only the bin of a disk has a size."""
+    def bin_of(drive: str) -> DriveBin:
+        time.sleep(0.5 if drive == slow else 0)
+        return DriveBin(GONE) if drive == "F:" else DriveBin(BIN, 1500)
+
+    monkeypatch.setattr(deleted_places.sys, "platform", "win32")
+    monkeypatch.setattr(deleted_places, "drive_type", lambda drive: 4 if drive == "F:" else 3)
+    monkeypatch.setattr(deleted_places, "drive_bin", bin_of)
+    slow = "E:"
+    for part in ("first", "all"):
+        found = cleaning.overview(large, part)
+        assert (found["too_large"], found["drives"].keys()) == (None, {"D:"})
+    asked = cleaning.overview(large, "question")["too_large"]
+    slow = None
+    assert cleaning.overview(large, "first")["too_large"] == asked > 0
+
+
 def test_the_first_answer_is_quick(large):
     """Catches: the page of a list with 40,000 files comes after 1.5 seconds, because whole
     records are made of all its files, or all pairs are sent."""
