@@ -331,6 +331,34 @@ describe("clearing", () => {
     expect(state()).toMatchObject({ step: "nothing", note: { key: "run_interrupted" } });
   });
 
+  it("says what went when the app was closed in the middle, also after it was started again", async () => {
+    const last = { ...LAST, left: { interrupted: 1 }, interrupted: true };
+    api.getClearing.mockResolvedValue(idle);
+    found = overview([pair("b.jpg")], { last });
+    await state().clear(yes(2));
+    expect(state()).toMatchObject({ step: "done", note: null, result: found });
+    useSimple.setState({ step: "wait", result: null });
+    await state().open();
+    expect(state()).toMatchObject({ step: "done", result: found });
+  });
+
+  it("does not wait a minute for an app that is gone, when each question takes seconds to fail", async () => {
+    vi.useFakeTimers();
+    try {
+      api.getClearing.mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        throw new Error("refused");
+      });
+      api.getCleaning.mockRejectedValue(new Error("refused"));
+      const cleared = state().clear(yes(2));
+      await vi.advanceTimersByTimeAsync(13_000);
+      expect(state().note).toEqual({ key: "run_interrupted" });
+      await cleared;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     ["no answer", () => Promise.reject(new Error("HTTP 500"))],
     ["no list", () => Promise.resolve({ found: null })],

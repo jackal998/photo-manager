@@ -22,6 +22,7 @@ const REASONS: Record<Reason, TextKey> = {
   no_record: "not_8",
   away: "not_9",
   no_room: "not_10",
+  interrupted: "not_11",
 };
 
 function LeftBox({ result, last }: { result: Overview; last: Cleared }) {
@@ -39,7 +40,8 @@ function LeftBox({ result, last }: { result: Overview; last: Cleared }) {
     })),
   ].sort((a, b) => b.files - a.files);
   if (rows.length === 0) return null;
-  const hasRest = (last.left.stopped ?? 0) + (last.left.no_room ?? 0) > 0 || Object.keys(last.left_drives).length > 0;
+  const { stopped = 0, no_room = 0, interrupted = 0 } = last.left;
+  const hasRest = stopped + no_room + interrupted > 0 || Object.keys(last.left_drives).length > 0;
   return (
     <section className="bx" style={{ padding: "18px 24px" }}>
       <div className="flex items-center gap-3" style={{ marginBottom: 10 }}>
@@ -112,8 +114,9 @@ export function DoneStep({ result, last }: { result: Overview; last: Cleared }) 
   const otherPlaces = useSimple((s) => s.otherPlaces);
   const lookAt = useSimple((s) => s.lookAt);
   const kept = useMemo(() => totalsOf(result).kept, [result]);
-  const heading: TextKey =
-    (last.left.stopped ?? 0) > 0 ? "done_stop_h" : last.files === 0 ? "done_zero_h" : "done_h";
+  const heading: TextKey = last.interrupted
+    ? "done_cut_h"
+    : (last.left.stopped ?? 0) > 0 ? "done_stop_h" : last.files === 0 ? "done_zero_h" : "done_h";
   const isShort = Object.keys(last.left).length + Object.keys(last.left_drives).length > 0;
   return (
     <>

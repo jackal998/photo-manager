@@ -44,6 +44,7 @@ FILE_CHANGED = "file_changed"
 ALREADY_GONE = "already_gone"
 NOT_ALLOWED = "not_allowed"
 STOPPED = "stopped"
+INTERRUPTED = "interrupted"  # the app was closed in the middle
 DECIDED = "decided"  # by the user, while it was clearing
 AWAY = "away"  # with its folder: a drive or a network place that does not answer
 NO_RECORD = "no_record"  # in core/app_service/deleted_files.py
@@ -216,7 +217,27 @@ def overview(list_path: str) -> dict[str, Any] | None:
         "other_marks": sum(_is_leaving(r) and r.file_path not in copies for r in records),
         "pairs": [_shown(pair, unit_of.get(pair.copy.file_path)) for pair in pairs],
         "drives": {drive: {"kind": found.kind, "size": found.holds} for drive, found in bins.items()},
-        "last": read_cleared(list_path),
+        "last": last_cleared(list_path),
+    }
+
+
+def last_cleared(list_path: str) -> dict[str, Any] | None:
+    """What became of the last clearing, also when the app was closed in the middle of it: then
+    what it wrote down at its start is still there, and the list says which of the files went."""
+    last = read_cleared(list_path)
+    if last is None or "going" not in last:
+        return last
+    going: dict[str, int] = last.pop("going")
+    with closing(open_to_read(list_path)) as conn:
+        rows = conn.execute("SELECT source_path FROM migration_manifest WHERE outcome = 'deleted'")
+        gone = going.keys() & {path for (path,) in rows}
+    for path in gone:
+        last["places"][drive_of(path)]["bytes"] += going[path]
+    left = {reason: files for reason, files in last["left"].items() if reason != STOPPED}
+    if len(going) > len(gone):
+        left[INTERRUPTED] = len(going) - len(gone)
+    return last | {
+        "files": len(gone), "bytes": sum(going[path] for path in gone), "left": left, "interrupted": True,
     }
 
 
@@ -397,6 +418,9 @@ class _Clearing:
 
     def run(self, paths: set[str], for_good: set[str]) -> None:
         self._plan(paths, for_good)
+        self._before = last_cleared(self._list_path) or {}
+        going = {path: _size(pair.copy) for path, pair in self._going.items()}
+        write_cleared(self._list_path, self._what_happened() | {"going": going})
         # What cannot come back goes last: who stops early keeps it.
         batches = [
             [path for path in self._going if (self._bins[drive_of(path)].kind == GONE) == is_gone]
@@ -561,7 +585,6 @@ class _Clearing:
     def _what_happened(self) -> dict[str, Any]:
         """``places`` holds all that went since the scan, and of a Recycle Bin what is still in
         it. The rest is about this time only."""
-        before = read_cleared(self._list_path) or {}
         known = _FINAL | {DECIDED, NO_RECORD, AWAY, NO_ROOM}
         left = Counter(reason if reason in known else NOT_ALLOWED for reason in self._reasons.values())
         left[STOPPED] = len(self._going) - len(self._gone) - len(self._reasons)
@@ -569,13 +592,13 @@ class _Clearing:
         left_drives = self._left_drives()
         for drive in [drive for drive in left_drives if self._bins[drive].kind == BIN]:
             left[NO_ROOM] += left_drives.pop(drive)
-        places = {drive: dict(place) for drive, place in before.get("places", {}).items()}
-        for path in self._gone:
-            drive = drive_of(path)
+        places = {drive: dict(place) for drive, place in self._before.get("places", {}).items()}
+        for drive in {drive_of(path) for path in self._going}:
             found = self._bins[drive]
-            place = places.setdefault(drive, {"kind": found.kind, "size": found.holds, "bytes": 0})
-            place["bytes"] += _size(self._going[path].copy)
+            place = places.setdefault(drive, {"kind": found.kind, "bytes": 0})
             place["size"] = found.holds  # the user may have made the bin larger
+        for path in self._gone:
+            places[drive_of(path)]["bytes"] += _size(self._going[path].copy)
         return {
             "files": len(self._gone),
             "bytes": sum(_size(self._going[path].copy) for path in self._gone),
@@ -583,7 +606,7 @@ class _Clearing:
             "left": {reason: count for reason, count in left.items() if count},
             "left_drives": dict(left_drives),
             "refused": [
-                *before.get("refused", ()),
+                *self._before.get("refused", ()),
                 *(path for path, reason in self._reasons.items() if reason in _FINAL),
             ],
         }

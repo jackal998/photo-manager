@@ -44,6 +44,7 @@ export type Reason =
   | "away"
   | "no_record"
   | "no_room"
+  | "interrupted"
   | "stopped";
 
 export interface Cleared {
@@ -53,6 +54,8 @@ export interface Cleared {
   places: Record<string, Drive & { bytes: number }>;
   left: Partial<Record<Reason, number>>;
   left_drives: Record<string, number>;
+  /** The app was closed in the middle. */
+  interrupted?: boolean;
 }
 
 export interface Overview {
