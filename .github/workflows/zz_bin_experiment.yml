@@ -1,0 +1,18 @@
+# For this pull request only, removed before the merge: what Windows does with a file that
+# does not fit in a bin, or lies where there is none.
+name: bin-experiment
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  bin-experiment:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install "send2trash>=1.8.2" "pywin32>=306"
+      - run: python -X utf8 experiment/bins.py
