@@ -1,9 +1,14 @@
-# Browse, search and labels: the plan (2026-12-28)
+# Browse, search and labels: the plan (2026-12-28, second version)
 
 Status: proposed, not agreed. Nothing here is built. The de-dup part does not change.
 
-The goal: one photo can have many labels at once, and a person who knows no technical setting finds
-it by saying what they remember. Every photo stays where it is.
+The first version put folder names, labels and time first and the content of the pictures sixth. The
+owner turned that around: nobody can list beforehand what they will look for (a scene, a waterfall, a
+colour, a material, a company, all of one building project). So the content comes first, there is no list
+of categories, and a vague clue must be enough to start.
+
+The goal: from a vague clue to all the photos and videos that belong to it, at once, for a person who
+knows no technical setting. Every photo stays where it is.
 
 ## What the code has today
 
@@ -46,20 +51,53 @@ answer never makes a photo "not found".
 - What a model said is kept in a second file. It can be made again and needs no backup.
 - A model never replaces or removes what a person said. A label that a person took away stays away.
 
-**4. The search joins three ways** and shows why each photo was found. Each reason can be taken away
-with one click.
+**4. Every photo and video is taken apart into traces.** No trace is a category. Any sentence, any
+photo and any part of a photo can be compared with all of them.
 
-| Way | "photos of eating hot pot with the family that winter" |
+| Trace | Finds | How |
+|---|---|---|
+| The whole picture | scene, landscape, daylight, mood | one vector of a model that knows text and pictures |
+| Parts of the picture | a motorcycle in a corner, a logo, a material | the same model on a fixed set of crops |
+| Letters in the picture | company, brand, project, the flag of a tour group | text recognition on the photo in a larger size; the words are searched as words |
+| Colours | "mostly blue", "that red" | measured from the picture, no model |
+| One certain person, pet or thing | the same one again | a vector of a face, or of the crop |
+| What is around it | time, place, folder names, photos of the same hour | from the file and the library |
+| A video | all of the above at several moments | later also what is said in it |
+
+**5. A name is taught, not foreseen.** A model cannot know the name of a pet, a person or a project that
+nobody ever wrote down. The user picks a few photos and gives them a name. The app learns from their
+traces what they have in common, and offers more. The same way serves a person, a pet, a group, a
+material or a project, so no new kind has to be programmed. What the user confirms is a label by a
+person; what the app offers is a guess, and is shown as one.
+
+**6. A vague clue is narrowed by looking.** The first answer shows different kinds of hits, not twenty
+of the same moment. Then "more like this", "not this", or a second clue. From one right photo the user can
+go on to the same day, the same place, the same look or the same person. For "everything of that project"
+this matters most: a few photos show its sign, and the others are tied to them by place, time and look.
+
+**7. The model can be changed.** Its numbers are stored with its name and version. The pictures of 512 px
+stay, so another model needs no original. Letters are the exception: 512 px is too small for most of them, so
+they are read from the photo itself, once.
+
+### What this cannot promise
+
+- "All" is never certain. A search by likeness puts the likely ones first; it does not know where to stop.
+  The user sees where the sure ones end.
+- A thing that covers a very small part of a photo can be missed, also with crops.
+- A name that is in no picture, no file and no folder name must be taught once.
+
+### What others found
+
+Read on 2026-12-28 as excerpts of search results, not as whole pages.
+
+| Finding | Source |
 |---|---|
-| Time: fixed rules, also for seasons, holidays and the lunar calendar | winter; no year was said, so all winters, one after the other |
-| Words: folder names, file texts, labels, places, later people | hot pot, family |
-| The picture: a model on this computer that knows text and pictures | photos that show hot pot, also in a folder that does not say so |
-
-In the first version "family" works only where a folder name or a label says it. No language model
-is needed to understand the sentence.
-
-**5. The model can be changed.** Its numbers are stored with its name and version, so another one can be
-tried on the same questions.
+| Fixed crops beside the whole picture improve the search on CLIP, SigLIP and SigLIP 2. The gain is best for things that cover 2 to 5% of a picture | [MINER](https://arxiv.org/abs/2609.27142) |
+| In the yearly contest on searching a life in photos, vectors of pictures did better than descriptions written by a language model | [lifeXplore 2025](https://dl.acm.org/doi/10.1145/3729459.3748695) |
+| Saying "like this" and "not like this" finds clearly more than one search without it | [Relevance feedback for CLIP](https://arxiv.org/abs/2404.16398) |
+| Learning from such answers works on 100 million pictures in under 0.3 s on one processor core | [Exquisitor](https://arxiv.org/abs/1904.08689) |
+| A few example pictures are enough to teach such a model a personal name | [This is my unicorn, Fluffy](https://arxiv.org/abs/2204.01694) |
+| These models mix up which colour belongs to which thing, so colour needs a trace of its own | [Language-guided invariance probing](https://arxiv.org/abs/2511.13494) |
 
 ## Choice of tools
 
@@ -70,8 +108,10 @@ quoting it was read, on 2026-12-28. Check those again before a licence matters.
 |---|---|---|---|
 | Store | SQLite | Python has it. Its makers intend to support it [through 2050](https://sqlite.org/lts.html), and the [Library of Congress](https://www.loc.gov/preservation/digital/formats/fdd/fdd000461.shtml) lists it as a preferred format for datasets. It must be on a local disk: its [WAL mode](https://sqlite.org/wal.html) does not work over a network | excerpt |
 | Text and pictures, first to try | SigLIP 2, base, 224 px | Apache 2.0, many languages. A community copy is [58 MB for pictures and 296 MB for text](https://huggingface.co/alexwang24/siglip2-b16-web) | excerpt |
-| Second to try | [Mistral Multimodal Embed 1B](https://huggingface.co/mistralai/Mistral-Multimodal-Embed-1B) | Apache 2.0, of 2026-11-30. Its makers report 59.7% first hits in 36 languages. About [0.84 GB in its smallest form, and no official ONNX file yet](https://github.com/huggingface/transformers.js/issues/2009) | model card: excerpt; issue: opened |
+| Second to try | [Mistral Multimodal Embed 1B](https://huggingface.co/mistralai/Mistral-Multimodal-Embed-1B) | Apache 2.0, of 2026-11-30. Its makers report 59.7% first hits in 36 languages, and say it is not made for text in pictures. About [0.84 GB in its smallest form, and no official ONNX file yet](https://github.com/huggingface/transformers.js/issues/2009) | model card: excerpt; issue: opened |
+| Third to try, only with a graphics card | [Qwen3-VL-Embedding 2B](https://huggingface.co/Qwen/Qwen3-VL-Embedding-2B) | Apache 2.0, more than 30 languages, 4.3 GB | excerpt |
 | Run the model | [ONNX Runtime](https://pypi.org/project/onnxruntime/) 1.32.0 | MIT, about 17 MB on Windows, no graphics card needed | opened |
+| Letters in pictures | PP-OCRv5, small form | One model for Traditional and Simplified Chinese, English and Japanese, [about 16 MB; its makers measure 84% right for Traditional Chinese](http://www.paddleocr.ai/latest/en/version3.x/module_usage/text_recognition.html). Apache 2.0 according to a copy, to be checked | excerpt |
 | Split the text | [tokenizers](https://pypi.org/project/tokenizers/) 1.0.1 | Apache 2.0, 1.8 MB | opened |
 | Places | [GeoNames](https://www.geonames.org/export) | CC BY 4.0, works without a network | excerpt |
 | Faces, later | [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) and [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) | MIT and Apache 2.0 | opened |
@@ -105,23 +145,39 @@ Measured on a made-up library in the cloud container (SQLite 3.55, 3,000 labels,
 | A word of two letters and a season | 13 ms | 74 ms |
 | Size of the file | 8 MB | 39 MB |
 
-This says that the database is no obstacle. It says nothing about a real disk or a real window.
+Comparing one clue with every trace, one after the other, no index (made-up vectors of 1,024 bytes):
+
+| | 1 core | 4 cores | Memory |
+|---|---|---|---|
+| 200,000 traces, about what 31,000 photos and videos make with 6 or 7 each | 49 ms | 11 ms | 0.2 GB |
+| 1,000,000 traces | 258 ms | 70 ms | 1 GB |
+
+This says that neither the database nor the comparing is an obstacle. It says nothing about a real disk, a
+real window, or the time the model needs to read the sentence. The slow part is making the traces, once
+for each photo, in the background.
 
 ## Order of work
 
-Each line is one small PR or a few. The screens are drawn and shown to the owner before they are built.
+**First a trial, before any screen is built.** A plain page on the owner's computer, on the real photos:
+type anything, see pictures, say "more like this" or "not this". It reads the photos and writes only into a
+folder of its own. It answers whether this works in Traditional Chinese, which model is good enough, and
+which traces are worth their time. It starts with the smallest model, whole pictures, parts and colours; letters
+and the second model follow only if the first answers leave a gap. If it disappoints, the plan changes before much is built on it.
 
-1. The library file: permanent numbers, filled by a scan, daily copy. Nothing to see yet.
-2. Labels from folder names, from the record of deleted files, and from the files themselves. A date in
-   a folder name is a guess for a photo that has none, and is shown as one.
-3. The browsing screen: all photos by time, those without a date in a part of their own, large view, folders and labels, own labels for many photos at
-   once. It becomes the first page; clearing copies becomes one of its tools.
-4. Search by time and words.
-5. Names of places from the coordinates, without a network, also in the search.
-6. Search by what a picture shows, if the test below says so.
+Then, each line one small PR or a few, with the screens drawn and shown before they are built:
+
+1. The library file: permanent numbers, the small pictures kept, daily copy, a place for the traces.
+2. Whole picture, parts and colours of every photo and video, made in the background. It can be stopped and
+   goes on where it was.
+3. The browsing screen with one search field: all photos by time, search by any sentence or by a photo,
+   "more like this", "not this", same day, same place.
+4. Names that are taught with a few photos, and labels for many photos at once.
+5. Letters in pictures, folder names (also of cleared copies), texts in files, time and places in a sentence.
+6. The same person, pet or thing again.
 7. An update that reads new and changed files only.
 
-These seven are the first usable version. After it: people, then text in pictures.
+The first usable version is 1 to 5 and 7. Photos without a date (2,860) get a part of their own in the
+timeline.
 
 Shared code that this touches: one more receiver for `keep_facts`, and in step 7 the reading part of
 the scan. Each in its own PR.
@@ -130,13 +186,14 @@ the scan. Each in its own PR.
 
 | Question | Passed when |
 |---|---|
-| 20 to 30 sentences that the owner would really say | for at least 8 of 10, a right photo is among the first 20 |
+| 20 to 30 clues that the owner would really have, vague ones too | for at least 8 of 10, a right photo is among the first 20 |
+| Clues where the owner wants all of it (a project, a pet) | after at most 5 answers of "like this" or "not this", at least 8 of 10 of the photos they know of are found |
 | Time until the first photos show | under 0.3 s on the owner's computer |
 | Files moved, renamed, given a rating, cleared as copies | no label lost, on a copy of real photos |
 | The library file deleted | all that people wrote is back from the copy or the text file |
 | The originals | not one byte changed, compared by SHA-256 before and after |
 
-The bar of 8 in 10 is a proposal. The answers to the sentences stay on the owner's computer; only the
+Both bars of 8 in 10 are proposals. The clues and their answers stay on the owner's computer; only the
 scores leave it.
 
 ## To run on the owner's computer
@@ -148,11 +205,12 @@ Done on 2026-12-28 with `count_facts.py`, on a full scan of 40,241 files (31,072
 | Photos | 27,024 | 24,164 (89%) | 8,304 (31%) |
 | Videos | 4,048 | 4,031 (100%) | 2,877 (71%) |
 
-- The rule was: names of places move into the first version when at least 3 of 10 photos have a place.
+- The rule was: names of places belong in the first version when at least 3 of 10 photos have a place.
   With 31% they do. That is close, and copies that differ in their bytes are counted more than once. With
   the videos it is 36%.
 - 2,860 photos have no date in the list, so the timeline needs a part for them.
 
-After the model is approved: photos per second without a graphics card, and the score of both models on
-the sentences. At 4 photos per second, 28,000 photos take about two hours in the background. Slower
-than 1 per second (8 hours) is too slow, and then a smaller model or fewer photos come first.
+After the trial is approved: traces per second, with and without a graphics card, and the score of each
+model on the clues. 31,000 photos and videos make about 200,000 traces. At 8 per second that takes 7 hours,
+one night. Much slower than that is too slow, and then the whole pictures come first (about an hour) and
+the parts follow.
