@@ -10,7 +10,7 @@ import "./simple.css";
 import { useSimpleText } from "./useSimpleText";
 
 /** What has to wait, why, and the one thing the user can do about it. */
-function Waiting({ rows, why }: { rows: Row[]; why: "room" | "unsaid" | "away" }) {
+function Waiting({ rows, why }: { rows: Row[]; why: "room" | "unsaid" | "large" | "away" }) {
   const { say, drives } = useSimpleText();
   return (
     <div className="nb" data-testid={why === "away" ? SIMPLE_AWAY : SIMPLE_NO_ROOM}>
@@ -24,7 +24,7 @@ function Waiting({ rows, why }: { rows: Row[]; why: "room" | "unsaid" | "away" }
             {drives(row.drives)} · {say("conf_n", { n: row.files, size: size(row.bytes) })}
           </p>
         ))}
-        <p>{say(why === "room" ? "conf_room_d" : "conf_unsaid_d")}</p>
+        <p>{say(why === "away" ? "conf_unsaid_d" : `conf_${why}_d`)}</p>
         <div hidden={why !== "room"}>
           <button type="button" className="bt sm" onClick={() => void openRecycleBin().catch(() => undefined)}>
             {say("done_bin_btn")}
@@ -44,7 +44,7 @@ interface WhereFilesGoProps {
 
 export function WhereFilesGo({ question, ticked, onTick }: WhereFilesGoProps) {
   const { say, drives } = useSimpleText();
-  const { mode, waiting, unknown, away } = question;
+  const { mode, waiting, unknown, large, away } = question;
   const inAll = { size: size(question.bytes) };
 
   const row = (row: Row, glyph: "bin" | "nas", about: string) => (
@@ -115,6 +115,7 @@ export function WhereFilesGo({ question, ticked, onTick }: WhereFilesGoProps) {
       })}
       {waiting.length > 0 && <Waiting rows={waiting} why="room" />}
       {unknown.length > 0 && <Waiting rows={unknown} why="unsaid" />}
+      {large.length > 0 && <Waiting rows={large} why="large" />}
       {away.length > 0 && <Waiting rows={away} why="away" />}
     </>
   );

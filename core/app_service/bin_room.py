@@ -17,9 +17,13 @@ import time
 
 from infrastructure.deleted_places import AWAY, BIN, GONE, DriveBin, bin_rooms, drive_bins
 
-# Why a file that was to go is still there; AWAY is one more. The windows have the words for them.
+# Why a file that was to go is still there. The windows have the words for them. Only with NO_ROOM
+# it helps to empty the Recycle Bin.
 NO_ROOM = "no_room"  # in the Recycle Bin
+ROOM_UNKNOWN = "room_unknown"  # Windows does not say how much there is
+TOO_LARGE = "too_large"  # larger than the whole bin: Windows deletes it for good at once
 NO_BIN = "no_bin"  # is there, or not any more, and nobody agreed to delete it for good
+REASONS = (NO_ROOM, ROOM_UNKNOWN, TOO_LARGE, NO_BIN, AWAY)
 
 # Asking Windows takes longer the more a bin holds, so it gets at most this part of the time.
 _LOOK_EVERY_S = 5.0
@@ -55,6 +59,10 @@ class BinRoom:
     def is_full(self, drive: str) -> bool:
         return drive in self._full
 
+    def why_not(self, drive: str) -> str:
+        """Why it takes no more."""
+        return ROOM_UNKNOWN if drive in self.unknown else NO_ROOM
+
     def which_fit(self, needs: Iterable[tuple[str, int]]) -> list[bool]:
         """Of these (drive, bytes), in this order, which ones fit. A large one that does not
         leaves the room to those after it."""
@@ -85,7 +93,10 @@ class BinRoom:
         room = found.get(drive, 0)  # not in the answer: the bin was turned off since
         self._unanswered[drive] = self._unanswered[drive] + 1 if room is None else 0
         if room is None:
-            return left if self._unanswered[drive] < _UNANSWERED else 0
+            if self._unanswered[drive] < _UNANSWERED:
+                return left
+            self.unknown.add(drive)
+            return 0
         return min(left, room)
 
     def _look(self, drives: list[str]) -> dict[str, int | None]:
@@ -107,16 +118,27 @@ class AgreedBins:
 
     def __init__(self, bins: Mapping[str, DriveBin], for_good: Collection[str]) -> None:
         self.room = BinRoom(drive for drive, found in bins.items() if found.kind == BIN and found.size is not None)
+        self._kinds = {drive: found.kind for drive, found in bins.items()}
+        self._holds = {drive: found.holds for drive, found in bins.items()}
         self._for_good = frozenset(for_good)
         self._has_room: set[str] = set()
         self._over = {drive: AWAY for drive, found in bins.items() if found.kind == AWAY}
+
+    def kind_of(self, drive: str) -> str:
+        """BIN, NAS_BIN, or GONE where the user agreed that files are gone for good."""
+        return GONE if drive in self._for_good else self._kinds[drive]
 
     def is_over(self, drive: str, path: str) -> str | None:
         """Why ``path`` stays, when that is known without a look. Once a bin is not there any
         more, or full, nothing goes there in this run."""
         if drive in self._over:
             return self._over[drive]
-        return NO_ROOM if self.room.is_full(drive) and path not in self._has_room else None
+        return self.room.why_not(drive) if self.room.is_full(drive) and path not in self._has_room else None
+
+    def is_too_large(self, drive: str, size: int) -> bool:
+        """For the whole bin, as it was at the start."""
+        holds = self._holds[drive]
+        return holds is not None and size > holds
 
     def reason_not_there(self, drive: str) -> str | None:
         """AWAY when a file cannot be found because its drive is away; None when the drive answers."""
@@ -142,6 +164,9 @@ class AgreedBins:
         if drive in self._over:
             return self._over[drive]
         needs = {one: size for one, size in together.items() if one not in self._has_room}
+        # Not in `take`: after a file that has no room, that lets no other in.
+        if needs and self.is_too_large(drive, sum(together.values())):
+            return TOO_LARGE
         has_room = not needs or self.room.take(drive, sum(needs.values()))
         if has_room:
             self._has_room.update(needs)
@@ -152,5 +177,5 @@ class AgreedBins:
             if drive in self._over:
                 return self._over[drive]
             if found.holds is not None and together[path] > found.holds:
-                return NO_ROOM
-        return None if has_room else NO_ROOM
+                return TOO_LARGE
+        return None if has_room else self.room.why_not(drive)

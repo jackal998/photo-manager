@@ -176,6 +176,16 @@ describe("the end", () => {
     expect(screen.getByTestId(SIMPLE_GO_ON)).toHaveTextContent("Go on with 1 file");
   });
 
+  it.each([
+    ["room_unknown", /did not say how much room/, "Go on with 1 file"],
+    ["too_large", /Larger than the Recycle Bin/, "again"],
+  ])("does not tell the user to empty the bin when that does not help: %s", (reason, words, button) => {
+    show(overview([pair("a.jpg")], { last: { ...cleared, left: { [reason]: 1 } } }), { step: "done" });
+    expect(screen.getByText(words)).toBeInTheDocument();
+    expect(screen.getByTestId(SIMPLE_GO_ON)).toHaveTextContent(new RegExp(button));
+    expect(screen.queryByText(/Empty it/)).not.toBeInTheDocument();
+  });
+
   it("says why files are left, and offers the rest", () => {
     const last = { ...cleared, left: { stopped: 1, staying_file_gone: 2 } };
     show(overview([pair("a.jpg")], { last }), { step: "done" });

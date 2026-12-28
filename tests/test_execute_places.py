@@ -19,7 +19,9 @@ import pytest
 
 from app.web.main import create_app
 from core.app_service import bin_room, execute_service
+from core.app_service.execute_places import PlacesOfExecute, size_on_disk
 from core.app_service.execute_service import execute_decisions, look_before_execute
+from core.app_service.live_clips import ClipsOfExecute
 from core.app_service.review_service import saved_list_state, set_decisions, set_locks
 from infrastructure import delete_service, deleted_places
 from infrastructure.deleted_places import AWAY, BIN, GONE, NAS_BIN, DriveBin
@@ -163,17 +165,20 @@ def test_no_request_can_go_past_the_recycle_bin(client, drives):
 
 
 def test_the_question_tells_what_execute_then_does(client, drives):
-    drives.bins["D"] = DriveBin(BIN, 200)
-    drives.write("D/a.jpg", "D/huge.mov", "D/z.jpg", "NAS/n.jpg", "STICK/s.jpg", huge=5000)
+    drives.bins["D"] = DriveBin(BIN, 250)
+    drives.write("D/a.jpg", "D/huge.mov", "D/y.jpg", "D/z.jpg", "NAS/n.jpg", "STICK/s.jpg", huge=5000, a=100, y=100, z=100)
+    nothing = {"files": 0, "bytes": 0, "waiting_files": 0, "waiting_bytes": 0, "large_files": 0, "large_bytes": 0,
+               "is_known": True}
     answer = client.post("/api/execute/question", json={"manifest_path": drives.path})
     assert answer.json() == {"drives": {
-        "D": {"kind": "bin", "files": 2, "bytes": 100, "waiting_files": 1, "waiting_bytes": 5000, "is_known": True},
-        "NAS": {"kind": "nas_bin", "files": 1, "bytes": 50, "waiting_files": 0, "waiting_bytes": 0, "is_known": True},
-        "STICK": {"kind": "gone", "files": 1, "bytes": 50, "waiting_files": 0, "waiting_bytes": 0, "is_known": True},
+        "D": nothing | {"kind": "bin", "files": 2, "bytes": 200, "waiting_files": 1, "waiting_bytes": 100,
+                        "large_files": 1, "large_bytes": 5000},
+        "NAS": nothing | {"kind": "nas_bin", "files": 1, "bytes": 50},
+        "STICK": nothing | {"kind": "gone", "files": 1, "bytes": 50},
     }}
-    assert len(drives.on_disk()) == 6, "it only asks"
-    assert drives.execute() == {"D/huge.mov": "no_room", "STICK/s.jpg": "no_bin"}
-    assert drives.on_disk() == {"D/kept.jpg", "D/huge.mov", "STICK/s.jpg"}
+    assert len(drives.on_disk()) == 7, "it only asks"
+    assert drives.execute() == {"D/huge.mov": "too_large", "D/z.jpg": "no_room", "STICK/s.jpg": "no_bin"}
+    assert drives.on_disk() == {"D/kept.jpg", "D/huge.mov", "D/z.jpg", "STICK/s.jpg"}
 
 
 def test_the_question_is_about_the_chosen_files_inside_the_folders_only(client, drives):
@@ -235,7 +240,15 @@ def test_a_bin_of_which_nobody_can_say_how_full_it_is_takes_nothing(drives, monk
     monkeypatch.setattr(deleted_places, "bin_used", lambda drive: None)
     drives.write("D/a.jpg")
     assert (drives.asked()["D"]["waiting_files"], drives.asked()["D"]["is_known"]) == (1, False)
-    assert drives.execute() == {"D/a.jpg": "no_room"}
+    assert drives.execute() == {"D/a.jpg": "room_unknown"}
+
+
+def test_a_bin_that_says_nothing_more_is_not_called_full(drives, monkeypatch):
+    """Catches: the user empties the bin as he is told to, and it does not help."""
+    drives.bins["D"] = DriveBin(BIN, 1000)
+    drives.write("D/1.jpg", "D/2.jpg", "D/3.jpg", "D/4.jpg", "D/5.jpg")
+    drives.when_gone("1.jpg", lambda: monkeypatch.setattr(deleted_places, "bin_used", lambda drive: None))
+    assert drives.execute() == {"D/4.jpg": "room_unknown", "D/5.jpg": "room_unknown"}
 
 
 # ------------------------------------------------- a folder that is somewhere else
@@ -316,6 +329,15 @@ def test_a_share_keeps_the_spelling_of_its_name():
 # ------------------------------------------------------------------- the room
 
 
+def test_it_is_known_of_each_file_what_the_user_agreed_to(drives):
+    """Catches: what Windows is asked to confirm is another place than the window named."""
+    drives.write("D/a.jpg", "NAS/n.jpg", "STICK/s.jpg")
+    paths = [str(drives.folder / name) for name in ("D/a.jpg", "NAS/n.jpg", "STICK/s.jpg")]
+    clips = ClipsOfExecute(drives.path, paths)
+    places = PlacesOfExecute(paths, deleted_places.RealDrives(paths), clips, size_on_disk, for_good=["STICK"])
+    assert [places.kind_of(path) for path in paths] == [BIN, NAS_BIN, GONE]
+
+
 def test_what_has_no_room_stays_and_goes_once_the_bin_is_empty(drives):
     """Catches: Windows makes room and deletes for good what the user threw away last week."""
     drives.bins["D"] = DriveBin(BIN, 160)
@@ -334,7 +356,8 @@ def test_what_has_no_room_stays_and_goes_once_the_bin_is_empty(drives):
 ])
 def test_a_live_photo_without_room_for_all_of_it_stays_whole(drives, names):
     """Catches: the photo takes the last room and goes, and its clip is left alone."""
-    drives.bins["D"] = DriveBin(BIN, 50 * len(names) - 10)
+    drives.bins["D"] = DriveBin(BIN, 1000)
+    (drives.bin / "thrown away last week.txt").write_bytes(b"x" * (1000 - 50 * len(names)))
     drives.write(*names, "D/z.jpg")
     failed = drives.execute()
     assert set(failed) == set(names) and set(failed.values()) == {"no_room"}
@@ -349,12 +372,21 @@ def test_a_photo_that_is_a_link_out_of_the_folders_stops_nothing_else(drives, mo
     assert drives.on_disk() == {"D/kept.jpg", "D/live.jpg", "D/live.mov"}
 
 
+def test_a_file_that_grows_while_execute_runs_is_too_large(drives):
+    """Catches: Windows says "to the Recycle Bin" of a file larger than the bin, and deletes it for good."""
+    drives.bins["D"] = DriveBin(BIN, 1000)
+    drives.write("D/1.jpg", "D/2.mov", "D/3.jpg")
+    drives.when_gone("1.jpg", lambda: (drives.folder / "D/2.mov").write_bytes(b"x" * 5000))
+    assert drives.execute() == {"D/2.mov": "too_large"}
+
+
 def test_a_file_that_has_grown_since_the_scan_counts_as_it_is_now(drives):
-    """Catches: it is larger than the bin by now, and Windows deletes it for good at once."""
+    """Catches: it is larger than the bin by now, and Windows deletes it for good at once. Or
+    the bin counts as full after it, and nothing else goes."""
     drives.bins["D"] = DriveBin(BIN, 1000)
     drives.write("D/a.mov", "D/b.jpg")
     (drives.folder / "D/a.mov").write_bytes(b"x" * 5000)
-    assert drives.execute() == {"D/a.mov": "no_room"}
+    assert drives.execute() == {"D/a.mov": "too_large"}
 
 
 def test_a_bin_made_smaller_meanwhile_takes_no_file_that_is_larger(drives, monkeypatch):
@@ -363,7 +395,7 @@ def test_a_bin_made_smaller_meanwhile_takes_no_file_that_is_larger(drives, monke
     drives.bins["D"] = DriveBin(BIN, 1000)
     drives.write("D/1.jpg", "D/2.mov", "D/3.jpg", **{"2": 500})
     drives.when_gone("1.jpg", lambda: drives.bins.update(D=DriveBin(BIN, 200)))
-    assert drives.execute() == {"D/2.mov": "no_room"}
+    assert drives.execute() == {"D/2.mov": "too_large"}
 
 
 def test_a_photo_goes_when_its_clip_is_gone_already(drives):

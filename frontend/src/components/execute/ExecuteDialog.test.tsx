@@ -51,7 +51,7 @@ vi.mock("@/api/client", async (original) => ({
   postExecuteQuestion: vi.fn(),
 }));
 
-const NOTHING: ExecuteDrive = { kind: "bin", files: 0, bytes: 0, waiting_files: 0, waiting_bytes: 0, is_known: true };
+const NOTHING: ExecuteDrive = { kind: "bin", files: 0, bytes: 0, waiting_files: 0, waiting_bytes: 0, large_files: 0, large_bytes: 0, is_known: true };
 const drive = (about: Partial<ExecuteDrive>): ExecuteDrive => ({ ...NOTHING, ...about });
 
 /** What the server says of the places where the files go. */
@@ -1066,6 +1066,19 @@ describe("ExecuteDialog", () => {
     });
     expect(screen.queryByTestId(SIMPLE_NO_ROOM)).not.toBeInTheDocument();
     expect(screen.getByText(/can be restored/)).toBeInTheDocument();
+  });
+
+  it.each([
+    [{ large_files: 2, large_bytes: 30 }, /^2 files are larger .* Make the bin larger/],
+    [{ waiting_files: 2, waiting_bytes: 30, is_known: false }, /^Windows does not say .* 2 files.*Try again in a while/],
+  ])("does not send the user to the Recycle Bin when that does not help: %j", async (stays, words) => {
+    execute();
+    answers({ "C:": drive({ files: 1, bytes: 10, ...stays }) });
+    openDialog([MIXED_GROUP]);
+    render(<ExecuteDialog />);
+    await press(EXECUTE_BTN_EXECUTE);
+    expect(screen.getByTestId(SIMPLE_NO_ROOM)).toHaveTextContent(words);
+    expect(screen.queryByRole("button", { name: "Open the Recycle Bin" })).not.toBeInTheDocument();
   });
 
   it("a whole group is asked about at once, and nothing can go before the app has looked", async () => {

@@ -24,6 +24,8 @@ export interface Question extends Sum {
   waiting: Row[];
   /** Nobody can say how much room there is: these stay as well. */
   unknown: Row[];
+  /** Larger than the whole bin: these stay too. The simple way does not offer them at all. */
+  large: Row[];
   /** Their drive does not answer: these stay too, and there is nothing to tick. */
   away: Row[];
 }
@@ -74,6 +76,7 @@ export function questionOf({ pairs, drives }: Pick<Overview, "pairs" | "drives">
     pairs: now,
     waiting: rowsOf(later).filter(isKnown),
     unknown: rowsOf(later).filter((row) => !isKnown(row)),
+    large: [],
     away: rowsOf(open.filter((pair) => kindOf(pair.drive) === "away")),
   };
 }
@@ -83,6 +86,8 @@ export interface ExecuteDrive extends Sum {
   kind: BinKind;
   waiting_files: number;
   waiting_bytes: number;
+  large_files: number;
+  large_bytes: number;
   /** False: nobody can say how much room is in its Recycle Bin. */
   is_known: boolean;
 }
@@ -96,6 +101,11 @@ export function questionOfExecute(found: Readonly<Record<string, ExecuteDrive>>)
       .filter((drive) => found[drive].is_known === isKnown)
       .map((drive) => ({ drives: [drive], files: found[drive].waiting_files, bytes: found[drive].waiting_bytes }))
       .filter(isThere);
+  const large = names.map((drive) => ({
+    drives: [drive],
+    files: found[drive].large_files,
+    bytes: found[drive].large_bytes,
+  }));
   const isAway = (row: Row) => found[row.drives[0]].kind === "away";
   const now = names
     .map((drive) => ({ drives: [drive], files: found[drive].files, bytes: found[drive].bytes }))
@@ -105,6 +115,7 @@ export function questionOfExecute(found: Readonly<Record<string, ExecuteDrive>>)
     pairs: [],
     waiting: waiting(true),
     unknown: waiting(false),
+    large: large.filter(isThere),
     away: now.filter(isAway),
   };
 }
@@ -112,9 +123,9 @@ export function questionOfExecute(found: Readonly<Record<string, ExecuteDrive>>)
 /** All of it goes to the Recycle Bin of this computer, and has room there. */
 export const isOnlyBin = (question: Question): boolean => question.mode === "bin" && !isShort(question);
 
-/** Some files stay for now. Later there may be room, or their drive answers. */
-export const isShort = ({ waiting, unknown, away }: Question): boolean =>
-  waiting.length + unknown.length + away.length > 0;
+/** Some files stay for now. Later there may be room, or a larger bin, or their drive answers. */
+export const isShort = ({ waiting, unknown, large, away }: Question): boolean =>
+  waiting.length + unknown.length + large.length + away.length > 0;
 
 function inKinds(rows: Row[], kindOf: (drive: string) => BinKind) {
   const each = rows.filter((row) => kindOf(row.drives[0]) === "bin");

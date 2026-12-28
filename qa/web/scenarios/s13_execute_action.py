@@ -623,10 +623,12 @@ def _run_full_delete_phase(base_url: str) -> None:
 def _check_places(page, execute_btn, paths: list[str]) -> None:
     """Drives where files do not simply go to the Recycle Bin (R-EXEC-5). This computer has
     none, so the page gets the answer of one that has."""
-    nothing = {"files": 0, "bytes": 0, "waiting_files": 0, "waiting_bytes": 0, "is_known": True}
+    nothing = {"files": 0, "bytes": 0, "waiting_files": 0, "waiting_bytes": 0,
+               "large_files": 0, "large_bytes": 0, "is_known": True}
     drives = {
         "C:": nothing | {"kind": "bin", "waiting_files": 3, "waiting_bytes": 9_000_000},
         "D:": nothing | {"kind": "gone", "files": 2, "bytes": 5_000_000},
+        "E:": nothing | {"kind": "bin", "large_files": 1, "large_bytes": 7_000_000_000},
         "N:": nothing | {"kind": "away", "files": 4, "bytes": 8_000_000},
     }
     page.route(re.compile(r"/api/execute/question$"), lambda route: route.fulfill(json={"drives": drives}))
@@ -641,7 +643,11 @@ def _check_places(page, execute_btn, paths: list[str]) -> None:
     execute_btn.click()
     sheet = page.get_by_test_id(EXECUTE_ALL_DELETE_CONFIRM)
     yes = page.get_by_test_id(EXECUTE_ALL_DELETE_CONFIRM_YES)
-    expect(page.get_by_test_id(SIMPLE_NO_ROOM)).to_contain_text("3 files do not fit")
+    no_room, too_large = page.get_by_test_id(SIMPLE_NO_ROOM).nth(0), page.get_by_test_id(SIMPLE_NO_ROOM).nth(1)
+    expect(no_room).to_contain_text("3 files do not fit")
+    expect(no_room.get_by_role("button")).to_be_visible()
+    expect(too_large).to_contain_text("1 file is larger than the Recycle Bin")
+    expect(too_large.get_by_role("button")).to_be_hidden()  # to empty the bin does not help
     expect(page.get_by_test_id(SIMPLE_AWAY)).to_contain_text("4 files are on a drive that does not answer")
     expect(page.get_by_test_id(SIMPLE_GONE_TICK)).to_have_count(1)
     expect(sheet).to_contain_text("has no recycle bin")

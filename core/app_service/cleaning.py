@@ -16,7 +16,7 @@ from pathlib import Path
 import threading
 from typing import Any
 
-from core.app_service.bin_room import NO_BIN, NO_ROOM, AgreedBins
+from core.app_service.bin_room import NO_ROOM, REASONS, ROOM_UNKNOWN, AgreedBins
 from core.app_service.execute_places import size_on_disk
 from core.app_service.gc_pause import no_garbage_collection
 from core.app_service.review_service import set_decisions
@@ -388,7 +388,7 @@ def clear(
 
 def _without_what_was_emptied(places: dict[str, dict[str, Any]]) -> bool:
     """Corrects what is said to be in the bins: the user may have emptied one between two times.
-    False when nothing is to correct. Asked last: a bin that does not answer takes seconds."""
+    False when nothing is to correct."""
     before = {drive: place["bytes"] for drive, place in places.items() if place["kind"] == BIN and place["size"] is not None}
     for drive, used in bins_used(list(before)).items():
         if used is not None:
@@ -446,7 +446,9 @@ class _Clearing:
             if self._is_same_list():
                 happened = self._what_happened()
                 write_cleared(self._list_path, happened)
-                if _without_what_was_emptied(happened["places"]) and self._is_same_list():
+                # Last: a bin that does not answer takes seconds.
+                is_corrected = [_without_what_was_emptied(happened["places"]), self._is_a_silent_bin_named(happened["left"])]
+                if any(is_corrected) and self._is_same_list():
                     write_cleared(self._list_path, happened)
         if not self._is_same_list():
             raise ValueError(LIST_CHANGED)
@@ -478,11 +480,26 @@ class _Clearing:
         ):
             raise ValueError(LIST_CHANGED)
         if not self._agreed.room.holds(used):
-            raise ValueError(NO_ROOM)
+            raise ValueError(ROOM_UNKNOWN if self._agreed.room.unknown else NO_ROOM)
 
     def _left_drives(self) -> Counter[str]:
         """How many files on each drive were not agreed to."""
         return Counter(self._drives[path] for path in self._files if path not in self._going)
+
+    def _is_a_silent_bin_named(self, left: dict[str, int]) -> bool:
+        """Corrects why files stay on drives of which none was agreed to: nobody has asked Windows
+        yet how full their bins are. False when nothing is to correct."""
+        drives = {
+            drive: files for drive, files in self._left_drives().items()
+            if self._bins[drive].kind == BIN and not self._agreed.room.has_limit(drive)
+        }
+        silent = sum(drives[drive] for drive, used in bins_used(list(drives)).items() if used is None)
+        if silent:
+            left[ROOM_UNKNOWN] = left.get(ROOM_UNKNOWN, 0) + silent
+            left[NO_ROOM] -= silent
+            if not left[NO_ROOM]:
+                del left[NO_ROOM]
+        return silent > 0
 
     def _clear(self, batch: list[str]) -> None:
         from core.app_service import execute_service as service
@@ -507,7 +524,7 @@ class _Clearing:
         )
         for path in set(result["missing"]) - self._gone:  # a damaged list can name one twice
             self._note(path, _not_there(path, ALREADY_GONE))
-        known = {code: code for code in (AWAY, NO_ROOM, NO_BIN)} | {
+        known = {code: code for code in REASONS} | {
             service.ROW_LOCKED_AFTER_GATE: DECIDED,
             service.ROW_OUTCOME_CHANGED: DECIDED,
             service.ROW_DECISION_CHANGED: DECIDED,
@@ -539,7 +556,7 @@ class _Clearing:
         return reason
 
     def reason_known(self, path: str) -> str | None:
-        """As the next two in core/app_service/execute_places.py::Places."""
+        """As the next three in core/app_service/execute_places.py::Places."""
         # A clip stays with its photo.
         self._note(path, self._agreed.is_over(self._drives[path], path))
         return self._reasons.get(path)
@@ -548,6 +565,9 @@ class _Clearing:
         reason = self._agreed.reason_not_there(self._drives[path])
         self._note(path, reason)
         return reason
+
+    def kind_of(self, path: str) -> str:
+        return self._agreed.kind_of(self._drives[path])
 
     def last_look(self, path: str) -> str | None:
         """A photo takes the room of its clips."""
@@ -606,14 +626,14 @@ class _Clearing:
     def _what_happened(self) -> dict[str, Any]:
         """``places`` holds all that went since the scan, and of a Recycle Bin what is still in
         it. The rest is about this time only."""
-        known = _FINAL | {DECIDED, NO_RECORD, AWAY, NO_ROOM, NO_BIN}
+        known = _FINAL | {DECIDED, NO_RECORD, *REASONS}
         left = Counter(reason if reason in known else NOT_ALLOWED for reason in self._reasons.values())
         left[INTERRUPTED if self._is_cut else STOPPED] = len(self._going) - len(self._gone) - len(self._reasons)
         # The user leaves out only drives without a bin. The rest waits for room in one, or for
         # its drive.
         left_drives = self._left_drives()
         for drive in list(left_drives):
-            if reason := {BIN: NO_ROOM, AWAY: AWAY}.get(self._bins[drive].kind):
+            if reason := {BIN: self._agreed.room.why_not(drive), AWAY: AWAY}.get(self._bins[drive].kind):
                 left[reason] += left_drives.pop(drive)
         places = {one_name(drive): dict(place) for drive, place in self._before.get("places", {}).items()}
         for drive in {self._drives[path] for path in self._going}:

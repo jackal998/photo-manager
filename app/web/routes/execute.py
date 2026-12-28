@@ -105,9 +105,11 @@ def post_execute_question(body: ExecuteQuestionRequest, request: Request) -> dic
     """What becomes of the files on each drive when they are executed now. Changes nothing.
 
     Returns:
-        200 {"drives": {"D:": {kind, files, bytes, waiting_files, waiting_bytes, is_known}}}:
+        200 {"drives": {"D:": {kind, files, bytes, waiting_files, waiting_bytes,
+            large_files, large_bytes, is_known}}}:
             ``kind`` as in infrastructure/deleted_places.py, ``waiting_*`` the files that do
-            not fit in its Recycle Bin now, ``is_known`` false when nobody can say how full it is
+            not fit in its Recycle Bin now, ``large_*`` those larger than the whole bin,
+            ``is_known`` false when nobody can say how full it is
         400 / 403 / 404 as POST /api/execute
         422 on unexpected error
     """

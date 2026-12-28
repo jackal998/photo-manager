@@ -29,7 +29,7 @@ from typing import Any
 from loguru import logger
 
 from core.app_service.deleted_files import DeletedFiles
-from core.app_service.bin_room import NO_BIN, NO_ROOM
+from core.app_service.bin_room import NO_BIN, NO_ROOM, ROOM_UNKNOWN, TOO_LARGE
 from core.app_service.execute_places import Places, PlacesOfExecute, size_on_disk
 from core.app_service.live_clips import ClipsOfExecute, is_gone
 from core.app_service.lock_gate import (
@@ -63,6 +63,8 @@ _IN_THE_LOG = {
     ROW_OUTCOME_CHANGED: "dismissed or handled after the gate: not deleted",
     ROW_DECISION_CHANGED: "no longer marked delete: not deleted",
     NO_ROOM: "no room in the Recycle Bin: not deleted",
+    ROOM_UNKNOWN: "Windows does not say how much room is in the Recycle Bin: not deleted",
+    TOO_LARGE: "larger than the Recycle Bin of its drive: not deleted",
     NO_BIN: "no recycle bin on its drive: not deleted",
     AWAY: "its drive did not answer: not deleted",
 }

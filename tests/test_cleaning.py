@@ -918,7 +918,7 @@ def test_what_has_no_room_stays_and_goes_once_the_bin_is_empty(make, small_bin):
 @pytest.mark.parametrize(("answers", "gone"), [
     pytest.param([None, 0, 0, 0], 3, id="late at the start"),
     pytest.param([0, None, None, 0], 3, id="late for a while"),
-    pytest.param([0, None, None, None], 2, id="silent for good"),
+    pytest.param([0, None, None, None, None], 2, id="silent for good"),
     pytest.param([None, None], 0, id="silent at the start"),
 ])
 def test_one_missing_answer_of_windows_does_not_end_the_clearing(make, small_bin, monkeypatch, answers, gone):
@@ -927,11 +927,38 @@ def test_one_missing_answer_of_windows_does_not_end_the_clearing(make, small_bin
     shelf, said = make(THREE), iter(answers)
     monkeypatch.setattr(deleted_places, "bin_used", lambda drive: next(said, 0))
     if gone:
-        assert shelf.clear()["files"] == gone
+        last = shelf.clear()
+        assert (last["files"], last["left"]) == (gone, {"room_unknown": 3 - gone} if gone < 3 else {})
     else:
-        with pytest.raises(ValueError, match="no_room"):
+        with pytest.raises(ValueError, match="room_unknown"):
             shelf.clear()
     assert len(shelf.on_disk()) == 4 - gone
+
+
+def test_the_result_does_not_call_a_bin_full_that_says_nothing(make, small_bin, monkeypatch):
+    """Catches: "empty the Recycle Bin", says the page about a drive of which Windows says nothing."""
+    shelf = make({"C1.jpg": ("a.jpg", SAME_FILE), "D1.jpg": ("a.jpg", SAME_FILE)})
+    monkeypatch.setattr(deleted_places, "drive_of", lambda path: Path(path).name[0])
+    monkeypatch.setattr(deleted_places, "bin_used", lambda drive: None if drive == "D" else 0)
+    assert shelf.clear("C1.jpg")["left"] == {"room_unknown": 1}
+
+
+def test_a_copy_that_does_not_fit_in_a_smaller_bin_is_too_large(make, small_bin, monkeypatch):
+    """Catches: Windows deletes it for good at once."""
+    shelf = make(THREE)
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(BIN, 1000))
+    seen = []
+
+    def look(pair):
+        seen.append(pair)
+        if len(seen) == 2:
+            monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(BIN, 40))
+            for file in small_bin.iterdir():
+                file.unlink()
+        return None
+
+    last = shelf.clear(look=look)
+    assert (last["files"], last["left"]) == (1, {"too_large": 1, "no_room": 1})
 
 
 def test_a_larger_bin_is_told_right_at_the_end(make, small_bin, monkeypatch):

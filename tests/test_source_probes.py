@@ -1687,13 +1687,13 @@ def test_probe_page_has_words_for_every_reason_execute_leaves_a_file():
     """A code without words is shown to the user as it is: ``locked_meanwhile``."""
     from core.app_service import bin_room, execute_service, live_clips
 
-    codes = {bin_room.NO_ROOM, bin_room.NO_BIN, bin_room.AWAY} | {
+    codes = set(bin_room.REASONS) | {
         value
         for module in (execute_service, live_clips)
         for name, value in vars(module).items()
         if name.startswith(("ROW_", "CLIP_"))
     }
-    assert len(codes) >= 11, f"The probe finds the codes by their names, and found only {codes}"
+    assert len(codes) >= 13, f"The probe finds the codes by their names, and found only {codes}"
     page = (REPO / "frontend/src/components/execute/ExecuteResultSummary.tsx").read_text("utf-8")
     without_words = sorted(code for code in codes if f'case "{code}":' not in page)
     assert not without_words, f"ExecuteResultSummary.tsx has no words for {without_words}"
