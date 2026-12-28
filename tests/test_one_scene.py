@@ -169,6 +169,20 @@ def test_the_clip_of_a_live_photo_does_not_keep_a_group_apart():
     assert _groups([*shots, clip]) == [[0, 1, 2, 9]]
 
 
+def test_the_other_still_of_a_live_photo_can_hold_a_burst_together():
+    """Catches: 0 and 4 look alike, and only the still without a camera closes the gap in time
+    between them. Without it no burst was seen, and 4 could be marked for delete."""
+    alike = {"phash": HASHES[0], "dhash": HASHES[0]}
+    shots = [
+        _shot(0, _picture(STREET, 0), 0, **alike),
+        _shot(1, _picture(PARK, 0), 1, content_identifier="LIVE"),
+        replace(_shot(2, _picture(PARK, 300), 2, content_identifier="LIVE"), camera=None),
+        _shot(4, _picture(STREET, 2), 4, **alike),
+        replace(_hr("/a/09.mov", "clip", file_type="mov"), content_identifier="LIVE"),
+    ]
+    assert {row.action for row in classify(shots, burst_stacks=True)} == {""}
+
+
 def test_a_burst_that_falls_apart_still_keeps_all_its_frames():
     """Catches: a look-alike frame of a long burst becomes a file that may be deleted,
     because its own group is too short for a burst."""

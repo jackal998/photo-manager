@@ -45,7 +45,7 @@ from __future__ import annotations
 
 import os
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import lru_cache, partial
 from itertools import chain
@@ -64,7 +64,7 @@ from scanner.grey_store import GREY_SIDE, GREY_SIG_BYTES, GreySig
 from scanner.hash_search import _near_dup_neighbors, far_pairs
 from scanner.thumb_store import Thumb
 from scanner.media import RAW_EXTENSIONS, is_video
-from scanner.one_scene import chains, links_that_hold
+from scanner.one_scene import links_that_hold
 from scanner.other_shot import is_other_shot
 from scanner.walker import FileRecord
 
@@ -503,10 +503,7 @@ def classify(
     scene = _scenes(records)
     burst_edges = _burst_edges(records) if group_bursts else []
     if burst_edges:
-        whole_bursts = chains(chain(
-            ((a, b) for a, b, _ in burst_edges),
-            ((row.group_id, path) for path, row in rows.items() if row.group_id is not None),
-        ))
+        whole_bursts = _whole_bursts(rows, pair_edges, burst_edges)
         skipped_pairs = _join_shots(rows, pair_edges, burst_edges, BURST_JOIN_REASON, burst_edges, scene, cancelled)
         if burst_stacks:
             # The whole burst, also where it is in several groups now: it keeps all its frames.
@@ -1726,6 +1723,17 @@ def _relabel_burst(
         row.reason = BURST_PREFIX + f"{n} frames over {span:.0f} s"
         if old not in ("", "unique", BURST_JOIN_REASON):
             row.reason += f"; {old}"
+
+
+def _whole_bursts(
+    rows: dict[str, ManifestRow], pair_edges: list[Edge], burst_edges: list[Edge]
+) -> dict[str, str]:
+    """``path -> its group`` as if every burst were joined whole, whatever it shows. No row
+    changes. The other still of a Live Photo is in it too: it can close a gap in time."""
+    whole = {path: replace(row) for path, row in rows.items()}
+    grouped = [(row.group_id, path, "high") for path, row in rows.items() if row.group_id not in (None, path)]
+    _assign_group_ids(whole, grouped + pair_edges + burst_edges)
+    return {path: row.group_id for path, row in whole.items() if row.group_id is not None}
 
 
 def _mark_burst_stacks(

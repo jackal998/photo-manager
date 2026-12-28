@@ -83,7 +83,7 @@ class _Fits:
         self._next = {_pair(part_of[a], part_of[b]) for a, b in burst}
         self._bursts: dict[str, set[str]] = defaultdict(set)
         shown: dict[str, set[str]] = defaultdict(set)
-        for path, run in chains(burst).items():
+        for path, run in _runs(burst).items():
             self._bursts[part_of[path]].add(run)
             shown[run].add(part_of[path])
         for parts in shown.values():
@@ -158,8 +158,8 @@ def _over_one(burst: list[Link], part_of: Mapping[str, str]) -> list[Link]:
     return links
 
 
-def chains(links: Iterable[Link]) -> dict[str, str]:
-    """``path -> its chain``, named by one of its paths: all that the links lead to."""
+def _runs(links: Iterable[Link]) -> dict[str, str]:
+    """``path -> its burst``, named by one of its paths."""
     runs: dict[str, str] = {}
     held: dict[str, list[str]] = {}
     for link in links:
