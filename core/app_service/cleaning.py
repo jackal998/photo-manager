@@ -17,8 +17,9 @@ import threading
 from typing import Any
 
 from core.app_service.bin_room import NO_ROOM, REASONS, ROOM_UNKNOWN, AgreedBins
-from core.app_service.execute_places import size_on_disk
+from core.app_service.execute_places import reason_of_another_place, size_on_disk
 from core.app_service.gc_pause import no_garbage_collection
+from core.app_service.path_safety import without_foreign_shares
 from core.app_service.review_service import set_decisions
 from core.models import PhotoRecord
 from infrastructure.app_data import app_data_root
@@ -184,12 +185,14 @@ def _units(pairs: list[Pair]) -> list[list[Pair]]:
 # ------------------------------------------------------------------ what is shown
 
 
-def _for_the_bins(pairs: list[Pair]) -> tuple[list[Pair], dict[str, str], dict[str, DriveBin]]:
+def _paths_of(pairs: list[Pair]) -> list[str]:
+    return [one.copy.file_path for pair in pairs for one in pair.with_clips]
+
+
+def _for_the_bins(pairs: list[Pair], real: RealDrives) -> tuple[list[Pair], dict[str, str], dict[str, DriveBin]]:
     """Without those larger than the Recycle Bin of their drive, which Windows would delete
     for good; the drive of each file; and the bin of each drive."""
-    paths = [one.copy.file_path for pair in pairs for one in pair.with_clips]
-    real = RealDrives(paths)
-    drives = {path: real.of(path) for path in paths}
+    drives = {path: real.of(path) for path in _paths_of(pairs)}
     bins = {drive: real.bins[drive] for drive in sorted(set(drives.values()))}
 
     def fits(unit: list[Pair]) -> bool:
@@ -208,7 +211,7 @@ def overview(list_path: str) -> dict[str, Any] | None:
     if found is None:
         return None
     pairs, records = found
-    pairs, drive_of_file, bins = _for_the_bins(pairs)
+    pairs, drive_of_file, bins = _for_the_bins(pairs, RealDrives(_paths_of(pairs)))
     unit_of = {pair.copy.file_path: at for at, unit in enumerate(_units(pairs)) if len(unit) > 1 for pair in unit}
     copies = {one.copy.file_path for pair in pairs for one in pair.with_clips}
     suggested = {path for path, copy in (read_copies(list_path) or {}).items() if not copy.is_marked}
@@ -430,6 +433,8 @@ class _Clearing:
         self._reasons: dict[str, str] = {}
         self._ids: dict[str, int] = {}
         self._clips: dict[tuple, list[str]] = defaultdict(list)
+        self._all: dict[str, str] = {}  # with those of the files that stay
+        self._real: RealDrives
         self._agreed: AgreedBins
         self._is_cut = False  # by an error, before all had their turn
 
@@ -465,7 +470,11 @@ class _Clearing:
             raise ValueError(LIST_CHANGED)
 
     def _plan(self, paths: set[str], for_good: set[str]) -> None:
-        pairs, self._drives, self._bins = _for_the_bins((find(self._list_path) or ([], []))[0])
+        found = (find(self._list_path) or ([], []))[0]
+        originals = without_foreign_shares({one.stays.file_path for pair in found for one in pair.with_clips}, self._roots)
+        self._real = RealDrives([*_paths_of(found), *originals])
+        pairs, self._drives, self._bins = _for_the_bins(found, self._real)
+        self._all = {path: self._real.of(path) for path in originals} | self._drives
         offered = [pair for pair in pairs if not pair.is_kept]
         agreed = [pair for pair in offered if pair.copy.file_path in paths]
         is_parted = any(0 < sum(pair.copy.file_path in paths for pair in unit) < len(unit) for unit in _units(offered))
@@ -480,7 +489,7 @@ class _Clearing:
         # A bin can be too small for all of them at once. Elsewhere a drive goes as a whole.
         limited = {drive for drive, found in self._bins.items() if found.kind == BIN and found.size is not None}
         left = self._left_drives().keys() - limited
-        self._agreed = AgreedBins({drive: self._bins[drive] for drive in used}, for_good)
+        self._agreed = AgreedBins({drive: self._bins[drive] for drive in used}, for_good, self._real.bins)
         if (
             len(agreed) != len(paths)
             or len(self._going) != self._progress.total
@@ -557,7 +566,7 @@ class _Clearing:
         pair = self._going[path]
         ids = [self._ids[one.file_path] for one in (pair.copy, pair.stays)]
         if self._is_same_list():
-            reason = self._said_since(pair, self._states(ids)) or self._look(pair)
+            reason = self._said_since(pair, self._states(ids)) or self._look_at(pair)
         else:
             self._progress.stop.set()
             reason = LIST_CHANGED
@@ -566,15 +575,28 @@ class _Clearing:
             self._take_marks_away(self._with_clips(path))
         return reason
 
+    def _look_at(self, pair: Pair) -> str | None:
+        original = pair.stays.file_path
+        if not self.can_look_at(original):
+            return AWAY
+        reason = self._look(pair)
+        if reason == AWAY:
+            self._agreed.reason_not_there(self._all[original])  # is it over with that drive?
+        return reason
+
+    def can_look_at(self, path: str) -> bool:
+        """As the next four in core/app_service/execute_places.py::Places."""
+        return path in self._all and not self._agreed.is_away(self._all[path])
+
     def reason_known(self, path: str) -> str | None:
-        """As the next three in core/app_service/execute_places.py::Places."""
         # A clip stays with its photo.
         self._note(path, self._agreed.is_over(self._drives[path], path))
         return self._reasons.get(path)
 
     def reason_not_there(self, path: str) -> str | None:
-        reason = self._agreed.reason_not_there(self._drives[path])
-        self._note(path, reason)
+        reason = self._agreed.reason_not_there(self._all[path])
+        if path in self._going:
+            self._note(path, reason)
         return reason
 
     def kind_of(self, path: str) -> str:
@@ -587,7 +609,9 @@ class _Clearing:
     def last_look(self, path: str) -> str | None:
         """A photo takes the room of its clips."""
         together = {one: size_on_disk(one) for one in self._with_clips(path)}
-        reason = self._agreed.reason_to_stay(self._drives[path], path, together)
+        reason = self._agreed.reason_to_stay(self._drives[path], path, together) or reason_of_another_place(
+            self._real, path, self
+        )
         self._note(path, reason)
         return reason
 

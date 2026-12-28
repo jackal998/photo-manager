@@ -46,6 +46,7 @@ const KEPT: readonly string[] = [
   "no_bin",
   "no_bin_here",
   "away",
+  "place_changed",
   "locked_meanwhile",
   "handled_meanwhile",
   "unmarked_meanwhile",
@@ -91,7 +92,7 @@ function reasonText(reason: string, t: ReturnType<typeof useT>): string {
     case "too_large":
       return t(
         "web.execute_dialog.reason.too_large",
-        "Larger than the Recycle Bin of this drive. Make the bin larger in its properties, or delete the file yourself."
+        "Larger than the Recycle Bin of this drive. A Live Photo counts together with its clip. Make the bin larger in its properties, or delete the file yourself."
       );
     case "no_bin":
       return t(
@@ -107,6 +108,11 @@ function reasonText(reason: string, t: ReturnType<typeof useT>): string {
       return t(
         "web.execute_dialog.reason.away",
         "The drive did not answer. Try again when it is there."
+      );
+    case "place_changed":
+      return t(
+        "web.execute_dialog.reason.place_changed",
+        "The folder leads to another drive than when you were asked. Press Execute again."
       );
     case "not_recorded":
       return t(

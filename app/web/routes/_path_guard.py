@@ -24,7 +24,7 @@ import time
 
 from fastapi import HTTPException
 
-from core.app_service.path_safety import is_under_roots, place_by_name
+from core.app_service.path_safety import is_foreign_share, is_under_roots, place_by_name
 
 
 # A drive letter can be given to another place while the app runs.
@@ -69,7 +69,13 @@ def validate_under_roots(
             detail={"code": "bad_request", "message": "path must not be empty"},
         )
 
+    outside = HTTPException(
+        status_code=403,
+        detail={"code": "permission_denied", "message": "path is outside all allowed roots"},
+    )
     roots_as_str = [str(r) for r in allowed_roots]
+    if is_foreign_share(path, roots_as_str):  # before any look at it
+        raise outside
     place = place_by_name(path, roots_as_str)
     if place is not None:
         root, rest = place
@@ -86,10 +92,7 @@ def validate_under_roots(
     # Delegate the membership test to path_safety so service-layer code can
     # reuse identical resolution logic without importing FastAPI.
     if not is_under_roots(path, roots_as_str):
-        raise HTTPException(
-            status_code=403,
-            detail={"code": "permission_denied", "message": "path is outside all allowed roots"},
-        )
+        raise outside
 
     return resolved
 
