@@ -153,10 +153,33 @@ describe("the room in the Recycle Bin", () => {
     await vi.waitFor(() => expect(state().rooms).toEqual({ "D:": 4000 }));
   });
 
+  it("reads the list again when a bin was turned off since", async () => {
+    found = overview([pair("a.jpg")], { drives: D });
+    await state().open();
+    found = overview([pair("a.jpg")], { drives: { "D:": { kind: "gone", size: null } } });
+    api.getBinRoom.mockResolvedValueOnce({});
+    state().ask(true);
+    await vi.waitFor(() => expect(state().rooms).toEqual({}));
+    expect(state().result?.drives["D:"].kind).toBe("gone");
+  });
+
+  it("looks until Windows is done with emptying the bin", async () => {
+    vi.useFakeTimers();
+    useSimple.setState({ result: overview([pair("a.jpg")], { drives: D }), isAsking: true, rooms: { "D:": 0 } });
+    const before = api.getBinRoom.mock.calls.length;
+    for (const room of [2000, 4900, 4900]) api.getBinRoom.mockResolvedValueOnce({ "D:": room });
+    const followed = state().followBins();
+    await vi.runAllTimersAsync();
+    await followed;
+    expect(state().rooms).toEqual({ "D:": 4900 });
+    expect(api.getBinRoom.mock.calls.length - before).toBe(3);
+    vi.useRealTimers();
+  });
+
   it("does not take an old answer that comes late", async () => {
     found = overview([pair("a.jpg")], { drives: D });
     await state().open();
-    let late = (_: object) => undefined as void;
+    let late: (rooms: object) => void = () => undefined;
     api.getBinRoom.mockReturnValueOnce(new Promise((resolve) => (late = resolve))).mockResolvedValueOnce({ "D:": 1 });
     const first = state().lookAtBins();
     await state().lookAtBins();
@@ -333,6 +356,12 @@ describe("clearing", () => {
     found = overview([pair("a.jpg")], { last: LAST });
     await state().clear(yes(2));
     expect(state()).toMatchObject({ step: "found", note: { key: "run_changed" } });
+  });
+
+  it("says that the bin has less room when that stopped it", async () => {
+    api.getClearing.mockResolvedValue(ended({ error: "no_room" }));
+    await state().clear(yes(2));
+    expect(state()).toMatchObject({ step: "found", note: { key: "run_no_room" } });
   });
 
   it("says so when it could not start", async () => {

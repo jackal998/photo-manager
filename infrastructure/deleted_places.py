@@ -8,6 +8,7 @@ own. And a bin has a size: when more goes in, Windows removes what lies in it lo
 from __future__ import annotations
 
 from collections.abc import Callable
+import ctypes
 from dataclasses import dataclass
 import os
 import shutil
@@ -92,33 +93,57 @@ def drive_bins(drives: list[str]) -> dict[str, DriveBin]:
     return dict(zip(drives, ask_all(drive_bin, drives, lambda drive: DriveBin(GONE)), strict=True))
 
 
-def bin_rooms(drives: list[str]) -> dict[str, int]:
-    """How many bytes still fit in the bin of each of these disks. Without those whose bin has
-    a size that is not known. 0 when the disk has no bin (any more), or when Windows does not
-    say how much is in it."""
+def bin_rooms(drives: list[str]) -> dict[str, int | None]:
+    """How many bytes still fit in the bin of each of these disks, or None when nobody can say
+    how much is in it. Without a disk that has no bin (any more) or one of unknown size."""
     bins = drive_bins(drives)
     known = [drive for drive in drives if bins[drive].kind == BIN and bins[drive].holds is not None]
     used = dict(zip(known, ask_all(bin_used, known, lambda drive: None, _BIN_PATIENCE_S), strict=True))
-    rooms = {drive: 0 for drive in drives if bins[drive].kind != BIN}
-    for drive in known:
-        rooms[drive] = max(0, (bins[drive].holds or 0) - used[drive]) if used[drive] is not None else 0
-    return rooms
+    return {
+        drive: None if (taken := used[drive]) is None else max(0, (bins[drive].holds or 0) - taken) for drive in known
+    }
+
+
+class _BinInfo(ctypes.Structure):  # SHQUERYRBINFO
+    _fields_ = [("cbSize", ctypes.c_uint32), ("i64Size", ctypes.c_int64), ("i64NumItems", ctypes.c_int64)]
 
 
 def bin_used(drive: str) -> int | None:
-    """How many bytes are in the bin of this disk now, or None when Windows does not say."""
+    """How many bytes are in the bin of this disk now, or None when that cannot be known."""
     if sys.platform != "win32":
         return 0
-    import ctypes
-
-    class Info(ctypes.Structure):  # SHQUERYRBINFO
-        _fields_ = [("cbSize", ctypes.c_uint32), ("i64Size", ctypes.c_int64), ("i64NumItems", ctypes.c_int64)]
-
-    info = Info(cbSize=ctypes.sizeof(Info))
     query = ctypes.windll.shell32.SHQueryRecycleBinW
-    query.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(Info)]
+    query.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(_BinInfo)]
     query.restype = ctypes.c_long
-    return info.i64Size if query(drive + "\\", ctypes.byref(info)) == 0 else None
+    info = _BinInfo(cbSize=ctypes.sizeof(_BinInfo))
+    if query(drive + "\\", ctypes.byref(info)) == 0:
+        return info.i64Size
+    return used_by_its_notes(drive + "\\")
+
+
+def used_by_its_notes(disk: str) -> int | None:
+    """The same from the folder of the bin, for a disk of which Windows does not say it, as it
+    may be while nothing was ever deleted there. Beside each deleted file lies a note, "$I...",
+    with its size in the second eight bytes."""
+    try:
+        users = [entry.path for entry in os.scandir(os.path.join(disk, "$Recycle.Bin")) if entry.is_dir()]
+    except FileNotFoundError:
+        return 0 if os.path.isdir(disk) else None
+    except OSError:
+        return None
+    total = 0
+    for folder in users:
+        try:
+            notes = [entry.path for entry in os.scandir(folder) if entry.name.upper().startswith("$I")]
+        except OSError:  # of another user
+            continue
+        for note in notes:
+            try:
+                with open(note, "rb") as file:
+                    total += int.from_bytes(file.read(16)[8:], "little")
+            except OSError:  # gone since
+                continue
+    return total
 
 
 def is_fixed(drive: str) -> bool:
@@ -127,8 +152,6 @@ def is_fixed(drive: str) -> bool:
 
 
 def drive_type(drive: str) -> int:
-    import ctypes
-
     kernel32 = ctypes.windll.kernel32
     kernel32.GetDriveTypeW.argtypes = [ctypes.c_wchar_p]
     kernel32.GetDriveTypeW.restype = ctypes.c_uint
@@ -169,7 +192,6 @@ def _bin_settings(drive: str) -> dict[str, int] | None:
     """What Windows keeps about the bin of a disk: whether files skip it, and its size in MB.
     Empty for a disk that never had anything deleted: its bin is there. None when Windows
     does not know the disk."""
-    import ctypes
     import winreg
 
     name = ctypes.create_unicode_buffer(64)

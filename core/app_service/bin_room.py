@@ -18,13 +18,13 @@ _PAUSE_PER_LOOK = 20
 
 
 class BinRoom:
-    """The room in the bins of ``drives``. A bin whose size nobody knows takes everything."""
+    """The room in the bins of ``drives``. Other drives take everything: they have no bin, or one
+    of a size that nobody knows."""
 
     def __init__(self, drives: Iterable[str]) -> None:
-        self._left: dict[str, int] = {}
         self._full: set[str] = set()
         self._next_look = 0.0
-        self._look(sorted(drives))
+        self._left = self._look(sorted(drives))
 
     def holds(self, bytes_by_drive: Mapping[str, int]) -> bool:
         return all(size <= self._left.get(drive, size) for drive, size in bytes_by_drive.items())
@@ -34,18 +34,21 @@ class BinRoom:
         if drive not in self._left:
             return True
         if drive not in self._full and time.monotonic() >= self._next_look:
-            self._look(sorted(self._left))
+            now = self._look(sorted(self._left))
+            # Never more than was left by our own count: what went in last may not be in the
+            # answer of Windows yet.
+            self._left = {drive: min(left, now[drive]) for drive, left in self._left.items()}
         if drive in self._full or size > self._left[drive]:
             self._full.add(drive)
             return False
         self._left[drive] -= size
         return True
 
-    def _look(self, drives: list[str]) -> None:
+    def _look(self, drives: list[str]) -> dict[str, int]:
         started = time.monotonic()
-        for drive, room in bin_rooms(drives).items():
-            # Never more than was left by our own count: what went in last may not be in the
-            # answer of Windows yet.
-            self._left[drive] = min(room, self._left.get(drive, room))
+        found = bin_rooms(drives)
+        # No room where nobody can say, and where the bin was turned off since.
+        rooms = {drive: found.get(drive) or 0 for drive in drives}
         now = time.monotonic()
         self._next_look = now + max(_LOOK_EVERY_S, _PAUSE_PER_LOOK * (now - started))
+        return rooms

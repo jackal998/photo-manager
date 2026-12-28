@@ -62,6 +62,18 @@ describe("the question", () => {
     expect(agreed(question, new Set()).paths).toEqual(["D:\\a.jpg", "D:\\b.jpg", "E:\\c.jpg"]);
   });
 
+  it("keeps two photos together that share a clip", () => {
+    const pairs = [pair("live.heic", { clips: [GB], unit: 0 }), pair("live.jpg", { unit: 0, copy: file("D:\\live.jpg", { bytes: 5 * GB }) })];
+    const drives: Record<string, Drive> = { "D:": { kind: "bin", size: 9 * GB } };
+    expect(questionOf({ pairs, drives }, { "D:": 2 * GB })).toMatchObject({ files: 0, waiting: [{ files: 3 }] });
+    expect(questionOf({ pairs, drives }, { "D:": 7 * GB })).toMatchObject({ files: 3, waiting: [] });
+  });
+
+  it.each([[{}], [{ "D:": null }]])("takes nothing while nobody can say how much room there is: %j", (rooms) => {
+    const question = questionOf({ pairs: [on("D:")], drives: { "D:": { kind: "bin", size: 90 * GB } } }, rooms);
+    expect(question).toMatchObject({ files: 0, waiting: [], unknown: [{ files: 1 }] });
+  });
+
   it("does not part a Live Photo when only the photo fits", () => {
     const live = pair("live.heic", { clips: [3 * GB] });
     const question = questionOf({ pairs: [live], drives: { "D:": { kind: "bin", size: 9 * GB } } }, { "D:": 2 * GB });

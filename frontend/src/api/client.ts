@@ -411,10 +411,10 @@ export async function getCleaning(listPath?: string): Promise<{ found: Overview 
   return getJson<{ found: Overview | null }>(`/api/cleaning${query}`);
 }
 
-/** The bytes that still fit in the Recycle Bins of these drives. */
-export async function getBinRoom(drives: string[]): Promise<Record<string, number>> {
+/** The bytes that still fit in the Recycle Bins of these drives. A drive without a bin is missing. */
+export async function getBinRoom(drives: string[]): Promise<Record<string, number | null>> {
   const query = drives.map((drive) => `drives=${encodeURIComponent(drive)}`).join("&");
-  return getJson<Record<string, number>>(`/api/cleaning/room?${query}`);
+  return getJson<Record<string, number | null>>(`/api/cleaning/room?${query}`);
 }
 
 export async function keepCopy(listPath: string, path: string, keep: boolean): Promise<void> {

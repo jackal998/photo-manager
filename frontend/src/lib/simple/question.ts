@@ -7,8 +7,8 @@ export interface Row extends Sum {
   drives: string[];
 }
 
-/** The bytes that still fit in the Recycle Bins, by drive, as far as they are known. */
-export type Rooms = Readonly<Record<string, number>>;
+/** The bytes that still fit in the Recycle Bins, by drive; null where nobody can say. */
+export type Rooms = Readonly<Record<string, number | null>>;
 
 export interface Question extends Sum {
   /** One place asks a short question of its own. */
@@ -22,6 +22,8 @@ export interface Question extends Sum {
   pairs: Pair[];
   /** No room in the Recycle Bin: these stay for now. */
   waiting: Row[];
+  /** Nobody can say how much room there is: these stay as well. */
+  unknown: Row[];
 }
 
 const together = (rows: Row[]): Row => ({
@@ -39,23 +41,30 @@ const rowsOf = (pairs: Pair[]): Row[] => {
 };
 
 /** Windows deletes for good what is in a bin longest when more goes in than fits. */
-function whatFits(pairs: Pair[], drives: Overview["drives"], rooms: Rooms): [Pair[], Pair[]] {
+function whatFits(pairs: Pair[], hasLimit: (drive: string) => boolean, rooms: Rooms): [Pair[], Pair[]] {
+  const units = new Map<string | number, Pair[]>();
+  for (const pair of pairs) {
+    const key = pair.unit ?? pair.copy.path;
+    units.set(key, [...(units.get(key) ?? []), pair]);
+  }
   const left: Record<string, number> = {};
   const now: Pair[] = [];
   const later: Pair[] = [];
-  for (const pair of pairs) {
-    const { drive } = pair;
-    const bin = drives[drive];
-    left[drive] ??= bin?.kind === "bin" ? (rooms[drive] ?? bin.size ?? Infinity) : Infinity;
-    const isIn = bytesOf(pair) <= left[drive];
-    if (isIn) left[drive] -= bytesOf(pair);
-    (isIn ? now : later).push(pair);
+  for (const unit of units.values()) {
+    const { drive } = unit[0];
+    left[drive] ??= hasLimit(drive) ? (rooms[drive] ?? 0) : Infinity;
+    const needs = unit.reduce((sum, pair) => sum + bytesOf(pair), 0);
+    const isIn = needs <= left[drive];
+    if (isIn) left[drive] -= needs;
+    (isIn ? now : later).push(...unit);
   }
   return [now, later];
 }
 
 export function questionOf({ pairs, drives }: Pick<Overview, "pairs" | "drives">, rooms: Rooms = {}): Question {
-  const [now, later] = whatFits(pairs.filter((pair) => !pair.kept), drives, rooms);
+  const hasLimit = (drive: string) => drives[drive]?.kind === "bin" && drives[drive].size !== null;
+  const [now, later] = whatFits(pairs.filter((pair) => !pair.kept), hasLimit, rooms);
+  const isKnown = (row: Row) => typeof rooms[row.drives[0]] === "number";
   const kindOf = (row: Row) => drives[row.drives[0]]?.kind ?? "gone";
   const rows = rowsOf(now);
   const each = rows.filter((row) => kindOf(row) === "bin");
@@ -66,7 +75,18 @@ export function questionOf({ pairs, drives }: Pick<Overview, "pairs" | "drives">
   const isMixed = [bins, nas, gone].filter((part) => part.length > 0).length > 1;
   const mode = isMixed ? "multi" : nas.length > 0 ? "nas" : gone.length > 0 ? "gone" : "bin";
   const { files, bytes } = together(rows);
-  return { mode, drives: rows.length, bins, nas, gone, files, bytes, pairs: now, waiting: rowsOf(later) };
+  return {
+    mode,
+    drives: rows.length,
+    bins,
+    nas,
+    gone,
+    files,
+    bytes,
+    pairs: now,
+    waiting: rowsOf(later).filter(isKnown),
+    unknown: rowsOf(later).filter((row) => !isKnown(row)),
+  };
 }
 
 export interface Agreed {

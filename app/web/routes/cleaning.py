@@ -72,9 +72,9 @@ def get_overview(request: Request, list_path: str = "") -> dict[str, Any]:
 
 
 @router.get("/api/cleaning/room")
-def get_room(drives: list[str] = Query(default=[])) -> dict[str, int]:  # noqa: B008
-    """How many bytes still fit in the Recycle Bin of each of these disks ("D:"), now. A disk
-    whose bin has no known size is not in the answer."""
+def get_room(drives: list[str] = Query(default=[])) -> dict[str, int | None]:  # noqa: B008
+    """How many bytes still fit in the Recycle Bin of each of these disks ("D:"), now; null when
+    nobody can say. A disk without a bin is not in the answer."""
     # Only letters: a name of a network place would make Windows sign in there.
     return deleted_places.bin_rooms([drive for drive in drives if re.fullmatch("[A-Z]:", drive)])
 

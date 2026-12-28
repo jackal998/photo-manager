@@ -34,6 +34,7 @@ export interface Note {
 }
 
 const POLL_MS = 400;
+const BIN_POLL_MS = 2000;
 /** The app answers again within seconds, or it is not there any more. */
 const POLLS_WITHOUT_ANSWER = 25;
 
@@ -73,8 +74,10 @@ interface SimpleState {
   stopSearch(): Promise<void>;
   keepToo(pair: Pair, keep: boolean): Promise<void>;
   ask(isAsking: boolean): void;
-  /** Look into the Recycle Bins, before the question and when the user has emptied one. */
+  /** Look into the Recycle Bins before the question. */
   lookAtBins(): Promise<void>;
+  /** The same when the user is back from emptying one, until Windows is done with that. */
+  followBins(): Promise<void>;
   clear(agreed: Agreed): Promise<void>;
   stopClearing(): void;
 }
@@ -173,6 +176,7 @@ export const useSimple = create<SimpleState>()((set, get) => {
     }
     const noteOfEnd = (): Note | null => {
       if (failure === "list_changed") return { key: "run_changed" };
+      if (failure === "no_room") return { key: "run_no_room" };
       if (failure !== null) return { key: "run_failed", params: { error: failure } };
       // The files went. Only the numbers cannot be shown.
       return read === null ? { key: "run_unread" } : null;
@@ -355,9 +359,27 @@ export const useSimple = create<SimpleState>()((set, get) => {
         .filter(([, { kind, size }]) => kind === "bin" && size !== null)
         .map(([drive]) => drive);
       if (drives.length === 0) return set({ rooms: {} });
-      // Without an answer the app says it at the start of the clearing: more than fits never goes.
-      const rooms = await api.getBinRoom(drives).catch(() => ({}));
-      if (look === looks) set({ rooms });
+      // Without an answer nobody knows, and nothing goes into these bins.
+      const rooms = await api.getBinRoom(drives).catch(() => null);
+      if (look !== looks) return;
+      if (rooms !== null && drives.some((drive) => !(drive in rooms))) {
+        // A bin was turned off since: then the question is another one.
+        const { result: before } = get();
+        const result = await readSaved().catch(() => null);
+        if (look !== looks) return;
+        if (result !== null && result.list_path === before?.list_path) set({ result });
+      }
+      set({ rooms: rooms ?? {} });
+    },
+
+    async followBins() {
+      for (;;) {
+        const before = JSON.stringify(get().rooms);
+        await get().lookAtBins();
+        if (!get().isAsking || JSON.stringify(get().rooms) === before) return;
+        await wait(BIN_POLL_MS);
+        if (!get().isAsking) return;
+      }
     },
 
     async clear({ files, paths, goneDrives }) {

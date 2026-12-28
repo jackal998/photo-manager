@@ -15,22 +15,22 @@ import { useSimpleText } from "./useSimpleText";
 const NONE: ReadonlySet<string> = new Set();
 
 /** What has to wait, and the one thing the user can do about it. */
-function NoRoom({ waiting }: { waiting: Row[] }) {
+function NoRoom({ waiting, isKnown }: { waiting: Row[]; isKnown: boolean }) {
   const { say, drives } = useSimpleText();
   return (
     <div className="nb" data-testid={SIMPLE_NO_ROOM}>
       <Glyph name="info" size={22} />
       <div className="flex flex-col" style={{ gap: 6 }}>
         <b className="text-[15px]">
-          {say("conf_room_h", { n: waiting.reduce((sum, row) => sum + row.files, 0) })}
+          {say(isKnown ? "conf_room_h" : "conf_unsaid_h", { n: waiting.reduce((sum, row) => sum + row.files, 0) })}
         </b>
         {waiting.map((row) => (
           <p key={row.drives[0]}>
             {drives(row.drives)} · {say("conf_n", { n: row.files, size: size(row.bytes) })}
           </p>
         ))}
-        <p>{say("conf_room_d")}</p>
-        <div>
+        <p>{say(isKnown ? "conf_room_d" : "conf_unsaid_d")}</p>
+        <div hidden={!isKnown}>
           <button type="button" className="bt sm" onClick={() => void openRecycleBin().catch(() => undefined)}>
             {say("done_bin_btn")}
           </button>
@@ -46,20 +46,21 @@ export function ClearQuestion({ result }: { result: Overview }) {
   const ask = useSimple((s) => s.ask);
   const clear = useSimple((s) => s.clear);
   const rooms = useSimple((s) => s.rooms);
-  const lookAtBins = useSimple((s) => s.lookAtBins);
+  const followBins = useSimple((s) => s.followBins);
   const [ticked, setTicked] = useState(NONE);
   const question = useMemo(() => questionOf(result, rooms ?? {}), [result, rooms]);
   const yes = agreed(question, ticked);
-  const { mode, waiting } = question;
+  const { mode, waiting, unknown } = question;
   const isLooking = rooms === null;
 
   // Back from the window of the Recycle Bin: there may be room now.
+  const isShort = waiting.length + unknown.length > 0;
   useEffect(() => {
-    if (!isAsking || waiting.length === 0) return undefined;
-    const look = () => void lookAtBins();
+    if (!isAsking || !isShort) return undefined;
+    const look = () => void followBins();
     window.addEventListener("focus", look);
     return () => window.removeEventListener("focus", look);
-  }, [isAsking, waiting.length, lookAtBins]);
+  }, [isAsking, isShort, followBins]);
 
   const close = () => {
     setTicked(NONE);
@@ -105,7 +106,7 @@ export function ClearQuestion({ result }: { result: Overview }) {
     <SimpleDialog
       isOpen={isAsking}
       onClose={close}
-      title={isLooking ? say("conf_look") : question.files === 0 ? say("conf_full_h") : title}
+      title={isLooking ? say("conf_look") : question.files === 0 ? say(waiting.length > 0 ? "conf_full_h" : "conf_not_h") : title}
       lead={mode === "multi" && !isLooking ? say("conf_multi_p", { k: question.drives }) : undefined}
       testId={SIMPLE_QUESTION}
       buttons={(first) => (
@@ -179,7 +180,8 @@ export function ClearQuestion({ result }: { result: Overview }) {
               </div>
             );
           })}
-          {waiting.length > 0 && <NoRoom waiting={waiting} />}
+          {waiting.length > 0 && <NoRoom waiting={waiting} isKnown />}
+          {unknown.length > 0 && <NoRoom waiting={unknown} isKnown={false} />}
           {question.files === 0 ? null : mode === "multi" ? (
             <Sure>{say("conf_copy")}</Sure>
           ) : (

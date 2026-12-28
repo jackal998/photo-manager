@@ -673,9 +673,34 @@ THREE = {f"{n}.jpg": ("a.jpg", SAME_FILE) for n in range(3)}
 def test_nothing_goes_when_more_was_agreed_to_than_fits_in_the_bin(make, small_bin):
     """Catches: Windows makes room and deletes for good what the user threw away last week."""
     shelf = make(THREE)
-    with pytest.raises(ValueError, match="list_changed"):
+    with pytest.raises(ValueError, match="no_room"):
         shelf.clear()
     assert len(shelf.on_disk()) == 4
+
+
+def test_nothing_goes_when_the_bin_is_turned_off_at_the_very_start(make, small_bin, monkeypatch):
+    """Catches: a bin that is not there any more counts as one without a limit."""
+    shelf = make(THREE)
+    monkeypatch.setattr(bin_room, "bin_rooms", lambda drives: {})
+    with pytest.raises(ValueError, match="no_room"):
+        shelf.clear("0.jpg")
+    assert len(shelf.on_disk()) == 4
+
+
+def test_two_photos_that_share_a_clip_go_only_together(make, small_bin, monkeypatch):
+    """Catches: the clip fits with the first photo and goes, and the second one stays without it."""
+    shelf = make({
+        "two/live.jpg": ("one/live.jpg", SAME_FILE), "two/live.mov": ("one/live.mov", SAME_FILE),
+        "two/live2.jpg": ("one/live.jpg", SMALLER), "b.jpg": ("a.jpg", SAME_FILE),
+    })
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(BIN, 1000))
+    units = {Path(pair["copy"]["path"]).name: pair["unit"] for pair in cleaning.overview(shelf.list)["pairs"]}
+    assert units["live.jpg"] == units["live2.jpg"] is not None and units["b.jpg"] is None
+    with pytest.raises(ValueError, match="list_changed"):
+        shelf.clear("two/live.jpg", files=2)
+    with pytest.raises(ValueError, match="list_changed"):
+        shelf.clear("two/live2.jpg", files=1)
+    assert shelf.clear("two/live.jpg", "two/live2.jpg", files=3)["files"] == 3
 
 
 def test_what_has_no_room_stays_and_goes_once_the_bin_is_empty(make, small_bin):
@@ -687,6 +712,7 @@ def test_what_has_no_room_stays_and_goes_once_the_bin_is_empty(make, small_bin):
         file.unlink()
     last = shelf.clear("2.jpg")
     assert (last["files"], last["left"]) == (1, {})
+    assert [place["bytes"] for place in last["places"].values()] == [50], "what the user has emptied is not in the bin"
 
 
 @pytest.mark.parametrize("change", ["another program", "the bin is off"])
@@ -729,7 +755,7 @@ def test_a_clearing_does_not_ask_windows_about_the_bin_for_each_file(make, small
     asked = []
     monkeypatch.setattr(deleted_places, "bin_used", lambda drive: asked.append(drive) or 0)
     make(THREE).clear()
-    assert len(asked) == 1
+    assert len(asked) == 2, "at the start, and for the page at the end"
 
 
 def test_what_went_in_counts_until_windows_is_asked_again(monkeypatch):
@@ -744,8 +770,22 @@ def test_the_room_in_a_bin(monkeypatch):
     bins = {"C:": DriveBin(BIN, 1000), "D:": DriveBin(BIN, 1000), "E:": DriveBin(BIN, 1000), "F:": DriveBin(BIN), "S:": DriveBin(GONE)}
     monkeypatch.setattr(deleted_places, "drive_bin", bins.__getitem__)
     monkeypatch.setattr(deleted_places, "bin_used", {"C:": 400, "D:": 2000, "E:": None}.get)
-    # A hundredth is spared. D: is over full, of E: Windows says nothing, F: has no known size.
-    assert deleted_places.bin_rooms(list(bins)) == {"C:": 590, "D:": 0, "E:": 0, "S:": 0}
+    # A hundredth is spared. D: is over full, of E: nobody can say, F: has no known size.
+    assert deleted_places.bin_rooms(list(bins)) == {"C:": 590, "D:": 0, "E:": None}
+
+
+def test_a_disk_of_which_windows_says_nothing_is_looked_at(tmp_path):
+    """Catches: a disk where nothing was ever deleted counts as full, so it can never be cleared."""
+    assert deleted_places.used_by_its_notes(str(tmp_path)) == 0, "no folder for the bin yet"
+    folder = tmp_path / "$Recycle.Bin" / "S-1-5-21"
+    folder.mkdir(parents=True)
+    (folder / "desktop.ini").write_bytes(b"x" * 100)
+    assert deleted_places.used_by_its_notes(str(tmp_path)) == 0, "the folder of an empty bin"
+    for name, size in (("$IABC.jpg", 3_000_000_000), ("$IDEF.jpg", 7)):
+        (folder / name).write_bytes((2).to_bytes(8, "little") + size.to_bytes(8, "little") + b"date and name")
+    (folder / "$RABC.jpg").write_bytes(b"the file")
+    assert deleted_places.used_by_its_notes(str(tmp_path)) == 3_000_000_007
+    assert deleted_places.used_by_its_notes(str(tmp_path / "no disk")) is None
 
 
 # ---------------------------------------------------------------------- the routes
@@ -865,14 +905,16 @@ def test_a_share_with_a_recycle_folder_keeps_what_is_deleted(monkeypatch, tmp_pa
 
 
 @pytest.mark.skipif(os.name != "nt", reason="asks Windows itself; elsewhere there is nobody to ask")
-def test_windows_knows_the_bin_of_its_own_disk():
+def test_windows_knows_the_bin_of_its_own_disk(monkeypatch):
     """The names and types of the calls: a wrong one says that no disk has a bin."""
     drive = os.environ["SystemDrive"]
     assert deleted_places.drive_type(drive) == 3
     assert not deleted_places._are_bins_off()
     assert deleted_places._bin_settings(drive) is not None
-    size = bin_used(drive)
-    assert size is not None and size >= 0
+    monkeypatch.setattr(deleted_places, "drive_bin", drive_bin)
+    monkeypatch.setattr(deleted_places, "bin_used", bin_used)
+    room = deleted_places.bin_rooms([drive])[drive]  # as the app asks: from a thread
+    assert room is not None and room <= drive_bin(drive).holds
 
 
 def test_a_drive_that_does_not_answer_keeps_nobody_waiting(monkeypatch):
