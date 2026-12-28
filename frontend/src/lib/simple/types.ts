@@ -61,6 +61,8 @@ export interface Cleared {
   left_drives: Record<string, number>;
   /** The app was closed in the middle. */
   interrupted?: boolean;
+  /** The file that was to go to the Recycle Bin, and is gone for good. It ended the clearing. */
+  past_bin?: string;
 }
 
 export interface Overview {

@@ -122,7 +122,8 @@ class AgreedBins:
         self.room = BinRoom(drive for drive, found in bins.items() if found.kind == BIN and found.size is not None)
         self._kinds = {drive: found.kind for drive, found in bins.items()}
         self._holds = {drive: found.holds for drive, found in bins.items()}
-        self._for_good = frozenset(for_good)
+        # Of a drive with a bin nobody was asked: not the answer of our page.
+        self._for_good = frozenset(drive for drive in for_good if self._kinds.get(drive) == GONE)
         self._has_room: set[str] = set()
         self._over = {drive: AWAY for drive, found in bins.items() if found.kind == AWAY}
 

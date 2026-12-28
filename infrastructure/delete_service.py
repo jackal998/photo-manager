@@ -42,6 +42,31 @@ def _decoded_reason(fallback: str, *exceptions: BaseException) -> str:
     return fallback
 
 
+def _try_each_spelling(path: str, spellings: list[str], agreed: tuple[bool, ...]) -> str | None:
+    """Delete one file. None when it went, else why not. A name with special characters may work
+    in one spelling only, and a file may be in use for a moment."""
+    errors: list[BaseException] = []
+    for spelling in spellings:
+        try:
+            send2trash(spelling, *agreed)
+        except NoBinForIt as error:
+            logger.warning("Windows has no Recycle Bin for {}: it stays ({})", path, error)
+            return NO_BIN_HERE
+        except GoneForGood:
+            logger.error("{} is gone, but not in the Recycle Bin", path)
+            return GONE_FOR_GOOD
+        except (UnicodeEncodeError, OSError) as error:
+            logger.warning("Failed to delete {} as {}: {}", path, spelling, error)
+            errors.append(error)
+        except RuntimeError as error:
+            logger.error("Unexpected error with {}: {}", path, error)
+            return f"Unexpected error: {error}"
+        else:
+            return None
+    # The last one first: it says how it is now.
+    return _decoded_reason(f"Multiple delete failures: {', '.join(map(str, errors))}", *reversed(errors))
+
+
 class DeleteService:
     """Coordinates delete operations and audit logging."""
 
@@ -80,59 +105,11 @@ class DeleteService:
                     failed.append((p, "File does not exist"))
                     continue
 
-                # Try different approaches for non-ASCII paths
-                # Method 1: Try with normalized path
-                try:
-                    send2trash(normalized_path, *agreed)
+                reason = _try_each_spelling(p, [normalized_path, p, os.path.abspath(p)], agreed)
+                if reason is None:
                     success.append(p)
-                except NoBinForIt:
-                    logger.warning("Windows has no Recycle Bin for {}: it stays", p)
-                    failed.append((p, NO_BIN_HERE))
-                except GoneForGood:
-                    logger.error("{} is gone, but not in the Recycle Bin", p)
-                    failed.append((p, GONE_FOR_GOOD))
-                except (UnicodeEncodeError, OSError) as ex:
-                    logger.warning(
-                        "Failed to delete with normalized path {}: {}", normalized_path, ex
-                    )
-                    # Method 2: Try with original path
-                    try:
-                        send2trash(p, *agreed)
-                        success.append(p)
-                    except (UnicodeEncodeError, OSError) as ex2:
-                        logger.warning("Failed to delete with original path {}: {}", p, ex2)
-                        # Method 3: Try with absolute path
-                        try:
-                            abs_path = os.path.abspath(p)
-                            send2trash(abs_path, *agreed)
-                            success.append(p)
-                        except (UnicodeEncodeError, OSError) as ex3:
-                            logger.error(
-                                "All delete methods failed for {}: {} / {} / {}",
-                                p,
-                                ex,
-                                ex2,
-                                ex3,
-                            )
-                            failed.append(
-                                (
-                                    p,
-                                    _decoded_reason(
-                                        f"Multiple delete failures: {str(ex)}, {str(ex2)}, {str(ex3)}",
-                                        ex3,
-                                        ex2,
-                                        ex,
-                                    ),
-                                )
-                            )
-                    except RuntimeError as ex2:
-                        logger.error("Unexpected error with original path {}: {}", p, ex2)
-                        failed.append((p, f"Unexpected error: {str(ex2)}"))
-                except RuntimeError as ex:
-                    logger.error(
-                        "Unexpected error with normalized path {}: {}", normalized_path, ex
-                    )
-                    failed.append((p, f"Unexpected error: {str(ex)}"))
+                else:
+                    failed.append((p, reason))
 
             except (UnicodeEncodeError, OSError, RuntimeError) as ex:
                 logger.error("Unexpected error deleting {}: {}", p, ex)

@@ -986,12 +986,14 @@ web:
       room_unknown: "Windows does not say how much room there is in the Recycle Bin. Try again in a while."
       too_large: "Larger than the Recycle Bin of this drive. Make the bin larger in its properties, or delete the file yourself."
       no_bin: "The drive has no recycle bin, or it is turned off by now. There they would have been gone for good, and you did not agree to that."
-      no_bin_here: "Windows cannot put this file into the Recycle Bin and would have deleted it for good. Its path may be too long: move it to a folder with a shorter path first."
+      no_bin_here: "Windows cannot put this file into the Recycle Bin and would have deleted it for good. Its path may be too long, or it may only be online (OneDrive): move it to a folder with a shorter path, or download it first."
       away: "The drive did not answer. Try again when it is there."
     # Files that are gone, but not as it should be.
     files_gone_title: "Deleted, With a Problem"
     gone_with_error: "It is gone, although an error was reported. It may not be in the Recycle Bin."
     gone_not_written: "It is gone, but the list could not be updated, so it is still marked there. The next Execute will only say that it was not found."
+    gone_past_bin: "It did not land in the Recycle Bin and is gone for good."
+    gone_past_bin_stopped: "The app stopped there and deleted nothing more. The Recycle Bin of this drive does not work as it should. Until you close the app, it asks you before it deletes anything on this drive for good."
     gone_stopped: "The app stopped there and deleted nothing more. Press Execute again for the files that are still marked."
     # Dialog chrome (web audit fix 5 — was hardcoded English).
     # "— Review" restored from Qt's execute_dialog.title (copy audit E6): the
@@ -1673,7 +1675,7 @@ web:
     not_12: "Its drive has no recycle bin, or it is turned off by now. There it would have been gone for good, so it was left alone"
     not_13: "Windows did not say how much room there is in the Recycle Bin. Try again in a while"
     not_14: "Larger than the Recycle Bin of its drive. Make the bin larger in its properties, or delete the file yourself"
-    not_15: "Windows cannot put it into the Recycle Bin and would have deleted it for good, so it was left alone. Its path may be too long"
+    not_15: "Windows cannot put it into the Recycle Bin and would have deleted it for good, so it was left alone. Its path may be too long, or it may only be online (OneDrive)"
     not_again: "Try {n} files again…"
     not_on: "Go on with {n} files…"
     start_n_one: "1 place chosen"
@@ -1731,7 +1733,7 @@ web:
     run_changed: "The result has changed since. Please look at the numbers again."
     run_no_room: "There is less room in the Recycle Bin than before, so nothing was cleared. Please try again."
     run_room_unknown: "Windows does not say how much room there is in the Recycle Bin, so nothing was cleared. Please try again in a while."
-    run_past_bin: "The app stopped, because one file did not land in the Recycle Bin and is gone for good: {path}"
+    run_past_bin: "The app stopped, because one file did not land in the Recycle Bin and is gone for good: {path}. The same file is still in the place that you keep. Until you close the app, it asks you before it deletes anything on this drive for good."
     run_interrupted: "The clearing was interrupted. Some of the files may be gone already. A copy of each one is still there."
     run_unread: "The files were cleared. The result cannot be shown right now: open this page again."
     wait: "One moment…"

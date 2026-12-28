@@ -197,7 +197,21 @@ def drive_bin(drive: str) -> DriveBin:
 def drive_bins(drives: list[str]) -> dict[str, DriveBin]:
     """The bin of each drive. AWAY for one that does not answer: nothing there may go, also
     when the user would agree to it, because nobody can tell him what becomes of it."""
-    return dict(zip(drives, ask_all(drive_bin, drives, lambda drive: DriveBin(AWAY)), strict=True))
+    found = ask_all(drive_bin, drives, lambda drive: DriveBin(AWAY))
+    return {
+        drive: DriveBin(GONE) if one.kind == BIN and drive in _MISSED else one
+        for drive, one in zip(drives, found, strict=True)
+    }
+
+
+# Drives with a bin that a file did not land in, although it should have.
+_MISSED: set[str] = set()
+
+
+def bin_has_missed(drive: str) -> None:
+    """From now on nothing goes there before the user agrees that it may be gone for good. What
+    the app knows of this bin is wrong, and it cannot find out why. Forgotten with the app."""
+    _MISSED.add(drive)
 
 
 def bin_rooms(drives: list[str]) -> dict[str, int | None]:

@@ -599,6 +599,7 @@ export function ExecuteDialog() {
             failed={executeResult.failed}
             unwritten={executeResult.db_write_failed}
             goneWithError={executeResult.gone_with_error}
+            pastBin={executeResult.past_bin}
             isStopped={executeResult.stopped}
           />
         )}

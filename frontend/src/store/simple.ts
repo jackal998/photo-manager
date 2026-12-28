@@ -193,6 +193,7 @@ export const useSimple = create<SimpleState>()((set, get) => {
       if (failure === "list_changed") return { key: "run_changed" };
       if (failure === "no_room") return { key: "run_no_room" };
       if (failure === "room_unknown") return { key: "run_room_unknown" };
+      if (hasStopped && read?.last?.past_bin) return null; // the page says it, also when it is opened again
       // As GONE_FOR_GOOD in infrastructure/delete_service.py, with the file.
       if (failure?.startsWith("gone_for_good:")) {
         return { key: "run_past_bin", params: { path: failure.slice("gone_for_good:".length) } };

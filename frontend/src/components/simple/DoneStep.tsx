@@ -137,6 +137,11 @@ export function DoneStep({ result, last }: { result: Overview; last: Cleared }) 
               {last.files > 0 && <p className="lead">{say("done_p", { size: size(last.bytes) })}</p>}
             </div>
           </div>
+          {last.past_bin && (
+            <p role="alert" className="bx light [overflow-wrap:anywhere]" style={{ padding: "18px 24px" }}>
+              {say("run_past_bin", { path: last.past_bin })}
+            </p>
+          )}
           <LeftBox result={result} last={last} />
           <SpaceBox last={last} />
           <section className="flex flex-col gap-2">

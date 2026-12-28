@@ -34,7 +34,17 @@ from infrastructure.copies_facts import (
     write_cleared,
     write_kept,
 )
-from infrastructure.deleted_places import AWAY, BIN, GONE, DriveBin, RealDrives, bins_used, drive_of, one_name
+from infrastructure.deleted_places import (
+    AWAY,
+    BIN,
+    GONE,
+    DriveBin,
+    RealDrives,
+    bin_has_missed,
+    bins_used,
+    drive_of,
+    one_name,
+)
 from infrastructure.list_settings import DEFAULT_GROUPING
 from infrastructure.manifest_repository import DecisionWrite, ManifestRepository
 from scanner.hasher import compute_sha256
@@ -416,6 +426,7 @@ class _Clearing:
         self._bins: dict[str, DriveBin] = {}
         self._drives: dict[str, str] = {}
         self._gone: set[str] = set()
+        self._past_bin: str | None = None
         self._reasons: dict[str, str] = {}
         self._ids: dict[str, int] = {}
         self._clips: dict[tuple, list[str]] = defaultdict(list)
@@ -569,6 +580,10 @@ class _Clearing:
     def kind_of(self, path: str) -> str:
         return self._agreed.kind_of(self._drives[path])
 
+    def has_missed_the_bin(self, path: str) -> None:
+        self._past_bin = path
+        bin_has_missed(self._drives[path])
+
     def last_look(self, path: str) -> str | None:
         """A photo takes the room of its clips."""
         together = {one: size_on_disk(one) for one in self._with_clips(path)}
@@ -642,7 +657,7 @@ class _Clearing:
             if place["kind"] != found.kind:  # its bin was turned off or on since
                 place = places[drive] = {"kind": found.kind, "bytes": 0}
             place["size"] = found.holds  # the user may have made the bin larger
-        for path in self._gone:
+        for path in self._gone - {self._past_bin}:
             places[self._drives[path]]["bytes"] += _size(self._going[path].copy)
         return {
             "files": len(self._gone),
@@ -654,4 +669,4 @@ class _Clearing:
                 *self._before.get("refused", ()),
                 *(path for path, reason in self._reasons.items() if reason in _FINAL),
             ],
-        } | ({"interrupted": True} if self._is_cut else {})
+        } | ({"interrupted": True} if self._is_cut else {}) | ({"past_bin": self._past_bin} if self._past_bin else {})

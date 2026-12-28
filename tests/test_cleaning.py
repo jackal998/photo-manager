@@ -770,11 +770,33 @@ def test_the_clearing_stops_at_a_file_that_misses_the_bin_and_leaves_one_that_wo
         shutil.move(path, bin_folder)
 
     monkeypatch.setattr(delete_service, "send2trash", trash)
+    monkeypatch.setattr(deleted_places, "_MISSED", set())
     with pytest.raises(OSError, match=r"^gone_for_good:.*d\.jpg$"):
         shelf.clear()
     assert shelf.on_disk() == {"a.jpg", "b.jpg", "e.jpg"}
     last = cleaning.overview(shelf.list)["last"]
     assert (last["files"], last["left"]) == (2, {"no_bin_here": 1, "interrupted": 1})
+    assert Path(last["past_bin"]).name == "d.jpg"
+    [place] = last["places"].values()
+    assert place["bytes"] * 2 == last["bytes"], "only c.jpg is in the bin"
+
+
+def test_only_where_the_user_said_yes_or_the_nas_keeps_it_may_windows_go_past_its_bin(make, monkeypatch):
+    """Catches: nothing on a NAS is ever cleared, for Windows has no bin there; or a file with a
+    path that is too long is gone for good, for it was taken for one on the NAS."""
+    shelf = make(dict.fromkeys(("X.jpg", "Y.jpg", "Z.jpg"), ("a.jpg", SAME_FILE)))
+    bins = {"X": DriveBin(NAS_BIN), "Y": DriveBin(BIN), "Z": DriveBin(GONE)}
+    monkeypatch.setattr(deleted_places, "drive_of", lambda path: Path(path).name[0])
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: bins.get(drive, DriveBin(BIN)))
+    allowed = {}
+
+    def note(path, may_be_for_good=False):
+        allowed[Path(path).name] = may_be_for_good
+        Path(path).unlink()
+
+    monkeypatch.setattr(delete_service, "send2trash", note)
+    shelf.clear(for_good={"Z"})
+    assert allowed == {"X.jpg": True, "Y.jpg": False, "Z.jpg": True}
 
 
 def test_every_file_is_in_one_number_after_an_error_with_a_drive_that_is_over(make, monkeypatch):

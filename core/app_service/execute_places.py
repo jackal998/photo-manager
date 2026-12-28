@@ -9,7 +9,7 @@ from typing import Any, Protocol
 
 from core.app_service.bin_room import NO_BIN, NO_ROOM, ROOM_UNKNOWN, TOO_LARGE, AgreedBins
 from core.app_service.live_clips import ClipsOfExecute
-from infrastructure.deleted_places import AWAY, GONE, RealDrives
+from infrastructure.deleted_places import AWAY, GONE, RealDrives, bin_has_missed
 
 
 class Places(Protocol):
@@ -27,6 +27,9 @@ class Places(Protocol):
 
     def kind_of(self, path: str) -> str:
         """Of a file that may go, where: as :meth:`AgreedBins.kind_of`."""
+
+    def has_missed_the_bin(self, path: str) -> None:
+        """``path`` was to go to the bin, and is gone for good."""
 
 
 class PlacesOfExecute:
@@ -76,6 +79,9 @@ class PlacesOfExecute:
 
     def kind_of(self, path: str) -> str:
         return self._agreed.kind_of(self._drives[path])
+
+    def has_missed_the_bin(self, path: str) -> None:
+        bin_has_missed(self._drives[path])
 
     def last_look(self, path: str) -> str | None:
         together = {one: size_on_disk(one) for one in self._clips.together(path)}

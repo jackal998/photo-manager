@@ -355,9 +355,10 @@ def execute_decisions(
 
     Returns:
         Dict with keys: success_paths, failed, ignored, missing, log_path,
-        groups, db_write_failed, gone_with_error, error. The last two lists are files of
+        groups, db_write_failed, gone_with_error, past_bin, error. The last two lists are files of
         success_paths: gone but still marked in the list, for that could not be written, and
-        gone although their delete reported an error. ``groups`` is None when the list could
+        gone although their delete reported an error. ``past_bin`` is the one of them that was
+        to go to the Recycle Bin and is gone for good: it ends the deletes. ``groups`` is None when the list could
         not be read again. ``error`` is the exception that ended the deletes early, or None.
         A file that nobody knows the end of has ``ROW_STOPPED_HERE`` in ``failed`` then, and
         those after it are in no list.
@@ -451,6 +452,7 @@ def execute_decisions(
     log_reason: dict[str, str] = {}  # path -> what the log says, when that is no code
     has_begun = False
     stopped_by: Exception | None = None
+    past_bin: str | None = None
 
     def told(paths: Iterable[str]) -> Iterable[str]:
         """``paths``; the record and ``after_each`` hear of each when the loop is done with it."""
@@ -539,7 +541,9 @@ def execute_decisions(
                 gone_with_error.append(path)
                 log_reason[path] = f"gone, although the delete failed: {error}"
             if error == GONE_FOR_GOOD:  # what the app knows of the bin is wrong, so nothing more goes
-                stopped_by = OSError(f"{GONE_FOR_GOOD}:{path}")
+                stopped_by, past_bin = OSError(f"{GONE_FOR_GOOD}:{path}"), path
+                if places is not None:
+                    places.has_missed_the_bin(path)
             # D7: write outcome PER FILE immediately after success.
             try:
                 session.record_deleted(path)
@@ -600,6 +604,7 @@ def execute_decisions(
         "groups": groups,
         "db_write_failed": db_write_failed,
         "gone_with_error": gone_with_error,
+        "past_bin": past_bin,
         "stopped": stopped_by is not None,
         "error": stopped_by,
     }

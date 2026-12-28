@@ -272,6 +272,15 @@ describe("caution role on the execute banners", () => {
     expect(screen.queryByTestId(EXECUTE_RESULT_FAILED)).not.toBeInTheDocument();
   });
 
+  it("does not send the user on after a file that the Recycle Bin did not take", () => {
+    render(
+      <ExecuteResultSummary missing={[]} failed={[]} goneWithError={["C:/a.jpg"]} pastBin="C:/a.jpg" isStopped />
+    );
+    expect(linesOf(EXECUTE_RESULT_GONE)).toEqual([expect.stringMatching(/^C:\/a.jpg — .*gone for good\.$/)]);
+    expect(screen.getByTestId(EXECUTE_RESULT_GONE)).not.toHaveTextContent("Press Execute again");
+    expect(screen.getByTestId(EXECUTE_RESULT_GONE)).toHaveTextContent("asks you before");
+  });
+
   it("names only the last file as the one where it stopped", () => {
     render(
       <ExecuteResultSummary

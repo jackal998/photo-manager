@@ -440,6 +440,10 @@ describe("clearing", () => {
     found = overview([pair("a.jpg")], { last: { ...LAST, interrupted: true } });
     await state().clear(yes(2));
     expect(state()).toMatchObject({ step: "done", note: { key: "run_past_bin", params: { path: "C:/Pictures/a.jpg" } } });
+
+    found = overview([pair("a.jpg")], { last: { ...LAST, interrupted: true, past_bin: "C:/Pictures/a.jpg" } });
+    await state().clear(yes(2));
+    expect(state()).toMatchObject({ step: "done", note: null });
   });
 
   it("shows what went when an error stopped it, and the error", async () => {

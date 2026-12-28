@@ -27,6 +27,8 @@ if sys.platform == "win32":
     # Of Windows 8, not in shellcon: undo in the Explorer, and to the bin where there is one.
     _FOFX_ADDUNDORECORD = 0x20000000
     _FOFX_RECYCLEONDELETE = 0x00080000
+    # FILE_ATTRIBUTE_OFFLINE, _RECALL_ON_OPEN and _RECALL_ON_DATA_ACCESS.
+    _ONLY_ONLINE = 0x1000 | 0x40000 | 0x400000
     _HOW = (
         shellcon.FOF_NOCONFIRMATION
         | shellcon.FOF_NOERRORUI
@@ -51,6 +53,7 @@ if sys.platform == "win32":
             self._wrap_(self)
             self._may_be_for_good = may_be_for_good
             self.is_refused = False
+            self.has_failed = False
             self.place: str | None = None
 
         def PreDeleteItem(self, flags: int, item: object) -> None:
@@ -59,6 +62,7 @@ if sys.platform == "win32":
                 raise COMException("no bin", scode=winerror.E_ABORT)
 
         def PostDeleteItem(self, flags: int, item: object, result: int, in_bin: object) -> None:
+            self.has_failed = bool(result & 0x80000000)
             if in_bin:
                 self.place = in_bin.GetDisplayName(shellcon.SHGDN_FORPARSING)
 
@@ -70,6 +74,13 @@ def _as_the_shell_takes_it(path: str) -> str:
     elif path.startswith("\\\\?\\"):
         path = path[4:]
     return os.path.abspath(path)
+
+
+def _is_only_online(path: str) -> bool:
+    """OneDrive and the like: what is on the disk is only the name. Where such a file goes is up to
+    them, and Windows cannot say it."""
+    attributes = os.stat(path).st_file_attributes  # type: ignore[attr-defined]
+    return bool(attributes & _ONLY_ONLINE)
 
 
 class NoBinForIt(OSError):
@@ -90,6 +101,10 @@ def to_bin(path: str, may_be_for_good: bool = False) -> str | None:
 
         send2trash(path)
         return None
+    # Of the path as it was given: without the prefix, a long one may not be found.
+    given, path = path, _as_the_shell_takes_it(path)
+    if not may_be_for_good and _is_only_online(given):
+        raise NoBinForIt(None, "the file is only online", path)
     pythoncom.CoInitialize()
     try:
         watcher = _Watcher(may_be_for_good)
@@ -98,7 +113,7 @@ def to_bin(path: str, may_be_for_good: bool = False) -> str | None:
                 shell.CLSID_FileOperation, None, pythoncom.CLSCTX_ALL, shell.IID_IFileOperation
             )
             work.SetOperationFlags(_HOW)
-            item = shell.SHCreateItemFromParsingName(_as_the_shell_takes_it(path), None, shell.IID_IShellItem)
+            item = shell.SHCreateItemFromParsingName(path, None, shell.IID_IShellItem)
             work.DeleteItem(item, pythoncom.WrapObject(watcher, shell.IID_IFileOperationProgressSink))
             work.PerformOperations()
             is_stopped = work.GetAnyOperationsAborted()
@@ -106,8 +121,10 @@ def to_bin(path: str, may_be_for_good: bool = False) -> str | None:
             if watcher.is_refused:
                 raise NoBinForIt(None, "no Recycle Bin for this file", path) from error
             raise OSError(None, error.strerror, path, error.hresult) from error
-        if is_stopped:
-            raise OSError(None, "Windows stopped the delete", path)
+        if watcher.is_refused:
+            raise NoBinForIt(None, "no Recycle Bin for this file", path)
+        if is_stopped or watcher.has_failed or (watcher.place is None and os.path.exists(given)):
+            raise OSError(None, "Windows did not delete it", path)
         if watcher.place is None and not may_be_for_good:
             raise GoneForGood(None, "deleted, but not in the Recycle Bin", path)
         return watcher.place

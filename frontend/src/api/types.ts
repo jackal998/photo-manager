@@ -331,6 +331,8 @@ export interface ExecuteResult {
   db_write_failed: string[];
   /** Of success_paths too: gone, although the delete reported an error. */
   gone_with_error?: string[];
+  /** The one of them that was to go to the Recycle Bin, and is gone for good. */
+  past_bin?: string | null;
   /** An error ended the deletes early. */
   stopped?: boolean;
   log_path: string | null;

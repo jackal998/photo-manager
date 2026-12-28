@@ -478,11 +478,30 @@ def test_the_first_file_that_misses_the_bin_is_the_last_that_goes(drives, monkey
         raise GoneForGood(None, "not in the bin", path)
 
     monkeypatch.setattr(delete_service, "send2trash", miss)
+    monkeypatch.setattr(deleted_places, "_MISSED", set())
     answer = execute_decisions(drives.path, allowed_roots=[str(drives.folder)])
     assert [Path(path).name for path in answer["gone_with_error"]] == ["1.jpg"]
     assert (answer["success_paths"], answer["stopped"]) == (answer["gone_with_error"], True)
     assert drives.on_disk() == {"D/kept.jpg", "D/2.jpg", "D/3.jpg"}
-    assert drives.asked()["D"]["files"] == 2, "the one that went is out of the list"
+    assert Path(answer["past_bin"]).name == "1.jpg"
+    asked = drives.asked()["D"]
+    assert (asked["files"], asked["kind"]) == (2, "gone"), "the next time the user is asked first"
+    assert drives.execute() == {"D/2.jpg": "no_bin", "D/3.jpg": "no_bin"}
+
+
+def test_a_yes_for_a_drive_that_has_a_bin_does_not_count(drives, monkeypatch):
+    """Catches: a request that names the drive makes Windows delete for good what it would not
+    take, although the window said that it goes to the bin."""
+    drives.write("D/1.jpg")
+    allowed = []
+
+    def note(path, may_be_for_good=False):
+        allowed.append(may_be_for_good)
+        Path(path).unlink()
+
+    monkeypatch.setattr(delete_service, "send2trash", note)
+    assert drives.execute(for_good=["D"]) == {}
+    assert allowed == [False]
 
 
 def test_a_bin_turned_off_since_the_question_keeps_the_files(drives):

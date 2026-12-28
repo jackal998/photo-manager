@@ -87,6 +87,17 @@ def test_a_drive_letter_for_a_folder_has_no_bin(photo):
 
 
 @on_windows
+def test_a_file_that_is_only_online_stays(photo):
+    """OneDrive marks so what it took off the disk. Its bin is on the web, if it has one."""
+    subprocess.run(["attrib", "+O", str(photo)], check=True)
+
+    with pytest.raises(NoBinForIt):
+        to_bin(str(photo))
+
+    assert photo.exists()
+
+
+@on_windows
 def test_an_open_file_keeps_the_reason_that_the_app_can_explain(photo):
     with open(photo, "rb"):
         result = DeleteService().delete_to_recycle([str(photo)])
@@ -112,6 +123,22 @@ def test_without_a_bin_no_other_spelling_of_the_path_is_tried(photo, monkeypatch
 
     assert (result.success_paths, result.failed) == ([], [(str(photo), reason)])
     assert len(tried) == 1
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"), [(NoBinForIt, NO_BIN_HERE), (GoneForGood, GONE_FOR_GOOD)]
+)
+def test_what_windows_says_counts_in_the_second_try_too(photo, monkeypatch, answer, reason):
+    """Catches: the file was in use for a moment, so nobody hears that the bin missed it, and the
+    next files are lost as well."""
+    answers = [OSError("in use"), answer(None, "no", str(photo)), OSError("not found")]
+
+    def busy_at_first(path):
+        raise answers.pop(0)
+
+    monkeypatch.setattr("infrastructure.delete_service.send2trash", busy_at_first)
+
+    assert DeleteService().delete_to_recycle([str(photo)]).failed == [(str(photo), reason)]
 
 
 @on_windows
