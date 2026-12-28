@@ -573,7 +573,7 @@ SQL update — ~1–3 seconds for 100k rows, zero file I/O.
   through exiftool, so a scan without exiftool makes no Live Photo pairs. Pre-GROUPING-10
   rows are `NULL`
 - **Burst grouping** — a run of shots from one camera, each at most 2 s after the one before,
-  is one group. `scan.burst_grouping` only chooses how a new list opens: with the bursts
+  is one group as far as it shows one scene. `scan.burst_grouping` only chooses how a new list opens: with the bursts
   (`camera_run`, the default) or with look-alikes only (`content`).
   `content_group_id` records which rows of such a group are copies of one picture; `NULL`
   in every other group and in manifests scanned before the column. `look_alike_group_id`

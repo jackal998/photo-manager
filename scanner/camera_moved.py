@@ -73,6 +73,12 @@ def same_scene(a: Scene, b: Scene) -> bool:
     return _best(a.light, b.light)[0] >= _LIGHT_MIN and _best(a.edges, b.edges)[0] >= _EDGES_MIN
 
 
+def fit(a: Scene, b: Scene) -> float:
+    """How well two pictures fit; from 1 on they are the :func:`same_scene`."""
+    light = _best(a.light, b.light)[0] / _LIGHT_MIN
+    return min(light, _best(a.edges, b.edges)[0] / _EDGES_MIN) if light > 0 else 0.0
+
+
 def surely_same_scene(a: Scene, b: Scene, *, dark: bool) -> bool:
     """The same question where the hashes say less; ``dark`` when they say least."""
     return (

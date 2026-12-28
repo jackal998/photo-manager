@@ -1,0 +1,179 @@
+"""Joins groups only while the whole of the new group shows one scene.
+
+A burst and a moved camera link one picture with the next. Followed from picture to
+picture, such links lead anywhere: somebody walks through a park and presses the button
+every second, or one view of the sea resembles another one of years later. So a link only
+proposes to join two groups. They are joined when every part of the one (pictures that
+content alone had put together) fits every part of the other, the best fit first.
+
+How well two parts must fit depends on what else is known. Two shots right after each other
+may belong together whatever they show, because the phone may have been turned, and so may
+all shots of a short burst. The other shots of a burst must fit half as well as a moved
+camera, and pictures that no burst connects as well as that.
+"""
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from functools import lru_cache
+from heapq import heappop, heappush
+from itertools import combinations
+
+from scanner.camera_moved import Scene, fit
+
+# The least fit of two parts, as a share of what a moved camera needs. Looked at on one library
+# of 40,000 files, for pictures of one burst that are not neighbours: below 0.5 most pairs show
+# different things (about 40 of 60), above it nearly all show one scene (about 50 of 58).
+IN_ONE_BURST = 0.5
+APART = 1.0
+
+# A burst with no more parts than this is one group whatever it shows: it is seen at a glance.
+SHORT_BURST = 4
+
+# Of a large part, this many pictures are compared, spread over it, and of a large group this
+# many parts. Without this a burst of a thousand shots takes minutes.
+_LOOKS = 8
+
+Link = tuple[str, str]
+
+
+def links_that_hold(
+    links: Iterable[Link],
+    group_of: Mapping[str, str],
+    part_of: Mapping[str, str],
+    burst: Iterable[Link],
+    scene: Callable[[str], Scene | None],
+    cancelled: Callable[[], bool] = lambda: False,
+) -> list[Link]:
+    """The links to join the groups by: those of ``links`` inside a new group, and what
+    else holds it together. Every path of ``links`` and ``burst`` is in both mappings.
+    Stops early when ``cancelled``; the caller then throws the result away."""
+    links, burst = list(links), list(burst)
+    proposed = {
+        _pair(group_of[a], group_of[b])
+        for a, b in links + _over_one(burst) if group_of[a] != group_of[b]
+    }
+    if not proposed:
+        return links
+    wanted = {group for pair in proposed for group in pair}
+    parts: dict[str, set[str]] = defaultdict(set)
+    pictures: dict[str, list[str]] = defaultdict(list)
+    for path, group in group_of.items():
+        if group in wanted:
+            parts[group].add(part_of[path])
+            pictures[part_of[path]].append(path)
+    fits = _Fits(pictures, part_of, burst, scene)
+    joined = _join(proposed, {group: sorted(found) for group, found in parts.items()}, fits, cancelled)
+    held = [(a, b) for a, b in links if joined.get(group_of[a], group_of[a]) == joined.get(group_of[b], group_of[b])]
+    return held + [(into, group) for group, into in joined.items() if group != into]
+
+
+class _Fits:
+    """How well two parts fit: 1 or more is enough."""
+
+    def __init__(
+        self,
+        pictures: Mapping[str, list[str]],
+        part_of: Mapping[str, str],
+        burst: list[Link],
+        scene: Callable[[str], Scene | None],
+    ) -> None:
+        self._pictures = {part: _spread(sorted(paths)) for part, paths in pictures.items()}
+        self._scene = scene
+        self._next = {_pair(part_of[a], part_of[b]) for a, b in burst}
+        self._bursts: dict[str, set[str]] = defaultdict(set)
+        shown: dict[str, set[str]] = defaultdict(set)
+        for path, run in _runs(burst).items():
+            self._bursts[part_of[path]].add(run)
+            shown[run].add(part_of[path])
+        for parts in shown.values():
+            if len(parts) <= SHORT_BURST:
+                self._next.update(combinations(sorted(parts), 2))
+        self.of = lru_cache(maxsize=None)(self._of)
+
+    def _of(self, a: str, b: str) -> float:
+        in_one_burst = not self._bursts[a].isdisjoint(self._bursts[b])
+        scenes = [[s for s in map(self._scene, self._pictures[part]) if s is not None] for part in (a, b)]
+        best = max((fit(one, other) for one in scenes[0] for other in scenes[1]), default=0.0)
+        found = best / (IN_ONE_BURST if in_one_burst else APART)
+        # Just enough: what looks alike is joined first, and time adds the rest.
+        return max(found, 1.0) if _pair(a, b) in self._next else found
+
+    def least(self, some: Sequence[str], others: Sequence[str]) -> float:
+        """Of all pairs. It stops at one that does not fit."""
+        some, others = _spread(some), _spread(others)
+        least = float("inf")
+        for a in some:
+            for b in others:
+                least = min(least, self.of(*_pair(a, b)))
+                if least < 1:
+                    return least
+        return least
+
+
+def _join(
+    proposed: set[Link], parts: dict[str, list[str]], fits: _Fits, cancelled: Callable[[], bool]
+) -> dict[str, str]:
+    """``group -> the group it is joined into``, the best fit first."""
+    parts = {group: list(found) for group, found in parts.items()}
+    members = {group: [group] for group in parts}
+    near: dict[str, set[str]] = defaultdict(set)
+    waiting: list[tuple[float, str, str, int]] = []
+
+    def propose(a: str, b: str) -> None:
+        a, b = _pair(a, b)
+        near[a].add(b)
+        near[b].add(a)
+        least = fits.least(parts[a], parts[b])
+        if least >= 1:
+            heappush(waiting, (-least, a, b, len(members[a]) + len(members[b])))
+
+    for a, b in sorted(proposed):
+        if cancelled():
+            break
+        propose(a, b)
+    while waiting and not cancelled():
+        _, into, gone, size = heappop(waiting)
+        # A group that grew was asked about again: what was found before that is out of date.
+        if into not in parts or gone not in parts or len(members[into]) + len(members[gone]) != size:
+            continue
+        parts[into] = sorted(parts[into] + parts.pop(gone))
+        members[into] += members.pop(gone)
+        near[into] = (near[into] | near.pop(gone)) - {into, gone}
+        for other in sorted(near[into]):
+            near[other].discard(gone)
+            propose(into, other)
+    return {group: into for into, groups in members.items() for group in groups}
+
+
+def _over_one(burst: list[Link]) -> list[Link]:
+    """From each shot to the next but one: somebody walks past, and the burst goes on."""
+    after = dict(burst)
+    return [(a, after[b]) for a, b in after.items() if b in after]
+
+
+def _runs(links: Iterable[Link]) -> dict[str, str]:
+    """``path -> its burst``, named by one of its paths."""
+    runs: dict[str, str] = {}
+    held: dict[str, list[str]] = {}
+    for link in links:
+        a, b = (runs.setdefault(path, path) for path in link)
+        for name in {a, b}:
+            held.setdefault(name, [name])
+        if a == b:
+            continue
+        if len(held[a]) < len(held[b]):
+            a, b = b, a
+        for path in held[b]:
+            runs[path] = a
+        held[a] += held.pop(b)
+    return runs
+
+
+def _spread(some: Sequence[str]) -> list[str]:
+    count = min(len(some), _LOOKS)
+    return [some[i * (len(some) - 1) // max(count - 1, 1)] for i in range(count)]
+
+
+def _pair(a: str, b: str) -> Link:
+    return (a, b) if a <= b else (b, a)

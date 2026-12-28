@@ -63,12 +63,14 @@ class TestWhichShotsJoin:
         assert rows["a.jpg"].group_id == rows["b.jpg"].group_id
         assert {r.reason for r in rows.values()} == {BURST_JOIN_REASON}
 
-    def test_run_is_chained_shot_by_shot(self):
-        """Gaps are between neighbours: a long run is one group end to end."""
-        rows = _classified([
-            _shot("a.jpg", LEFT, 0), _shot("b.jpg", RIGHT, 2), _shot("c.jpg", THIRD, 4),
-        ])
-        assert len({r.group_id for r in rows.values()}) == 1
+    @pytest.mark.parametrize(("shots", "together"), [(4, True), (5, False)])
+    def test_a_short_burst_is_one_group_and_a_long_one_must_show_one_scene(self, shots, together):
+        """GROUPING 24. These pictures have nothing in common (tests/test_one_scene.py has
+        some that do), so a longer run falls into pairs of neighbours."""
+        hashes = [f"{digit}{other}" * 8 for digit, other in ("0f", "f0", "3c", "c3", "a5")]
+        rows = _classified([_shot(f"{n}.jpg", hashes[n], 2 * n) for n in range(shots)])
+        groups = {r.group_id for r in rows.values()}
+        assert (len(groups) == 1 and None not in groups) == together
 
     @pytest.mark.parametrize("second", [
         pytest.param(_shot("b.jpg", RIGHT, 3), id="three-seconds-apart"),
