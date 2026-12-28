@@ -35,12 +35,13 @@ def test_a_source_inside_another_one(tmp_path, clip):
     assert _found({"all": tmp_path, "one": clip}) == ["all/a.mov"]
 
 
-@pytest.mark.skipif(os.name != "nt", reason="a junction is a Windows folder; the walk skips symbolic links everywhere")
-def test_a_junction_inside_the_only_source(tmp_path, clip):
+@pytest.mark.skipif(os.name != "nt", reason="a junction is a Windows folder; elsewhere no real link leads a scan to one file twice")
+def test_a_source_that_is_a_junction_to_another_one(tmp_path, clip):
+    """The walk enters no junction, except one that the user chose."""
     import _winapi
 
     _winapi.CreateJunction(str(clip), str(tmp_path / "again"))
-    assert _found({"all": tmp_path}) == ["all/a.mov"]
+    assert _found({"one": clip, "two": tmp_path / "again"}) == ["one/a.mov"]
 
 
 @pytest.mark.skipif(os.name != "nt", reason="elsewhere two spellings are two folders")
