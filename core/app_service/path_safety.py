@@ -9,10 +9,15 @@ resolve symlinks identically.
 
 from __future__ import annotations
 
+import functools
 import os
 from collections.abc import Callable, Iterable
 from pathlib import Path
+import re
 import stat
+
+# "\\\\nas\\photo", and not "\\\\?\\C:\\photo", which is a long way to write a drive.
+_SHARE = re.compile(r"[\\/]{2}(?![?.][\\/][A-Za-z]:)")
 
 
 def _is_relative_to(child: Path, parent: Path) -> bool:
@@ -37,6 +42,7 @@ def is_under_roots(path: str, allowed_roots: list[str]) -> bool:
     - paths that raise ValueError / OSError during resolution (e.g. null bytes)
     - empty ``allowed_roots``
     - paths that escape every allowed root
+    - a network place that is below no root by its name (see :func:`is_foreign_share`)
 
     Args:
         path: Raw path string (typically a source_path read from SQLite).
@@ -50,6 +56,9 @@ def is_under_roots(path: str, allowed_roots: list[str]) -> bool:
         return False
 
     if not allowed_roots:
+        return False
+
+    if is_foreign_share(path, allowed_roots):
         return False
 
     if place_by_name(path, allowed_roots) is not None:
@@ -124,15 +133,30 @@ def split_by_roots(paths: Iterable[str], allowed_roots: list[str]) -> tuple[list
     return inside, outside
 
 
+@functools.lru_cache(maxsize=8)
+def _plain_roots(roots: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(_plain(root) for root in roots if root and root.strip())
+
+
 def _by_name(allowed_roots: list[str]) -> Callable[[str], bool]:
     """Whether a folder is below one of the roots by its name alone. Asks no disk."""
-    roots = [_plain(root) for root in allowed_roots if root and root.strip()]
+    roots = _plain_roots(tuple(allowed_roots))
 
     def is_below(folder: str) -> bool:
         plain = _plain(folder)
         return any(plain == root or plain.startswith(root.rstrip(os.sep) + os.sep) for root in roots)
 
     return is_below
+
+
+def is_share(path: str) -> bool:
+    return _SHARE.match(path) is not None
+
+
+def is_foreign_share(path: str, allowed_roots: list[str]) -> bool:
+    """A network place that is below no root by its name. Any look at it makes Windows sign in
+    there, with the name and the password of the user, and a list can name any place."""
+    return is_share(path) and not _by_name(allowed_roots)(path)
 
 
 def below_by_name(paths: Iterable[str], allowed_roots: list[str]) -> list[str]:
