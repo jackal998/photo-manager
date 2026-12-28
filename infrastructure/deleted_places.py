@@ -21,7 +21,7 @@ from typing import TypeVar
 BIN = "bin"
 NAS_BIN = "nas_bin"
 GONE = "gone"
-LATE = "late"  # a disk of this computer that has not answered: nobody knows yet
+AWAY = "away"  # nobody could look: it does not answer
 
 # The recycle folder of a share on a Synology NAS.
 _NAS_BIN_FOLDER = "#recycle"
@@ -101,27 +101,25 @@ def last_said(drive: str) -> DriveBin | None:
 
 
 def drive_bins(drives: list[str]) -> dict[str, DriveBin]:
-    """The bin of each drive. One that does not answer is taken for one without a bin: then
-    the user has to agree before anything there goes. But a disk of this computer has a bin,
-    it is only LATE: nothing goes there."""
-    others: set[str] = set()
-
-    def ask(drive: str) -> DriveBin:
-        if not _is_disk(drive):
-            others.add(drive)
-        return _ask(drive)
-
-    found = ask_all(ask, drives, lambda drive: DriveBin(GONE if drive in others else LATE))
-    return dict(zip(drives, found, strict=True))
+    """The bin of each drive. AWAY for one that does not answer: nothing there may go, also
+    when the user would agree to it, because nobody can tell him what becomes of it."""
+    return dict(zip(drives, ask_all(_ask, drives, lambda drive: DriveBin(AWAY)), strict=True))
 
 
 def disk_bins(drives: list[str]) -> dict[str, DriveBin]:
     """The same for the disks of this computer only, at once: a NAS that sleeps takes seconds.
     Without the others: only a disk has a bin with a size, so no number waits for them."""
     found = ask_all(
-        lambda drive: [_ask(drive)] if _is_disk(drive) else [], drives, lambda drive: [DriveBin(LATE)], _AT_ONCE_S
+        lambda drive: [_ask(drive)] if _is_disk(drive) else [], drives, lambda drive: [DriveBin(AWAY)], _AT_ONCE_S
     )
     return {drive: one for drive, some in zip(drives, found, strict=True) for one in some}
+
+
+def late_disks(bins: dict[str, DriveBin]) -> list[str]:
+    """The disks of this computer among those that are AWAY."""
+    away = [drive for drive, found in bins.items() if found.kind == AWAY]
+    are_disks = ask_all(_is_disk, away, lambda drive: True, _AT_ONCE_S)
+    return [drive for drive, is_one in zip(away, are_disks, strict=True) if is_one]
 
 
 def _ask(drive: str) -> DriveBin:
@@ -137,11 +135,11 @@ def _is_disk(drive: str) -> bool:
 def bin_rooms(drives: list[str]) -> dict[str, int | None]:
     """How many bytes still fit in the bin of each of these disks, or None when nobody can say
     now. Without a disk that has no bin (any more) or one of unknown size."""
-    bins = dict(zip(drives, ask_all(drive_bin, drives, lambda drive: None), strict=True))
-    sizes = {drive: found.holds for drive, found in bins.items() if found and found.kind == BIN and found.holds}
+    bins = drive_bins(drives)
+    sizes = {drive: found.holds for drive, found in bins.items() if found.kind == BIN and found.holds}
     used = bins_used(list(sizes), _BIN_PATIENCE_S)
     rooms = {drive: None if (taken := used[drive]) is None else max(0, size - taken) for drive, size in sizes.items()}
-    return rooms | {drive: None for drive, found in bins.items() if found is None}
+    return rooms | {drive: None for drive, found in bins.items() if found.kind == AWAY}
 
 
 def bins_used(drives: list[str], patience: float | None = None) -> dict[str, int | None]:

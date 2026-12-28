@@ -28,7 +28,7 @@ from core.app_service.scan_runner import run_pipeline
 from core.services.auto_select import SMALLER_COPY_REASON, copies_of_kept
 from infrastructure import copies_facts, delete_service, deleted_places
 from infrastructure.copies_facts import SAME_FILE, SAME_PHOTO, SMALLER, Copy
-from infrastructure.deleted_places import BIN, GONE, NAS_BIN, DriveBin, bin_used, drive_bin
+from infrastructure.deleted_places import AWAY, BIN, GONE, NAS_BIN, DriveBin, bin_used, drive_bin
 from infrastructure.manifest_repository import ManifestRepository
 from scanner.dedup import ManifestRow
 from scanner.manifest import write_manifest
@@ -86,7 +86,7 @@ class Shelf:
     def _name(self, path: str) -> str:
         return Path(path).relative_to(self.folder).as_posix()
 
-    def clear(self, *names: str, files: int | None = None, for_good=(), look=None, progress=None) -> dict:
+    def clear(self, *names: str, files: int | None = None, for_good=(), away=(), look=None, progress=None) -> dict:
         """The user agrees to ``names``, or to all that is offered."""
         shown = [self._name(pair["copy"]["path"]) for pair in cleaning.overview(self.list)["pairs"] if not pair["kept"]]
         progress = progress or cleaning.Progress(self.list, 0)
@@ -94,7 +94,7 @@ class Shelf:
         more = {"look": look} if look else {}
         try:
             cleaning.clear(
-                self.list, [str(self.folder)], progress, [self.full(name) for name in names or shown], for_good, **more
+                self.list, [str(self.folder)], progress, [self.full(name) for name in names or shown], for_good, away, **more
             )
         finally:
             assert not progress.is_running
@@ -512,6 +512,17 @@ def test_what_is_too_large_for_the_bin_is_counted_once_and_with_its_clips(make, 
 
 
 # ------------------------------------------------------------------------ clearing
+
+
+@pytest.mark.parametrize("now", [DriveBin(BIN, 10_000), DriveBin(BIN), DriveBin(GONE), DriveBin(AWAY)], ids=str)
+def test_what_stays_on_a_drive_that_did_not_answer_says_so(make, monkeypatch, now):
+    """Catches: a disk is slow while the user is asked and answers a moment later, and the last
+    page sends the user to empty its Recycle Bin, or says nothing of the files."""
+    shelf = make({"b.jpg": ("a.jpg", SAME_FILE), "slow/b.jpg": ("slow/a.jpg", SAME_FILE)})
+    monkeypatch.setattr(cleaning, "drive_of", lambda path: "S:" if "slow" in Path(path).parts else "D:")
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: now if drive == "S:" else DriveBin(BIN, 10_000))
+    last = shelf.clear("b.jpg", away=["S:"])
+    assert (last["files"], last["left"], last["left_drives"]) == (1, {"away": 1}, {})
 
 
 def test_nothing_goes_on_a_disk_that_does_not_say_whether_it_has_a_bin(make, monkeypatch):
@@ -1151,11 +1162,9 @@ def test_windows_knows_the_bin_of_its_own_disk(monkeypatch):
 
 
 def test_a_drive_that_does_not_answer_keeps_nobody_waiting(monkeypatch):
-    """A NAS that is switched off. It then counts as a drive without a bin, so the user has to agree."""
+    """A NAS that is switched off. Nobody could look, so it is not taken for a drive without a bin."""
     monkeypatch.setattr(deleted_places, "_PATIENCE_S", 0.2)
-    monkeypatch.setattr(deleted_places.sys, "platform", "win32")
-    monkeypatch.setattr(deleted_places, "is_fixed", lambda drive: drive == "D:")
     monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: time.sleep(5) if drive == "J:" else DriveBin(BIN))
     started = time.monotonic()
-    assert deleted_places.drive_bins(["D:", "J:"]) == {"D:": DriveBin(BIN), "J:": DriveBin(GONE)}
+    assert deleted_places.drive_bins(["D:", "J:"]) == {"D:": DriveBin(BIN), "J:": DriveBin(AWAY)}
     assert time.monotonic() - started < 3

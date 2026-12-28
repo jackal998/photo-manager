@@ -18,7 +18,7 @@ from core.app_service import cleaning
 from core.models import PhotoRecord
 from infrastructure import copies_facts, deleted_places
 from infrastructure.copies_facts import SAME_FILE, SAME_PHOTO, SMALLER, Copy
-from infrastructure.deleted_places import BIN, GONE, DriveBin
+from infrastructure.deleted_places import AWAY, BIN, DriveBin
 from infrastructure.list_settings import DEFAULT_GROUPING
 from infrastructure.manifest_repository import ManifestRepository
 from scanner.dedup import ManifestRow
@@ -262,10 +262,12 @@ def test_the_first_answer_does_not_wait_for_a_drive_that_sleeps(large, monkeypat
     for part in ("first", "all"):
         found = cleaning.overview(large, part)
         assert found["drives"].keys() == {"D:", "E:"}, "nothing is said of the one that sleeps"
-        assert found["too_large"] == 0, "only the bin of a disk has a size, so nothing is left open"
+        assert (found["too_large"], found["is_disk_late"]) == (0, False), "only the bin of a disk has a size"
     assert "F:" not in asked
     monkeypatch.setattr(deleted_places, "_PATIENCE_S", 0.05)
-    assert cleaning.overview(large, "question")["drives"]["F:"] == {"kind": GONE, "size": None}
+    found = cleaning.overview(large, "question")
+    assert found["drives"]["F:"] == {"kind": AWAY, "size": None}
+    assert (found["too_large"], found["is_disk_late"]) == (0, False), "no number waits for a NAS"
 
 
 def test_the_first_answer_does_not_say_what_a_slow_disk_has_not_said_yet(large, monkeypatch, awake):
@@ -282,8 +284,8 @@ def test_the_first_answer_does_not_say_what_a_slow_disk_has_not_said_yet(large, 
         hasty.setattr(deleted_places, "_PATIENCE_S", 0.05)
         for part in ("first", "all", "question"):
             found = cleaning.overview(large, part)
-            assert found["too_large"] is None
-            assert found["drives"]["E:"] == {"kind": "late", "size": None}
+            assert (found["too_large"], found["is_disk_late"]) == (None, True)
+            assert found["drives"]["E:"] == {"kind": "away", "size": None}
     awake.set()
     first, asked = (cleaning.overview(large, part)["too_large"] for part in ("first", "question"))
     assert first == asked > 0
@@ -300,7 +302,9 @@ def test_what_a_disk_has_said_once_is_not_forgotten_when_it_is_slow_later(large,
     for part in ("first", "all", "question"):
         now = cleaning.overview(large, part)
         assert (now["too_large"], _sums(now)) == (known["too_large"], _sums(known))
-        assert {found["kind"] for found in now["drives"].values()} == {"late"}
+        assert {found["kind"] for found in now["drives"].values()} == {"away"}
+        assert now["is_disk_late"], "what it said may be old, so the page says that the numbers may change"
+    assert not known["is_disk_late"]
 
 
 def test_the_list_is_read_at_one_moment(large, monkeypatch):

@@ -182,13 +182,20 @@ export const useSimple = create<SimpleState>()((set, get, store) => {
     set({ result, unread: null, step: stays ? step : home });
   }
 
-  /** The page says so. A list in use is shown as soon as it can be read; a damaged one stays so. */
+  /** Before something is asked again by itself. While nobody looks at the page, nothing is. */
+  async function pause(ms: number): Promise<void> {
+    await wait(ms);
+    while (get().view !== "simple" || document.hidden) await wait(READ_AGAIN_MS);
+  }
+
+  /** The page says so. A list in use is shown as soon as it can be read. */
   async function cannotRead(error: unknown): Promise<void> {
-    set({ unread: isDamaged(error) ? "damaged" : "busy" });
+    if (isDamaged(error)) return leaveDamaged();
+    set({ unread: "busy" });
     if (isTryingAgain) return;
     isTryingAgain = true;
     while (get().unread === "busy") {
-      await wait(READ_AGAIN_MS);
+      await pause(READ_AGAIN_MS);
       const { unread, step, search } = get();
       // A search or a clearing reads the list when it ends.
       if (unread === "busy" && step !== "clearing" && search === null) await get().refresh();
@@ -196,15 +203,26 @@ export const useSimple = create<SimpleState>()((set, get, store) => {
     isTryingAgain = false;
   }
 
-  /** A disk has never said how much its bin holds. Less and less often: it may never do so. */
+  /** Nothing can be cleared from a damaged list, so its last numbers go. */
+  function leaveDamaged(): void {
+    const { step } = get();
+    const isBusy = step === "looking" || step === "clearing"; // these end by themselves
+    set({ unread: "damaged", result: null, step: isBusy ? step : "start", note: null });
+    placesRead().catch((error: unknown) => set({ note: noteOf(textOf(error)) }));
+  }
+
+  /** A disk has not answered. Less and less often: it may never do so. */
   async function waitForDisk(): Promise<void> {
     if (isWaitingForDisk) return;
     isWaitingForDisk = true;
-    for (let pause = LATE_MS; get().result?.too_large === null; pause = Math.min(2 * pause, LATE_AT_MOST_MS)) {
-      await wait(pause);
+    for (let ms = LATE_MS; get().result?.is_disk_late; ms = Math.min(2 * ms, LATE_AT_MOST_MS)) {
+      await pause(ms);
       const { result, unread, step, search, isAsking } = get();
       const isFree = unread === null && step !== "clearing" && search === null && !isAsking;
-      if (isFree && result?.too_large === null) await get().refresh();
+      if (!isFree || !result?.is_disk_late) continue;
+      // The short answer tells whether there is anything new to show.
+      const now = await readResult("first").catch(() => null);
+      if (now !== null && !now.is_disk_late) await get().refresh();
     }
     isWaitingForDisk = false;
   }
@@ -259,10 +277,10 @@ export const useSimple = create<SimpleState>()((set, get, store) => {
     set({ rooms: rooms ?? {} });
   }
 
-  /** The list for the question once more, when a disk was late: it may have answered by now. */
-  async function readLateDisks(mine: Asked): Promise<void> {
-    const isLate = Object.values(get().result?.drives ?? {}).some(({ kind }) => kind === "late");
-    if (asked === mine && isLate) await readForQuestion(mine);
+  /** The list for the question once more, when a drive was away: it may have answered by now. */
+  async function readAwayDrives(mine: Asked): Promise<void> {
+    const isAway = Object.values(get().result?.drives ?? {}).some(({ kind }) => kind === "away");
+    if (asked === mine && isAway) await readForQuestion(mine);
   }
 
   /** Again only when it failed. */
@@ -330,7 +348,7 @@ export const useSimple = create<SimpleState>()((set, get, store) => {
   store.subscribe(({ result }, before) => {
     if (result === before.result || result === null) return;
     if (result.rest !== null) void get().readRest();
-    if (result.too_large === null) void waitForDisk();
+    if (result.is_disk_late) void waitForDisk();
   });
 
   return {
@@ -420,7 +438,7 @@ export const useSimple = create<SimpleState>()((set, get, store) => {
             void cannotRead(error);
             break;
           }
-          await wait(READ_AGAIN_MS);
+          await pause(READ_AGAIN_MS);
         }
       }
       isReadingRest = false;
@@ -556,22 +574,21 @@ export const useSimple = create<SimpleState>()((set, get, store) => {
       mine.returns += 1;
       const at = mine.returns;
       const isOver = () => asked !== mine || at !== mine.returns;
-      mine.reading = mine.reading.then(() => readLateDisks(mine));
+      mine.reading = mine.reading.then(() => readAwayDrives(mine));
       for (let polls = 0; polls < BIN_POLLS; polls += 1) {
         mine.reading = mine.reading.then(() => lookAtBins(mine));
         await mine.reading;
         const { result, rooms } = get();
         if (isOver() || result === null) return;
         const { waiting, unknown } = questionOf(result, rooms ?? {});
-        // A disk that is late again is not asked each time: that would wake a NAS as well.
-        const isShort = [...waiting, ...unknown].some(({ drives: [drive] }) => result.drives[drive]?.kind === "bin");
-        if (!isShort) return;
+        // A drive that is still away is not asked each time: that would wake a NAS again and again.
+        if (waiting.length + unknown.length === 0) return;
         await wait(BIN_POLL_MS);
         if (isOver()) return;
       }
     },
 
-    async clear({ files, paths, goneDrives }) {
+    async clear({ files, paths, goneDrives, awayDrives }) {
       const { result } = get();
       // Never on a part of the list.
       if (result === null || result.rest !== null) return;
@@ -589,7 +606,7 @@ export const useSimple = create<SimpleState>()((set, get, store) => {
         // Not what the user agreed to, or not any more. The note about the first is there.
         if (notSaved !== before) return set({ step: homeOf(get().result) });
         if (get().isStopping) return set({ step: homeOf(get().result), note: { key: "start_stopped" } });
-        await api.startClearing(result.list_path, paths, files, goneDrives);
+        await api.startClearing(result.list_path, paths, files, goneDrives, awayDrives);
         // Stop was pressed before there was anything to stop.
         if (get().isStopping) get().stopClearing();
         await finishClearing(result.list_path);

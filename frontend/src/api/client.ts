@@ -428,13 +428,15 @@ export async function startClearing(
   listPath: string,
   paths: string[],
   files: number,
-  goneDrives: string[]
+  goneDrives: string[],
+  awayDrives: string[]
 ): Promise<void> {
   await postJson("/api/cleaning/clear", {
     list_path: listPath,
     paths,
     files,
     for_good: goneDrives,
+    away: awayDrives,
   });
 }
 

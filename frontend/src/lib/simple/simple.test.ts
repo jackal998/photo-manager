@@ -103,25 +103,27 @@ describe("the question", () => {
     const pairs = [on("D:"), on("X:"), on("Y:"), on("Y:", "kept.jpg")];
     pairs[3].kept = true;
     const question = questionOf({ pairs, drives: { "D:": BIN, "X:": GONE, "Y:": GONE } });
-    expect(agreed(question, new Set())).toEqual({ files: 1, paths: ["D:\\a.jpg"], forGood: 0, goneDrives: [] });
+    expect(agreed(question, new Set())).toEqual({ files: 1, paths: ["D:\\a.jpg"], forGood: 0, goneDrives: [], awayDrives: [] });
     expect(agreed(question, new Set(["Y:"]))).toEqual({
       files: 2,
       paths: ["D:\\a.jpg", "Y:\\a.jpg"],
       forGood: 1,
       goneDrives: ["Y:"],
+      awayDrives: [],
     });
   });
 
   it("lets nothing go on a disk that has not answered, however small it is", () => {
     const empty = pair("empty.jpg", { copy: file("E:\\empty.jpg", { bytes: 0 }), drive: "E:" });
-    const drives = { "D:": { kind: "bin", size: null }, "E:": { kind: "late", size: null } } as const;
+    const drives = { "D:": { kind: "bin", size: null }, "E:": { kind: "away", size: null } } as const;
     const question = questionOf({ pairs: [pair("a.jpg"), empty], drives });
-    expect(agreed(question, new Set(["E:"]))).toMatchObject({ files: 1, forGood: 0 });
-    expect(question).toMatchObject({ mode: "bin", gone: [], unknown: [{ drives: ["E:"], files: 1 }] });
+    expect(agreed(question, new Set(["E:"]))).toMatchObject({ files: 1, forGood: 0, awayDrives: ["E:"] });
+    expect(question).toMatchObject({ mode: "bin", gone: [], away: [{ drives: ["E:"], files: 1 }] });
   });
 
-  it("takes a drive it knows nothing about for one without a bin", () => {
-    expect(questionOf({ pairs: [on("Q:")], drives: {} }).mode).toBe("gone");
+  it("takes nothing from a drive it knows nothing about", () => {
+    const question = questionOf({ pairs: [on("Q:")], drives: {} });
+    expect(question).toMatchObject({ files: 0, gone: [], away: [{ drives: ["Q:"], files: 1 }] });
   });
 });
 

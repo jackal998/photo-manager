@@ -103,7 +103,7 @@ const DISK_LATE: Note = { key: "disk_late" };
 function noteOfPage({ note, unread, result, step }: ReturnType<typeof useSimple.getState>): Note | null {
   if (note !== null) return note;
   if (unread !== null) return UNREAD[unread];
-  return result?.too_large === null && step !== "start" ? DISK_LATE : null;
+  return result?.is_disk_late && step !== "start" ? DISK_LATE : null;
 }
 
 /** Below a picture: what happens to it. */

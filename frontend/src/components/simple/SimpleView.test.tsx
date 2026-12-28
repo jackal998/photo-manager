@@ -62,7 +62,7 @@ describe("the question", () => {
     // Enter on a held key, or a hurried one, changes nothing.
     expect(screen.getByTestId(SIMPLE_NOT_NOW)).toHaveFocus();
     await press(SIMPLE_YES);
-    expect(clear).toHaveBeenLastCalledWith({ files: 1, paths: ["D:\\sent\\a.jpg"], forGood: 0, goneDrives: [] });
+    expect(clear).toHaveBeenLastCalledWith({ files: 1, paths: ["D:\\sent\\a.jpg"], forGood: 0, goneDrives: [], awayDrives: [] });
 
     fireEvent.click(screen.getByTestId(SIMPLE_GONE_TICK));
     fireEvent.click(screen.getByTestId(SIMPLE_YES));
@@ -71,11 +71,19 @@ describe("the question", () => {
       paths: ["D:\\sent\\a.jpg", "X:\\x.jpg"],
       forGood: 1,
       goneDrives: ["X:"],
+      awayDrives: [],
     });
   });
 
   it("cannot be answered with yes while nothing would go", () => {
     show(overview([onStick], { drives }), { step: "found", isAsking: true, rooms: {} });
+    expect(screen.getByTestId(SIMPLE_YES)).toBeDisabled();
+  });
+
+  it("names the files on a drive that does not answer, with nothing to tick", () => {
+    show(overview([onStick], { drives: { "X:": { kind: "away", size: null } } }), { step: "found", isAsking: true, rooms: {} });
+    expect(screen.getByTestId(SIMPLE_NO_ROOM)).toHaveTextContent("1 file is on a drive that does not answer");
+    expect(screen.queryByTestId(SIMPLE_GONE_TICK)).toBeNull();
     expect(screen.getByTestId(SIMPLE_YES)).toBeDisabled();
   });
 
@@ -287,7 +295,8 @@ describe("copies that are too large for the bin", () => {
 
 describe("numbers that may still change", () => {
   it("are shown with the reason, on the page of pairs too", () => {
-    show(overview([pair("a.jpg")], { too_large: null }), { step: "found" });
+    // Also when the disk has said something before: that may be old.
+    show(overview([pair("a.jpg")], { too_large: 0, is_disk_late: true }), { step: "found" });
     expect(screen.getByTestId(SIMPLE_NOTE)).toHaveTextContent("A drive has not answered yet");
     expect(screen.queryByText(/copies that are too large/)).toBeNull();
     act(() => useSimple.setState({ step: "look" }));

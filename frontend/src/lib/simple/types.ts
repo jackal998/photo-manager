@@ -27,8 +27,8 @@ export interface Pair {
   unit: number | null;
 }
 
-/** "late": a disk of this computer that has not answered. Nothing goes there until it does. */
-export type BinKind = "bin" | "nas_bin" | "gone" | "late";
+/** "away": the drive does not answer. Nothing there can go, and nothing went. */
+export type BinKind = "bin" | "nas_bin" | "gone" | "away";
 
 export interface Drive {
   kind: BinKind;
@@ -85,6 +85,8 @@ export interface Overview {
   /** Copies that Windows would delete for good: larger than the Recycle Bin of their drive.
    *  Null while a disk has never said how much its bin holds. */
   too_large: number | null;
+  /** A disk of this computer has not answered this time: the numbers may still change. */
+  is_disk_late?: boolean;
   other_marks: number;
   pairs: Pair[];
   /** Places in `pairs`, in the order in which the page shows examples. */

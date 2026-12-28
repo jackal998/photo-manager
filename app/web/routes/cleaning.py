@@ -47,6 +47,8 @@ class ClearRequest(BaseModel):
     files: int
     # The drives without a bin that the user ticked.
     for_good: list[str] = []
+    # Those that did not answer when the user was asked: only to say why their files stay.
+    away: list[str] = []
 
 
 @router.get("/api/cleaning/places")
@@ -126,7 +128,7 @@ async def post_clear(body: ClearRequest, request: Request) -> dict[str, Any]:
         try:
             await loop.run_in_executor(
                 None, cleaning.clear, body.list_path, [str(root) for root in state.allowed_roots],
-                progress, body.paths, body.for_good,
+                progress, body.paths, body.for_good, body.away,
             )
         except Exception as error:  # noqa: BLE001  (the window reads it from the progress)
             logger.exception("The clearing ended early: {}", error)
