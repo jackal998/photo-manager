@@ -325,7 +325,7 @@ scenarios:
   - scenario: s51_execute_dialog_preview
     playwright_module: qa.web.scenarios.s51_execute_dialog_preview
     status: done
-    notes: "Opens execute dialog, clicks a row, asserts execute-preview-image visible. Non-destructive (Escape to close). Qt QSplitter + PreviewPane header desktop-tree checks replaced by DOM testid assertions."
+    notes: "Opens execute dialog, clicks a row, asserts execute-preview-image visible. Non-destructive (Escape to close). Opened again, no row is selected and nothing is previewed (#966). Qt QSplitter + PreviewPane header desktop-tree checks replaced by DOM testid assertions."
 
   - scenario: s52_similarity_against_displayed_ref
     playwright_module: qa.web.scenarios.s52_similarity_against_displayed_ref

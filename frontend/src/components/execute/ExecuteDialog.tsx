@@ -185,6 +185,16 @@ export function ExecuteDialog() {
     selectedPaths: [],
     anchorPath: null,
   });
+  // The dialog stays mounted while it is closed. It opens with nothing selected, so
+  // that no row from the last time goes with "Execute selected" (#966).
+  const [wasOpen, setWasOpen] = useState(executeOpen);
+  if (executeOpen !== wasOpen) {
+    setWasOpen(executeOpen);
+    if (executeOpen) {
+      setSelectedFilePath(null);
+      setSel({ selectedPaths: [], anchorPath: null });
+    }
+  }
   // Pre-execute all-delete confirmation gate (§5.5).
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   // The complete-delete group IDs backing the currently-open confirm (#733).
