@@ -393,4 +393,6 @@ def test_the_clip_of_a_live_photo_shows_its_photo(tmp_path):
     ], path)
     [group] = load_review(str(path))["groups"]
     shown = {row["file_path"]: parse_qs(urlsplit(row["thumbnail_url"]).query)["path"] for row in group["items"]}
+    # Chrome shows an address it has seen for a day without asking: videos had an icon there.
+    assert ["&still=1" in row["thumbnail_url"] for row in group["items"] if row["file_path"][2:] in ("1.mov", "2.mov")] == [False, True]
     assert shown == {"x/1.heic": ["x/1.heic"], "x/1.mov": ["x/1.heic"], "x/2.mov": ["x/2.mov"], "x/3.mov": ["x/3.mov"]}

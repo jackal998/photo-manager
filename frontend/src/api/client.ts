@@ -1,6 +1,7 @@
 // Typed fetch wrappers for every endpoint in the 2B1 API contract.
 // Base URL is same-origin in prod; set VITE_API_BASE for dev proxy override.
 
+import { isVideoPath } from "@/lib/videoPath";
 import type {
   BulkDecideRequest,
   BulkDecideResult,
@@ -459,7 +460,7 @@ export async function openRecycleBin(): Promise<void> {
  * when a component needs to construct the URL independently.
  */
 export function thumbnailUrl(path: string, size: number = 128): string {
-  return `${BASE}/api/image?path=${encodeURIComponent(path)}&size=${size}`;
+  return `${BASE}/api/image?path=${encodeURIComponent(path)}&size=${size}${isVideoPath(path) ? "&still=1" : ""}`;
 }
 
 /**

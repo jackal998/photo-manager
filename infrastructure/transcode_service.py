@@ -55,6 +55,7 @@ Cache design mirrors image_service.py:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import hashlib
 import json
 import os
@@ -413,25 +414,35 @@ class TranscodeService:
             self.trim_disk_cache()
             return out_path
 
-    def first_frame(self, source: str, side: int) -> bytes | None:
+    def first_frame(self, source: str, side: int, is_wanted: Callable[[], bool]) -> bytes | None:
         """JPEG of the first picture of a video, ``side`` px at most (0: its own size). None
-        without ffmpeg, or when it cannot read the file."""
+        without ffmpeg, when it cannot read the file, and when ``is_wanted`` says no while
+        others are read: each one waiting holds a thread of the server."""
         if self._ffmpeg is None:
             return None
-        size = ["-vf", f"scale='min({side},iw)':'min({side},ih)':force_original_aspect_ratio=decrease"] if side else []
+        # First to square pixels, as a player shows it.
+        size = "scale='trunc(iw*sar)':ih,setsar=1"
+        if side:
+            size += f",scale='min({side},iw)':'min({side},ih)':force_original_aspect_ratio=decrease"
         command = [
-            self._ffmpeg, "-nostdin", "-v", "error", "-i", source, "-map", "0:v:0", "-frames:v", "1", *size,
+            self._ffmpeg, "-nostdin", "-v", "error", "-i", source, "-map", "0:v:0", "-frames:v", "1", "-vf", size,
             "-pix_fmt", "yuvj420p", "-q:v", "3", "-c:v", "mjpeg", "-f", "image2pipe", "-",
         ]
+        while not _FRAME_SEM.acquire(timeout=0.25):
+            if not is_wanted():
+                return None
         try:
-            with _FRAME_SEM:
-                done = subprocess.run(
-                    command, shell=False, timeout=_FRAME_TIMEOUT_S, check=False,
-                    capture_output=True, creationflags=_CREATE_NO_WINDOW,
-                )
+            if not is_wanted():
+                return None
+            done = subprocess.run(
+                command, shell=False, timeout=_FRAME_TIMEOUT_S, check=False,
+                capture_output=True, creationflags=_CREATE_NO_WINDOW,
+            )
         except (OSError, subprocess.SubprocessError) as ex:
             logger.debug("No picture of {}: {}", source, ex)
             return None
+        finally:
+            _FRAME_SEM.release()
         return done.stdout or None
 
     def trim_disk_cache(self) -> int:

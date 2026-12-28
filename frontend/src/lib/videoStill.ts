@@ -5,16 +5,20 @@
 // at a time, the last asked first, because each one is a request for the video itself.
 
 import { mediaUrl } from "@/api/client";
+import { isVideoPath } from "./videoPath";
 
 const AT_ONCE = 2;
 const TIMEOUT_MS = 10_000;
 const SIDE = 512;
+/** Then a drive that was asleep may answer. */
+const AGAIN_MS = 60_000;
 /** About 30 KB each. */
 const KEPT = 300;
 
 interface Job {
   /** How many still wait for it. */
   waiting: number;
+  failedAt: number | null;
   picture: Promise<string>;
   start(): void;
   giveUp(): void;
@@ -27,11 +31,13 @@ let running = 0;
 /** The path of the video when this is the address of its picture, otherwise null. */
 export function videoOfUrl(url: string): string | null {
   const path = new URL(url, "http://here").searchParams.get("path");
-  return path !== null && /\.(mp4|mov|m4v|avi)$/i.test(path) ? path : null;
+  return path !== null && isVideoPath(path) ? path : null;
 }
 
 function draw(video: HTMLVideoElement): Promise<string> {
   const { videoWidth: width, videoHeight: height } = video;
+  // The browser reads the sound, but not the pictures: HEVC without its decoder.
+  if (width === 0 || height === 0) return Promise.reject(new Error("no picture"));
   const scale = Math.min(1, SIDE / Math.max(width, height));
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(width * scale));
@@ -50,8 +56,6 @@ function newJob(path: string): Job {
   const video = document.createElement("video");
   let settle: (picture: Promise<string>) => void = () => undefined;
   const picture = new Promise<string>((done) => (settle = done));
-  // Without a listener of its own a failure would be reported as an uncaught error.
-  picture.catch(() => undefined);
   let isRunning = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const end = (result: Promise<string>) => {
@@ -70,8 +74,9 @@ function newJob(path: string): Job {
     startNext();
   };
   const fail = () => end(Promise.reject(new Error("no picture")));
-  return {
+  const job: Job = {
     waiting: 0,
+    failedAt: null,
     picture,
     giveUp: fail,
     start() {
@@ -85,6 +90,8 @@ function newJob(path: string): Job {
       video.src = mediaUrl(path);
     },
   };
+  picture.catch(() => (job.failedAt = performance.now()));
+  return job;
 }
 
 function startNext(): void {
@@ -110,7 +117,7 @@ function forgetOldest(): void {
  */
 export function askForStill(path: string, onDone: (url: string | null) => void): () => void {
   let job = jobs.get(path);
-  if (job === undefined) {
+  if (job === undefined || (job.failedAt !== null && performance.now() - job.failedAt > AGAIN_MS)) {
     job = newJob(path);
     queue.push(path);
   }

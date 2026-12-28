@@ -172,10 +172,12 @@ def _thumbnail_url(path: str) -> str:
     """Build the /api/image thumbnail URL for a file.
 
     Folder and name are quoted apart, so that a folder is quoted once for all its files.
+    A video has another address than before it had a picture: the browser keeps an answer for a
+    day, and that was an icon.
     """
     name = _name_of(path)
     folder = path[: len(path) - len(name)]
-    return f"/api/image?path={_quoted(folder)}{urllib.parse.quote(name, safe='')}&size=512"
+    return f"/api/image?path={_quoted(folder)}{urllib.parse.quote(name, safe='')}&size=512{'&still=1' if _is_video(name) else ''}"
 
 
 def _build_file_row(

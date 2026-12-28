@@ -19,7 +19,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -1065,3 +1065,33 @@ class TestEncodeCmdPerEncoder:
         assert cmd[cmd.index("-b:v") + 1] == "4M"
         # Still normalised for the browser, exactly as the libx264 path is.
         assert cmd[cmd.index("-pix_fmt") + 1] == "yuv420p"
+
+
+# ---------------------------------------------------------------------------
+# The picture of a video
+# ---------------------------------------------------------------------------
+
+def test_a_video_that_left_the_page_gives_its_place_in_the_queue_back(tmp_path, monkeypatch):
+    """Catches: scrolling past videos on a slow drive holds every thread of the server, and
+    nothing answers any more for a minute."""
+    drive_answers = threading.Event()
+    started = []
+
+    def slow_ffmpeg(command, **_):
+        started.append(command)
+        assert drive_answers.wait(10)
+        return MagicMock(stdout=b"")
+
+    svc = _make_service(tmp_path)
+    monkeypatch.setattr(subprocess, "run", slow_ffmpeg)
+    running = [threading.Thread(target=svc.first_frame, args=(f"{at}.mov", 512, lambda: True)) for at in range(2)]
+    for thread in running:
+        thread.start()
+    left = threading.Thread(target=svc.first_frame, args=("left.mov", 512, lambda: False))
+    left.start()
+    left.join(5)
+    assert not left.is_alive()
+    drive_answers.set()
+    for thread in running:
+        thread.join(10)
+    assert len(started) == 2

@@ -1434,7 +1434,7 @@ def clip(tmp_path, monkeypatch):
 def test_the_picture_of_a_video_takes_the_place_of_the_stored_icon(clip):
     """Catches: the icon that an earlier version stored is shown for ever."""
     frame, asked = _make_jpeg(40, 30), []
-    svc = ImageService(first_frame=lambda path, side: asked.append(side) or frame)
+    svc = ImageService(first_frame=lambda path, side, is_wanted: asked.append(side) or frame)
     icon = svc._versioned_disk_path / f"{_compute_cache_key(clip, 512, 5)}.jpg"
     icon.write_bytes(_make_jpeg(9, 9))
     assert svc.get_image_bytes(clip, 512, source_mtime_ns=5) == frame
@@ -1447,8 +1447,34 @@ def test_the_picture_of_a_video_takes_the_place_of_the_stored_icon(clip):
 def test_a_video_without_a_picture_gets_no_other_one(clip):
     """Catches: a grey square is stored as if it were a picture of the video."""
     asked = []
-    svc = ImageService(first_frame=lambda path, side: asked.append(side))
+    svc = ImageService(first_frame=lambda path, side, is_wanted: asked.append(side))
     assert svc.get_image_bytes(clip, 512) == b""
     assert svc.get_image_bytes(clip, 512) == b""
     assert asked == [512], "it is asked once: that can take a second"
     assert list(svc._versioned_disk_path.iterdir()) == []
+
+
+def test_a_video_that_could_not_be_read_is_asked_again_after_a_minute(clip, monkeypatch):
+    """Catches: a drive that was waking up leaves a video without its picture until a restart."""
+    now, frames = [1000.0], [None, _make_jpeg(40, 30)]
+    monkeypatch.setattr(svc_mod.time, "monotonic", lambda: now[0])
+    svc = ImageService(first_frame=lambda path, side, is_wanted: frames.pop(0))
+    assert svc.get_image_bytes(clip, 512) == b""
+    now[0] += 30
+    assert svc.get_image_bytes(clip, 512) == b""
+    now[0] += 31
+    assert svc.get_image_bytes(clip, 512) != b""
+
+
+def test_windows_is_not_asked_for_a_video_that_left_the_page(clip, monkeypatch):
+    monkeypatch.setattr(ImageService, "_load_via_shell_thumbnail", lambda *_: pytest.fail("Windows was asked"))
+    svc = ImageService(first_frame=lambda path, side, is_wanted: None)
+    with pytest.raises(svc_mod.NoLongerWanted):
+        svc.get_image_bytes(clip, 512, is_wanted=lambda: False)
+
+
+def test_an_icon_that_is_in_use_does_not_cost_the_picture(clip, monkeypatch):
+    """Windows refuses to delete a file that another request is reading."""
+    svc = ImageService(first_frame=lambda path, side, is_wanted: _make_jpeg(40, 30))
+    monkeypatch.setattr(Path, "unlink", MagicMock(side_effect=PermissionError("in use")))
+    assert svc.get_image_bytes(clip, 512, source_mtime_ns=5) == _make_jpeg(40, 30)

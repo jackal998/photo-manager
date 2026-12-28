@@ -1,6 +1,6 @@
 // VideoTile — a single video tile inside GroupGrid.
 //
-// Renders row.thumbnail_url as a poster image (the /api/image endpoint falls
+// Renders row.thumbnail_url as a poster image (the /api/image endpoint
 // gives the first frame of a video, or 404 when nothing on the server can take
 // one: then the browser takes it itself, see lib/videoStill.ts). Without any
 // picture the dark background stays. A play affordance (▶ glyph) is shown over

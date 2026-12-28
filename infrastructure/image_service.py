@@ -18,11 +18,12 @@ from dataclasses import dataclass
 import hashlib
 import io
 import itertools
+import math
 import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import AbstractContextManager, contextmanager, nullcontext
+from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
 from pathlib import Path
 from typing import Any, Callable
 import uuid
@@ -393,6 +394,10 @@ class _MtimeStatCache:
 _mtime_cache = _MtimeStatCache()
 
 
+# A drive that was asleep may answer by then.
+_NO_PICTURE_S = 60
+
+
 class NoLongerWanted(Exception):
     """Nobody waits for the picture any more."""
 
@@ -538,14 +543,16 @@ class ImageService:
         self,
         settings: object | None = None,
         status_reporter: Any | None = None,
-        first_frame: Callable[[str, int], bytes | None] = lambda path, side: None,
+        first_frame: Callable[[str, int, Callable[[], bool]], bytes | None] = lambda path, side, is_wanted: None,
     ) -> None:
         """Initialize caches and optional decoder capabilities from settings.
 
-        ``first_frame`` gives a JPEG of the first picture of a video, or None."""
+        ``first_frame(path, side, is_wanted)`` gives a JPEG of the first picture of a video,
+        or None."""
         self._first_frame = first_frame
-        # Videos without a picture: asking Windows again takes up to a second each time.
-        self._without_picture: set[str] = set()
+        # Videos without a picture, and when that was seen: asking Windows again takes up to
+        # a second each time.
+        self._without_picture: dict[str, float] = {}
         self._status_reporter = status_reporter
         # Queue for migration-time messages produced before a reporter is
         # attached. Production constructs ImageService in main.py BEFORE
@@ -764,7 +771,7 @@ class ImageService:
         if source_mtime_ns is None:
             source_mtime_ns = _source_mtime_ns(path)
         key = _picture_key(path, requested_side, source_mtime_ns)
-        if is_video(path) and key in self._without_picture:
+        if is_video(path) and time.monotonic() - self._without_picture.get(key, -math.inf) < _NO_PICTURE_S:
             return b""
 
         # Determine which cache tier to consult (thumb vs preview)
@@ -795,9 +802,10 @@ class ImageService:
         if is_video(path):
             # Here an icon was stored before, see _SIIGBF_THUMBNAILONLY.
             old_key = _compute_cache_key(path, requested_side, source_mtime_ns)
-            (self._versioned_disk_path / f"{old_key}.jpg").unlink(missing_ok=True)
+            with suppress(OSError):  # in use: it goes with the trimming of the cache
+                (self._versioned_disk_path / f"{old_key}.jpg").unlink(missing_ok=True)
             if not jpeg:
-                self._without_picture.add(key)
+                self._without_picture[key] = time.monotonic()
                 return b""
         if not jpeg:
             jpeg = _PLACEHOLDER_JPEG
@@ -817,7 +825,11 @@ class ImageService:
         """Try Pillow-HEIF, then Pillow generic or Windows Shell/WIC as applicable."""
         ext = Path(path).suffix.lower()
         if is_video(path):
-            return self._first_frame(path, requested_side) or self._load_via_shell_thumbnail(path, requested_side)
+            if frame := self._first_frame(path, requested_side, is_wanted):
+                return frame
+            if not is_wanted():
+                raise NoLongerWanted(path)
+            return self._load_via_shell_thumbnail(path, requested_side)
         # 0) Prefer Pillow-HEIF for HEIC/HEIF when available
         if ext in {".heic", ".heif"} and self._pillow_available and self._pillow_heif_available:
             jpeg = self._load_heic(path, requested_side, is_wanted)

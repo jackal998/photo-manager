@@ -15,6 +15,8 @@ beforeEach(() => {
     revokeObjectURL: vi.fn(),
   }));
   vi.spyOn(HTMLMediaElement.prototype, "load").mockReturnValue();
+  vi.spyOn(HTMLVideoElement.prototype, "videoWidth", "get").mockReturnValue(1920);
+  vi.spyOn(HTMLVideoElement.prototype, "videoHeight", "get").mockReturnValue(1080);
   vi.spyOn(HTMLMediaElement.prototype, "src", "set").mockImplementation(function (this: HTMLVideoElement, src) {
     videos.push({ path: videoOfUrl(src) ?? "", element: this });
   });
@@ -40,6 +42,33 @@ it("reads two at a time, the last asked first, and none that has left the page",
   videos.slice(2).forEach(({ element }) => element.dispatchEvent(new Event("error")));
   await settled();
   expect(paths()).toHaveLength(4);
+});
+
+it("takes no picture from a video of which the browser reads only the sound", async () => {
+  // Catches: a black tile in place of ours, for HEVC in a browser that cannot decode it.
+  vi.spyOn(HTMLVideoElement.prototype, "videoWidth", "get").mockReturnValue(0);
+  const done = vi.fn();
+  askForStill("sound only.mov", done);
+  videos[0].element.dispatchEvent(new Event("loadeddata"));
+  await settled();
+  expect(done).toHaveBeenCalledWith(null);
+});
+
+it("asks again a minute after a failure", async () => {
+  const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+  askForStill("nas.mov", vi.fn())();
+  const leave = askForStill("nas.mov", vi.fn());
+  videos.at(-1)?.element.dispatchEvent(new Event("error"));
+  await settled();
+  leave();
+  const asked = paths().length;
+  askForStill("nas.mov", vi.fn())();
+  expect(paths()).toHaveLength(asked);
+  now.mockReturnValue(62_000);
+  askForStill("nas.mov", vi.fn());
+  expect(paths()).toHaveLength(asked + 1);
+  videos.at(-1)?.element.dispatchEvent(new Event("error"));
+  await settled();
 });
 
 it("reads a video once for every place that shows it, also when it has no picture", async () => {
