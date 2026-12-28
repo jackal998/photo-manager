@@ -11,8 +11,8 @@ import { decideGroupsOf, setRows } from "../lib/patchGroups";
 import { rowsOf, withoutUnseenDeletes } from "../lib/undoRows";
 import type { ListOnScreen } from "./listOnScreen";
 import { lookAt } from "./pressInList";
-import { isLockRefusal, type Outcome, type Press, type Presses } from "./presses";
-import type { AppStore, GroupDecision, GroupDecisionResult, UndoToast } from "./types";
+import { isGroupToast, isLockRefusal, type Outcome, type Press, type Presses } from "./presses";
+import type { AppStore, GroupDecision, GroupDecisionResult } from "./types";
 
 interface SentDecision {
   id: number;
@@ -28,11 +28,6 @@ export const lastDecision: { sent: SentDecision | null } = { sent: null };
 
 export const pathOf = (row: RowState) => row.file_path;
 const isDelete = (row: RowState) => row.decision === "delete";
-
-/** The message on the screen is about the last group decision, and so is its Undo. */
-export function isGroupToast(toast: UndoToast | null): boolean {
-  return toast?.kind === "keep-best" || toast?.kind === "group-done";
-}
 
 /** The files of each group it is about. */
 export const groupsOf = ({ groups, after }: GroupDecision): readonly (readonly string[])[] =>

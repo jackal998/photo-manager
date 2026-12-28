@@ -13,7 +13,7 @@ import { Toast, TOAST_TIMEOUT_MS } from "./Toast";
 import { useAppStore } from "@/store/useAppStore";
 import { useI18nStore } from "@/i18n/useI18nStore";
 import type { UndoToast } from "@/store/types";
-import { MAIN_TOAST, MAIN_TOAST_UNDO } from "@/testids";
+import { MAIN_TOAST, MAIN_TOAST_GROUPING_UNDO, MAIN_TOAST_UNDO } from "@/testids";
 
 function seedToast(overrides: Partial<UndoToast> = {}) {
   act(() => {
@@ -325,5 +325,60 @@ describe("Toast", () => {
       vi.advanceTimersByTime(TOAST_TIMEOUT_MS);
     });
     expect(useAppStore.getState().toast).toBeNull();
+  });
+
+  describe("the way of grouping was changed while it was up", () => {
+    const change: UndoToast = {
+      id: 2,
+      kind: "regrouped",
+      wayBefore: "look_alikes_and_bursts",
+      groupNumber: null,
+      decision: null,
+      affectedCount: 1,
+      lockedCount: 0,
+      snapshot: [],
+      undoing: false,
+    };
+    const seedChanged = (over: Partial<UndoToast> = {}) => {
+      seedToast({ groupNumber: null, affectedCount: 1, keptCount: 3, totalCount: 4, ...over });
+      act(() => {
+        useAppStore.setState((s) => ({ manifest: { ...s.manifest, grouping: "look_alikes" } }));
+      });
+    };
+
+    it("says both, and each sentence has the Undo of what it says", () => {
+      const goBack = vi.fn().mockResolvedValue(undefined);
+      act(() => useAppStore.setState({ changeGrouping: goBack } as never));
+      seedChanged({ regrouped: { ...change } });
+      render(<Toast />);
+      const toast = screen.getByTestId(MAIN_TOAST);
+      expect(toast).toHaveTextContent("Your last decision: 1 of 4 files marked for delete.");
+      expect(toast).toHaveTextContent("Now grouping look-alikes. No mark changed");
+      fireEvent.click(screen.getByTestId(MAIN_TOAST_UNDO));
+      expect(undoGroupMock).toHaveBeenCalledTimes(1);
+      expect(goBack).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByTestId(MAIN_TOAST_GROUPING_UNDO));
+      expect(goBack).toHaveBeenCalledWith("look_alikes_and_bursts", true);
+      expect(undoGroupMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("says so when every file was kept", () => {
+      seedChanged({ kind: "group-done", affectedCount: 0, keptCount: 4 });
+      render(<Toast />);
+      expect(screen.getByTestId(MAIN_TOAST)).toHaveTextContent(
+        "Your last decision: all 4 files kept."
+      );
+    });
+
+    it("stays for its full time from the change on", () => {
+      seedChanged();
+      render(<Toast />);
+      act(() => vi.advanceTimersByTime(TOAST_TIMEOUT_MS - 1000));
+      seedChanged({ regrouped: { ...change } });
+      act(() => vi.advanceTimersByTime(TOAST_TIMEOUT_MS - 1000));
+      expect(screen.getByTestId(MAIN_TOAST_UNDO)).toBeInTheDocument();
+      act(() => vi.advanceTimersByTime(1000));
+      expect(screen.queryByTestId(MAIN_TOAST)).toBeNull();
+    });
   });
 });

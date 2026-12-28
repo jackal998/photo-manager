@@ -14,6 +14,7 @@ import {
   type MadeOf,
   type Touched,
 } from "../lib/undoRows";
+import { filesAlone } from "./filesAlone";
 import { aboutFiles, stoppedByLock, type Presses } from "./presses";
 import { touchedSince } from "./touches";
 import type { AppActions, AppStore, UndoToast } from "./types";
@@ -158,8 +159,9 @@ export function createUndoActions(
       if (changes.length === 0) return get().dismissToast();
 
       const isLockOnly = toast.kind !== "bulk-decision";
+      const alone = filesAlone(() => get().manifest);
       const undo = undoOnItsWay(
-        () => changes,
+        () => alone.in(changes),
         () => touchedAfter(list, toast.id),
         () => get().manifest.groups,
         excluded
@@ -207,8 +209,9 @@ export function createUndoActions(
         pressed: (state) => {
           if (state.toast !== null) state.toast.undoing = true;
         },
+        readsFirst: (groups) => alone.read(list, groups, undo.paths()),
         send: async (groups) => {
-          const { rows } = undo.send(groups);
+          const { rows } = undo.send(alone.withThem(groups));
           if (rows.length === 0) return;
           if (isLockOnly) {
             const locks = rows.map((row) => ({ file_path: row.file_path, locked: wasLocked }));

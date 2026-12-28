@@ -4,8 +4,8 @@
 import { decideGroups as postDecideGroups } from "../api/client";
 import { findGroup, lockedThatWouldChange, onePerFile, rowsAfter, rowState } from "../lib/groupState";
 import type { ListOnScreen } from "./listOnScreen";
-import type { Presses } from "./presses";
-import { isGroupToast, pathOf, sameFiles, sendDecision } from "./sendDecision";
+import { isGroupToast, type Presses } from "./presses";
+import { pathOf, sameFiles, sendDecision } from "./sendDecision";
 import type { AppActions, AppStore, GroupDecision } from "./types";
 
 export function createPageDecision(
@@ -16,7 +16,7 @@ export function createPageDecision(
 ): Pick<AppActions, "decidePage"> {
   return {
     async decidePage(manifestPath, choices) {
-      const { path, groups } = get().manifest;
+      const { path, groups, grouping } = get().manifest;
       if (path !== manifestPath || choices.length === 0) return { ok: false, reason: "no_list" };
       const parts = choices.map(({ filePaths, deletePaths, lockPaths }) => ({
         items: onePerFile(findGroup(groups, 0, filePaths)?.items ?? []),
@@ -37,6 +37,7 @@ export function createPageDecision(
       const decision: GroupDecision = {
         id: nextId(),
         manifestPath,
+        grouping,
         groupNumber: null,
         groups: parts.map(({ items }) => items.map((row) => row.file_path)),
         source: "page",

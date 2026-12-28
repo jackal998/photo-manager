@@ -469,6 +469,9 @@ web:
     group_unmarked_singular: "群組 {g}：{m} 個{fileWord}全部保留，取消了 1 個標記。"
     group_unmarked_plural: "群組 {g}：{m} 個{fileWord}全部保留，取消了 {u} 個標記。"
     group_none_kept: "群組 {g}：沒有保留檔案，{d} 個已標記為刪除。"
+    # 改變分組方式之後，沒有一組剛好是這些檔案時，同一個決定的說法。
+    last_decision: "你上一個決定：{m} 個檔案中有 {d} 個已標記為刪除。"
+    last_decision_kept: "你上一個決定：{m} 個檔案全部保留。"
     regrouped: "已改依「{w}」分組。標記沒有改變。"
     regrouped_marked_singular: "已改依「{w}」分組。標記沒有改變：仍有 1 個檔案待刪除。"
     regrouped_marked_plural: "已改依「{w}」分組。標記沒有改變：仍有 {n} 個檔案待刪除。"
@@ -495,6 +498,7 @@ web:
     # 復原時略過之後又動過的檔案。
     undone: "已復原 {count} 個{fileWord}"
     undone_group: "已復原：群組 {g} 重新開啟"
+    undone_last: "已復原：上一個決定已收回"
     undone_none: "已沒有可以復原的內容"
     changed_since_singular: "1 個之後動過的檔案維持現狀"
     changed_since_plural: "{count} 個之後動過的檔案維持現狀"
@@ -1105,6 +1109,11 @@ web:
       save_failed_handled: "群組 {g} 無法儲存，先前的決定維持不變。"
       save_failed_gone: "有一個群組無法儲存，它已不在清單中。"
       undo_failed: "群組 {g} 無法復原，你的決定維持不變。"
+      # 改變分組方式之後，沒有一組剛好是那個決定的檔案。
+      undone_files: "已復原。上一個決定的檔案都回到原本的狀態。"
+      undo_failed_files: "上一個決定無法復原，仍然有效。"
+      undo_failed_files_locked: "上一個決定無法復原：其中有鎖定的檔案。決定仍然有效。"
+      undo_not_known_files: "無法確定上一個決定是否已復原。"
       save_not_known: "還不知道群組 {g} 是否已儲存。"
       save_not_known_gone: "還不知道有一個群組是否已儲存，它已不在清單中。"
       undo_not_known: "還不知道群組 {g} 的復原是否已儲存。"
