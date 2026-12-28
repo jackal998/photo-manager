@@ -414,13 +414,21 @@ def execute_decisions(
     safe_delete_paths = delete_paths + locked_delete_paths
     safe_ignore_paths = ignore_paths + locked_ignore_paths
 
+    # R-REVIEW-7: a clip goes after the photos of its Live Photo, and only with them.
+    clips = ClipsOfExecute(manifest_path, [*safe_delete_paths, *(path for path, _ in refused)])
+    order = clips.after_their_photos(safe_delete_paths)
+    if looks_at_drives:
+        places = PlacesOfExecute(order, real, clips, size_on_disk, for_good)
+
+    def is_staying(path: str) -> bool:
+        return places is not None and places.reason_known(path) is not None
+
     # Up-front gate (A4): the locks are re-read inside the primitive's own
     # transaction, so a row locked after the plan is refused (409) before any
-    # file is touched.
+    # file is touched. It names only files that can go: the others stay and keep their lock.
     verdict, named = _verdict(confirmed_locked)
-    confirmed = _gate_execute(
-        repo, manifest_path, safe_delete_paths + safe_ignore_paths, verdict, named
-    )
+    can_go = [path for path in order if not is_staying(path)]
+    confirmed = _gate_execute(repo, manifest_path, can_go + safe_ignore_paths, verdict, named)
 
     # After the plan above: a mark that changes from here on is caught by the
     # re-check of its row, and a new one is not in the plan.
@@ -439,17 +447,6 @@ def execute_decisions(
     log_reason: dict[str, str] = {}  # path -> what the log says, when that is no code
     has_begun = False
     stopped_by: Exception | None = None
-    # R-REVIEW-7: a clip goes after the photos of its Live Photo, and only with them.
-    clips = ClipsOfExecute(manifest_path, [*safe_delete_paths, *failed])
-    order = clips.after_their_photos(safe_delete_paths)
-    if looks_at_drives:
-        places = PlacesOfExecute(order, real, clips, size_on_disk, for_good)
-
-    def is_staying(path: str) -> bool:
-        return places is not None and places.reason_known(path) is not None
-
-    # The record holds only what is really tried.
-    tried = [path for path in order if not is_staying(path)]
 
     def told(paths: Iterable[str]) -> Iterable[str]:
         """``paths``; the record and ``after_each`` hear of each when the loop is done with it."""
@@ -484,7 +481,7 @@ def execute_decisions(
     with (
         stopping_at_an_error(),
         repo.delete_session(manifest_path, verb="execute_delete") as session,
-        DeletedFiles(manifest_path, tried, stays, is_staying) as record,
+        DeletedFiles(manifest_path, can_go, stays, is_staying) as record,
     ):
         has_begun = True
         for path in told(order):

@@ -133,6 +133,25 @@ def test_a_file_without_a_bin_stays_until_its_drive_is_named(client, drives):
     assert drives.on_disk() == {"D/kept.jpg"}
 
 
+def test_the_lock_question_names_only_files_that_can_go(client, drives):
+    """Catches: the user agrees to delete the locked photo on the stick, and it stays all the same."""
+    drives.write("D/a.jpg", "D/b.jpg", "D/huge.mov", "STICK/s.jpg", "NAS/n.jpg", huge=5000)
+    drives.bins |= {"D": DriveBin(BIN, 1000), "NAS": DriveBin(AWAY)}
+    names = {name: str(drives.folder / name) for name in ("D/a.jpg", "D/huge.mov", "STICK/s.jpg", "NAS/n.jpg")}
+    set_locks(drives.path, dict.fromkeys(names.values(), True))
+    body = {"manifest_path": drives.path}
+    answer = client.post("/api/execute", json=body)
+    assert (answer.status_code, answer.json()["detail"]["locked_paths"]) == (409, [names["D/a.jpg"]])
+    answer = client.post("/api/execute", json=body | {"for_good": ["STICK"]})
+    assert set(answer.json()["detail"]["locked_paths"]) == {names["D/a.jpg"], names["STICK/s.jpg"]}
+    assert len(drives.on_disk()) == 6
+
+    assert drives.execute(confirmed_locked=[names["D/a.jpg"]]).keys() == names.keys() - {"D/a.jpg"}
+    with closing(sqlite3.connect(drives.path)) as conn:
+        locked = {path for (path,) in conn.execute("SELECT source_path FROM migration_manifest WHERE is_locked = 1")}
+    assert locked == set(names.values()) - {names["D/a.jpg"]}, "what stays keeps its lock"
+
+
 def test_no_request_can_go_past_the_recycle_bin(client, drives):
     """Catches: an old field of the request deletes at once and for good, on every drive."""
     drives.write("D/a.jpg")
