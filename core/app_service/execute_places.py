@@ -7,7 +7,7 @@ from collections.abc import Callable, Collection, Mapping
 import os
 from typing import Any, Protocol
 
-from core.app_service.bin_room import NO_BIN, NO_ROOM, PLACE_CHANGED, ROOM_UNKNOWN, TOO_LARGE, AgreedBins
+from core.app_service.bin_room import NO_BIN, NO_ROOM, PLACE_CHANGED, ROOM_UNKNOWN, TOO_LARGE, AgreedBins, stays_online
 from core.app_service.live_clips import ClipsOfExecute
 from infrastructure.deleted_places import AWAY, GONE, MISSED, RealDrives, bin_has_missed
 
@@ -127,3 +127,8 @@ def size_on_disk(path: str) -> int:
         return os.path.getsize(path)
     except OSError:  # it is not there: it takes no room
         return 0
+
+
+def size_for_bin(path: str) -> int:
+    """What ``path`` will take of the room in the bin."""
+    return 0 if stays_online(path) else size_on_disk(path)

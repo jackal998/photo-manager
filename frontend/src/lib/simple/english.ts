@@ -172,7 +172,7 @@ export const ENGLISH = {
   "web.simple.not_14": "Larger than the Recycle Bin of its drive. A Live Photo counts together with its clip. Make the bin larger in its properties, or delete the file yourself",
   "web.simple.not_15": "Its folder leads to another drive than when you were asked. Look at the numbers again",
   "web.simple.not_16": "Windows cannot put it into the Recycle Bin and would have deleted it for good, so it was left alone. Its path may be too long, or it may only be online (OneDrive)",
-  "web.simple.not_17": "A file before them did not land in the Recycle Bin of this drive. Look whether that Recycle Bin is large enough, then close the app and open it again",
+  "web.simple.not_17": "A file before them did not land in the Recycle Bin of {name}. Look whether that Recycle Bin is large enough, then close the app and open it again",
   "web.simple.not_again": "Try {n} files again…",
   "web.simple.not_on": "Go on with {n} files…",
   "web.simple.start_n_one": "1 place chosen",

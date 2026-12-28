@@ -675,12 +675,16 @@ class _Clearing:
         it. The rest is about this time only."""
         known = _FINAL | {DECIDED, NO_RECORD, *REASONS}
         left = Counter(reason if reason in known else NOT_ALLOWED for reason in self._reasons.values())
+        left.pop(MISSED, None)  # said by drive: the user has to look at its bin
+        missed = Counter(self._drives[path] for path, reason in self._reasons.items() if reason == MISSED)
         left[INTERRUPTED if self._is_cut else STOPPED] = len(self._going) - len(self._gone) - len(self._reasons)
         # The user leaves out only drives without a bin. The rest waits for room in one, or for
         # its drive.
         left_drives = self._left_drives()
         for drive in list(left_drives):
-            if reason := {BIN: self._agreed.room.why_not(drive), AWAY: AWAY, MISSED: MISSED}.get(self._bins[drive].kind):
+            if self._bins[drive].kind == MISSED:
+                missed[drive] += left_drives.pop(drive)
+            elif reason := {BIN: self._agreed.room.why_not(drive), AWAY: AWAY}.get(self._bins[drive].kind):
                 left[reason] += left_drives.pop(drive)
         places = {one_name(drive): dict(place) for drive, place in self._before.get("places", {}).items()}
         for drive in {self._drives[path] for path in self._going}:
@@ -697,6 +701,7 @@ class _Clearing:
             "places": places,
             "left": {reason: count for reason, count in left.items() if count},
             "left_drives": dict(left_drives),
+            "missed_drives": dict(missed),
             "refused": [
                 *self._before.get("refused", ()),
                 *(path for path, reason in self._reasons.items() if reason in _FINAL),

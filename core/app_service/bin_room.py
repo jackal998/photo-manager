@@ -194,6 +194,9 @@ class AgreedBins:
         # Not in `take`: after a file that has no room, that lets no other in.
         if needs and self.is_too_large(drive, sum(together.values())):
             return TOO_LARGE
+        # Neither here. Or the photo goes, and its clip stays.
+        if self.kind_of(drive) == BIN and any(map(stays_online, together)):
+            return NO_BIN_HERE
         has_room = not needs or self.room.take(drive, sum(needs.values()))
         if has_room:
             self._has_room.update(needs)
@@ -207,12 +210,10 @@ class AgreedBins:
                 return self._over[drive]
             if found.holds is not None and together[path] > found.holds:
                 return TOO_LARGE
-            if found.kind == BIN and any(map(_stays_online, together)):  # or the photo goes, and its clip stays
-                return NO_BIN_HERE
         return None if has_room else self.room.why_not(drive)
 
 
-def _stays_online(path: str) -> bool:
+def stays_online(path: str) -> bool:
     try:
         return is_only_online(path)
     except OSError:  # it went already, or its own delete will tell

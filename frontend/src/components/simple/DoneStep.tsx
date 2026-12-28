@@ -21,7 +21,6 @@ const REASONS: Record<Reason, TextKey> = {
   decided: "not_7",
   no_record: "not_8",
   away: "not_9",
-  missed: "not_17",
   no_room: "not_10",
   interrupted: "not_11",
   no_bin: "not_12",
@@ -43,6 +42,10 @@ function LeftBox({ result, last }: { result: Overview; last: Cleared }) {
     ...Object.entries(last.left_drives).map(([name, files]) => ({
       files,
       text: say("not_6", { name: drive(name) }),
+    })),
+    ...Object.entries(last.missed_drives ?? {}).map(([name, files]) => ({
+      files,
+      text: say("not_17", { name: drive(name) }),
     })),
   ].sort((a, b) => b.files - a.files);
   if (rows.length === 0) return null;
@@ -124,7 +127,7 @@ export function DoneStep({ result, last }: { result: Overview; last: Cleared }) 
   const heading: TextKey = last.interrupted
     ? "done_cut_h"
     : (last.left.stopped ?? 0) > 0 ? "done_stop_h" : last.files === 0 ? "done_zero_h" : "done_h";
-  const isShort = Object.keys(last.left).length + Object.keys(last.left_drives).length > 0;
+  const isShort = [last.left, last.left_drives, last.missed_drives ?? {}].some((files) => Object.keys(files).length > 0);
   return (
     <>
       <main className="main">

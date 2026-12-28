@@ -45,7 +45,6 @@ export type Reason =
   | "not_allowed"
   | "decided"
   | "away"
-  | "missed"
   | "no_record"
   | "no_room"
   | "room_unknown"
@@ -63,6 +62,8 @@ export interface Cleared {
   places: Record<string, Drive & { bytes: number }>;
   left: Partial<Record<Reason, number>>;
   left_drives: Record<string, number>;
+  /** Files that stay because the Recycle Bin of their drive did not take another one. */
+  missed_drives?: Record<string, number>;
   /** The app was closed in the middle. */
   interrupted?: boolean;
   /** The file that was to go to the Recycle Bin, and is gone for good. It ended the clearing. */

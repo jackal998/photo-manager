@@ -167,6 +167,11 @@ describe("the end", () => {
     expect(screen.queryByTestId(SIMPLE_OPEN_BIN)).toBeNull();
   });
 
+  it("names the drive whose Recycle Bin the user has to look at", () => {
+    show(overview([], { last: { ...cleared, missed_drives: { "D:": 3 } } }), { step: "done" });
+    expect(screen.getByText(/did not land in the Recycle Bin of .*D/)).toBeInTheDocument();
+  });
+
   it("counts in the bin only what the bin holds", () => {
     const last = { ...cleared, places: { "D:": { kind: "bin", size: 600 * 1024, bytes: 1700 * 1024 } } } as const;
     show(overview([], { last }), { step: "done" });

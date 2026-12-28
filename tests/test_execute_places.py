@@ -789,6 +789,14 @@ def test_a_file_that_missed_the_bin_ends_it_also_when_its_folder_is_gone_with_it
     assert drives.on_disk() == {"D/kept.jpg", "b/2.jpg"}
 
 
+def test_files_that_are_only_online_leave_the_room_in_the_bin_to_the_others(drives, monkeypatch):
+    """Catches: files that stay anyway fill the count, so others stay as if the bin were full."""
+    drives.bins["D"] = DriveBin(BIN, 1000)
+    drives.write("D/cloud1.jpg", "D/cloud2.jpg", "D/x.jpg", "D/y.jpg", cloud1=600, cloud2=950)
+    monkeypatch.setattr(bin_room, "is_only_online", lambda path: "cloud" in path)
+    assert drives.execute() == {"D/cloud1.jpg": "no_bin_here", "D/cloud2.jpg": "no_bin_here"}
+
+
 def test_a_photo_stays_when_its_clip_is_only_online(drives, monkeypatch):
     """Catches: the photo goes, and then Windows is not asked to delete the clip, so it stays alone."""
     drives.write("D/live.jpg", "D/live.mov", "D/other.jpg")

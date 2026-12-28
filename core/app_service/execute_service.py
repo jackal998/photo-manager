@@ -30,7 +30,7 @@ from loguru import logger
 
 from core.app_service.deleted_files import DeletedFiles, originals_of
 from core.app_service.bin_room import NO_BIN, NO_ROOM, PLACE_CHANGED, ROOM_UNKNOWN, TOO_LARGE
-from core.app_service.execute_places import Places, PlacesOfExecute, size_on_disk
+from core.app_service.execute_places import Places, PlacesOfExecute, size_for_bin, size_on_disk
 from core.app_service.live_clips import ClipsOfExecute, is_gone
 from core.app_service.lock_gate import (
     LockedRowsError,
@@ -433,7 +433,7 @@ def execute_decisions(
     )
     order = clips.after_their_photos(safe_delete_paths)
     if looks_at_drives:
-        places = PlacesOfExecute(order, real, clips, size_on_disk, for_good, originals)
+        places = PlacesOfExecute(order, real, clips, size_for_bin, for_good, originals)
 
     def is_staying(path: str) -> bool:
         return places is not None and places.reason_known(path) is not None
