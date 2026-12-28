@@ -110,7 +110,9 @@ class Shelf:
         execute_decisions(self.list, allowed_roots=[str(self.folder)])
 
     def on_disk(self) -> set[str]:
-        return {self._name(str(p)) for p in self.folder.rglob("*.*") if p.is_file() and ".sqlite" not in p.name}
+        """Each file once, by where it really is: on Windows, rglob also goes through a junction."""
+        files = [p.resolve() for p in self.folder.rglob("*.*") if p.is_file() and ".sqlite" not in p.name]
+        return {file.relative_to(self.folder.resolve()).as_posix() for file in files}
 
 
 @pytest.fixture(autouse=True)
