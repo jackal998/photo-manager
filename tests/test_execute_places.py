@@ -53,6 +53,7 @@ class Drives:
         monkeypatch.setattr(deleted_places, "drive_of", self.drive_of)
         monkeypatch.setattr(deleted_places, "_disk_of", self.drive_of, raising=False)
         monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: self.bins[drive])
+        monkeypatch.setattr(deleted_places, "drive_type", lambda drive: 4 if drive == "NAS" else 3)
         monkeypatch.setattr(deleted_places, "bin_used", lambda drive: sum(f.stat().st_size for f in self.bin.iterdir()))
         monkeypatch.setattr(delete_service, "send2trash", lambda path, *agreed: shutil.move(path, self.bin))
         monkeypatch.setattr(bin_room, "_LOOK_EVERY_S", 0)
