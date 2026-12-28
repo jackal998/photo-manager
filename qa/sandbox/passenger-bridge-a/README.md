@@ -15,11 +15,11 @@ reliable source.
 
 ## Provenance
 
-| File | Source frame | Role |
+| File | Source frame (stand-in name) | Role |
 |---|---|---|
-| `passenger-bridge-a/scene_left.jpg`   | `DSC_0066` | original K1 (Ref-tier, source A / priority 0) |
-| `passenger-bridge-a/scene_right.jpg`  | `DSC_0069` | original K2 (Ref-tier → the passenger) |
-| `passenger-bridge-b/scene_bridge.jpg` | `DSC_0067` | bridge (REVIEW_DUPLICATE, source B / priority 1) |
+| `passenger-bridge-a/scene_left.jpg`   | `DSC_0201` | original K1 (Ref-tier, source A / priority 0) |
+| `passenger-bridge-a/scene_right.jpg`  | `DSC_0204` | original K2 (Ref-tier → the passenger) |
+| `passenger-bridge-b/scene_bridge.jpg` | `DSC_0202` | bridge (REVIEW_DUPLICATE, source B / priority 1) |
 
 Measured (committed bytes): pHash `d(left,right)=16` (> threshold), `d(left,bridge)=10`,
 `d(right,bridge)=8`; dHash `d(left,bridge)=3`, `d(right,bridge)=5`.

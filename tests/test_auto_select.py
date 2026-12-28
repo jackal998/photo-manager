@@ -217,20 +217,20 @@ class TestNonKeepersForAggressiveDelete:
         HEIC+JPG, Live Photo) renders as the "—" passenger. It carries a real
         score and a group_id but match_confidence=None, so before this guard it
         slipped past the #517 ``!= "low"`` filter and a complementary ORIGINAL
-        was aggressive-delete eligible (the observed DSC_0015 → "—" → delete).
+        was aggressive-delete eligible (the observed DSC_0101 → "—" → delete).
         Only EXACT / REVIEW_DUPLICATE rows may be auto-deleted; both Ref-tier
         passengers here must be spared while the genuine duplicate is not."""
         from core.services.auto_select import non_keepers_for_aggressive_delete
         rows = [
-            _Row("/DSC_0015.nef", "g1", 0.92, action="UNDATED"),     # Ref winner (keeper)
-            _Row("/DSC_0015.jpg", "g1", 0.71, action=""),            # "—" passenger (undecided)
+            _Row("/DSC_0101.nef", "g1", 0.92, action="UNDATED"),     # Ref winner (keeper)
+            _Row("/DSC_0101.jpg", "g1", 0.71, action=""),            # "—" passenger (undecided)
             _Row("/IMG.heic", "g1", 0.65, action="UNDATED"),         # "—" passenger (undated)
             _Row("/real_dup.jpg", "g1", 0.40, action="REVIEW_DUPLICATE",
                  match_confidence="high"),                            # genuine duplicate
         ]
-        targets = non_keepers_for_aggressive_delete(rows, keepers={"/DSC_0015.nef"})
+        targets = non_keepers_for_aggressive_delete(rows, keepers={"/DSC_0101.nef"})
         # Complementary originals spared; only the asserted duplicate deleted.
-        assert "/DSC_0015.jpg" not in targets
+        assert "/DSC_0101.jpg" not in targets
         assert "/IMG.heic" not in targets
         assert targets == {"/real_dup.jpg"}
 

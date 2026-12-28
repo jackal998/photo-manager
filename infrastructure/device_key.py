@@ -49,7 +49,7 @@ def _resolve_unc_via_win32(letter: str) -> str | None:
         buf = ctypes.create_unicode_buffer(260)
         buf_size = ctypes.c_ulong(260)
         # WNetGetConnectionW: maps a drive letter (e.g. "J:") to its remote
-        # name (e.g. "\\\\NAS-HOST\\home"). Returns 0 (NO_ERROR) on success.
+        # name (e.g. "\\\\NAS-HOST\\share-a"). Returns 0 (NO_ERROR) on success.
         result = ctypes.windll.mpr.WNetGetConnectionW(
             letter, buf, ctypes.byref(buf_size)
         )
@@ -142,7 +142,7 @@ def device_key(
         # Native UNC: \\SERVER\SHARE\... → splitdrive gives \\SERVER\SHARE.
         # Collapse to \\SERVER so two shares on the same box share one bucket.
         if raw.startswith("\\\\") and raw.count("\\") >= 3:
-            # e.g. \\NAS-HOST\HOME → split on 3rd backslash → \\NAS-HOST
+            # e.g. \\NAS-HOST\SHARE-A → split on 3rd backslash → \\NAS-HOST
             parts = raw.split("\\", 3)  # ['', '', 'SERVER', 'SHARE...']
             return "\\\\" + parts[2]
     except Exception:  # noqa: BLE001 — fail-open; device_key must never raise
@@ -179,7 +179,7 @@ def _server_key_for_letter(
 def _extract_server(unc: str) -> str:
     """Extract the ``\\\\SERVER`` prefix from a UNC path string.
 
-    ``\\\\NAS-HOST\\home`` → ``\\\\NAS-HOST``
+    ``\\\\NAS-HOST\\share-a`` → ``\\\\NAS-HOST``
     Returns the input unchanged if it doesn't look like a valid UNC.
     """
     upper = unc.upper()

@@ -21,7 +21,7 @@ that the #564/#566/#570 bounded queues keep RAM "near one read-window worth of b
 User report: "記憶體滿了閃退" (memory filled → hard crash) on a 3-source scan.
 Machine: 12 logical CPUs, 31.8 GB RAM.
 
-- Sources: `D:\Takeout-0508` (HDD, 1 reader), `H:\Photos\MobileBackup` + `J:\圖片`
+- Sources: `D:\Takeout-sample` (HDD, 1 reader), `H:\phone-backup` + `J:\photo-library`
   (both NAS `\\NAS-HOST`, 8 readers, ramping). `hash_pool=auto→thread`,
   `autotune_read_knee=ON`, `exif_workers=2` (→ exif_queue cap 2000).
 - `app_20260606.log`: died at **~1,000 / 39,721 files (~2.7%)**, mid-HASH. Rate
@@ -29,7 +29,7 @@ Machine: 12 logical CPUs, 31.8 GB RAM.
   Log then stops; next line is an app relaunch — **no graceful `MemoryError`** ⇒
   OS-level kill, not a caught Python exception.
 - Library: hundreds of **100–130 MB iPhone ProRAW DNGs**, folder-clustered
-  (verified on disk: H: 691 DNGs, 278 in `iPhone/2024/06`; D: 1024 DNGs,
+  (verified on disk: H: 691 DNGs, 278 in one folder; D: 1024 DNGs,
   450+444 in two dirs).
 
 ---

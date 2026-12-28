@@ -40,7 +40,7 @@ CLI usage
 
     # Real-rig run with a JSON artifact:
     python scripts/bench_web_port.py --backend web \\
-        --sources "D:\\Takeout-0508" "J:\\圖片" \\
+        --sources "D:\\Takeout-sample" "J:\\photo-library" \\
         --pairs 3 --limit 2000 --output bench_web_port.json
 """
 from __future__ import annotations

@@ -533,7 +533,7 @@ SQL update — ~1–3 seconds for 100k rows, zero file I/O.
 - **Live Photo pairs** — a still and its video are paired by the Apple ContentIdentifier they share, whatever they are named
 - **RAW + lossy** — DNG/ARW/CR3 always kept alongside their JPEG/HEIC partner
 - **Magic-byte verification** — catches JPEG files saved with a `.HEIC` extension
-- **Google Takeout numbering** — `IMG_9556(1).HEIC` handled correctly
+- **Google Takeout numbering** — `IMG_0107(1).HEIC` handled correctly
 - **Edited variants** — `-已編輯`, `-edited`, etc. excluded from pair matching
 - **Batch EXIF** — exiftool `-stay_open` chunked at 500 files/call for speed
 - **Cached metadata** — `file_size_bytes`, `shot_date`, `creation_date`, `mtime` written
@@ -722,7 +722,7 @@ photo-manager/
   "sources": {
     "list": [
       { "path": "D:\\Archive",           "recursive": true  },
-      { "path": "\\\\NAS\\MobileBackup", "recursive": true  },
+      { "path": "\\\\NAS\\PhoneBackup", "recursive": true  },
       { "path": "D:\\Inbox",             "recursive": false }
     ],
     "output": "migration_manifest.sqlite"

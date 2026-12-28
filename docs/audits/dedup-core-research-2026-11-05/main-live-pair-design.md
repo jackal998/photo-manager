@@ -7,7 +7,7 @@ DESIGN — a lone Live-Photo pair is not a group (GROUPING "8" → "9"). Read-on
 CONTRADICTIONS WITH THE BRIEF (read first)
 1. No "MOV follows its photo" behaviour exists today. #88 removed action propagation (scanner/dedup.py:409-412, :1114-1117). docs/features/review.md:10 states the MOV does NOT inherit the still's decision and Execute does not delete it. No code in core/ or frontend/src cascades a decision; the only link is group membership plus score=None (scanner/scoring.py:433-436). scoring.py:423-425 claims "the MOV inherits its HEIC's KEEP/DELETE decision in the action layer", which is false and should be fixed in the docstring. B6 needs its own PR. This design keeps the MOV next to its photo whenever the photo is in a group, which is the precondition for that PR.
 2. Pairing is filename-only (scanner/walker.py:337-354, exact stem + (N) + folder). No Live-Photo metadata is read. The #539 content gate can never fire for a video because the video has no pHash (dedup.py:1149-1158).
-3. The pair edge is fed into union-find as "high" (dedup.py:418-420). That makes the still a high member (dedup.py:1386-1390), and so the IMG_4361 artefact happens: both stills are already joined, `_hint_may_join` returns False (dedup.py:1308), the edge is skipped, and `_mark_isolated_hints` leaves 4361 alone because its group_id is set (dedup.py:1193). The general cross-group label is documented as intended at docs/features/scan.md:223. Only the pair-only form is a defect.
+3. The pair edge is fed into union-find as "high" (dedup.py:418-420). That makes the still a high member (dedup.py:1386-1390), and so the IMG_0503 artefact happens: both stills are already joined, `_hint_may_join` returns False (dedup.py:1308), the edge is skipped, and `_mark_isolated_hints` leaves 0503 alone because its group_id is set (dedup.py:1193). The general cross-group label is documented as intended at docs/features/scan.md:223. Only the pair-only form is a defect.
 4. "Same stem" pair edges also join RAW+JPG / HEIC+JPG images (dedup.py:1119-1126). The owner's finding covers image+video only, so this design scopes to that.
 
 Q1 OPTIONS
@@ -15,7 +15,7 @@ Q1 OPTIONS
   - Rescore stays deterministic. It reads the stored group_id and never regroups (infrastructure/manifest_repository.py:1109, :1135).
   - load() already hides group_id NULL rows (manifest_repository.py:983, :1031).
   - No R-* rule mentions pairs. R-LOCK-6 and R-EXEC-2 (docs/behaviour/rules.md:61, :93) are unaffected.
-  - Fixes the IMG_4361 artefact for free, because both stills become lone at hint time.
+  - Fixes the IMG_0503 artefact for free, because both stills become lone at hint time.
   - Stops auto-select locking the HEIC of every lone pair as KEEP: today it is the only scored row in its group (core/services/auto_select.py:174-185).
   - Blast radius: scanner/dedup.py, tests, docs/features/scan.md + review.md, docs/grouping-topology.md:28, qa/web/scenarios/s11_video_live.py.
 (b) Keep the group but flag it.
@@ -58,7 +58,7 @@ Q3 BEHAVIOUR (G8 → G9; "low" = low-confidence match)
 | Lone Live Photo (still+MOV, no dup) | group of 2, both "" unique, still locked KEEP under auto-select | both group_id NULL, not shown, unscored |
 | Still is a byte copy of X | group {still, X, MOV} | same; MOV score None, never delete-eligible |
 | Still is a high near-dup of Y | group {still, Y, MOV} | same |
-| Still low-hints another lone Live still (IMG_4361→4359) | two pair-groups; 4361 REVIEW label points across groups | one group {4359, 4361, both MOVs}; 4361 REVIEW low, its label stays in its group; 4359 marked low hint; #517 keeps 4361 off auto-delete |
+| Still low-hints another lone Live still (IMG_0503→0501) | two pair-groups; 0503 REVIEW label points across groups | one group {0501, 0503, both MOVs}; 0503 REVIEW low, its label stays in its group; 0501 marked low hint; #517 keeps 0503 off auto-delete |
 | Still low-hints a high member of group G | skipped, label points across | still+MOV attach to G as a hint leaf |
 | Still's hint skipped (target is a low leaf) | REVIEW stays in the pair group | still and MOV NULL; still reset to ""/UNDATED with "hint only (not grouped): " (dedup.py:1195-1197) |
 | Video same-stem with an unrelated image (false pair) | always grouped | lone: no group (fixed). Image in a real group: video tags along (unchanged; needs metadata, follow-up issue) |
@@ -70,7 +70,7 @@ New file tests/test_dedup_live_pair.py:
 - test_lone_live_photo_pair_gets_no_group (both None, actions/reasons unchanged)
 - test_mov_joins_group_when_still_is_byte_copy
 - test_mov_joins_group_when_still_is_high_near_dup
-- test_two_lone_live_stills_with_low_hint_form_one_group_with_movs (the 4359/4361 shape; assert the duplicate_of target shares the row's group_id)
+- test_two_lone_live_stills_with_low_hint_form_one_group_with_movs (the 0501/0503 shape; assert the duplicate_of target shares the row's group_id)
 - test_lone_live_still_attaches_to_high_member_with_its_mov
 - test_live_still_with_skipped_hint_is_reset_and_ungrouped
 - test_live_still_is_not_a_hint_anchor (X and Y lone both hint the still: one pairs, the other is isolated)

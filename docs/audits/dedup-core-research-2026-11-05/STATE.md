@@ -3,7 +3,7 @@
 Maintained by the working sessions; any session or agent can resume from this file and the notes in
 [`progress/`](progress/README.md), which are newer. New notes go there, one file per pull request.
 Last update: **2026-11-05 23:15** (local). Tracked in git since PR (docs/dedup-state-and-auto-select-prd).
-NEVER write personal paths, hostnames or library folder names into this file — the `*-output.txt` probe outputs that name library folders stay local for that reason.
+NEVER write personal paths, hostnames or library folder names into this file — the `*-output.txt` probe outputs that name library folders stay local for that reason. Camera file names and dated folder stems below are made-up stand-ins for the real ones.
 The research report lives on branch `docs/dedup-core-research`; the session's project memory
 (`memory/project_dedup_core_research_2026_11_05.md`) points here.
 
@@ -115,11 +115,11 @@ far too pessimistic — the NAS link ran well above 11.7 MB/s once Defender/hash
 | match_confidence | — | high 12,777 / **low 1,257** (REVIEW: 860 high, 1,257 low) |
 | phash_quality | — | p1 13.7, p50 51.2; **564 files (1.6 %) gated at Q<16** (331 jpg, 100 png, 65 heic, 43 jpeg, 25 dng); 207 of them were in a June group |
 | class A (eclipse/lights, Q 5.67 / 5.63 / 15.36) | one EXACT/high group | **fixed**: no cross-file group; only sha256-identical copies pair up |
-| class B (torii DNGs, Q≈52.7) | one group | still ONE group of 15 (4 moments 1391/1393/1395/1397, 8 sha256, 2 pHash); cross-moment rows now **REVIEW/low**, byte copies EXACT/high — grouping unchanged by design (T2 split is the report's next tier) |
+| class B (torii DNGs, Q≈52.7) | one group | still ONE group of 15 (4 moments 0301/0303/0305/0307, 8 sha256, 2 pHash); cross-moment rows now **REVIEW/low**, byte copies EXACT/high — grouping unchanged by design (T2 split is the report's next tier) |
 | class C (PNG-only groups) | 619 (92 near-dup) | 568 (46 near-dup); near-dup PNG groups are all `low`; 188 pHash-0 PNG groups still `high` = all single-sha256 byte copies (correct) |
 | decision_log | absent | table + 2 append-only triggers present, 0 rows (fresh scan) |
 
-**Finding to investigate (not caused by the scan): 1,555 JPGs under `<NAS library>\20181212_<undated USB-stick JPEG series>\…`
+**Finding to investigate (not caused by the scan): 1,555 JPGs under `<NAS library>\20000101_<undated USB-stick JPEG series>\…`
 were EXACT in June and are UNDATED now.** They are byte-identical copies (1,535 share a sha256 with ≥2
 rows, 1,538 are grouped), had no shot_date in EITHER run, and June's reason was "exact duplicate of
 $R….jpg" — their June partner was a recycle-bin file. New reason: "no EXIF DateTimeOriginal". Either
@@ -192,8 +192,8 @@ The 556 June deletes are all gone from disk (expected).
    (copies of the measure / watch / exiftool-timing scripts sit next to this file as `main-v5-measure.py`, `main-scan-watch.sh`, `main-exiftool-timing.py`; the measure script covers: §1 phash_quality distribution + per-ext,
    §2 files with Q<16 and whether they were grouped in June, §3 groups/action/confidence before vs after,
    §4 action transitions joined on sha256 + where the 556 June deletes landed, §5 class A/B/C fixtures —
-   eclipse `MVIMG_20200621_160439/160730.jpg` + `IMG_8511.JPG` (old pHash `cccc3333cccc3333`), torii
-   `IMG_1391/1393/1395.DNG`, PNG-only near-dup groups — §6 decision_log table/triggers/rows).
+   eclipse `MVIMG_20000101_120000/120251.jpg` + `IMG_0201.JPG` (old pHash `cccc3333cccc3333`), torii
+   `IMG_0301/0303/0305.DNG`, PNG-only near-dup groups — §6 decision_log table/triggers/rows).
    If the script is gone, rewrite from that list; `phash_quality` and `match_confidence` are columns of
    `migration_manifest` in the v5 file.
 2. Count recycle-bin rows in v5 (the June scan walked the NAS library's recycle bin); decide on an exclusion.
@@ -224,10 +224,10 @@ The 556 June deletes are all gone from disk (expected).
 |---|---|---|
 | groups / grouped rows | 7,953 / 24,804 | 8,337 / 24,690 (more, smaller) |
 | group sizes 2 / 3 / 4 / 10+ | 4,125 / 651 / 2,654 / 56 | 4,615 / 657 / 2,611 / 35 |
-| largest groups | 286, 38, 30, 29, 27 | **30, 26, 21, 19, 18** — the 286-row `20170111_101` JPEG chain (271 REVIEW/low) is now 120 groups (6,5,4,2,2…) + 37 isolated hints; the 38-row HEIC chain → 16 groups |
+| largest groups | 286, 38, 30, 29, 27 | **30, 26, 21, 19, 18** — the 286-row `20000102_001` JPEG chain (271 REVIEW/low) is now 120 groups (6,5,4,2,2…) + 37 isolated hints; the 38-row HEIC chain → 16 groups |
 | EXACT / REVIEW / UNDATED | 11,917 / 2,117 / 2,466 | 11,917 / 2,016 / 2,233 |
 | match_confidence low | 1,257 | 1,774 (REVIEW low 1,162; 497 grouped hint leaves; 108 isolated `hint only (not grouped)` rows, all action "") |
-| torii (IMG_1391/1393/1395/1397) | ONE group of 15 | **four groups (4 / 3 / 4 / …)**, one per moment; byte copies EXACT/high, the H: copy REVIEW/low leaf |
+| torii (IMG_0301/0303/0305/0307) | ONE group of 15 | **four groups (4 / 3 / 4 / …)**, one per moment; byte copies EXACT/high, the H: copy REVIEW/low leaf |
 | PNG-only groups / near-dup | 568 / 46 | 651 / 63 (smaller: 39 of the 63 are a single low pair) |
 | groups whose HIGH rows disagree in shot time (> 2 s, not a tz offset) | 351 | **242** (−31 %); the rest are bursts/timelapses chained by agreeing ≤2 s edges (GoPro series, 30 rows) — same-moment, T2 territory, not "unrelated" |
 | groups whose ANY rows disagree | 557 | 649 — expected: hint leaves (low) are allowed to disagree and are now counted as groups of their own |
@@ -408,7 +408,7 @@ worktree, opus reviews, owner says "yes" per merge; the owner launches the app; 
   11,917 EXACT rows = 9,169 byte copies + **2,748 "format duplicates"** (pHash 0, different sha; heic|heic
   1,974, jpg|jpg 663; 266 pairs differ in dimensions; 407 pairs differ > 20 % in size). On the test set 65 of
   85 format pairs decoded: 50 identical-ish, 6 re-encodes, **9 colour/pixel-different** — and the graded
-  examples are CONSECUTIVE shots (IMG_3788 vs IMG_3789, P1011080 vs P1011083): distinct captures labelled
+  examples are CONSECUTIVE shots (IMG_0401 vs IMG_0402, P0000001 vs P0000004): distinct captures labelled
   EXACT because pHash 0 + shot times within 2 s. Today's rule: `_classify_format_group` dedup.py:597 → EXACT
   at ~:683; gates = mean colour (#462, :707) + dHash vote (#524, :724); no pixel-identity check. Gate sweep
   (same dims AND 32×32 RGB mean-abs-diff ≤ T): T=6 keeps 40/65 EXACT, demotes 8/9 graded + 1/6 re-encodes;
@@ -438,16 +438,16 @@ worktree, opus reviews, owner says "yes" per merge; the owner launches the app; 
   → PR-7 engine picker → M-3/PR-8/PR-9 cloud only if local is not usable. Artifact §4 updated to v2.
 - EXACT gate REVIEW round 1 (2026-11-06 night): NEEDS-FIX, calibration CONFIRMED on the branch's draft decodes
   (|draft − full| MAD ≤ 0.42; 85 pairs all decodable incl. 18 .DNG-named JPEGs; T=6 keeps 60/85, demotes 8/9
-  pixel-different; IMG_0405/0406 passes with per-channel shift 5.72). Fixes requested: F1 dimensions are read
+  pixel-different; IMG_0403/0404 passes with per-channel shift 5.72). Fixes requested: F1 dimensions are read
   before `exif_transpose` while the signature is after → accept rotation-swapped dims; F2 add max per-channel
-  mean shift ≤ 4 (`FORMAT_DUP_MAX_CHANNEL_SHIFT`) — demotes only IMG_0406 on the sample, catches the +10
+  mean shift ≤ 4 (`FORMAT_DUP_MAX_CHANNEL_SHIFT`) — demotes only IMG_0404 on the sample, catches the +10
   single-channel case; F3 confidence from the dHash vote, not hardcoded high; docs → new entry `### Scan
   grouping — EXACT requires pixel identity`. INFO for a follow-up issue: a REVIEW/high row at Hamming 0 is
   still aggressive-delete eligible (`auto_select.py:291`) and still shows the 100 % "exact" badge
   (`review_view.py:85`, `similarityBadge.ts:141`) — the gate relabels without protecting until PRD PR-1/PR-3.
 - **PR #1048 OPEN** 2026-11-06 night (`fix/exact-requires-pixel-identity`: 717286d + a891bfc + news 6605e32).
   Review round 2 APPROVE; calibration on the branch's own decode over all 85 test-set pairs: 59/85 stay
-  EXACT, 9/9 pixel-different demoted (incl. IMG_0405/0406 via the channel-shift gate), the other 17 are
+  EXACT, 9/9 pixel-different demoted (incl. IMG_0403/0404 via the channel-shift gate), the other 17 are
   resized copies + one dimension-changed re-encode, no honest same-size re-encode demoted. Gate = equal or
   90°-swapped dims AND 32×32 MAD ≤ 6 AND max channel shift ≤ 4; confidence from the dHash vote; GROUPING "8";
   docs entry `Scan grouping — EXACT requires pixel identity`. Follow-up #1047 (REVIEW/high at Hamming 0 still
@@ -461,12 +461,12 @@ worktree, opus reviews, owner says "yes" per merge; the owner launches the app; 
   moves (9 pixel-different + 17 resized/dimension-changed), partition unchanged (312 groups).
 - Test set re-scanned under GROUPING 8 (owner, 2026-11-06 20:07). `compare_manifests.py` (new, diffs two
   scans of the same file set) g7 → g8: 1,381/1,381 rows, sha256 unchanged, partition identical (312/312),
-  exactly **26 EXACT/high → REVIEW_DUPLICATE/high "same pHash, pixels differ"** (IMG_3789, P1011083 …), no
+  exactly **26 EXACT/high → REVIEW_DUPLICATE/high "same pHash, pixels differ"** (IMG_0402, P0000004 …), no
   other label change. #1048 behaves as calibrated. GROUPING 7 keepsake: `migration_manifest_testset_g7.sqlite`.
 - NEW OWNER FINDING 2026-11-06 night: groups consisting ONLY of a Live-Photo image + its own video. Measured:
   test set 16/312 groups; **v6 777/8,337 groups (9.3 %)** are exactly {image, video, same stem}, both rows
   action "" "unique"; 1,060 groups mix images and videos. Side artefact: in v6 some pair-only groups carry a
-  HEIC labelled REVIEW_DUPLICATE "near-duplicate of IMG_4359" whose partner sits in ANOTHER pair-only group
+  HEIC labelled REVIEW_DUPLICATE "near-duplicate of IMG_0501" whose partner sits in ANOTHER pair-only group
   (low edge between two multi-member groups is never merged per #1040, but the label still points across).
   Opus planner dispatched: design "a pair-only component is not a group" (keep the MOV-follows-photo link
   outside group membership; GROUPING "9"), with the hint-pass and R-LOCK interplay. Core-task item.
@@ -475,7 +475,7 @@ worktree, opus reviews, owner says "yes" per merge; the owner launches the app; 
   `_pair_pass` — pair clusters attach WHOLE only when a member is already joined, otherwise nobody gets a
   group_id; GROUPING "9". Expected on the test set: 16 pair-only groups → NULL (32 rows), 312 → ≈296 minus
   hint-merges. Contradictions the design surfaced: no "MOV follows photo" behaviour exists (#88 removed it;
-  `scoring.py:423-425` docstring is false — B6 needs its own PR); pairing is filename-only; the IMG_4361
+  `scoring.py:423-425` docstring is false — B6 needs its own PR); pairing is filename-only; the IMG_0503
   cross-group label is the pair-as-high side effect and disappears for free. Scope calls taken by the lead
   without the owner (flag at report): video↔video same stem stays grouped; image↔image same-stem pairs out
   of scope; qa `s11_video_live.py` is edited but NOT run locally (owner's OK needed; CI runs the batch).

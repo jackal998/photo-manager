@@ -68,7 +68,7 @@ SKIP_DIRECTORIES = {
     "@eadir",
 }
 
-# Google Takeout: "IMG_9556(1).HEIC" → base="IMG_9556", number=1
+# Google Takeout: "IMG_0107(1).HEIC" → base="IMG_0107", number=1
 DUPE_RE = re.compile(r"^(.*)\((\d+)\)$")
 
 # Edited-photo suffixes to strip when matching Live Photo pairs
@@ -174,7 +174,7 @@ class MediaFile:
 def parse_media_filename(path: Path) -> MediaFile:
     """Decompose a media filename into its parts.
 
-    Handles Google Takeout duplicate numbering (IMG_9556(1).HEIC)
+    Handles Google Takeout duplicate numbering (IMG_0107(1).HEIC)
     and edited suffixes (-已編輯, -edited, …).
     """
     stem = path.stem

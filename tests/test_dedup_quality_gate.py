@@ -68,11 +68,11 @@ def _class_a_trio(quality_a: float | None, quality_b: float | None, quality_c: f
     Each frame carries its own grey128: three identical signatures would be
     three pixel-identical copies, which GROUPING 13 groups even below the gate."""
     return [
-        _hq("/eclipse/MVIMG_160439.jpg", "sha-1", DEGENERATE_PHASH, quality_a,
+        _hq("/eclipse/MVIMG_120000.jpg", "sha-1", DEGENERATE_PHASH, quality_a,
             mean_color="120,110,100", grey128=GreyBytes(bytes([10]) * 16384)),
-        _hq("/eclipse/MVIMG_160730.jpg", "sha-2", DEGENERATE_PHASH, quality_b,
+        _hq("/eclipse/MVIMG_120251.jpg", "sha-2", DEGENERATE_PHASH, quality_b,
             mean_color="125,112,101", grey128=GreyBytes(bytes([60]) * 16384)),
-        _hq("/lights/IMG_8511.JPG", "sha-3", DEGENERATE_PHASH, quality_c,
+        _hq("/lights/IMG_0201.JPG", "sha-3", DEGENERATE_PHASH, quality_c,
             mean_color="118,108,99", grey128=GreyBytes(bytes([200]) * 16384)),
     ]
 
