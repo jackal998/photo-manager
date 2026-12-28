@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterator, Optional
@@ -22,10 +23,9 @@ from scanner.media import (
 
 _PATH_SEPARATOR_RE = re.compile(r"[\\/]+")
 
-# Windows gives a junction and a volume mounted in a folder this same tag. The module
+# Windows gives a junction and a volume mounted in a folder this tag. The module
 # ``stat`` names it on Windows only.
 _IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003
-_WHOLE_VOLUME_RE = re.compile(r"\\Volume\{[^\\{}]+\}\\?$", re.IGNORECASE)
 
 
 def _path_segments(path: "Path | str") -> list[str]:
@@ -122,7 +122,6 @@ def scan_sources(
     recursive_map: dict[str, bool] | None = None,
     progress_callback: Callable[[], None] | None = None,
     cancel_check: Callable[[], bool] | None = None,
-    junction_callback: Callable[[Path, str], None] | None = None,
 ) -> list[FileRecord]:
     """Walk each source directory and return all discovered FileRecords.
 
@@ -146,9 +145,6 @@ def scan_sources(
             QThread polling its own ``isInterruptionRequested``) stop
             a long NAS walk within one file-tick instead of waiting
             for ``rglob`` to exhaust. See #491.
-        junction_callback: Optional hook, called with every junction that the
-            walk leaves out and the folder it leads to ("" when that cannot be
-            read), so that the caller can tell the user.
     """
     records: list[FileRecord] = []
     for label, root in sources.items():
@@ -160,7 +156,6 @@ def scan_sources(
         records.extend(_scan_dir(
             root, label, limit=limit, recursive=recursive,
             progress_callback=progress_callback, cancel_check=cancel_check,
-            junction_callback=junction_callback,
         ))
     return records
 
@@ -170,8 +165,8 @@ def _traverses_symlink(path: Path, root: Path) -> bool:
 
     Without this guard, the scanner would pull files reached via symlinks into
     the manifest, and the recycle-bin step would later route them out of the
-    configured source root via send2trash. A junction is no symlink for Python;
-    ``_iter_tree`` never enters one.
+    configured source root via send2trash. A junction is no symlink for Python:
+    ``_iter_tree`` enters it.
     """
     current = path
     while current != root and current != current.parent:
@@ -181,29 +176,67 @@ def _traverses_symlink(path: Path, root: Path) -> bool:
     return False
 
 
-def _link_target(entry: os.DirEntry) -> str | None:
-    """Where the folder ``entry`` leads when it is a junction or a mounted volume,
-    "" when that cannot be read, None for every other folder.
+def _is_junction(entry: os.DirEntry) -> bool:
+    """Whether the folder ``entry`` is a junction, or a volume mounted in a folder.
 
-    Only the tag decides. OneDrive folders and deduplicated files are reparse points
-    too, and they hold their own files. On Windows the tag comes with the directory
-    listing, so this asks the disk nothing more; only the target has to be read.
+    Only the tag tells: OneDrive folders are reparse points too, and hold their own
+    files. On Windows it comes with the directory listing and costs nothing.
     """
     tag = getattr(entry.stat(follow_symlinks=False), "st_reparse_tag", 0)
-    if tag != _IO_REPARSE_TAG_MOUNT_POINT:
-        return None
+    return tag == _IO_REPARSE_TAG_MOUNT_POINT
+
+
+def _is_new_place(junction: Path, root: Path, entered: set[object]) -> bool:
+    """Whether the walk of ``root`` has to enter ``junction``; if so it is noted in ``entered``.
+
+    Not when it leads to a folder that holds the junction itself, which is a way back
+    up, and not when the walk was in the same folder by another junction.
+    """
+    if has_skip_directory_ancestor(junction / "file", root):
+        return False  # no file there is listed, and another junction may lead there too
+    places: set[object] = set()
     try:
-        return os.readlink(entry.path)
+        real, above = (os.path.normcase(os.path.realpath(p)) for p in (junction, junction.parent))
+        if os.path.join(above, "").startswith(os.path.join(real, "")):
+            return False
+        places.add(real)
+        is_known = real != os.path.normcase(os.path.join(above, junction.name))
     except OSError:
-        return ""
+        is_known = False
+    if not is_known:
+        # Another PC does not say where a junction in its shared folder leads, and a mounted
+        # volume may have no other name. What the folder is tells that the walk was there.
+        try:
+            info = os.stat(junction)
+            places.add((info.st_dev, info.st_ino or junction.name, info.st_ctime_ns, info.st_mtime_ns))
+        except OSError:
+            places.add(junction.name)
+    if entered & places:
+        return False
+    try:
+        with os.scandir(junction):
+            entered |= places
+    except OSError:
+        pass  # nobody may open it (Windows has such ones), so the walk was not there
+    return True
 
 
-def _iter_tree(
-    root: Path,
-    recursive: bool,
-    junction_callback: Callable[[Path, str], None] | None = None,
-    volumes: set[str] | None = None,
-) -> Iterator[Path]:
+def _iter_tree(root: Path, recursive: bool) -> Iterator[Path]:
+    """Yield every entry under ``root``, see :func:`_iter_folder`, also through junctions.
+
+    Junctions come after all ordinary folders, so of a file with two names the real one
+    is found first, and :mod:`scanner.repeats` keeps that one.
+    """
+    junctions: deque[Path] = deque()
+    yield from _iter_folder(root, recursive, junctions)
+    entered: set[object] = set()
+    while junctions:
+        junction = junctions.popleft()
+        if _is_new_place(junction, root, entered):
+            yield from _iter_folder(junction, True, junctions)
+
+
+def _iter_folder(root: Path, recursive: bool, junctions: deque[Path]) -> Iterator[Path]:
     """Yield every entry under ``root`` (files and dirs), skip-on-error.
 
     #509 — replaces the bare ``root.rglob("*")`` / ``root.glob("*")``
@@ -226,20 +259,12 @@ def _iter_tree(
     per-path guards (Win32-unsafe warning, symlink/skip-dir/extension
     filters) run unchanged.
 
-    A junction inside ``root`` is not entered: it leads to a folder with a name
-    of its own, so its files would be found under two names, and one to a parent
-    folder has no end. A volume mounted in a folder is entered, because that may
-    be the only way to its files, but each volume once: it can be mounted inside
-    itself. ``root`` itself may be a junction; the user chose it.
-
     Args:
         root: Directory to walk.
         recursive: When ``True`` descend into subdirectories; when
             ``False`` yield only the immediate entries of ``root``.
-        junction_callback: See :func:`scan_sources`.
-        volumes: The mounted volumes that this walk has entered.
+        junctions: Gets the junctions found on the way; they are not entered here.
     """
-    volumes = set() if volumes is None else volumes
     try:
         with os.scandir(root) as it:
             entries = list(it)
@@ -259,7 +284,7 @@ def _iter_tree(
             continue
         try:
             is_dir = entry.is_dir(follow_symlinks=False)
-            target = _link_target(entry) if is_dir else None
+            is_junction = is_dir and _is_junction(entry)
         except OSError as exc:
             # Inaccessible reparse point (broken junction/symlink) —
             # the exact WinError 1920 case from #509. Log once, skip.
@@ -268,18 +293,12 @@ def _iter_tree(
                 f"{exc!r}"
             )
             continue
-        if target is not None:
-            if not _WHOLE_VOLUME_RE.search(target):
-                if junction_callback is not None:
-                    junction_callback(path, target.removeprefix("\\\\?\\"))
-                continue
-            if target in volumes:
-                continue
-            volumes.add(target)
-        if is_dir:
+        if is_junction:
+            junctions.append(path)
+        elif is_dir:
             subdirs.append(path)
     for subdir in subdirs:
-        yield from _iter_tree(subdir, True, junction_callback, volumes)
+        yield from _iter_folder(subdir, True, junctions)
 
 
 def _scan_dir(
@@ -289,7 +308,6 @@ def _scan_dir(
     recursive: bool = True,
     progress_callback: Callable[[], None] | None = None,
     cancel_check: Callable[[], bool] | None = None,
-    junction_callback: Callable[[Path, str], None] | None = None,
 ) -> list[FileRecord]:
     """Walk root and return FileRecords with Live Photo pairs resolved.
 
@@ -301,7 +319,6 @@ def _scan_dir(
             ``False`` scan only the immediate files in ``root``.
         cancel_check: See :func:`scan_sources`. Polled at the top of the
             per-file loop so a cancel lands within one ``rglob`` tick.
-        junction_callback: See :func:`scan_sources`.
     """
     # Collect all media files grouped by directory for efficient pairing.
     # Keys are str(parent), not Path. On Windows pathlib equality is
@@ -311,7 +328,7 @@ def _scan_dir(
     by_dir: dict[str, list[Path]] = {}
     total = 0
     warned_unsafe: set[str] = set()
-    for path in _iter_tree(root, recursive, junction_callback):
+    for path in _iter_tree(root, recursive=recursive):
         # #491 — cooperative cancel. Polled here (before any per-path
         # work) so the next ``rglob`` tick after a UI-side
         # ``requestInterruption`` breaks out with the partial result

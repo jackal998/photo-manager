@@ -1,8 +1,8 @@
 """One file on the disk, one row in the list.
 
 A file can be reached twice: two sources overlap, one source is written once as a
-mapped drive and once as its network path, or a source is a junction to another
-one. Listed twice it would be its own exact copy, and one of the two rows would
+mapped drive and once as its network path, or a folder holds a junction to another
+folder. Listed twice it would be its own exact copy, and one of the two rows would
 be marked for delete: the only file there is.
 
 Paths cannot settle this. Only the system knows which file a path leads to, and the

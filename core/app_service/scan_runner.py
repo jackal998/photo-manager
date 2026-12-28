@@ -14,7 +14,7 @@ import queue
 import time
 from collections import deque
 from collections.abc import Callable, Collection
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from loguru import logger
@@ -541,30 +541,6 @@ def _report_grey_failures(bus: ScanProgressBus, count: int, what: str) -> None:
         )
 
 
-def _report_junctions(bus: ScanProgressBus, junctions: dict[str, str], config: ScanConfig) -> None:
-    """Name the linked folders the walk did not enter, so that no photo is missing unsaid.
-
-    One that leads into a source is not named: its photos are found there."""
-    sources = [
-        str(root) for label, root in config.sources.items()
-        if config.recursive_map.get(label, True)
-    ]
-    outside = [
-        (link, target) for link, target in junctions.items()
-        if not any(PureWindowsPath(target).is_relative_to(root) for root in sources)
-    ]
-    if not outside:
-        return
-    bus.log(
-        f"  {len(outside):,} folder(s) are only links to a folder elsewhere, and were not"
-        " opened. To see the photos there, scan that folder too:"
-    )
-    for link, target in outside[:10]:
-        bus.log(f"    {link} → {target or '(cannot be read)'}")
-    if len(outside) > 10:
-        bus.log(f"    … and {len(outside) - 10:,} more")
-
-
 # ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
@@ -677,7 +653,6 @@ def _run_pipeline(
     walk_tracker = _StageTracker(STAGE_WALK)
     walk_files_seen = 0
     walk_counter_lock = threading.Lock()
-    junctions: dict[str, str] = {}  # what the walk did not enter, and where it leads
     _emit_stage(bus, walk_tracker, 0, 0, force=True)
 
     def _on_walk_file_seen() -> None:
@@ -702,7 +677,6 @@ def _run_pipeline(
             recursive_map={label: config.recursive_map.get(label, True)},
             progress_callback=_on_walk_file_seen,
             cancel_check=cancel_token,
-            junction_callback=lambda link, target: junctions.update({str(link): target}),
         )
         bus.log(f"  → {len(partial):,} files")
         return label, partial
@@ -738,7 +712,6 @@ def _run_pipeline(
         bus.failed("Scan cancelled.")
         return
 
-    _report_junctions(bus, junctions, config)
     if not records:
         bus.log("Done. No media files found — nothing to scan.")
         bus.completed_empty()

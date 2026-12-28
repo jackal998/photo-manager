@@ -136,51 +136,6 @@ class TestRunPipelineHappyPath:
         assert names.index("SCORE") < names.index("SIMILARITY") < names.index("WRITE")
 
 
-class TestLinkedFolders:
-    """The walk does not enter a junction, so photos that only a junction leads to are not
-    in the list. The user must be able to see that."""
-
-    @staticmethod
-    def _log(tmp_path, monkeypatch, leads_to: dict[str, str], recursive: bool = True) -> list[str]:
-        import scanner.walker
-        from core.app_service.cancel_token import _CancelToken
-        from core.app_service.dtos import ScanConfig
-        from core.app_service.scan_runner import run_pipeline
-
-        src = tmp_path / "src"
-        for name in leads_to:
-            (src / name).mkdir(parents=True)
-        # Only the answer of Windows is made up: which folders are junctions, and to where.
-        monkeypatch.setattr(scanner.walker, "_link_target", lambda entry: leads_to.get(entry.name))
-        bus = _SpyBus()
-        run_pipeline(
-            ScanConfig(
-                sources={"src": src, "other": tmp_path}, output_path=tmp_path / "m.sqlite",
-                recursive_map={"src": True, "other": recursive}, workers=1, exif_workers=1, hash_pool="thread",
-            ),
-            _CancelToken(), bus,
-        )
-        assert bus.empty_calls == 1, "a scan that finds nothing must say this too"
-        return [line for line in bus.logs if " → " in line and "files" not in line]
-
-    def test_a_linked_folder_that_is_not_scanned_is_named(self, tmp_path, monkeypatch):
-        lines = self._log(
-            tmp_path, monkeypatch, {"away": "D:\\Photos", "locked": ""}, recursive=False,
-        )
-        assert sorted(lines) == [
-            f"    {tmp_path / 'src' / 'away'} → D:\\Photos",
-            f"    {tmp_path / 'src' / 'locked'} → (cannot be read)",
-        ]
-
-    def test_a_linked_folder_that_is_scanned_anyway_is_not_named(self, tmp_path, monkeypatch):
-        """A folder of a programmer holds thousands of them, and nothing is missing."""
-        assert self._log(tmp_path, monkeypatch, {"again": str(tmp_path / "2020")}) == []
-
-    def test_a_source_without_its_subfolders_does_not_count(self, tmp_path, monkeypatch):
-        lines = self._log(tmp_path, monkeypatch, {"again": str(tmp_path / "2020")}, recursive=False)
-        assert lines == [f"    {tmp_path / 'src' / 'again'} → {tmp_path / '2020'}"]
-
-
 class TestRunPipelinePreCancel:
     def test_pre_cancel_skips_manifest_write(self, tmp_path, monkeypatch):
         """When cancel_token is set before run_pipeline() is called, the
@@ -739,12 +694,12 @@ class TestAutoSelectPipeline:
         from core.services.auto_select_rules import DEFAULT_RULES
 
         src = tmp_path / "src"
-        src.mkdir()
-        Image.new("RGB", (64, 64), (100, 150, 200)).save(src / "a.jpg", "JPEG")
+        (src / "2020").mkdir(parents=True)
+        Image.new("RGB", (64, 64), (100, 150, 200)).save(src / "2020" / "a.jpg", "JPEG")
         out = tmp_path / "manifest.sqlite"
-        _winapi.CreateJunction(str(src), str(tmp_path / "again"))
+        _winapi.CreateJunction(str(src / "2020"), str(src / "again"))
         config = self._aggressive_config(src, out, DEFAULT_RULES)
-        config = replace(config, sources={**config.sources, "again": tmp_path / "again"})
+        config = replace(config, recursive_map=dict.fromkeys(config.sources, True))
         run_pipeline(config, _CancelToken(), _SpyBus())
         with contextlib.closing(sqlite3.connect(out)) as db:
             rows = db.execute("SELECT source_path, COALESCE(user_decision, '') FROM migration_manifest").fetchall()

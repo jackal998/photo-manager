@@ -444,7 +444,7 @@ class TestPipelineParallelWalk:
         # the worker concatenates partials in source-iteration order.
         def fake_scan_sources(
             sources, limit=None, recursive_map=None,
-            progress_callback=None, cancel_check=None, junction_callback=None,
+            progress_callback=None, cancel_check=None,
         ):
             (label,) = sources.keys()
             (root,) = sources.values()

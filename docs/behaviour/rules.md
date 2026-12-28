@@ -300,11 +300,11 @@ code decides it, and which test or scenario pins it.
 - **Pins:** `tests/test_auto_select.py::TestReducedCopyCandidates::test_not_worth_a_look`, `tests/test_small_copy.py::TestAnotherPictureStays::test_one_changed_digit`, `tests/test_small_copy.py::TestCannotTell::test_a_screenshot_or_a_scan_is_not_judged`, `tests/test_scan_runner.py::TestAutoSelectPipeline::test_a_smaller_undated_copy_is_named_and_stays`, `qa/web/scenarios/s57_scan_auto_select_aggressive.py`
 - **Status:** pinned
 
-### R-SCAN-24 — The scan does not enter a junction, and says which folder it left out
+### R-SCAN-24 — The scan enters junctions and mounted volumes, and never goes round
 
-- **Rule:** A junction below a source is not entered, so no file is found under a second name through it and the walk always ends. The scan log names it and where it leads, unless that place is in a source that is scanned with its subfolders. A source that is itself a junction is scanned. OneDrive folders, deduplicated files and volumes mounted in a folder are scanned; each mounted volume is entered once for each source.
-- **Owning code:** `scanner/walker.py::_link_target`, `scanner/walker.py::_iter_tree`, `core/app_service/scan_runner.py::_report_junctions`
-- **Pins:** `tests/test_walker.py::TestWhatAFolderIsDecidesByItsTag::test_only_a_junction_is_left_out_and_it_is_told`, `tests/test_walker.py::TestWhatAFolderIsDecidesByItsTag::test_a_volume_mounted_in_a_folder_of_its_own_ends`, `tests/test_walker.py::TestJunctionsOnWindows::test_a_junction_beside_its_target`, `tests/test_walker.py::TestJunctionsOnWindows::test_a_junction_to_a_parent`, `tests/test_walker.py::TestJunctionsOnWindows::test_a_chosen_source_that_is_a_junction_is_scanned`, `tests/test_scan_runner.py::TestLinkedFolders::test_a_linked_folder_that_is_not_scanned_is_named`
+- **Rule:** A junction or a mounted volume below a source is entered, so no photo that only it leads to is missing. It is not entered when it leads to a folder that holds it, or when the walk of this source was in that folder through another one; a way below a recycle bin or system folder, or one that nobody may open, does not count. When Windows cannot tell where it leads, the folder itself is recognised and entered once. Ordinary folders come first, so within a source the row of a file carries its real name.
+- **Owning code:** `scanner/walker.py::_iter_tree`, `scanner/walker.py::_is_new_place`, `scanner/walker.py::_is_junction`
+- **Pins:** `tests/test_walker.py::TestJunctions::test_what_is_listed`, `tests/test_walker.py::TestJunctions::test_the_walk_ends_when_nobody_tells_where_a_junction_leads`, `tests/test_walker.py::TestJunctions::test_the_way_through_a_recycle_bin_does_not_count`, `tests/test_walker.py::TestJunctionsOnWindows::test_a_junction_beside_its_target`, `tests/test_walker.py::TestJunctionsOnWindows::test_a_junction_to_a_folder_outside`, `tests/test_walker.py::TestJunctionsOnWindows::test_a_junction_to_a_parent`, `tests/test_walker.py::TestJunctionsOnWindows::test_a_chosen_source_that_is_a_junction`
 - **Status:** pinned
 
 ## SORT
