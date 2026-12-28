@@ -252,6 +252,25 @@ def _execute_with_a_photo_in_use(page, folder: Path, db_path: str) -> None:
     expect(kept).to_contain_text("A photo of this Live Photo stays")
 
 
+# The words after the path that do not fit on one line. Only a browser breaks lines.
+_CUT_WORDS = """line => {
+  const text = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+  const cut = [];
+  let isReason = false;
+  while (text.nextNode()) {
+    for (const word of text.currentNode.data.matchAll(/\\S+/g)) {
+      const range = document.createRange();
+      range.setStart(text.currentNode, word.index);
+      range.setEnd(text.currentNode, word.index + word[0].length);
+      const tops = new Set([...range.getClientRects()].map((box) => Math.round(box.top)));
+      if (isReason && tops.size > 1) cut.push(word[0]);
+      isReason ||= word[0] === "—";
+    }
+  }
+  return cut;
+}"""
+
+
 def _execute_leaves_the_last_clip(page, folder: Path, db_path: str) -> None:
     """Step 7, on group 4."""
     page.keyboard.press("Escape")
@@ -266,6 +285,10 @@ def _execute_leaves_the_last_clip(page, folder: Path, db_path: str) -> None:
     expect(kept).to_have_count(1)
     expect(kept).to_contain_text("d1.mov")
     expect(kept).to_contain_text("A photo of this Live Photo stays")
+    cut = kept.evaluate(_CUT_WORDS)
+    print(f"probe_status: s85 words of the reason that go over two lines = {cut}")
+    assert cut == [], "only a long path may break inside a word"
+    assert kept.evaluate("line => line.scrollWidth <= line.clientWidth"), "the path runs out of the box"
     expect(page.get_by_test_id(EXECUTE_RESULT_FAILED)).to_have_count(0)
 
 

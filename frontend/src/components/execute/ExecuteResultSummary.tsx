@@ -120,7 +120,7 @@ export function ExecuteResultSummary({
           </p>
           <ul className="mt-1 list-disc pl-5 text-[13px] leading-[1.5]">
             {missing.map((path) => (
-              <li key={path} className="break-all">
+              <li key={path} className="[overflow-wrap:anywhere]">
                 {path}
               </li>
             ))}
@@ -140,7 +140,7 @@ export function ExecuteResultSummary({
           </p>
           <ul className="mt-1 list-disc pl-5 text-danger-warm">
             {notDeleted.map(([path, reason]) => (
-              <li key={path} className="break-all">
+              <li key={path} className="[overflow-wrap:anywhere]">
                 {path} — {reasonText(reason, t)}
               </li>
             ))}
@@ -157,7 +157,7 @@ export function ExecuteResultSummary({
           </p>
           <ul className="mt-1 list-disc pl-5 text-[13px] leading-[1.5]">
             {kept.map(([path, reason]) => (
-              <li key={path} className="break-all">
+              <li key={path} className="[overflow-wrap:anywhere]">
                 {path} — {reasonText(reason, t)}
               </li>
             ))}
