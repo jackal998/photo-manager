@@ -145,14 +145,15 @@ class RemoveResult(BaseModel):
     """Response for POST /api/remove."""
 
     removed: int
-    groups: list[Any]
+    # None: the list could not be read again.
+    groups: list[Any] | None
 
 
 class RestoreResult(BaseModel):
     """Response for POST /api/restore."""
 
     restored: int
-    groups: list[Any]
+    groups: list[Any] | None
 
 
 class PruneResult(BaseModel):
@@ -160,7 +161,7 @@ class PruneResult(BaseModel):
 
     pruned: list[str]
     locked_skipped: list[str]
-    groups: list[Any]
+    groups: list[Any] | None
 
 
 class PruneCandidatesRequest(BaseModel):

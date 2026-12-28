@@ -405,7 +405,7 @@ class _Clearing:
         self._files: dict[str, Pair] = {}
         self._going: dict[str, Pair] = {}
         self._bins: dict[str, DriveBin] = {}
-        self._gone: list[str] = []
+        self._gone: set[str] = set()
         self._reasons: dict[str, str] = {}
         self._ids: dict[str, int] = {}
         self._clips: dict[tuple, list[str]] = defaultdict(list)
@@ -494,7 +494,7 @@ class _Clearing:
             should_stop=self._progress.stop.is_set,
             stays={path: (self._going[path].stays.file_path, self._going[path].why) for path in batch},
         )
-        for path in set(result["missing"]) - set(self._gone):  # a damaged list can name one twice
+        for path in set(result["missing"]) - self._gone:  # a damaged list can name one twice
             self._note(path, _not_there(path, ALREADY_GONE))
         known = {
             service.ROW_LOCKED_AFTER_GATE: DECIDED,
@@ -541,15 +541,17 @@ class _Clearing:
         return reason
 
     def _note(self, path: str, reason: str | None) -> None:
-        """Why ``path`` stays, and its clips with it."""
+        """Why ``path`` stays, and its clips with it. A clip can be gone when its photo is
+        found missing: then it does not stay."""
         if reason is not None:
             for one in self._with_clips(path):
-                self._reasons.setdefault(one, reason)
+                if one not in self._gone:
+                    self._reasons.setdefault(one, reason)
 
     def _after(self, path: str, is_deleted: bool) -> None:
         self._progress.done += 1
         if is_deleted:
-            self._gone.append(path)
+            self._gone.add(path)
             self._progress.bytes += _size(self._going[path].copy)
 
     def _states(self, ids: Collection[int] = ()) -> dict[str, tuple]:

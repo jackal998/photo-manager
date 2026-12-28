@@ -627,7 +627,8 @@ def remove_from_review(
             the disk now (R-REVIEW-7). A locked one is refused like the others.
 
     Returns:
-        Dict with keys: removed (without the files of ``unmark``), groups.
+        Dict with keys: removed (without the files of ``unmark``), groups (None when the
+        list could not be read again).
     """
     _require_manifest(manifest_path)
     repo = ManifestRepository()
@@ -656,7 +657,7 @@ def remove_from_review(
         groups = review["groups"]
     except Exception as exc:
         logger.warning("Failed to reload groups after remove: {}", exc)
-        groups = []
+        groups = None  # as in execute_decisions
 
     return {"removed": written, "groups": groups}
 
@@ -731,7 +732,7 @@ def restore_to_review(
         groups = load_review(manifest_path)["groups"]
     except Exception as exc:
         logger.warning("Failed to reload groups after restore: {}", exc)
-        groups = []
+        groups = None  # as in execute_decisions
 
     return {"restored": restored, "groups": groups}
 
@@ -910,7 +911,7 @@ def prune_singletons(
         groups = review["groups"]
     except Exception as exc:
         logger.warning("Failed to reload groups after prune: {}", exc)
-        groups = []
+        groups = None  # as in execute_decisions
 
     # locked_skipped is always empty since #983: a locked singleton in scope is
     # either refused (409) or pruned and unlocked. Kept so PruneResult's shape

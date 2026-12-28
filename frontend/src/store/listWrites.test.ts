@@ -450,6 +450,26 @@ describe("Execute", () => {
   });
 });
 
+describe("Skip now", () => {
+  it("does not empty the page when the server could not read the list again", async () => {
+    await open();
+    const { answer: usual } = SavedList.prototype;
+    vi.spyOn(SavedList.prototype, "answer").mockImplementation(function (this: SavedList, route, body) {
+      const said = usual.call(this, route, body) as object;
+      return route === "/api/remove" ? { ...said, groups: null } : said;
+    });
+    const before = shown();
+    void store().removeFromList(["/dup1"]);
+    await settle();
+    await answer();
+    await step("refused"); // the read after it
+    expect(store().manifest.error).toContain("list_not_loaded");
+    expect(shown()).toBe(before);
+    await answerAll(); // it is read once more
+    expect(shown()).toBe(read(saved().view()));
+  });
+});
+
 describe("Keep best on a group whose best copy is locked and marked for delete", () => {
   const openIt = async () => {
     const marked = { decision: "delete", locked: true } as const;

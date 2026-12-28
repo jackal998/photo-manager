@@ -11,6 +11,7 @@ import sqlite3
 import threading
 import time
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -27,6 +28,7 @@ from core.services.auto_select import SMALLER_COPY_REASON, copies_of_kept
 from infrastructure import copies_facts, delete_service, deleted_places
 from infrastructure.copies_facts import SAME_FILE, SAME_PHOTO, SMALLER, Copy
 from infrastructure.deleted_places import AWAY, BIN, GONE, NAS_BIN, DriveBin, bin_used, drive_bin
+from infrastructure.manifest_repository import DeleteSession
 from scanner.dedup import ManifestRow
 from scanner.manifest import write_manifest
 from tests.test_jpeg_live_identity import CID, _apple_note, _cid_entry
@@ -715,6 +717,19 @@ def test_what_went_before_an_error_is_written_down(make, monkeypatch):
         shelf.clear(look=look)
     last = cleaning.overview(shelf.list)["last"]
     assert (last["files"], last["bytes"]) == (1, 50)
+
+
+def test_the_numbers_add_up_when_a_clip_goes_after_its_photo_is_gone_already(make, monkeypatch):
+    """The list did not take the photo, so the clearing stopped. Then the user goes on."""
+    shelf = make(LIVE)
+    with monkeypatch.context() as patch:
+        patch.setattr(DeleteSession, "record_deleted", Mock(side_effect=sqlite3.OperationalError("full")))
+        with pytest.raises(sqlite3.OperationalError):
+            shelf.clear()
+    assert shelf.on_disk() == {"one/live.jpg", "one/live.mov", "two/live.mov"}
+    last = shelf.clear()
+    assert shelf.on_disk() == {"one/live.jpg", "one/live.mov"}
+    assert (last["files"], last["left"]) == (1, {"already_gone": 1})
 
 
 def test_after_an_error_each_file_that_stays_has_its_own_reason(make, monkeypatch, bin_folder):

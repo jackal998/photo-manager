@@ -350,7 +350,8 @@ export interface RemoveRequest {
 
 export interface RemoveResult {
   removed: number;
-  groups: Group[];
+  /** null: the list could not be read again. */
+  groups: Group[] | null;
 }
 
 // POST /api/restore (#909 — the Undo of an immediate Skip)
@@ -371,7 +372,7 @@ export interface RestoreRequest {
 
 export interface RestoreResult {
   restored: number;
-  groups: Group[];
+  groups: Group[] | null;
 }
 
 // POST /api/prune
@@ -398,7 +399,7 @@ export interface PruneRequest {
 export interface PruneResult {
   pruned: string[];
   locked_skipped: string[];
-  groups: Group[];
+  groups: Group[] | null;
 }
 
 // POST /api/prune/candidates (#686)

@@ -524,7 +524,7 @@ web:
     files_after_all: "{n} 個檔案的變更其實已經儲存。"
     group_after_all: "群組 {g} 其實已經儲存。"
     undo_after_all: "這次復原其實已經儲存。"
-    list_not_read: "執行已經結束，但沒辦法重新讀取清單。已刪除的檔案已經從這裡拿掉。請重新開啟清單，就會看到最新的內容。"
+    list_not_read: "執行已經結束，但沒辦法重新讀取清單。請重新開啟清單，就會看到最新的內容。"
     marks_not_saved: "有一項變更無法儲存，所以沒有刪除任何檔案。請查看清單後再試一次。"
     reveal_failed: "無法開啟檔案總管。"
     already_running: "已有動作正在執行中 — 請等待它完成。"

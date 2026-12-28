@@ -161,7 +161,7 @@ export function ExecuteResultSummary({
               </li>
             ))}
           </ul>
-          {isStopped && (
+          {isStopped && !failed.some(([, reason]) => reason === "stopped_in_doubt") && (
             <p className="mt-1 text-[13px] leading-[1.5]">
               {t(
                 "web.execute_dialog.gone_stopped",
