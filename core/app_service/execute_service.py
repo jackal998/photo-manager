@@ -21,8 +21,9 @@ from __future__ import annotations
 import os
 import shutil
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from typing import Any
 
 from loguru import logger
@@ -50,6 +51,7 @@ ROW_DECISION_CHANGED = "unmarked_meanwhile"
 ROW_NOT_RECORDED = "not_recorded"
 ROW_OUTSIDE_ROOTS = "outside_allowed_roots"
 ROW_SKIP_NOT_SAVED = "skip_not_saved"
+ROW_STOPPED_HERE = "stopped_in_doubt"
 
 # People read the files of what was deleted, which have no page to give them the words.
 _IN_THE_LOG = {
@@ -318,7 +320,9 @@ def execute_decisions(
 
     Returns:
         Dict with keys: success_paths, failed, ignored, missing, log_path,
-        groups, db_write_failed.
+        groups, db_write_failed, error. ``error`` is the exception that ended the deletes
+        early, or None. The first file that was not done has ``ROW_STOPPED_HERE`` in
+        ``failed`` then, and those after it are in no list.
 
     Raises:
         FileNotFoundError: If manifest_path does not exist.
@@ -387,6 +391,8 @@ def execute_decisions(
     failed: dict[str, str] = dict(refused)  # path -> reason, seeded with refused rows
     missing: dict[str, None] = {}
     db_write_failed: list[str] = []
+    log_reason: dict[str, str] = {}  # path -> what the log says, when that is no code
+    stopped_by: Exception | None = None
     # R-REVIEW-7: a clip goes after the photos of its Live Photo, and only with them.
     clips = ClipsOfExecute(manifest_path, [*safe_delete_paths, *failed])
     order = clips.after_their_photos(safe_delete_paths)
@@ -403,7 +409,24 @@ def execute_decisions(
             if after_each is not None:
                 after_each(path, is_deleted)
 
+    @contextmanager
+    def stopping_at_an_error() -> Iterator[None]:
+        """Nothing more is deleted after an error, for nobody knows then what the next file
+        call would do. What went already is still written down below."""
+        nonlocal stopped_by
+        try:
+            yield
+        except Exception as error:
+            logger.exception("Execute stopped deleting: {}", error)
+            stopped_by = error
+            done = {*success_paths, *failed, *missing}
+            path = next((path for path in order if path not in done), None)
+            if path is not None:
+                failed[path] = ROW_STOPPED_HERE
+                log_reason[path] = f"stopped: {error}"
+
     with (
+        stopping_at_an_error(),
         repo.delete_session(manifest_path, verb="execute_delete") as session,
         DeletedFiles(manifest_path, order, stays) as record,
     ):
@@ -460,7 +483,6 @@ def execute_decisions(
 
     # --- Batch ignore ---------------------------------------------------
     ignored: list[str] = []
-    skip_error: dict[str, str] = {}  # path -> what the log says
     if safe_ignore_paths:
         try:
             _transition_outcome(
@@ -475,14 +497,14 @@ def execute_decisions(
             locked = set(exc.locked_paths) if isinstance(exc, LockedRowsError) else set()
             for path in safe_ignore_paths:
                 failed[path] = ROW_LOCKED_AFTER_GATE if path in locked else ROW_SKIP_NOT_SAVED
-                skip_error[path] = f"outcome write failed: {exc}"
+                log_reason[path] = f"outcome write failed: {exc}"
 
     # --- Audit CSV ------------------------------------------------------
     # FIX 5: db_write_failed rows count as success=True (file deleted) with
     # a Reason indicating the DB write failed, so the audit trail is accurate.
     audit_rows: list[tuple[int, str, bool, str]] = (
         [(0, p, True, "") for p in success_paths]
-        + [(0, p, False, skip_error.get(p) or _IN_THE_LOG.get(r, r)) for p, r in failed.items()]
+        + [(0, p, False, log_reason.get(p) or _IN_THE_LOG.get(r, r)) for p, r in failed.items()]
         + [(0, p, True, "outcome write failed") for p in db_write_failed]
     )
     log_path: str | None = None
@@ -508,6 +530,7 @@ def execute_decisions(
         "log_path": log_path,
         "groups": groups,
         "db_write_failed": db_write_failed,
+        "error": stopped_by,
     }
 
 

@@ -490,6 +490,8 @@ class _Clearing:
             should_stop=self._progress.stop.is_set,
             stays={path: (self._going[path].stays.file_path, self._going[path].why) for path in batch},
         )
+        if result["error"] is not None:  # nor may the next batch go
+            raise result["error"]
         for path in set(result["missing"]) - set(self._gone):  # a damaged list can name one twice
             self._note(path, _not_there(path, ALREADY_GONE))
         known = {

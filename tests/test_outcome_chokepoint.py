@@ -24,6 +24,7 @@ from core.app_service.execute_service import (
     restore_to_review,
 )
 from infrastructure.manifest_repository import (
+    DeleteSession,
     ManifestRepository,
     ManifestTxn,
     _open_txn_paths,
@@ -635,3 +636,73 @@ class TestExecuteRowRecheck:
         assert str(row_a) in result["success_paths"]
         assert not row_a.exists()
         assert _read_row(manifest, str(row_a))[:3] == ("deleted", 1, 0)
+
+
+# ---------------------------------------------------------------------------
+# #1027: an error in the middle of the deletes. Nothing more goes, and what went is
+# still written down.
+# ---------------------------------------------------------------------------
+
+
+class TestExecuteErrorInTheMiddle:
+    @pytest.mark.parametrize("fails", ["the re-check read", "the file call"])
+    def test_the_rest_stays_and_the_csv_names_what_went(
+        self, tmp_path, recycle_step, monkeypatch, fails
+    ):
+        names = ["a.jpg", "b.jpg", "c.jpg", "skip.jpg", "keep.jpg"]
+        a, b, c, skip, keep = (str(_touch(tmp_path, name)) for name in names)
+        marks = {a: "delete", b: "delete", c: "delete", skip: "ignore", keep: ""}
+        manifest = _make_manifest(tmp_path, [
+            {"source_path": path, "group_id": "g1", "outcome": "",
+             "user_decision": mark, "file_size_bytes": 64}
+            for path, mark in marks.items()
+        ])
+        real_states = DeleteSession.row_states
+
+        def _states(session, path):
+            if path == b and fails == "the re-check read":
+                raise sqlite3.OperationalError("disk I/O error")
+            return real_states(session, path)
+
+        def _before(path):
+            if path == b:
+                raise RuntimeError("disk I/O error")
+
+        monkeypatch.setattr(DeleteSession, "row_states", _states)
+        recycle_step.before = _before
+
+        result = execute_decisions(str(manifest), recycle=True)
+
+        assert result["success_paths"] == [a]
+        assert os.path.exists(b) and os.path.exists(c), "in doubt nothing more is deleted"
+        assert result["failed"] == [[b, "stopped_in_doubt"]]
+        assert _csv_reasons(result) == {a: ("1", ""), b: ("0", "stopped: disk I/O error")}
+        assert result["ignored"] == [skip], "a Skip deletes nothing and is still done"
+        outcomes = {path: _read_row(manifest, path)[0] for path in marks}
+        assert outcomes == {a: "deleted", b: "", c: "", skip: "ignored", keep: ""}
+
+    def test_a_failed_commit_does_not_hold_up_the_writes_after_it(self, tmp_path):
+        manifest, row_a, row_b = _two_deletes(tmp_path)
+
+        class _FullDiskOnce(sqlite3.Connection):
+            is_full = True
+
+            def commit(self):
+                if self.is_full:
+                    self.is_full = False
+                    raise sqlite3.OperationalError("database or disk is full")
+                super().commit()
+
+        with closing(sqlite3.connect(manifest, factory=_FullDiskOnce, isolation_level=None)) as conn:
+            session = DeleteSession(conn, "execute_delete")
+            with pytest.raises(sqlite3.OperationalError):
+                session.record_deleted(str(row_a))
+
+            with closing(sqlite3.connect(manifest, timeout=0)) as window, window:
+                window.execute(  # A lock that the user sets while Execute runs.
+                    "UPDATE migration_manifest SET is_locked = 1 WHERE source_path = ?", (str(row_a),)
+                )
+            session.record_deleted(str(row_b))
+
+        assert _read_row(manifest, str(row_a))[:3] == ("", 0, 1)
+        assert _read_row(manifest, str(row_b))[:3] == ("deleted", 1, 0)

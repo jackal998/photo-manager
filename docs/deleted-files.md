@@ -47,8 +47,8 @@ and one after it:
   lines before any file goes. When that fails, the file stays.
 - A file that changes between its line and its turn gets `stayed` with the reason `changed`, and
   then a new `going` with another `id`.
-- A `going` without `gone` or `stayed` means that the app or the computer stopped in between. The
-  file may be there or not: look.
+- A `going` without `gone` or `stayed` means that the app or the computer stopped in between, or that
+  an error ended the run. The file may be there or not: look.
 - `gone` says what happened then. The user may have put the file back from the Recycle Bin since.
 
 ## The file that is there now

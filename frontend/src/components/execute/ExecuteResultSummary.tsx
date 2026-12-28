@@ -81,6 +81,11 @@ function reasonText(reason: string, t: ReturnType<typeof useT>): string {
         "web.execute_dialog.reason.skip_not_saved",
         "It was to be skipped, but that could not be saved. The file is untouched and still in the list: press Execute again."
       );
+    case "stopped_in_doubt":
+      return t(
+        "web.execute_dialog.reason.stopped_in_doubt",
+        "Something went wrong at this file, so the app stopped here and deleted nothing more. Press Execute again for the files that are still marked."
+      );
     default:
       return reason;
   }

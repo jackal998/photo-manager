@@ -977,6 +977,7 @@ web:
       unmarked_meanwhile: "It was no longer marked for delete when its turn came, so it was kept."
       outside_allowed_roots: "It is not in the folders of this list, so the app did not touch it."
       skip_not_saved: "It was to be skipped, but that could not be saved. The file is untouched and still in the list: press Execute again."
+      stopped_in_doubt: "Something went wrong at this file, so the app stopped here and deleted nothing more. Press Execute again for the files that are still marked."
       clip_photo_not_deleted: "A photo of this Live Photo stays, so its clip was kept too."
       not_recorded: "The app could not write down what it would delete, so it left the file alone."
       clip_photo_not_recorded: "The photo of this Live Photo was deleted, but the list could not be updated. The next Execute will delete the clip."
