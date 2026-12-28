@@ -139,6 +139,46 @@ def test_the_order_of_the_files_does_not_matter():
         assert _groups(random.Random(seed).sample(shots, len(shots))) == expected
 
 
+def test_the_best_fit_is_joined_first():
+    """b fits a a little and c well; a and c do not fit. The names say a, the pictures c."""
+    fits = {frozenset("ab"): 1.1, frozenset("bc"): 1.9, frozenset("ac"): 0.0}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(one_scene, "fit", lambda a, b: fits[frozenset((a, b))])
+        own = {name: name for name in "abc"}
+        held = one_scene.links_that_hold([("a", "b"), ("b", "c")], own, own, [], lambda path: path)
+    assert ("b", "c") in held
+    assert ("a", "b") not in held
+
+
+def test_a_burst_with_copies_goes_on_after_one_other_picture():
+    """Catches: the shot after the next is a copy of the next."""
+    shots = [_shot(n, _picture(PARK, 0) if n == 3 else _picture(STREET, 300), n) for n in range(7)]
+    copies = [replace(_shot(n, shots[n].grey128, n), record=replace(shots[n].record, path=Path(f"/a/{n + 10}.jpg")), sha256=shots[n].sha256) for n in range(7)]
+    assert _groups(shots + copies) == [[0, 1, 2, 4, 5, 6, 10, 11, 12, 14, 15, 16], [3, 13]]
+
+
+def test_the_clip_of_a_live_photo_does_not_keep_a_group_apart():
+    """Catches: a clip has no picture to compare, and counted as one that fits nothing."""
+    shots = [
+        _shot(0, _picture(STREET, 300), 0, content_identifier="LIVE"),
+        _shot(1, _picture(STREET, 302), 1),
+        _shot(2, _picture(STREET, 304), 9999, phash=f"{int(HASHES[1], 16) ^ 1:016x}"),
+    ]
+    clip = replace(_hr("/a/09.mov", "clip", file_type="mov"), content_identifier="LIVE")
+    assert _groups(shots) == [[0, 1, 2]]
+    assert _groups([*shots, clip]) == [[0, 1, 2, 9]]
+
+
+def test_a_burst_that_falls_apart_still_keeps_all_its_frames():
+    """Catches: a look-alike frame of a long burst becomes a file that may be deleted,
+    because its own group is too short for a burst."""
+    shots = [_shot(n, _picture(STREET, n * 100), n) for n in range(8)]
+    shots[1] = _shot(1, shots[1].grey128, 1, phash=HASHES[0], dhash=HASHES[0])
+    rows = classify(shots, burst_stacks=True)
+    assert len({row.group_id for row in rows}) > 1
+    assert {row.action for row in rows} == {""}
+
+
 def test_a_long_burst_does_not_compare_every_shot_with_every_other(monkeypatch):
     """Catches: a camera that shoots by itself all afternoon stops the scan for minutes."""
     asked = []

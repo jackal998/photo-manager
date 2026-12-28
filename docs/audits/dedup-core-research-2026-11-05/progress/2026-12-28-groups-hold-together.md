@@ -30,10 +30,15 @@ as well as a moved camera needs, and the rest as well as that.
 | Files left without a group | | 48 |
 | Delete marks | 12,588 | 12,588, the same files |
 | What **Keep best** would mark | 10,218 | 10,218, the same files |
-| Time of the grouping step | 71 s | 75 s |
+| Time of the grouping step | 71 s | 78 s |
 
-A burst of 1,000 shots with nothing in common for the hashes takes 8 s and can be stopped;
-at most 8 parts of a group are compared.
+The worst cases, made up: a burst of 1,000 shots that the hashes do not group takes 8 s, and
+400 look-alikes outside a burst 10 s (before: 8 s). It can be stopped. At most 8 parts of a
+group are compared, and what was found is asked again only when its turn comes.
+
+A review of the first version found, and tests now pin: frames of a long burst lost their
+"keep all" when the burst fell into short groups; the clip of a Live Photo kept its group from
+any later join; copies of an odd shot ended a burst.
 
 ## Tried and dropped
 

@@ -80,7 +80,8 @@ class PWContext:
             headless=self.headless,
             slow_mo=self.slow_mo,
         )
-        self._context = self._browser.new_context(base_url=self.base_url)
+        # The app starts in the language of the browser, and the scenarios read English.
+        self._context = self._browser.new_context(base_url=self.base_url, locale="en-US")
         return self
 
     def __exit__(self, *exc_info: object) -> None:

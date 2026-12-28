@@ -51,7 +51,7 @@ def links_that_hold(
     links, burst = list(links), list(burst)
     proposed = {
         _pair(group_of[a], group_of[b])
-        for a, b in links + _over_one(burst) if group_of[a] != group_of[b]
+        for a, b in links + _over_one(burst, part_of) if group_of[a] != group_of[b]
     }
     if not proposed:
         return links
@@ -83,7 +83,7 @@ class _Fits:
         self._next = {_pair(part_of[a], part_of[b]) for a, b in burst}
         self._bursts: dict[str, set[str]] = defaultdict(set)
         shown: dict[str, set[str]] = defaultdict(set)
-        for path, run in _runs(burst).items():
+        for path, run in chains(burst).items():
             self._bursts[part_of[path]].add(run)
             shown[run].add(part_of[path])
         for parts in shown.values():
@@ -114,46 +114,52 @@ class _Fits:
 def _join(
     proposed: set[Link], parts: dict[str, list[str]], fits: _Fits, cancelled: Callable[[], bool]
 ) -> dict[str, str]:
-    """``group -> the group it is joined into``, the best fit first."""
+    """``group -> the group it is joined into``, the best fit first.
+
+    A group that grows fits others less well, never better. So what was found before is asked
+    again only when its turn comes."""
     parts = {group: list(found) for group, found in parts.items()}
+    into = {group: group for group in parts}
     members = {group: [group] for group in parts}
-    near: dict[str, set[str]] = defaultdict(set)
-    waiting: list[tuple[float, str, str, int]] = []
-
-    def propose(a: str, b: str) -> None:
-        a, b = _pair(a, b)
-        near[a].add(b)
-        near[b].add(a)
-        least = fits.least(parts[a], parts[b])
-        if least >= 1:
-            heappush(waiting, (-least, a, b, len(members[a]) + len(members[b])))
-
-    for a, b in sorted(proposed):
-        if cancelled():
-            break
-        propose(a, b)
+    asked: dict[Link, int] = {}
+    waiting: list[tuple[float, str, str, int]] = [(float("-inf"), a, b, 0) for a, b in sorted(proposed)]
     while waiting and not cancelled():
-        _, into, gone, size = heappop(waiting)
-        # A group that grew was asked about again: what was found before that is out of date.
-        if into not in parts or gone not in parts or len(members[into]) + len(members[gone]) != size:
+        _, a, b, size = heappop(waiting)
+        a, b = _pair(into[a], into[b])
+        if a == b:
             continue
-        parts[into] = sorted(parts[into] + parts.pop(gone))
-        members[into] += members.pop(gone)
-        near[into] = (near[into] | near.pop(gone)) - {into, gone}
-        for other in sorted(near[into]):
-            near[other].discard(gone)
-            propose(into, other)
-    return {group: into for into, groups in members.items() for group in groups}
+        now = len(members[a]) + len(members[b])
+        if size != now:
+            if asked.get((a, b)) != now:
+                asked[a, b] = now
+                least = fits.least(parts[a], parts[b])
+                if least >= 1:
+                    heappush(waiting, (-least, a, b, now))
+            continue
+        parts[a] = sorted(parts[a] + parts.pop(b))
+        for group in members[b]:
+            into[group] = a
+        members[a] += members.pop(b)
+    return into
 
 
-def _over_one(burst: list[Link]) -> list[Link]:
-    """From each shot to the next but one: somebody walks past, and the burst goes on."""
+def _over_one(burst: list[Link], part_of: Mapping[str, str]) -> list[Link]:
+    """From each shot to the next but one: somebody walks past, and the burst goes on.
+    Files of one part right after each other are one shot: a photo and its copies."""
     after = dict(burst)
-    return [(a, after[b]) for a, b in after.items() if b in after]
+    links: list[Link] = []
+    for path in after.keys() - after.values():
+        shots = [path]
+        while path in after:
+            path = after[path]
+            if part_of[path] != part_of[shots[-1]]:
+                shots.append(path)
+        links += zip(shots, shots[2:], strict=False)
+    return links
 
 
-def _runs(links: Iterable[Link]) -> dict[str, str]:
-    """``path -> its burst``, named by one of its paths."""
+def chains(links: Iterable[Link]) -> dict[str, str]:
+    """``path -> its chain``, named by one of its paths: all that the links lead to."""
     runs: dict[str, str] = {}
     held: dict[str, list[str]] = {}
     for link in links:
