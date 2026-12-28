@@ -50,9 +50,9 @@ def _flatten(data: Any, prefix: str = "") -> dict[str, str]:
 class Translator:
     """Loads YAML catalogs and resolves dotted-key lookups."""
 
-    def __init__(self, locale: str, translations_dir: Path = TRANSLATIONS_DIR) -> None:
+    def __init__(self, locale: str, translations_dir: Path | None = None) -> None:
         self._locale = locale
-        self._dir = Path(translations_dir)
+        self._dir = Path(translations_dir or TRANSLATIONS_DIR)
         # Always load English as the fallback — even when the locale
         # IS English, we keep the reference around for parity with
         # other locales (no special-case branches downstream).
@@ -125,7 +125,8 @@ class Translator:
 
     def _load_locale(self, code: str) -> dict[str, str]:
         path = self._dir / f"{code}.yml"
-        if not path.exists():
+        # One of the files that are there: ``code`` comes from outside, and could be a path.
+        if path not in self._dir.glob("*.yml"):
             return {}
         with path.open("r", encoding="utf-8") as f:
             raw = yaml.safe_load(f) or {}

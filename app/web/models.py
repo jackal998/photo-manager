@@ -483,8 +483,7 @@ class WebScanRequest(BaseModel):
             burst_grouping=self.burst_grouping or DEFAULT_BURST_GROUPING,
             autotune_read_knee=self.autotune_read_knee,
             autotune_knees=dict(self.autotune_knees),
-            # It names a file in translations/, so never a path.
-            locale=self.locale if self.locale.isidentifier() else "en",
+            locale=self.locale,
         )
 
 

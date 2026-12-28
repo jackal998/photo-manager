@@ -129,6 +129,14 @@ def test_available_locales_sorts_english_first(cat_dir: Path) -> None:
     assert codes[1:] == sorted(codes[1:])
 
 
+def test_a_language_is_one_of_the_files_and_never_a_path(cat_dir: Path) -> None:
+    """The page sends the language, and it names a file."""
+    inner = cat_dir / "inner"
+    inner.mkdir()
+    (inner / "en.yml").write_text("greet: Hi\n", encoding="utf-8")
+    assert Translator("../zh_TW", inner).t("greet") == "Hi"
+
+
 def test_malformed_yaml_root_raises(tmp_path: Path) -> None:
     """A YAML file whose root isn't a mapping (e.g. a list) is a
     structural bug; we want it to fail at startup with a clear error,

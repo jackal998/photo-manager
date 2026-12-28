@@ -122,11 +122,11 @@ class TestPostScan:
 
     @pytest.mark.parametrize(
         "body, locale",
-        [({"locale": "zh_TW"}, "zh_TW"), ({}, "en"), ({"locale": "../../elsewhere/x"}, "en")],
+        [({"locale": "zh_TW"}, "zh_TW"), ({}, "en")],
     )
     def test_the_scan_speaks_the_language_of_the_page(self, client, body, locale):
         """The page says which language it shows (#945): the settings do not know it while
-        nobody has chosen one. It names a file, so a path in it is no language."""
+        nobody has chosen one."""
         got = []
         started = threading.Event()
 

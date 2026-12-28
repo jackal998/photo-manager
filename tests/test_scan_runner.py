@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import shutil
 import sqlite3
 import sys
 from pathlib import Path
@@ -164,6 +165,35 @@ class TestRunPipelineHappyPath:
         for english in (log_of(), log_of(locale="fr")):
             assert "Indexed in manifest" in english
             assert "exact duplicates" in english
+
+    @pytest.mark.parametrize("trouble", ["a very long language", "a damaged file", "both files damaged"])
+    def test_trouble_with_the_language_costs_no_scan(self, tmp_path, monkeypatch, trouble):
+        """Real failure mode: the summary is made after hours of scanning and before the
+        list is written. An error in it threw all of that away."""
+        from core.app_service.cancel_token import _CancelToken
+        from core.app_service.dtos import ScanConfig
+        from core.app_service.scan_runner import run_pipeline
+        from infrastructure import i18n
+
+        photos, texts = tmp_path / "photos", tmp_path / "translations"
+        photos.mkdir()
+        _write_jpeg(photos / "a.jpg")
+        shutil.copytree(i18n.TRANSLATIONS_DIR, texts)
+        monkeypatch.setattr(i18n, "TRANSLATIONS_DIR", texts)
+        if trouble != "a very long language":
+            (texts / "zh_TW.yml").write_text("manifest_summary: [", encoding="utf-8")
+        if trouble == "both files damaged":
+            (texts / "en.yml").write_bytes(b"\xff\xfe\x00")
+
+        bus = _SpyBus()
+        out = tmp_path / "list.sqlite"
+        locale = "x" * 5000 if trouble == "a very long language" else "zh_TW"
+        run_pipeline(
+            ScanConfig(sources={"src": photos}, output_path=out, workers=1, locale=locale),
+            _CancelToken(), bus,
+        )
+        assert bus.finished_paths == [str(out)] and out.exists()
+        assert ("Indexed in manifest" in "\n".join(bus.logs)) == (trouble != "both files damaged")
 
 
 class TestRunPipelinePreCancel:
