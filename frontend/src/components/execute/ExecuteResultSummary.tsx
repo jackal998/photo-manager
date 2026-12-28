@@ -28,13 +28,14 @@ export interface ExecuteResultSummaryProps {
   failed: [string, string][];
 }
 
-/** The reasons for which a file stays on purpose: nothing went wrong, and there is
- * nothing to try again. Every other file of `failed` is a failure. */
+/** The reasons of files that no delete has failed for: they stay on purpose, or were
+ * never to be deleted. Every other file of `failed` is a failed delete. */
 const KEPT: ReadonlySet<string> = new Set([
   "locked_meanwhile",
   "handled_meanwhile",
   "unmarked_meanwhile",
   "clip_photo_not_deleted",
+  "skip_not_saved",
 ]);
 
 /** The words for the reasons of the app itself (core/app_service/live_clips.py,

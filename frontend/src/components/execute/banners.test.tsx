@@ -222,13 +222,20 @@ describe("caution role on the execute banners", () => {
     expect(screen.queryByTestId(EXECUTE_RESULT_FAILED)).not.toBeInTheDocument();
   });
 
+  it("does not call a Skip that could not be saved a failed delete", () => {
+    render(<ExecuteResultSummary missing={[]} failed={[["C:/a.jpg", "skip_not_saved"]]} />);
+    expect(linesOf(EXECUTE_RESULT_KEPT)).toEqual([
+      expect.stringMatching(/^C:\/a.jpg — It was to be skipped, but that could not be saved/),
+    ]);
+    expect(screen.queryByTestId(EXECUTE_RESULT_FAILED)).not.toBeInTheDocument();
+  });
+
   it("keeps red, in words, what the app itself could not do", () => {
     const failed: [string, string][] = [
       ["C:/a.jpg", "in use"],
       ["C:/b.mov", "clip_photo_not_recorded"],
       ["C:/c.jpg", "not_recorded"],
       ["C:/d.jpg", "outside_allowed_roots"],
-      ["C:/e.jpg", "skip_not_saved"],
       ["C:/f.jpg", "stopped_in_doubt"],
     ];
     render(<ExecuteResultSummary missing={[]} failed={failed} />);
@@ -238,7 +245,6 @@ describe("caution role on the execute banners", () => {
       expect.stringMatching(/^C:\/b.mov — The photo of this Live Photo was deleted, but the list/),
       expect.stringMatching(/^C:\/c.jpg — The app could not write down/),
       expect.stringMatching(/^C:\/d.jpg — It is not in the folders of this list/),
-      expect.stringMatching(/^C:\/e.jpg — It was to be skipped/),
       expect.stringMatching(/^C:\/f.jpg — Something went wrong .* deleted nothing more/),
     ]);
   });

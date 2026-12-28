@@ -812,7 +812,7 @@ web:
   execute_dialog:
     files_not_found_title: "找不到檔案"
     files_failed_title: "刪除失敗"
-    # 刻意保留的檔案：沒有出錯。
+    # 刻意保留的檔案，或原本就不打算刪除的檔案。
     files_kept_title: "保留的檔案"
     # 檔案為什麼列在上面兩份名單裡。
     reason:

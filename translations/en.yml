@@ -968,7 +968,7 @@ web:
   execute_dialog:
     files_not_found_title: "Files Not Found"
     files_failed_title: "Files Failed to Delete"
-    # Files that stay on purpose: nothing went wrong.
+    # Files that stay on purpose, or were never to be deleted.
     files_kept_title: "Files Kept"
     # Why a file is in one of the last two lists.
     reason:

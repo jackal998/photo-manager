@@ -43,7 +43,7 @@ from infrastructure.logging import write_delete_log
 from infrastructure.manifest_repository import DecisionWrite, DeleteSession, ManifestRepository
 
 # Why a file of ``failed`` stays, as codes. The page has the words for them, and says which
-# of them are kept on purpose and no failure (ExecuteResultSummary.tsx). A9 (D6): the first
+# of them are no failed delete (ExecuteResultSummary.tsx). A9 (D6): the first
 # three are what the re-check right before a file call finds.
 ROW_LOCKED_AFTER_GATE = "locked_meanwhile"
 ROW_OUTCOME_CHANGED = "handled_meanwhile"
