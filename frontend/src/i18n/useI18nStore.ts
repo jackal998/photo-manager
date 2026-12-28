@@ -37,6 +37,9 @@ function browserLocale(): string {
   return "en";
 }
 
+/** Counts the wishes for a language: an answer to an older one comes too late. */
+let wishes = 0;
+
 // ---------------------------------------------------------------------------
 // Store
 // ---------------------------------------------------------------------------
@@ -47,6 +50,8 @@ export const useI18nStore = create<I18nStore>()(
     catalog: {},
 
     async initI18n() {
+      wishes += 1;
+      const wish = wishes;
       let locale = browserLocale();
       try {
         const settings = await getSettings();
@@ -60,11 +65,13 @@ export const useI18nStore = create<I18nStore>()(
 
       try {
         const response = await getI18n(locale);
+        if (wish !== wishes) return;
         set((state) => {
           state.locale = response.locale;
           state.catalog = response.strings;
         });
       } catch {
+        if (wish !== wishes) return;
         // Fall back: keep default "en" with empty catalog (fallbacks serve en text).
         set((state) => {
           state.locale = locale;
@@ -74,6 +81,8 @@ export const useI18nStore = create<I18nStore>()(
     },
 
     async setLocale(code: string) {
+      wishes += 1;
+      const wish = wishes;
       // Persist to settings first — best-effort. A failure here (e.g. a 422
       // on disk write) does NOT block the in-session switch, but it must NOT
       // be swallowed silently: an unlogged failure means the next reload
@@ -86,6 +95,7 @@ export const useI18nStore = create<I18nStore>()(
 
       try {
         const response = await getI18n(code);
+        if (wish !== wishes) return;
         set((state) => {
           state.locale = response.locale;
           state.catalog = response.strings;
@@ -94,6 +104,7 @@ export const useI18nStore = create<I18nStore>()(
         // If the locale fetch fails, flip the locale code with an empty catalog
         // (fallbacks render English) and surface the failure for traceability.
         console.warn("Failed to load catalog for locale", code, err);
+        if (wish !== wishes) return;
         set((state) => {
           state.locale = code;
           state.catalog = {};

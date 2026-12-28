@@ -74,6 +74,19 @@ describe("useI18nStore", () => {
       expect(mockGetI18n).toHaveBeenCalledWith(locale);
     });
 
+    it("does not take back a language that was chosen while the page was loading", async () => {
+      let answer: (catalog: typeof EN_CATALOG) => void = () => undefined;
+      mockGetSettings.mockResolvedValue({ "ui.locale": "en" } as never);
+      mockGetI18n.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+      const loading = useI18nStore.getState().initI18n();
+      await vi.waitFor(() => expect(mockGetI18n).toHaveBeenCalledWith("en"));
+      mockGetI18n.mockResolvedValue(ZH_CATALOG);
+      await useI18nStore.getState().setLocale("zh_TW");
+      answer(EN_CATALOG);
+      await loading;
+      expect(useI18nStore.getState().locale).toBe("zh_TW");
+    });
+
     it("keeps the language that was chosen, whatever the browser speaks", async () => {
       vi.spyOn(navigator, "languages", "get").mockReturnValue(["zh-TW"]);
       mockGetSettings.mockResolvedValue({ "ui.locale": "en" } as never);
