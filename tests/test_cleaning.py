@@ -255,6 +255,21 @@ def test_a_list_whose_scan_did_not_look_for_copies_offers_nothing(tmp_path):
     assert cleaning.overview(str(tmp_path / "old.sqlite")) is None
 
 
+def test_a_list_from_a_scan_that_asked_for_less_proof_needs_a_new_search(tmp_path, monkeypatch):
+    """Catches: a copy with 5 stars of its own went, because the list was written before ratings
+    counted."""
+    _photo(tmp_path / "a.jpg", 1)
+    shutil.copy(tmp_path / "a.jpg", tmp_path / "b.jpg")
+    with monkeypatch.context() as earlier:
+        earlier.setattr(copies_facts, "PROOF", None)
+        out = _simple_scan(tmp_path)
+    assert cleaning.overview(out) is None
+    with pytest.raises(ValueError, match="list_changed"):
+        cleaning.clear(out, [str(tmp_path)], cleaning.Progress(out, 1), [str(tmp_path / "b.jpg")], ())
+    assert {path.name for path in tmp_path.glob("*.jpg")} == {"a.jpg", "b.jpg"}
+    assert len(cleaning.find(_simple_scan(tmp_path))[0]) == 1
+
+
 def test_a_scan_without_delete_marks_did_not_look_for_copies(tmp_path):
     _photo(tmp_path / "a.jpg", 1)
     shutil.copy(tmp_path / "a.jpg", tmp_path / "b.jpg")
@@ -273,7 +288,7 @@ def test_a_copy_that_is_not_proven_stays_and_is_named(make, why):
     set_decisions(shelf.list, {shelf.full("seems.jpg"): "delete"})  # "Keep best" in the full window
     assert shelf.going() == {"b.jpg": ("a.jpg", SAME_FILE)}
     result = cleaning.overview(shelf.list)
-    assert (result["not_proven"], result["other_marks"]) == (0, 1)
+    assert (result["not_proven"], result["alike"], result["other_marks"]) == (0, 0, 1)
     shelf.clear()
     assert shelf.on_disk() == {"a.jpg", "seems.jpg"}
 
@@ -411,7 +426,7 @@ def test_clearing_moves_the_copies_to_the_bin(make, bin_folder):
     last = shelf.clear()
     assert shelf.on_disk() == {"a.jpg"}
     assert {p.name for p in bin_folder.iterdir()} == {"b.jpg", "c.jpg"}
-    assert (last["files"], last["bytes"], last["left"]) == (2, 140, {})
+    assert (last["files"], last["bytes"], last["left"]) == (2, 100, {})
     assert shelf.going() == {}
 
 
@@ -613,7 +628,7 @@ def test_a_new_scan_during_the_clearing_ends_it(make):
     def look(pair):
         with sqlite3.connect(shelf.list) as conn:  # the file of a new scan has no such note
             conn.execute("DELETE FROM list_settings WHERE key = 'cleared'")
-            conn.execute("UPDATE list_settings SET value = '{\"folders\": [], \"at\": \"later\"}' WHERE key = 'scanned'")
+            conn.execute("UPDATE list_settings SET value = '{\"folders\": [], \"at\": \"later\", \"proof\": 1}' WHERE key = 'scanned'")
         return None
 
     with pytest.raises(ValueError, match="list_changed"):
@@ -629,7 +644,7 @@ def test_a_new_scan_while_windows_is_asked_gets_no_note_of_the_old_clearing(make
     def scan_meanwhile(drives):
         shelf.write(set())
         with sqlite3.connect(shelf.list) as conn:
-            conn.execute("UPDATE list_settings SET value = '{\"folders\": [], \"at\": \"later\"}' WHERE key = 'scanned'")
+            conn.execute("UPDATE list_settings SET value = '{\"folders\": [], \"at\": \"later\", \"proof\": 1}' WHERE key = 'scanned'")
         return dict.fromkeys(drives, 1000)
 
     monkeypatch.setattr(bin_room, "bin_rooms", scan_meanwhile)

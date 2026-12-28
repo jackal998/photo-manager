@@ -22,6 +22,7 @@ from core.app_service.review_service import set_decisions
 from core.models import PhotoRecord
 from infrastructure.app_data import app_data_root
 from infrastructure.copies_facts import (
+    PROOF,
     Copy,
     end_of_copies,
     open_to_read,
@@ -81,7 +82,7 @@ class Pair:
 @no_garbage_collection()
 def find(list_path: str) -> tuple[list[Pair], list[PhotoRecord]] | None:
     """The pairs, and all files of the list that are in a group. None for a list whose scan
-    did not look for copies.
+    did not look for copies, or asked for less proof than the scan does now.
 
     A copy that the scan only suggests is no step between two files either: what is proven
     to be equal to it is not proven to be equal to the file it seems to be a copy of.
@@ -89,7 +90,7 @@ def find(list_path: str) -> tuple[list[Pair], list[PhotoRecord]] | None:
     Always in the wide way of grouping: a stricter one can leave a copy alone, away from
     the file that stays."""
     copies = read_copies(list_path)
-    if copies is None:
+    if copies is None or read_scanned(list_path).get("proof") != PROOF:
         return None
     records = list(ManifestRepository().load(list_path, DEFAULT_GROUPING))
     done = set((read_cleared(list_path) or {}).get("refused", ()))
@@ -201,7 +202,8 @@ def overview(list_path: str) -> dict[str, Any] | None:
     not_proven = {r.file_path for r in records if r.file_path in suggested and not _is_leaving(r)}
     groups: dict[int, list[PhotoRecord]] = defaultdict(list)
     for record in records:
-        if record.file_path not in copies | not_proven and not is_video(record.file_path):
+        is_counted = record.file_path in copies | not_proven or _is_leaving(record)
+        if not is_counted and not is_video(record.file_path):
             groups[record.group_number].append(record)
     alike = [photo for photos in groups.values() if len(photos) > 1 for photo in photos]
     unsure = sum(photo.action == "EXACT" and photo.match_confidence == "low" for photo in alike)

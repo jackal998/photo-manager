@@ -10,7 +10,8 @@ from PIL import Image
 from qa.web._metadata_twins import write_metadata_twins
 from qa.web._two_shots import scene
 
-SAME_FILES = 5
+# With the one below more than a page of examples holds.
+SAME_FILES = 6
 SMALLER = 3
 # Each pair of write_metadata_twins is one photo with other details.
 SAME_PHOTOS = 1
@@ -25,7 +26,7 @@ def _dated(minute: int) -> Image.Exif:
 
 
 def write_photos(folder: Path) -> None:
-    """Write 6 copies and 3 smaller versions, the photos they were made from, and 2 photos of one place."""
+    """Write 7 copies and 3 smaller versions, the photos they were made from, and 2 photos of one place."""
     album, sent, twins = (folder / name for name in ("album", "sent", "twins"))
     for made in (album, sent, twins):
         made.mkdir(parents=True)

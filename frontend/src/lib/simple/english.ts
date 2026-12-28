@@ -58,7 +58,7 @@ export const ENGLISH = {
   "web.simple.stay_sim": "{n} photos that look alike",
   "web.simple.stay_sim_d": "Bursts, and photos taken a moment or a while apart.",
   "web.simple.stay_seem": "{n} photos that seem to be copies",
-  "web.simple.stay_seem_d": "Smaller, converted or saved again. Nobody can prove that nothing is lost, so they stay.",
+  "web.simple.stay_seem_d": "Smaller, converted or saved again. The app cannot prove that nothing would be lost, so they stay.",
   "web.simple.stay_not": "{n} photos that are not certain",
   "web.simple.stay_not_d": "They may not be copies, so they stay.",
   "web.simple.kind_h": "What can go",

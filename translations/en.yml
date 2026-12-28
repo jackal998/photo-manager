@@ -1543,7 +1543,7 @@ web:
     stay_sim: "{n} photos that look alike"
     stay_sim_d: "Bursts, and photos taken a moment or a while apart."
     stay_seem: "{n} photos that seem to be copies"
-    stay_seem_d: "Smaller, converted or saved again. Nobody can prove that nothing is lost, so they stay."
+    stay_seem_d: "Smaller, converted or saved again. The app cannot prove that nothing would be lost, so they stay."
     stay_not: "{n} photos that are not certain"
     stay_not_d: "They may not be copies, so they stay."
     kind_h: "What can go"

@@ -3,11 +3,11 @@
 WEB-ONLY. What only a live run settles: a real scan writes down which file each copy was
 compared with, the window shows exactly those, and only those go (R-CLEAN rules).
 
-Fixture: qa/web/_simple_photos.py — 6 copies of two kinds, 3 smaller versions of photos, and two photos
+Fixture: qa/web/_simple_photos.py — 7 copies of two kinds, 3 smaller versions of photos, and two photos
 of one place.
 
   1. The app opens on the simple way. One button searches the ticked folder.
-  2. The result names the 6 copies; nothing is deleted. The look-alikes stay, and so do the
+  2. The result names the 7 copies; nothing is deleted. The look-alikes stay, and so do the
      smaller versions: that they are copies is not proven.
   3. "Keep this one too" on one pair: every number says 5, the pair stays in its place.
   4. The question says Recycle Bin; "Not now" has the focus and changes nothing.
@@ -76,7 +76,7 @@ def _expect_step(page: Page, step: str, timeout: float = 10_000) -> None:
 
 
 def _going(page: Page) -> set[str]:
-    """The files that would go, from both pages of examples."""
+    """The files that would go, from all pages of examples."""
     paths: set[str] = set()
     while True:
         for card in page.get_by_test_id(SIMPLE_PAIR).all():
