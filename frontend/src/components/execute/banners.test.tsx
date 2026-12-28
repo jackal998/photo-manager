@@ -256,6 +256,19 @@ describe("caution role on the execute banners", () => {
     expect(screen.queryByTestId(EXECUTE_RESULT_FAILED)).not.toBeInTheDocument();
   });
 
+  it("names only the last file as the one where it stopped", () => {
+    render(
+      <ExecuteResultSummary
+        missing={[]}
+        failed={[["C:/b.jpg", "stopped_in_doubt"]]}
+        goneWithError={["C:/a.jpg"]}
+        isStopped
+      />
+    );
+    expect(linesOf(EXECUTE_RESULT_FAILED)).toEqual([expect.stringMatching(/stopped here/)]);
+    expect(screen.getByTestId(EXECUTE_RESULT_GONE)).not.toHaveTextContent("stopped there");
+  });
+
   it("keeps red, in words, what the app itself could not do", () => {
     const failed: [string, string][] = [
       ["C:/a.jpg", "in use"],

@@ -727,6 +727,25 @@ class TestExecuteAuditCsvIsolation:
 
 
 class TestRemoveFromReview:
+    def test_a_list_that_cannot_be_read_again_is_not_an_empty_list(self, tmp_path, monkeypatch):
+        """An empty one says "No duplicate groups found"."""
+        from core.app_service import review_service
+
+        (f,) = _make_real_files(tmp_path, 1)
+        manifest = _make_manifest(tmp_path, [
+            {"source_path": str(f), "action": "", "group_id": "g1", "outcome": "",
+             "user_decision": "", "file_size_bytes": 64},
+        ])
+
+        def _fails(*_args, **_kwargs):
+            raise sqlite3.OperationalError("disk I/O error")
+
+        monkeypatch.setattr(review_service, "load_review", _fails)
+
+        result = remove_from_review(str(manifest), [str(f)])
+
+        assert (result["removed"], result["groups"]) == (1, None)
+
     def test_removes_sets_ignored_outcome(self, tmp_path):
         files = _make_real_files(tmp_path, 2)
         f1, f2 = files

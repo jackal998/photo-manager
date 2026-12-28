@@ -136,7 +136,8 @@ class RemoveResult(BaseModel):
     """Response for POST /api/remove."""
 
     removed: int
-    groups: list[Any]
+    # None: the list could not be read again.
+    groups: list[Any] | None
 
 
 class RestoreResult(BaseModel):

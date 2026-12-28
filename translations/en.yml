@@ -633,7 +633,7 @@ web:
     files_after_all: "The change to {n} files was saved after all."
     group_after_all: "Group {g} was saved after all."
     undo_after_all: "The Undo was saved after all."
-    list_not_read: "Execute has ended, but the list could not be read again. The files that are gone were taken off here. Open the list again to see it as it is now."
+    list_not_read: "Execute has ended, but the list could not be read again. Open the list again to see it as it is now."
     marks_not_saved: "A change could not be saved, so nothing was deleted. Look at the list and try again."
     reveal_failed: "The file manager could not be opened."
     already_running: "An action is already running — wait for it to finish."

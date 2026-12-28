@@ -344,7 +344,8 @@ export interface RemoveRequest {
 
 export interface RemoveResult {
   removed: number;
-  groups: Group[];
+  /** null: the list could not be read again. */
+  groups: Group[] | null;
 }
 
 // POST /api/restore (#909 — the Undo of an immediate Skip)

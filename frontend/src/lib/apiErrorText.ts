@@ -80,7 +80,7 @@ const ERROR_CODES: Record<string, [string, string]> = {
   ],
   list_not_read: [
     "web.error.list_not_read",
-    "Execute has ended, but the list could not be read again. The files that are gone were taken off here. Open the list again to see it as it is now.",
+    "Execute has ended, but the list could not be read again. Open the list again to see it as it is now.",
   ],
   marks_not_saved: [
     "web.error.marks_not_saved",

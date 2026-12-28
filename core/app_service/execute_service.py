@@ -585,7 +585,8 @@ def remove_from_review(
             the disk now (R-REVIEW-7). A locked one is refused like the others.
 
     Returns:
-        Dict with keys: removed (without the files of ``unmark``), groups.
+        Dict with keys: removed (without the files of ``unmark``), groups (None when the
+        list could not be read again).
     """
     _require_manifest(manifest_path)
     repo = ManifestRepository()
@@ -614,7 +615,7 @@ def remove_from_review(
         groups = review["groups"]
     except Exception as exc:
         logger.warning("Failed to reload groups after remove: {}", exc)
-        groups = []
+        groups = None  # as in execute_decisions
 
     return {"removed": written, "groups": groups}
 
