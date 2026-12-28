@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -293,6 +294,37 @@ def test_a_list_from_a_scan_that_asked_for_less_proof_needs_a_new_search(tmp_pat
     assert len(cleaning.find(_simple_scan(tmp_path))[0]) == 1
 
 
+def _as_of_an_older_version(list_path: str) -> None:
+    """What the version before this proof wrote down."""
+    scanned = copies_facts.read_scanned(list_path)
+    with sqlite3.connect(list_path) as conn:
+        copies_facts.write_value(conn, "scanned", json.dumps({**scanned, "proof": copies_facts.PROOF - 1}))
+
+
+def test_a_list_of_an_older_version_says_where_it_looked_and_what_was_cleared(client, make, monkeypatch):
+    """Catches: after an update the page asked where to look as if there had never been a search,
+    and nobody said what became of a clearing that was cut off."""
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(BIN, 10_000))
+    shelf = make({"b.jpg": ("a.jpg", SAME_FILE), "c.jpg": ("a.jpg", SAME_FILE)})
+    shelf.clear("b.jpg")
+    cut_off = {"going": {shelf.full("b.jpg"): 50, shelf.full("c.jpg"): 50}, "left": {}}
+    copies_facts.write_cleared(shelf.list, copies_facts.read_cleared(shelf.list) | cut_off)
+    _as_of_an_older_version(shelf.list)
+    found = client.get("/api/cleaning", params={"list_path": shelf.list}).json()["found"]
+    assert found["is_older"] is True
+    assert (found["scanned"]["folders"], found["looked_at"]) == ([str(shelf.folder)], 3)
+    assert (found["last"]["files"], found["last"]["left"], found["last"]["interrupted"]) == (1, {"interrupted": 1}, True)
+    assert found["pairs"] == [], "nothing that an older version called a copy is offered"
+    _simple_scan(shelf.folder)
+    now = client.get("/api/cleaning", params={"list_path": str(shelf.folder / "list.sqlite")}).json()["found"]
+    assert "is_older" not in now
+
+
+def test_a_scan_that_looked_for_no_copies_is_no_result_of_an_older_version(client, tmp_path):
+    write_manifest([], tmp_path / "full window.sqlite", folders=[str(tmp_path)])
+    assert client.get("/api/cleaning", params={"list_path": str(tmp_path / "full window.sqlite")}).json() == {"found": None}
+
+
 def test_a_scan_without_delete_marks_did_not_look_for_copies(tmp_path):
     _photo(tmp_path / "a.jpg", 1)
     shutil.copy(tmp_path / "a.jpg", tmp_path / "b.jpg")
@@ -439,6 +471,27 @@ def test_a_file_too_large_for_the_bin_is_not_offered(make, monkeypatch):
     last = shelf.clear("b.jpg")
     assert shelf.on_disk() == {"a.jpg", "large file.jpg"}
     assert [place["size"] for place in last["places"].values()] == [60], "the page at the end says what it holds"
+
+
+def test_what_is_too_large_for_the_bin_is_counted_once_and_with_its_clips(make, monkeypatch):
+    """Catches: these copies were in no sentence of the page, or in one about something else
+    ("marked for delete in All tools", "look alike")."""
+    shelf = make({
+        **LIVE, "b.jpg": ("a.jpg", SAME_FILE), "large file.jpg": ("a.jpg", SAME_FILE),
+        "another large file.jpg": ("a.jpg", SAME_FILE),
+    })
+    cleaning.keep_too(shelf.list, shelf.full("large file.jpg"), True)
+
+    def numbers(size: int) -> tuple[int, int, dict[str, int]]:
+        monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(BIN, size))
+        result = cleaning.overview(shelf.list)
+        others = {name: result[name] for name in ("alike", "unsure", "not_proven", "other_marks")}
+        return sum(1 + len(pair["clips"]) for pair in result["pairs"]), result["too_large"], others
+
+    offered, too_large, others = numbers(10_000)
+    assert (offered, too_large, others["other_marks"]) == (5, 0, 0)
+    # Two photos, and a Live Photo, which is two files.
+    assert numbers(130) == (1, 4, others)
 
 
 # ------------------------------------------------------------------------ clearing

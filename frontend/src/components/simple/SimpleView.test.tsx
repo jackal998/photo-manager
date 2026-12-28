@@ -7,6 +7,7 @@ import { file, overview, pair, PLACES } from "@/lib/simple/testFixtures";
 import type { Overview } from "@/lib/simple/types";
 import { useSimple } from "@/store/simple";
 import {
+  SIMPLE_AGAIN,
   SIMPLE_CLEAR,
   SIMPLE_GO_ON,
   SIMPLE_GONE_TICK,
@@ -143,6 +144,47 @@ describe("the page of pairs", () => {
     expect(useSimple.getState().step).toBe("look");
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(useSimple.getState().step).toBe("found");
+  });
+});
+
+describe("copies that are too large for the bin", () => {
+  it("are named where the other files are that stay, and only when there are some", () => {
+    show(overview([pair("a.jpg")], { too_large: 3 }), { step: "found" });
+    expect(screen.getByText("3 copies that are too large")).toBeInTheDocument();
+    expect(screen.getByText(/Windows would delete them for good at once, so they stay/)).toBeInTheDocument();
+    act(() => useSimple.setState({ result: overview([pair("a.jpg")]) }));
+    expect(screen.queryByText(/too large/)).toBeNull();
+  });
+
+  it("are not denied when nothing else can go", () => {
+    show(overview([], { too_large: 1 }), { step: "nothing" });
+    expect(screen.queryByText(/None of the 100 files is a certain copy/)).toBeNull();
+    expect(screen.getByText("1 copy that is too large")).toBeInTheDocument();
+  });
+});
+
+describe("a result of an older version", () => {
+  const startSearch = vi.fn();
+  const scanned = { folders: ["D:\\", "H:\\"], at: "2026-11-01T10:00:00" };
+
+  it("starts one new search in the places of the last one", () => {
+    show(overview([], { is_older: true, scanned }), { step: "older", startSearch });
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("older version of the app");
+    expect(screen.getByText(/in Data \(D:\) and home \(H:\)/)).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId(SIMPLE_AGAIN));
+    expect(startSearch).toHaveBeenCalledWith(["D:\\", "H:\\"]);
+  });
+
+  it("still says what became of a clearing that was cut off, and offers none of it", () => {
+    const last = {
+      files: 2, bytes: 4 * 1024 ** 2, places: { "D:": { kind: "bin", size: null, bytes: 4 * 1024 ** 2 } },
+      left: { interrupted: 3 }, left_drives: {}, interrupted: true,
+    } as const;
+    show(overview([], { is_older: true, scanned, last }), { step: "older" });
+    expect(screen.getByRole("heading", { name: "The clearing was interrupted. 2 files cleared" })).toBeInTheDocument();
+    expect(screen.getByText("The clearing was interrupted before these were done")).toBeInTheDocument();
+    expect(screen.getByTestId(SIMPLE_OPEN_BIN)).toBeInTheDocument();
+    expect(screen.queryByTestId(SIMPLE_GO_ON)).toBeNull();
   });
 });
 

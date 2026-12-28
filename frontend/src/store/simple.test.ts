@@ -42,6 +42,9 @@ const settled = () => vi.waitFor(() => expect(state().step).not.toBe("looking"))
 
 let found: Overview | null;
 
+const older = (over: Partial<Overview> = {}) =>
+  overview([], { is_older: true, scanned: { folders: ["H:\\"], at: "2026-11-01T10:00:00" }, ...over });
+
 beforeEach(() => {
   vi.clearAllMocks();
   useSimple.setState(simpleAtFirst, true);
@@ -72,6 +75,30 @@ describe("opening", () => {
     await search;
     expect(api.startScan).not.toHaveBeenCalled();
     expect(state().places).toEqual(PLACES);
+  });
+
+  it("says that the last result is of an older version, also when its clearing was cut off", async () => {
+    found = older({ last: { ...LAST, interrupted: true } });
+    await state().open();
+    expect(state()).toMatchObject({ step: "older", result: found });
+    // The way back from the page of places, and from the full screen.
+    state().otherPlaces();
+    await vi.waitFor(() => expect(state().choice.chosen).toEqual(["H:\\"]));
+    state().goHome();
+    expect(state().step).toBe("older");
+    await state().refresh();
+    expect(state().step).toBe("older");
+  });
+
+  it("prefers a result that still counts to an older one of the full screen", async () => {
+    useAppStore.setState((app) => ({ manifest: { ...app.manifest, path: "D:\\old.sqlite" } }));
+    const old = older({ list_path: "D:\\old.sqlite" });
+    api.getCleaning.mockImplementation(async (path?: string) => ({ found: path ? old : found }));
+    await state().open();
+    expect(state()).toMatchObject({ step: "found", result: found });
+    found = null;
+    await state().refresh();
+    expect(state()).toMatchObject({ step: "older", result: old });
   });
 
   it("goes on with a clearing that runs, as after the page was loaded again", async () => {
@@ -433,6 +460,15 @@ describe("clearing", () => {
 });
 
 describe("the full screen", () => {
+  it("is not given a list by itself whose marks an older version set", async () => {
+    const loadManifest = vi.fn();
+    useAppStore.setState({ loadManifest });
+    found = older();
+    await state().open();
+    await state().toAll();
+    expect(loadManifest).not.toHaveBeenCalled();
+  });
+
   it("reads the list only when it does not show it yet", async () => {
     const loadManifest = vi.fn(async (path: string) =>
       useAppStore.setState((app) => ({ manifest: { ...app.manifest, path } }))

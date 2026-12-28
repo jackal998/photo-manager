@@ -5,6 +5,7 @@ import { useMemo } from "react";
 import { openRecycleBin } from "@/api/client";
 import type { TextKey } from "@/lib/simple/english";
 import { count, size } from "@/lib/simple/format";
+import { doneHeading } from "@/lib/simple/looking";
 import { totalsOf } from "@/lib/simple/numbers";
 import type { Cleared, Overview, Reason } from "@/lib/simple/types";
 import { useSimple } from "@/store/simple";
@@ -25,7 +26,7 @@ const REASONS: Record<Reason, TextKey> = {
   interrupted: "not_11",
 };
 
-function LeftBox({ result, last }: { result: Overview; last: Cleared }) {
+export function LeftBox({ result, last }: { result: Overview; last: Cleared }) {
   const { say, drive } = useSimpleText();
   const ask = useSimple((s) => s.ask);
   const again = useMemo(() => totalsOf(result).files, [result]);
@@ -65,7 +66,7 @@ function LeftBox({ result, last }: { result: Overview; last: Cleared }) {
 }
 
 /** Where the files are now. Only the Recycle Bin of this computer still needs a step. */
-function SpaceBox({ last }: { last: Cleared }) {
+export function SpaceBox({ last }: { last: Cleared }) {
   const { say, drive } = useSimpleText();
   const places = Object.entries(last.places).filter(([, place]) => place.bytes > 0);
   if (places.length === 0) return null;
@@ -114,9 +115,6 @@ export function DoneStep({ result, last }: { result: Overview; last: Cleared }) 
   const otherPlaces = useSimple((s) => s.otherPlaces);
   const lookAt = useSimple((s) => s.lookAt);
   const kept = useMemo(() => totalsOf(result).kept, [result]);
-  const heading: TextKey = last.interrupted
-    ? "done_cut_h"
-    : (last.left.stopped ?? 0) > 0 ? "done_stop_h" : last.files === 0 ? "done_zero_h" : "done_h";
   const isShort = Object.keys(last.left).length + Object.keys(last.left_drives).length > 0;
   return (
     <>
@@ -128,7 +126,7 @@ export function DoneStep({ result, last }: { result: Overview; last: Cleared }) 
               <Glyph name="tick" size={22} />
             </span>
             <div>
-              <Heading className="hero small">{say(heading, { n: last.files })}</Heading>
+              <Heading className="hero small">{say(doneHeading(last), { n: last.files })}</Heading>
               {last.files > 0 && <p className="lead">{say("done_p", { size: size(last.bytes) })}</p>}
             </div>
           </div>

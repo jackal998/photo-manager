@@ -49,8 +49,9 @@ export function totalsOf(result: Pick<Overview, "pairs" | "looked_at" | "deleted
 }
 
 /** The step the app opens on. */
-export function homeOf(result: Overview | null): "start" | "found" | "nothing" | "done" {
+export function homeOf(result: Overview | null): "start" | "older" | "found" | "nothing" | "done" {
   if (result === null) return "start";
+  if (result.is_older) return "older";
   if (result.pairs.some((pair) => !pair.kept)) return "found";
   return result.last === null ? "nothing" : "done";
 }
