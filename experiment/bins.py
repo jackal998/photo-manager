@@ -130,51 +130,45 @@ def used(root):
     return query(root, ctypes.byref(info)), info.size, info.items
 
 
-print(platform.platform(), sys.version)
-run("cmd", "/c", "ver")
-case("plain file", r"C:\exp\plain.bin", root="C:\\")
-case("network place without a bin", r"\\localhost\C$\exp\net.bin", root="C:\\")
+if len(sys.argv) > 1:  # one case in a process of its own: Windows keeps the settings it has read
+    how, path = sys.argv[1:]
+    out = send2trash(path) if how == "send2trash" else delete(path, how == "strict")
+    print(f"  {how:10} still there: {os.path.exists(path)}  {out}")
+    sys.exit()
 
-os.makedirs(r"C:\mnt\vol", exist_ok=True)
-vhd("mounted", r"mount=C:\mnt\vol")
+
+def fresh(path, size, hows=("strict", "loose", "send2trash")):
+    for how in hows:
+        make(path, size)
+        done = subprocess.run([sys.executable, "-X", "utf8", __file__, how, path], capture_output=True, text=True)
+        print(done.stdout.rstrip(), done.stderr[-300:])
+        print("             bin:", sorted(size for _, size in in_bin("V:\\")), used("V:\\"))
+
+
 vhd("lettered", "letter=V")
-print("volume path of the mounted folder:", volume_path(r"C:\mnt\vol\a\b.bin"), volume_id("C:\\mnt\\vol\\"))
-case("volume mounted as a folder", r"C:\mnt\vol\a\m.bin", root="C:\\mnt\\vol")
-print("in the bin of C:", len(in_bin("C:\\")), "SHQuery mounted", used("C:\\mnt\\vol\\"))
-
-os.makedirs(r"V:\real", exist_ok=True)
-run("cmd", "/c", "mklink", "/J", r"C:\exp\junction", r"V:\real")
-run("cmd", "/c", "mklink", "/D", r"C:\exp\netlink", r"\\localhost\C$\exp\far")
-make(r"C:\exp\far\x.bin")
-print("volume path through a junction:", volume_path(r"C:\exp\junction\a.bin"), os.path.realpath(r"C:\exp\junction\a.bin"))
-print("volume path through a link:", volume_path(r"C:\exp\netlink\a.bin"), os.path.realpath(r"C:\exp\netlink\a.bin"))
-case("through a junction to another disk", r"C:\exp\junction\j.bin", root="V:\\")
-case("through a link to a network place", r"C:\exp\netlink\n.bin", root="C:\\")
-
-run("subst", "X:", r"C:\exp")
-print("X: volume", volume_id("X:\\"), volume_path("X:\\plain.bin"), "type", ctypes.windll.kernel32.GetDriveTypeW("X:\\"))
-case("subst drive", r"X:\s.bin", root="C:\\")
-
-case("disk with a letter, nothing set", r"V:\t\v.bin", root="V:\\")
+print("\n=== nothing set")
+fresh(r"V:\t\a.bin", 1000)
 settings("V:\\", MaxCapacity=2, NukeOnDelete=0)
-case("larger than the bin (2 MB set)", r"V:\t\large.bin", 5_000_000, root="V:\\")
-print("used", used("V:\\"))
-print("\n=== five files of 0.9 MB into a bin of 2 MB")
+print("\n=== 5 MB, bin of 2 MB")
+fresh(r"V:\t\large.bin", 5_000_000)
+print("\n=== 1.99 MB, bin of 2 MB")
+fresh(r"V:\t\just.bin", 2_090_000, ("strict",))
+print("\n=== five files of 0.9 MB, each in a new process")
 for at in range(5):
-    path = make(rf"V:\t\part{at}.bin", 900_000 + at)
-    print(" ", at, delete(path), "still there", os.path.exists(path), "bin", sorted(size for _, size in in_bin("V:\\")), used("V:\\"))
+    fresh(rf"V:\t\part{at}.bin", 900_000 + at, ("strict",))
 settings("V:\\", NukeOnDelete=1)
-case("bin turned off", r"V:\t\off.bin", root="V:\\")
-
-deep = "\\".join(["C:\\exp"] + ["d" * 60] * 5) + "\\deep.bin"
-os.makedirs("\\\\?\\" + os.path.dirname(deep), exist_ok=True)
-print("\nlong path", len(deep))
-for strict in (True, False):
-    with open("\\\\?\\" + deep, "wb") as file:
-        file.write(b"x" * 1000)
-    for name in (deep, "\\\\?\\" + deep):
-        print("  strict" if strict else "  loose ", name[:8], delete(name, strict), "still there", os.path.exists("\\\\?\\" + deep))
-try:
-    print("  send2trash", send2trash(deep), "still there", os.path.exists("\\\\?\\" + deep))
-except OSError as error:
-    print("  send2trash", error, "still there", os.path.exists("\\\\?\\" + deep))
+print("\n=== turned off")
+fresh(r"V:\t\off.bin", 1000)
+settings("V:\\", NukeOnDelete=0, MaxCapacity=200)
+print("\n=== turned off while this process runs, which has deleted there before")
+make(r"V:\t\one.bin"); print(delete(r"V:\t\one.bin"))
+settings("V:\\", NukeOnDelete=1)
+make(r"V:\t\two.bin"); print(delete(r"V:\t\two.bin"), os.path.exists(r"V:\t\two.bin"))
+shell.SHChangeNotify(shellcon.SHCNE_ASSOCCHANGED, shellcon.SHCNF_IDLIST | shellcon.SHCNF_FLUSH, None, None)
+make(r"V:\t\three.bin"); print("after a notice", delete(r"V:\t\three.bin"), os.path.exists(r"V:\t\three.bin"))
+# Whether the user sees this in a policy:
+key = winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer", 0, winreg.KEY_ALL_ACCESS)
+winreg.SetValueEx(key, "NoRecycleFiles", 0, winreg.REG_DWORD, 1)
+settings("V:\\", NukeOnDelete=0)
+print("\n=== turned off by a policy")
+fresh(r"V:\t\policy.bin", 1000)
