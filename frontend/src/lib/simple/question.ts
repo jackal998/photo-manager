@@ -40,7 +40,7 @@ const rowsOf = (pairs: Pair[]): Row[] => {
     .map((drive) => ({ drives: [drive], ...sums[drive] }));
 };
 
-/** Windows deletes for good what is in a bin longest when more goes in than fits. */
+/** Windows may delete for good what is in a bin longest when more goes in than fits. */
 function whatFits(pairs: Pair[], hasLimit: (drive: string) => boolean, rooms: Rooms): [Pair[], Pair[]] {
   const units = new Map<string | number, Pair[]>();
   for (const pair of pairs) {

@@ -1,7 +1,8 @@
 """The room left in the Recycle Bins while files go in.
 
-Windows makes room in a full bin by itself: it deletes for good what lies in it longest,
-which can be what the user threw away last week, or the first files of this very clearing.
+Windows may make room in a bin that is too full: then it deletes for good what lies in it
+longest, which can be what the user threw away last week, or the first files of this very
+clearing. When it does that is not known: a bin of 20 MB still held 600 MB minutes later.
 So no more goes in than fits, and what others put in meanwhile is looked at again.
 """
 
@@ -30,8 +31,8 @@ class BinRoom:
         self._next_look = 0.0
         names = sorted(drives)
         found = self._look(names)
-        if None in found.values():  # once more: a busy computer can be late
-            found = self._look(names)
+        if late := [drive for drive in names if found.get(drive, 0) is None]:  # a busy computer
+            found |= self._look(late)
         self._left = {drive: found.get(drive) or 0 for drive in names}
 
     def holds(self, bytes_by_drive: Mapping[str, int]) -> bool:

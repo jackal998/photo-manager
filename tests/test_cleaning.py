@@ -810,6 +810,20 @@ def test_the_room_in_a_bin(monkeypatch):
     assert deleted_places.bin_rooms(list(bins)) == {"C:": 590, "D:": 0, "E:": None}
 
 
+def test_a_disk_that_is_late_has_not_lost_its_bin(monkeypatch):
+    """Catches: one slow answer about the settings of a bin counts as "turned off" and ends it."""
+    monkeypatch.setattr(deleted_places, "_PATIENCE_S", 0.05)
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: time.sleep(0.5) or DriveBin(BIN, 1000))
+    assert deleted_places.bin_rooms(["D:"]) == {"D:": None}
+
+
+def test_asking_one_disk_again_keeps_the_answer_of_the_other(monkeypatch):
+    answers = [{"C:": 500, "D:": None}, {"C:": None, "D:": 500}]
+    monkeypatch.setattr(bin_room, "bin_rooms",
+                        lambda drives: {drive: found for drive, found in answers.pop(0).items() if drive in drives})
+    assert bin_room.BinRoom(["C:", "D:"]).holds({"C:": 500, "D:": 500})
+
+
 def test_a_disk_of_which_windows_says_nothing_is_looked_at(tmp_path):
     """Catches: a disk where nothing was ever deleted counts as full, so it can never be cleared."""
     assert deleted_places.used_by_its_notes(str(tmp_path)) == 0, "no folder for the bin yet"

@@ -2,7 +2,8 @@
 
 "It goes to the Recycle Bin" is only true for a disk of this computer. Windows has no
 bin for a network drive or a USB stick and deletes at once; a NAS may keep a bin of its
-own. And a bin has a size: when more goes in, Windows removes what lies in it longest.
+own. And a bin has a size: when more goes in, Windows may remove for good what lies in it
+longest, now or later; one file larger than the bin it deletes for good at once.
 """
 
 from __future__ import annotations
@@ -95,13 +96,12 @@ def drive_bins(drives: list[str]) -> dict[str, DriveBin]:
 
 def bin_rooms(drives: list[str]) -> dict[str, int | None]:
     """How many bytes still fit in the bin of each of these disks, or None when nobody can say
-    how much is in it. Without a disk that has no bin (any more) or one of unknown size."""
-    bins = drive_bins(drives)
-    known = [drive for drive in drives if bins[drive].kind == BIN and bins[drive].holds is not None]
-    used = bins_used(known, _BIN_PATIENCE_S)
-    return {
-        drive: None if (taken := used[drive]) is None else max(0, (bins[drive].holds or 0) - taken) for drive in known
-    }
+    now. Without a disk that has no bin (any more) or one of unknown size."""
+    bins = dict(zip(drives, ask_all(drive_bin, drives, lambda drive: None), strict=True))
+    sizes = {drive: found.holds for drive, found in bins.items() if found and found.kind == BIN and found.holds}
+    used = bins_used(list(sizes), _BIN_PATIENCE_S)
+    rooms = {drive: None if (taken := used[drive]) is None else max(0, size - taken) for drive, size in sizes.items()}
+    return rooms | {drive: None for drive, found in bins.items() if found is None}
 
 
 def bins_used(drives: list[str], patience: float | None = None) -> dict[str, int | None]:
@@ -127,7 +127,7 @@ def bin_used(drive: str) -> int | None:
 
 def used_by_its_notes(disk: str) -> int | None:
     """The same from the folder of the bin, for a disk of which Windows does not say it, as it
-    may be while nothing was ever deleted there. Beside each deleted file, "$R...", lies
+    may be when something is wrong with the bin. Beside each deleted file, "$R...", lies
     a note, "$I...", with its size in the second eight bytes. Some notes stay when the file
     is long gone."""
     try:
