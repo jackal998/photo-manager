@@ -22,6 +22,11 @@ SAME_PHOTO = "same_photo"  # the same picture, with other data around it
 SMALLER = "smaller"  # a smaller or converted version of the picture
 _FROM_BEST = (SAME_FILE, SAME_PHOTO, SMALLER)
 
+# One more for each change that makes a copy harder to prove (core.services.auto_select
+# ``_same_picture`` and what it asks): the simple cleanup deletes nothing that was only proven
+# by an earlier one. Lists from before ratings, captions and clips counted have no number.
+PROOF = 1
+
 
 @dataclass(frozen=True)
 class Copy:
@@ -62,7 +67,7 @@ def write_copies(
     )
     conn.execute(_CREATE_KEPT)
     conn.executemany("INSERT OR IGNORE INTO kept_copies VALUES (?)", [(path,) for path in kept])
-    scanned = {"folders": list(folders), "at": datetime.now().isoformat(timespec="seconds")}
+    scanned = {"folders": list(folders), "at": datetime.now().isoformat(timespec="seconds"), "proof": PROOF}
     write_value(conn, _SCANNED, json.dumps(scanned))
 
 
@@ -113,7 +118,7 @@ def write_kept(list_path: str, paths: Collection[str], keep: bool) -> None:
 
 
 def read_scanned(list_path: str) -> dict[str, Any]:
-    """``folders`` and ``at`` of the scan that wrote the list."""
+    """``folders`` and ``at`` of the scan that wrote the list, and ``proof``: see :data:`PROOF`."""
     return _read_json(list_path, _SCANNED) or {"folders": [], "at": None}
 
 

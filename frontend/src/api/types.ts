@@ -212,7 +212,7 @@ export interface WebScanRequest {
   auto_select_aggressive_delete?: boolean;
   auto_select_confirm_below?: ConfirmBelow;
   /** PR-4a — the rule toggles; omitted, the server reads settings. */
-  auto_select_rules?: RuleToggles;
+  auto_select_rules?: Partial<RuleToggles>;
   /** GROUPING 20 — omitted, the server reads settings. */
   burst_grouping?: BurstGrouping;
   autotune_read_knee?: boolean;

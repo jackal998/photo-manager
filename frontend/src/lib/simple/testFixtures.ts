@@ -31,6 +31,7 @@ export function overview(pairs: Pair[], over: Partial<Overview> = {}): Overview 
     deleted: 0,
     alike: 0,
     unsure: 0,
+    not_proven: 0,
     other_marks: 0,
     pairs,
     drives: { "D:": { kind: "bin", size: null } },

@@ -14,25 +14,25 @@ import { useSimpleText } from "./useSimpleText";
 
 function StayBox({ result }: { result: Overview }) {
   const { say } = useSimpleText();
-  if (result.alike === 0 && result.unsure === 0) return null;
+  const rows = [
+    { files: result.alike, name: "stay_sim", about: "stay_sim_d" },
+    { files: result.not_proven, name: "stay_seem", about: "stay_seem_d" },
+    { files: result.unsure, name: "stay_not", about: "stay_not_d" },
+  ] as const;
+  const shown = rows.filter((row) => row.files > 0);
+  if (shown.length === 0) return null;
   return (
     <aside className="bx stay">
       <h2>
         <Glyph name="tick" size={16} />
         {say("stay_h")}
       </h2>
-      {result.alike > 0 && (
-        <div>
-          <div className="n">{say("stay_sim", { n: result.alike })}</div>
-          <div className="d">{say("stay_sim_d")}</div>
+      {shown.map(({ files, name, about }) => (
+        <div key={name}>
+          <div className="n">{say(name, { n: files })}</div>
+          <div className="d">{say(about)}</div>
         </div>
-      )}
-      {result.unsure > 0 && (
-        <div>
-          <div className="n">{say("stay_not", { n: result.unsure })}</div>
-          <div className="d">{say("stay_not_d")}</div>
-        </div>
-      )}
+      ))}
     </aside>
   );
 }

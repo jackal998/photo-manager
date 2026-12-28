@@ -314,6 +314,10 @@ export const useSimple = create<SimpleState>()((set, get) => {
           output_path: places.list_path,
           auto_select_enabled: true,
           auto_select_aggressive_delete: true,
+          // Without these the server takes what the user has set for the full window.
+          auto_select_confirm_below: "high",
+          // Empty: each rule as it comes with the app.
+          auto_select_rules: {},
         });
         // Stop was pressed before there was a search to stop.
         if (get().step !== "looking") await get().stopSearch();
