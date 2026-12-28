@@ -37,7 +37,17 @@ from infrastructure.copies_facts import (
     write_cleared,
     write_kept,
 )
-from infrastructure.deleted_places import BIN, GONE, DriveBin, bins_used, disk_bins, drive_bins, drive_of
+from infrastructure.deleted_places import (
+    BIN,
+    GONE,
+    LATE,
+    DriveBin,
+    bins_used,
+    disk_bins,
+    drive_bins,
+    drive_of,
+    last_said,
+)
 from infrastructure.manifest_repository import (
     DecisionWrite,
     Details,
@@ -229,22 +239,22 @@ _FIRST_EXAMPLES = 2 * PAGE
 
 
 def _for_the_bins(
-    pairs: list[Pair], ask: Callable[[list[str]], Mapping[str, DriveBin | None]]
-) -> tuple[list[Pair], Mapping[str, DriveBin | None]]:
+    pairs: list[Pair], ask: Callable[[list[str]], dict[str, DriveBin]]
+) -> tuple[list[Pair], dict[str, DriveBin], bool]:
     """Without those larger than the Recycle Bin of their drive, which Windows would delete
-    for good; and what ``ask`` says of the drives, None for one that has not answered yet."""
+    for good; what ``ask`` says of the drives; and whether that is enough to know all of the
+    first. For a disk that is late, what it said last counts here."""
     units = [(drive_of(unit[0].copy.file_path), unit) for unit in _units(pairs)]
     bins = ask(sorted({drive for drive, _ in units}))
-    holds = {
-        drive: found.holds for drive, found in bins.items() if found and found.kind == BIN and found.holds is not None
-    }
+    known = {drive: last_said(drive) if found.kind == LATE else found for drive, found in bins.items()}
+    holds = {drive: one.holds for drive, one in known.items() if one and one.kind == BIN and one.holds is not None}
     too_large = {
         pair.copy.file_path
         for drive, unit in units
         if drive in holds and sum(_bytes(pair) for pair in unit) > holds[drive]
         for pair in unit
     }
-    return [pair for pair in pairs if pair.copy.file_path not in too_large], bins
+    return [pair for pair in pairs if pair.copy.file_path not in too_large], bins, None not in known.values()
 
 
 def _details(list_path: str, pairs: list[Pair]) -> dict[str, Details] | None:
@@ -261,7 +271,7 @@ def overview(list_path: str, part: Part = "question") -> dict[str, Any] | None:
     if listed is None:
         return None
     records = listed.files
-    pairs, bins = _for_the_bins(listed.pairs, drive_bins if part == "question" else disk_bins)
+    pairs, bins, is_known = _for_the_bins(listed.pairs, drive_bins if part == "question" else disk_bins)
     live = Counter(_live_photo(pair) for pair in pairs if pair.copy.content_identifier)
     units = {one: at for at, one in enumerate(live) if live[one] > 1}
     copies = _files_of(pairs)
@@ -293,15 +303,15 @@ def overview(list_path: str, part: Part = "question") -> dict[str, Any] | None:
         "alike": len(alike) - unsure,
         "unsure": unsure,
         "not_proven": len(not_proven),
-        # None while a disk has not said how much its bin holds.
-        "too_large": None if None in bins.values() else len(too_large),
+        # None while a disk has never said how much its bin holds.
+        "too_large": len(too_large) if is_known else None,
         "other_marks": sum(r.is_leaving and r.file_path not in counted for r in records),
         "pairs": [_shown(pair, units.get(_live_photo(pair)), details) for pair in pairs],
         # The places in "pairs" in the order of the examples.
         "examples": list(in_order),
         # The sums of the pairs that are not in "pairs"; None when all are.
         "rest": rest,
-        "drives": {drive: {"kind": found.kind, "size": found.holds} for drive, found in bins.items() if found},
+        "drives": {drive: {"kind": found.kind, "size": found.holds} for drive, found in bins.items()},
         "last": listed.last,
     }
 
@@ -622,8 +632,10 @@ class _Clearing:
             raise ValueError(LIST_CHANGED)
 
     def _plan(self, paths: set[str], for_good: set[str]) -> None:
-        pairs, self._bins = _for_the_bins((find(self._list_path) or ([], []))[0], drive_bins)
-        offered = [pair for pair in pairs if not pair.is_kept]
+        pairs, self._bins, _ = _for_the_bins((find(self._list_path) or ([], []))[0], drive_bins)
+        offered = [
+            pair for pair in pairs if not pair.is_kept and self._bins[drive_of(pair.copy.file_path)].kind != LATE
+        ]
         agreed = [pair for pair in offered if pair.copy.file_path in paths]
         is_parted = any(0 < sum(pair.copy.file_path in paths for pair in unit) < len(unit) for unit in _units(offered))
         self._files = {one.copy.file_path: one for pair in offered for one in pair.with_clips}

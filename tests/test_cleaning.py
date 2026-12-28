@@ -514,6 +514,21 @@ def test_what_is_too_large_for_the_bin_is_counted_once_and_with_its_clips(make, 
 # ------------------------------------------------------------------------ clearing
 
 
+def test_nothing_goes_on_a_disk_that_does_not_say_whether_it_has_a_bin(make, monkeypatch):
+    """Catches: a disk that is slow for a moment counts as one without a bin, and after a tick its
+    files are deleted for good."""
+    shelf = make({"b.jpg": ("a.jpg", SAME_FILE)})
+    awake = threading.Event()
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: awake.wait() and DriveBin(BIN))
+    monkeypatch.setattr(deleted_places, "_PATIENCE_S", 0.05)
+    try:
+        with pytest.raises(ValueError, match="list_changed"):
+            shelf.clear("b.jpg", for_good=[deleted_places.drive_of(shelf.full("b.jpg"))])
+    finally:
+        awake.set()
+    assert shelf.on_disk() == {"a.jpg", "b.jpg"}
+
+
 def test_clearing_moves_the_copies_to_the_bin(make, bin_folder):
     shelf = make({"b.jpg": ("a.jpg", SAME_FILE), "c.jpg": ("a.jpg", SAME_PHOTO)})
     last = shelf.clear()
@@ -1039,7 +1054,8 @@ def test_a_list_that_cannot_be_read_is_not_a_missing_one(client, make):
     assert len(client.get("/api/cleaning", params={"list_path": shelf.list}).json()["found"]["pairs"]) == 1
     damaged = shelf.folder / "damaged.sqlite"
     damaged.write_bytes(b"no list" * 1000)
-    assert client.get("/api/cleaning", params={"list_path": str(damaged)}).status_code == 503
+    answer = client.get("/api/cleaning", params={"list_path": str(damaged)})
+    assert (answer.status_code, answer.json()["detail"]) == (422, {"code": "list_damaged"}), "to try again is no use"
 
 
 def test_a_clearing_that_cannot_start_says_so(client, make):
@@ -1137,6 +1153,8 @@ def test_windows_knows_the_bin_of_its_own_disk(monkeypatch):
 def test_a_drive_that_does_not_answer_keeps_nobody_waiting(monkeypatch):
     """A NAS that is switched off. It then counts as a drive without a bin, so the user has to agree."""
     monkeypatch.setattr(deleted_places, "_PATIENCE_S", 0.2)
+    monkeypatch.setattr(deleted_places.sys, "platform", "win32")
+    monkeypatch.setattr(deleted_places, "is_fixed", lambda drive: drive == "D:")
     monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: time.sleep(5) if drive == "J:" else DriveBin(BIN))
     started = time.monotonic()
     assert deleted_places.drive_bins(["D:", "J:"]) == {"D:": DriveBin(BIN), "J:": DriveBin(GONE)}

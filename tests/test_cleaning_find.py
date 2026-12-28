@@ -4,6 +4,7 @@ records of the list say, and the first answer must add up to the whole one."""
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -34,6 +35,7 @@ def disks(monkeypatch) -> None:
     monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(BIN))
     monkeypatch.setattr(deleted_places, "_AT_ONCE_S", 60.0)
     monkeypatch.setattr(deleted_places, "_PATIENCE_S", 60.0)
+    monkeypatch.setattr(deleted_places, "_last_said", {})
 
 
 # ----------------------------------------------- what the whole records of a list say
@@ -128,7 +130,7 @@ def a_list(folder: Path, random: Random) -> str:
     with sqlite3.connect(out) as conn:
         for sql, share in (
             ("is_locked = 1", 0.1), ("user_decision = 'ignore'", 0.05), ("user_decision = ''", 0.1),
-            ("outcome = 'deleted'", 0.05), ("outcome = 'ignored'", 0.05),
+            ("outcome = 'deleted'", 0.05), ("outcome = 'ignored'", 0.05), ("is_locked = 'yes'", 0.05),
         ):
             some = [(path,) for path in paths if random.random() < share]
             conn.executemany(f"UPDATE migration_manifest SET {sql} WHERE source_path = ?", some)
@@ -267,7 +269,8 @@ def test_the_first_answer_does_not_wait_for_a_drive_that_sleeps(large, monkeypat
 
 
 def test_the_first_answer_does_not_say_what_a_slow_disk_has_not_said_yet(large, monkeypatch, awake):
-    """Catches: the page says that no copy is too large for the bin, and a moment later some are."""
+    """Catches: the page says that no copy is too large for the bin, and a moment later some are.
+    The question waits longer, but must not guess either."""
     def bin_of(drive: str) -> DriveBin:
         if drive == "E:":
             awake.wait()
@@ -276,13 +279,64 @@ def test_the_first_answer_does_not_say_what_a_slow_disk_has_not_said_yet(large, 
     monkeypatch.setattr(deleted_places, "drive_bin", bin_of)
     with monkeypatch.context() as hasty:
         hasty.setattr(deleted_places, "_AT_ONCE_S", 0.05)
-        for part in ("first", "all"):
+        hasty.setattr(deleted_places, "_PATIENCE_S", 0.05)
+        for part in ("first", "all", "question"):
             found = cleaning.overview(large, part)
             assert found["too_large"] is None
-            assert "E:" not in found["drives"]
+            assert found["drives"]["E:"] == {"kind": "late", "size": None}
     awake.set()
     first, asked = (cleaning.overview(large, part)["too_large"] for part in ("first", "question"))
     assert first == asked > 0
+
+
+def test_what_a_disk_has_said_once_is_not_forgotten_when_it_is_slow_later(large, monkeypatch, awake):
+    """Catches: the number of files that can go jumps up and down again each time the user comes
+    back to the window. Nothing can go from there all the same before the disk answers again."""
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(BIN, 1500))
+    known = cleaning.overview(large, "question")
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: awake.wait() and DriveBin(BIN, 1500))
+    monkeypatch.setattr(deleted_places, "_AT_ONCE_S", 0.05)
+    monkeypatch.setattr(deleted_places, "_PATIENCE_S", 0.05)
+    for part in ("first", "all", "question"):
+        now = cleaning.overview(large, part)
+        assert (now["too_large"], _sums(now)) == (known["too_large"], _sums(known))
+        assert {found["kind"] for found in now["drives"].values()} == {"late"}
+
+
+def test_the_list_is_read_at_one_moment(large, monkeypatch):
+    """Catches: another window changes the list between two of the questions to it, and a pair is
+    made of what it said before and what it says after that."""
+    pairs = cleaning.find(large)[0]
+    listed_files = cleaning.listed_files
+
+    def change(sql: str) -> None:
+        with closing(sqlite3.connect(large)) as other, other:
+            other.execute(sql)
+
+    def files_after_a_change(conn):
+        change("UPDATE migration_manifest SET is_locked = 1")
+        return listed_files(conn)
+
+    monkeypatch.setattr(cleaning, "listed_files", files_after_a_change)
+    try:
+        assert cleaning.find(large)[0] == pairs
+        assert [pair for pair in cleaning.find(large)[0] if not pair.is_kept] == [], "and now it shows"
+    finally:
+        change("UPDATE migration_manifest SET is_locked = 0")
+
+
+@pytest.mark.parametrize("lock", ["'yes'", "'locked by hand'", "0.5", "-1"])
+def test_whatever_stands_for_a_lock_holds(large, lock):
+    """Catches: a list that another program has written to says "yes" in place of 1, and the
+    locked file is offered."""
+    copy = next(pair.copy.file_path for pair in cleaning.find(large)[0] if not pair.is_kept)
+    with closing(sqlite3.connect(large)) as conn, conn:
+        conn.execute(f"UPDATE migration_manifest SET is_locked = {lock} WHERE source_path = ?", (copy,))
+    try:
+        assert copy not in {pair.copy.file_path for pair in cleaning.find(large)[0]}
+    finally:
+        with closing(sqlite3.connect(large)) as conn, conn:
+            conn.execute("UPDATE migration_manifest SET is_locked = 0")
 
 
 def test_the_first_answer_reads_and_sends_only_what_the_page_shows(large, monkeypatch):

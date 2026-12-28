@@ -21,6 +21,7 @@ from typing import TypeVar
 BIN = "bin"
 NAS_BIN = "nas_bin"
 GONE = "gone"
+LATE = "late"  # a disk of this computer that has not answered: nobody knows yet
 
 # The recycle folder of a share on a Synology NAS.
 _NAS_BIN_FOLDER = "#recycle"
@@ -91,24 +92,46 @@ def drive_bin(drive: str) -> DriveBin:
     return DriveBin(NAS_BIN if has_nas_bin else GONE)
 
 
+# What each drive said last. Only to count with while one is slow.
+_last_said: dict[str, DriveBin] = {}
+
+
+def last_said(drive: str) -> DriveBin | None:
+    return _last_said.get(drive)
+
+
 def drive_bins(drives: list[str]) -> dict[str, DriveBin]:
     """The bin of each drive. One that does not answer is taken for one without a bin: then
-    the user has to agree before anything there goes."""
-    return dict(zip(drives, ask_all(drive_bin, drives, lambda drive: DriveBin(GONE)), strict=True))
+    the user has to agree before anything there goes. But a disk of this computer has a bin,
+    it is only LATE: nothing goes there."""
+    others: set[str] = set()
+
+    def ask(drive: str) -> DriveBin:
+        if not _is_disk(drive):
+            others.add(drive)
+        return _ask(drive)
+
+    found = ask_all(ask, drives, lambda drive: DriveBin(GONE if drive in others else LATE))
+    return dict(zip(drives, found, strict=True))
 
 
-def disk_bins(drives: list[str]) -> dict[str, DriveBin | None]:
+def disk_bins(drives: list[str]) -> dict[str, DriveBin]:
     """The same for the disks of this computer only, at once: a NAS that sleeps takes seconds.
-    Without the others: only a disk has a bin with a size, so no number waits for them. None
-    for a disk that has not answered yet."""
-    found = ask_all(_disk_bin, drives, lambda drive: [None], _AT_ONCE_S)
+    Without the others: only a disk has a bin with a size, so no number waits for them."""
+    found = ask_all(
+        lambda drive: [_ask(drive)] if _is_disk(drive) else [], drives, lambda drive: [DriveBin(LATE)], _AT_ONCE_S
+    )
     return {drive: one for drive, some in zip(drives, found, strict=True) for one in some}
 
 
-def _disk_bin(drive: str) -> list[DriveBin | None]:
-    if sys.platform == "win32" and (drive.startswith("\\\\") or not is_fixed(drive)):
-        return []
-    return [drive_bin(drive)]
+def _ask(drive: str) -> DriveBin:
+    """In a thread of its own, so an answer that comes too late is still there the next time."""
+    _last_said[drive] = found = drive_bin(drive)
+    return found
+
+
+def _is_disk(drive: str) -> bool:
+    return sys.platform != "win32" or (not drive.startswith("\\\\") and is_fixed(drive))
 
 
 def bin_rooms(drives: list[str]) -> dict[str, int | None]:

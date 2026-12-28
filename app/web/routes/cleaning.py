@@ -11,6 +11,7 @@ import asyncio
 import os
 from pathlib import Path
 import re
+import sqlite3
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -24,6 +25,11 @@ from core.app_service import cleaning
 from infrastructure import deleted_places, user_places
 
 router = APIRouter()
+
+_PASSES = {
+    sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED, sqlite3.SQLITE_PROTOCOL, sqlite3.SQLITE_CANTOPEN,
+    sqlite3.SQLITE_IOERR, sqlite3.SQLITE_FULL, sqlite3.SQLITE_READONLY, sqlite3.SQLITE_NOMEM,
+}
 
 
 class KeepRequest(BaseModel):
@@ -59,7 +65,7 @@ def get_overview(request: Request, list_path: str = "", part: cleaning.Part = "q
 
     ``{"found": null}`` when there is no such list, or its scan did not look for copies. A list
     of an older version of the app has ``is_older``, and nothing to clear. 503 when the list
-    cannot be read: it is in use, damaged, or no list."""
+    cannot be read now, 422 when it is damaged, or no list."""
     path = list_path or cleaning.own_list()
     if not Path(path).is_file():
         return JSONResponse({"found": None})
@@ -69,12 +75,20 @@ def get_overview(request: Request, list_path: str = "", part: cleaning.Part = "q
             return JSONResponse({"found": cleaning.older_list(path)})
     except Exception as error:
         logger.warning("The list cannot be read: {}", error)
-        raise HTTPException(status_code=503, detail={"code": "list_unreadable"}) from error
+        if _may_pass(error):
+            raise HTTPException(status_code=503, detail={"code": "list_unreadable"}) from error
+        raise HTTPException(status_code=422, detail={"code": "list_damaged"}) from error
     folders = {os.path.dirname(pair[side]["path"]) for pair in found["pairs"] for side in ("copy", "stays")}
     _merge_roots(request, sorted(str(Path(folder)) for folder in folders))
     request.app.state.opened_lists.add(list_key(path))
     # Not the dictionary: FastAPI would look at each value of it, which takes longer than all else.
     return JSONResponse({"found": found})
+
+
+def _may_pass(error: Exception) -> bool:
+    """Whether to try again is of use: the list is in use, or its disk does not answer."""
+    code = getattr(error, "sqlite_errorcode", sqlite3.SQLITE_ERROR) & 0xFF  # without its details
+    return isinstance(error, OSError) or code in _PASSES
 
 
 @router.get("/api/cleaning/room")

@@ -184,7 +184,8 @@ WHERE  outcome = '' AND group_id IS NOT NULL {only}
 # pass takes a tenth of the time that the page has.
 _LISTED_SQL = """
 SELECT id, source_path, group_id, file_size_bytes, content_identifier,
-       COALESCE(user_decision = 'delete' AND NOT is_locked, 0),
+       -- Not "NOT is_locked": a "yes" that another program wrote is a lock as well.
+       COALESCE(user_decision = 'delete' AND (is_locked IS NULL OR is_locked IN (0, '')), 0),
        COALESCE(action = 'EXACT' AND match_confidence = 'low', 0),
        outcome
 FROM   migration_manifest
