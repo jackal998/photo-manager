@@ -39,39 +39,35 @@ def attempt(name, path, size=1000):
 
 os.makedirs(r"C:\mnt\vol", exist_ok=True)
 disk("mounted", "ntfs", r"mount=C:\mnt\vol")
-attempt("C:", r"C:\exp\a.bin", 1111)
-attempt("C: second", r"C:\exp\b.bin", 1111)
-attempt("mounted", r"C:\mnt\vol\x\a.bin", 7000)
-print("used C:", places.bin_used("C:"), " used mounted:", places.bin_used(r"C:\mnt\vol"))
-print("its notes C:", places.used_by_its_notes("C:\\"), " mounted:", places.used_by_its_notes("C:\\mnt\\vol\\"))
-print("bin of the mounted one:", places.drive_bin(r"C:\mnt\vol"), " of C:", places.drive_bin("C:"))
-for fs, letter, size in (("fat32", "R", 300), ("exfat", "S", 300), ("refs", "T", 3000)):
-    disk(fs, fs, f"letter={letter}", size)
-    if os.path.exists(f"{letter}:\\"):
-        attempt(fs, rf"{letter}:\p\a.bin")
-        print(places.drive_bin(f"{letter}:"), places.bin_used(f"{letter}:"))
-path = make(r"C:\exp\readonly.bin", 100)
-os.chmod(path, stat.S_IREAD)
-print("read-only:", to_bin(path), os.path.exists(path))
-attempt("odd name", "C:\\exp\\照片 (1) & é 100%.jpg")
-attempt("hidden folder", r"C:\exp\.hidden\a.jpg")
-make(r"C:\exp\denied\a.bin", 10)
-subprocess.run(["icacls", r"C:\exp\denied\a.bin", "/deny", "Everyone:(D)"], capture_output=True)
-subprocess.run(["icacls", r"C:\exp\denied", "/deny", "Everyone:(DC)"], capture_output=True)
-try:
-    print("denied:", to_bin(r"C:\exp\denied\a.bin"))
-except OSError as error:
-    print("denied:", type(error).__name__, error, getattr(error, "winerror", None), os.path.exists(r"C:\exp\denied\a.bin"))
-try:
-    print("missing:", to_bin(r"C:\exp\nothing.bin"))
-except OSError as error:
-    print("missing:", type(error).__name__, error, getattr(error, "winerror", None))
-files = [make(rf"C:\exp\many\{n}.bin", 2000) for n in range(400)]
-from send2trash import send2trash  # noqa: E402
-for name, call, part in (("own", to_bin, files[:200]), ("send2trash", send2trash, files[200:])):
+disk("lettered", "ntfs", "letter=V")
+run("select volume V\nassign mount=C:\\mnt\\both\n", "both") if os.makedirs(r"C:\mnt\both") is None else None
+for folder in (r"C:\mnt\vol\x", r"V:\real", r"C:\mnt\both\y", r"C:\exp\far", r"C:\exp\near"):
+    os.makedirs(folder, exist_ok=True)
+for how, link, target in (
+    ("/J", r"C:\exp\junction", r"V:\real"), ("/D", r"C:\exp\symbolic", r"V:\real"), ("/J", r"C:\exp\to_near", r"C:\exp\near"),
+    ("/D", r"C:\exp\netlink", r"\\localhost\C$\exp\far"), ("/D", r"C:\exp\deadlink", r"\\no-such-host\share\x"),
+    ("/D", r"C:\exp\nowhere", r"C:\exp\is not there"), ("/D", r"C:\exp\to_junction", r"C:\exp\junction"),
+    ("/D", r"C:\exp\to_mounted", r"C:\mnt\vol\x"),
+):
+    subprocess.run(["cmd", "/c", "mklink", how, link, target], capture_output=True)
+subprocess.run(["subst", "X:", r"C:\exp"])
+subprocess.run(["net", "use", "N:", r"\\localhost\C$"], capture_output=True)
+real = places.RealDrives([])
+for path in (
+    r"C:\exp\a.bin", r"C:\mnt\vol\x\a.bin", r"C:\mnt\both\y\a.bin", r"V:\real\a.bin", r"C:\exp\junction\a.bin",
+    r"C:\exp\symbolic\a.bin", r"C:\exp\to_near\a.bin", r"C:\exp\netlink\a.bin", r"C:\exp\nowhere\a.bin",
+    r"C:\exp\to_junction\deep\a.bin", r"C:\exp\to_mounted\a.bin", r"X:\a.bin", r"X:\junction\a.bin", r"N:\exp\a.bin",
+    r"\\localhost\C$\exp\a.bin", r"C:\exp\deadlink\a.bin",
+):
     started = time.perf_counter()
-    for one in part:
-        call(one)
-    print(name, "200 files", round(time.perf_counter() - started, 2), "s")
-real = places.RealDrives([r"C:\mnt\vol\x\a.bin", r"C:\exp\a.bin"])
-print("real drives:", {name: value for name, value in vars(real).items()})
+    drive = real.of(path)
+    took = round((time.perf_counter() - started) * 1000)
+    folder = os.path.dirname(path)
+    does = ""
+    try:
+        if os.path.isdir(folder):
+            make(path, 1000)
+            does = "went to " + str(to_bin(path))
+    except OSError as error:
+        does = f"{type(error).__name__}"
+    print(f"{path:34} {drive:20} {real.bins[drive].kind:8} {took:5} ms   Windows: {does}")
