@@ -52,7 +52,7 @@ with one click.
 | Way | "photos of eating hot pot with the family that winter" |
 |---|---|
 | Time: fixed rules, also for seasons, holidays and the lunar calendar | winter; no year was said, so all winters, one after the other |
-| Words: folder names, file texts, labels, later people and places | hot pot, family |
+| Words: folder names, file texts, labels, places, later people | hot pot, family |
 | The picture: a model on this computer that knows text and pictures | photos that show hot pot, also in a folder that does not say so |
 
 In the first version "family" works only where a folder name or a label says it. No language model
@@ -73,7 +73,7 @@ quoting it was read, on 2026-12-28. Check those again before a licence matters.
 | Second to try | [Mistral Multimodal Embed 1B](https://huggingface.co/mistralai/Mistral-Multimodal-Embed-1B) | Apache 2.0, of 2026-11-30. Its makers report 59.7% first hits in 36 languages. About [0.84 GB in its smallest form, and no official ONNX file yet](https://github.com/huggingface/transformers.js/issues/2009) | model card: excerpt; issue: opened |
 | Run the model | [ONNX Runtime](https://pypi.org/project/onnxruntime/) 1.32.0 | MIT, about 17 MB on Windows, no graphics card needed | opened |
 | Split the text | [tokenizers](https://pypi.org/project/tokenizers/) 1.0.1 | Apache 2.0, 1.8 MB | opened |
-| Places, later | [GeoNames](https://www.geonames.org/export) | CC BY 4.0, works without a network | excerpt |
+| Places | [GeoNames](https://www.geonames.org/export) | CC BY 4.0, works without a network | excerpt |
 | Faces, later | [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) and [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) | MIT and Apache 2.0 | opened |
 
 How well any of these understands **Traditional** Chinese was not found. The numbers of
@@ -112,16 +112,18 @@ This says that the database is no obstacle. It says nothing about a real disk or
 Each line is one small PR or a few. The screens are drawn and shown to the owner before they are built.
 
 1. The library file: permanent numbers, filled by a scan, daily copy. Nothing to see yet.
-2. Labels from folder names, from the record of deleted files, and from the files themselves.
-3. The browsing screen: all photos by time, large view, folders and labels, own labels for many photos at
+2. Labels from folder names, from the record of deleted files, and from the files themselves. A date in
+   a folder name is a guess for a photo that has none, and is shown as one.
+3. The browsing screen: all photos by time, those without a date in a part of their own, large view, folders and labels, own labels for many photos at
    once. It becomes the first page; clearing copies becomes one of its tools.
 4. Search by time and words.
-5. Search by what a picture shows, if the test below says so.
-6. An update that reads new and changed files only.
+5. Names of places from the coordinates, without a network, also in the search.
+6. Search by what a picture shows, if the test below says so.
+7. An update that reads new and changed files only.
 
-These six are the first usable version. After it: places, then people, then text in pictures.
+These seven are the first usable version. After it: people, then text in pictures.
 
-Shared code that this touches: one more receiver for `keep_facts`, and in step 6 the reading part of
+Shared code that this touches: one more receiver for `keep_facts`, and in step 7 the reading part of
 the scan. Each in its own PR.
 
 ## When it is good enough
@@ -139,12 +141,17 @@ scores leave it.
 
 ## To run on the owner's computer
 
-Now, read only, prints counts and no names:
+Done on 2026-12-28 with `count_facts.py`, on a full scan of 40,241 files (31,072 different contents):
 
-    python docs/library/count_facts.py
+| | Number | With a date | With a place |
+|---|---|---|---|
+| Photos | 27,024 | 24,164 (89%) | 8,304 (31%) |
+| Videos | 4,048 | 4,031 (100%) | 2,877 (71%) |
 
-It decides one thing: when at least 3 of 10 photos have a place, names of places move into the first
-version. If fewer, they stay after it.
+- The rule was: names of places move into the first version when at least 3 of 10 photos have a place.
+  With 31% they do. That is close, and copies that differ in their bytes are counted more than once. With
+  the videos it is 36%.
+- 2,860 photos have no date in the list, so the timeline needs a part for them.
 
 After the model is approved: photos per second without a graphics card, and the score of both models on
 the sentences. At 4 photos per second, 28,000 photos take about two hours in the background. Slower
