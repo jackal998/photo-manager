@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import itertools
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -366,15 +367,18 @@ class TestJunctions:
         ("P", {"P/2020/to": "P/2021", "P/2021/to": "P/2020"}, ["P/2020/to/b.jpg", "P/2021/to/a.jpg"]),
         ("P", {"P/one": "far", "P/two": "far"}, ["P/one/deep/c.jpg"]),
         ("P", {"P/far": "far", "far/deep/on": "other"}, ["P/far/deep/c.jpg", "P/far/deep/on/d.jpg"]),
+        ("P", {"P/cam": "far/deep", "far/deep/all": "far"}, ["P/cam/c.jpg", "P/cam/all/e.jpg", "P/cam/all/deep/c.jpg"]),
         ("P/2020", {"P/2020/up": "P"}, []),
     ], ids=["to a folder outside", "to a folder that is listed too", "to a parent", "a mounted volume, also in itself",
-            "two that lead to each other", "two to one folder", "a chain", "to a folder above the source"])
+            "two that lead to each other", "two to one folder", "a chain", "a chain that leads up outside the source", "to a folder above the source"])
     def test_what_is_listed(self, photos, monkeypatch, source, links, through_links):
         """Nothing that a link leads to goes missing, and the walk ends."""
         for folder in links:
             (photos / folder).mkdir()
         if "P/disk" in links:
             _write_jpeg(photos / "P" / "disk" / "v.jpg")
+        if "P/cam" in links:
+            _write_jpeg(photos / "far" / "e.jpg")
         _Windows(monkeypatch, photos, links)
         plain = ["P/2020/a.jpg"] if source == "P/2020" else ["P/2020/a.jpg", "P/2021/b.jpg"]
         listed = _listed(photos, source)
@@ -391,6 +395,56 @@ class TestJunctions:
         listed = _listed(photos)
         assert {Path(path).name for path in listed} == {"a.jpg", "b.jpg", "c.jpg"}
         assert len(listed) <= 6, "once by its own name, and once more at most for each junction"
+
+    def test_the_walk_ends_while_another_program_writes_into_the_folder(self, photos, monkeypatch):
+        """Each new file changes the date of its folder, and that made it look like a new one."""
+        (photos / "P" / "2020" / "back").mkdir()
+        _Windows(monkeypatch, photos, {"P/2020/back": "P"}, "gives it back")
+        stat, now = os.stat, itertools.count()
+
+        def stat_of_a_busy_folder(path, **kwargs):
+            seen = stat(path, **kwargs)
+            if not str(path).startswith(str(photos)):
+                return seen  # pytest asks too
+            return SimpleNamespace(
+                st_mode=seen.st_mode, st_dev=seen.st_dev, st_ino=seen.st_ino,
+                st_ctime_ns=seen.st_ctime_ns, st_mtime_ns=next(now),
+            )
+
+        monkeypatch.setattr("scanner.walker.os.stat", stat_of_a_busy_folder)
+        assert len(_listed(photos)) == 4
+
+    @pytest.mark.parametrize("told", ["P", "far"], ids=["the folder that holds it", "the folder of another one"])
+    def test_a_wrong_answer_leaves_no_folder_out(self, photos, monkeypatch, told):
+        """A server may name a folder that this junction does not lead to."""
+        links = {"P/a": "far", "P/wrong": "other"}
+        for folder in links:
+            (photos / folder).mkdir()
+        _Windows(monkeypatch, photos, links)
+        realpath = os.path.realpath
+        monkeypatch.setattr(
+            "scanner.walker.os.path.realpath",
+            lambda path: str(photos / told) if Path(path).name == "wrong" else realpath(path),
+        )
+        assert "P/wrong/d.jpg" in _listed(photos)
+
+    def test_a_cancel_ends_it_between_junctions_that_are_not_entered(self, photos, monkeypatch):
+        """On a network drive each of them takes a moment, and there can be thousands."""
+        from scanner.walker import scan_sources
+
+        links = {f"P/back{n}": "P" for n in range(20)}
+        for folder in links:
+            (photos / folder).mkdir()
+        windows = _Windows(monkeypatch, photos, links)
+        asked: list[str] = []
+
+        def realpath(path):
+            asked.append(path)
+            return windows._real_name(path)
+
+        monkeypatch.setattr("scanner.walker.os.path.realpath", realpath)
+        scan_sources({"s": photos / "P"}, cancel_check=lambda: bool(asked))
+        assert {Path(path).name for path in asked} == {"back0", "P"}
 
     def test_the_way_through_a_recycle_bin_does_not_count(self, photos, monkeypatch):
         """Files below ``#recycle`` are not listed, so the other way in must stay open."""

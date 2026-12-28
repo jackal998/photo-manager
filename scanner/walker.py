@@ -186,36 +186,43 @@ def _is_junction(entry: os.DirEntry) -> bool:
     return tag == _IO_REPARSE_TAG_MOUNT_POINT
 
 
-def _is_new_place(junction: Path, root: Path, entered: set[object]) -> bool:
+def _holds(folder: str, inner: str) -> bool:
+    """Whether ``inner`` is ``folder`` or lies in it, by name."""
+    return os.path.join(inner, "").startswith(os.path.join(folder, ""))
+
+
+def _is_new_place(junction: Path, root: Path, entered: dict[object, Path]) -> bool:
     """Whether the walk of ``root`` has to enter ``junction``; if so it is noted in ``entered``.
 
-    Not when it leads to a folder that holds the junction itself, which is a way back
-    up, and not when the walk was in the same folder by another junction.
+    Not when it leads back up to a folder that holds it, in the source or above it, and not
+    when the walk was in the same folder by another junction. When in doubt it is entered.
     """
     if has_skip_directory_ancestor(junction / "file", root):
         return False  # no file there is listed, and another junction may lead there too
-    places: set[object] = set()
+    place: object = None
     try:
-        real, above = (os.path.normcase(os.path.realpath(p)) for p in (junction, junction.parent))
-        if os.path.join(above, "").startswith(os.path.join(real, "")):
+        real, above, top = (os.path.realpath(p) for p in (junction, junction.parent, root))
+        is_way_back = _holds(real, above) and (_holds(real, top) or _holds(top, real))
+        known = real if is_way_back else entered.get(real)
+        if known is None and real != os.path.join(above, junction.name):
+            place = real
+        elif known is not None and os.path.samefile(junction, known):  # a server can give a wrong name
             return False
-        places.add(real)
-        is_known = real != os.path.normcase(os.path.join(above, junction.name))
     except OSError:
-        is_known = False
-    if not is_known:
+        pass
+    if place is None:
         # Another PC does not say where a junction in its shared folder leads, and a mounted
-        # volume may have no other name. What the folder is tells that the walk was there.
+        # volume may have no other name. Then the number of the folder tells.
         try:
             info = os.stat(junction)
-            places.add((info.st_dev, info.st_ino or junction.name, info.st_ctime_ns, info.st_mtime_ns))
+            place = (info.st_dev, info.st_ino or (junction.name, info.st_ctime_ns, info.st_mtime_ns))
         except OSError:
-            places.add(junction.name)
-    if entered & places:
-        return False
+            place = junction.name
+        if place in entered:
+            return False
     try:
         with os.scandir(junction):
-            entered |= places
+            entered[place] = junction
     except OSError:
         pass  # nobody may open it (Windows has such ones), so the walk was not there
     return True
@@ -229,9 +236,10 @@ def _iter_tree(root: Path, recursive: bool) -> Iterator[Path]:
     """
     junctions: deque[Path] = deque()
     yield from _iter_folder(root, recursive, junctions)
-    entered: set[object] = set()
+    entered: dict[object, Path] = {}
     while junctions:
         junction = junctions.popleft()
+        yield junction  # once more, so that the caller can stop here
         if _is_new_place(junction, root, entered):
             yield from _iter_folder(junction, True, junctions)
 
