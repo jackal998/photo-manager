@@ -26,6 +26,7 @@ from core.app_service.review_service import load_review, set_decisions, set_lock
 from core.app_service.scan_runner import run_pipeline
 from core.services.auto_select import SMALLER_COPY_REASON, copies_of_kept
 from infrastructure import copies_facts, delete_service, deleted_places
+from infrastructure.to_bin import GoneForGood, NoBinForIt
 from infrastructure.copies_facts import SAME_FILE, SAME_PHOTO, SMALLER, Copy
 from infrastructure.deleted_places import AWAY, BIN, GONE, NAS_BIN, DriveBin, bin_used, drive_bin
 from infrastructure.manifest_repository import DeleteSession
@@ -117,7 +118,7 @@ class Shelf:
 def bin_folder(tmp_path_factory, monkeypatch) -> Path:
     """Files that go are moved here, never to the Recycle Bin of this computer."""
     folder = tmp_path_factory.mktemp("bin")
-    monkeypatch.setattr(delete_service, "send2trash", lambda path: shutil.move(path, folder))
+    monkeypatch.setattr(delete_service, "send2trash", lambda path, *agreed: shutil.move(path, folder))
     monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(BIN))
     monkeypatch.setattr(deleted_places, "bin_used", lambda drive: sum(p.stat().st_size for p in folder.iterdir()))
     monkeypatch.setenv("PHOTO_MANAGER_DATA_DIR", str(tmp_path_factory.mktemp("data")))
@@ -754,6 +755,26 @@ def test_after_an_error_each_file_that_stays_has_its_own_reason(make, monkeypatc
     last = cleaning.overview(shelf.list)["last"]
     assert (last["files"], last["left"]) == (1, {"not_allowed": 1, "interrupted": 2})
     assert last["interrupted"]
+
+
+def test_the_clearing_stops_at_a_file_that_misses_the_bin_and_leaves_one_that_would(make, monkeypatch, bin_folder):
+    """Catches: Windows deletes for good what the page said goes to the Recycle Bin."""
+    shelf = make(dict.fromkeys(("b.jpg", "c.jpg", "d.jpg", "e.jpg"), ("a.jpg", SAME_FILE)))
+
+    def trash(path):
+        if path.endswith("b.jpg"):
+            raise NoBinForIt(None, "no bin", path)
+        if path.endswith("d.jpg"):
+            Path(path).unlink()
+            raise GoneForGood(None, "not in the bin", path)
+        shutil.move(path, bin_folder)
+
+    monkeypatch.setattr(delete_service, "send2trash", trash)
+    with pytest.raises(OSError, match=r"^gone_for_good:.*d\.jpg$"):
+        shelf.clear()
+    assert shelf.on_disk() == {"a.jpg", "b.jpg", "e.jpg"}
+    last = cleaning.overview(shelf.list)["last"]
+    assert (last["files"], last["left"]) == (2, {"no_bin_here": 1, "interrupted": 1})
 
 
 def test_every_file_is_in_one_number_after_an_error_with_a_drive_that_is_over(make, monkeypatch):

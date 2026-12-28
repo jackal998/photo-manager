@@ -15,6 +15,7 @@ from collections import Counter
 from collections.abc import Collection, Iterable, Mapping
 import time
 
+from infrastructure.delete_service import NO_BIN_HERE
 from infrastructure.deleted_places import AWAY, BIN, GONE, DriveBin, bin_rooms, drive_bins
 
 # Why a file that was to go is still there. The windows have the words for them. Only with NO_ROOM
@@ -23,7 +24,8 @@ NO_ROOM = "no_room"  # in the Recycle Bin
 ROOM_UNKNOWN = "room_unknown"  # Windows does not say how much there is
 TOO_LARGE = "too_large"  # larger than the whole bin: Windows deletes it for good at once
 NO_BIN = "no_bin"  # is there, or not any more, and nobody agreed to delete it for good
-REASONS = (NO_ROOM, ROOM_UNKNOWN, TOO_LARGE, NO_BIN, AWAY)
+# NO_BIN_HERE: Windows itself said so of this file, although its drive has a bin.
+REASONS = (NO_ROOM, ROOM_UNKNOWN, TOO_LARGE, NO_BIN, NO_BIN_HERE, AWAY)
 
 # Asking Windows takes longer the more a bin holds, so it gets at most this part of the time.
 _LOOK_EVERY_S = 5.0

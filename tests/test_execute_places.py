@@ -24,6 +24,7 @@ from core.app_service.execute_service import execute_decisions, look_before_exec
 from core.app_service.live_clips import ClipsOfExecute
 from core.app_service.review_service import saved_list_state, set_decisions, set_locks
 from infrastructure import delete_service, deleted_places
+from infrastructure.to_bin import GoneForGood, NoBinForIt
 from infrastructure.deleted_places import AWAY, BIN, GONE, NAS_BIN, DriveBin
 from scanner.dedup import ManifestRow
 from scanner.manifest import write_manifest
@@ -49,7 +50,7 @@ class Drives:
         monkeypatch.setattr(deleted_places, "_disk_of", self.drive_of, raising=False)
         monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: self.bins[drive])
         monkeypatch.setattr(deleted_places, "bin_used", lambda drive: sum(f.stat().st_size for f in self.bin.iterdir()))
-        monkeypatch.setattr(delete_service, "send2trash", lambda path: shutil.move(path, self.bin))
+        monkeypatch.setattr(delete_service, "send2trash", lambda path, *agreed: shutil.move(path, self.bin))
         monkeypatch.setattr(bin_room, "_LOOK_EVERY_S", 0)
         monkeypatch.setattr(bin_room, "_PAUSE_PER_LOOK", 0)
         monkeypatch.setattr(bin_room, "_AGAIN_AFTER_S", 0, raising=False)
@@ -96,7 +97,7 @@ class Drives:
 
     def when_gone(self, name: str, change) -> None:
         """``change`` happens right after this file went."""
-        def move(path: str) -> None:
+        def move(path: str, *agreed: bool) -> None:
             shutil.move(path, self.bin)
             if Path(path).name == name:
                 change()
@@ -436,6 +437,52 @@ def test_a_bin_turned_off_while_files_go_ends_it_for_that_drive(drives, drive):
     drives.when_gone("1.jpg", lambda: drives.bins.update({drive: DriveBin(GONE)}))
     assert drives.execute() == {f"{drive}/2.jpg": "no_bin", f"{drive}/3.jpg": "no_bin"}
     assert drives.on_disk() == {"D/kept.jpg", f"{drive}/2.jpg", f"{drive}/3.jpg"}
+
+
+def test_windows_has_the_last_word(drives, monkeypatch):
+    """Catches: the drive has a bin, but Windows has none for this file, for example because its
+    path is too long, and deletes it for good without a word."""
+    drives.write("D/1.jpg", "D/2.jpg", "D/3.jpg")
+
+    def move(path, may_be_for_good=False):
+        if path.endswith("2.jpg") and not may_be_for_good:
+            raise NoBinForIt(None, "no bin", path)
+        shutil.move(path, drives.bin)
+
+    monkeypatch.setattr(delete_service, "send2trash", move)
+    assert drives.execute() == {"D/2.jpg": "no_bin_here"}
+    assert drives.on_disk() == {"D/kept.jpg", "D/2.jpg"}
+
+
+def test_only_where_the_user_agreed_or_a_nas_has_its_own_bin_windows_may_delete_for_good(drives, monkeypatch):
+    """Windows knows nothing of the recycle folder of a NAS."""
+    drives.write("D/1.jpg", "NAS/2.jpg", "STICK/3.jpg")
+    allowed = {}
+
+    def move(path, may_be_for_good=False):
+        allowed[Path(path).name] = may_be_for_good
+        shutil.move(path, drives.bin)
+
+    monkeypatch.setattr(delete_service, "send2trash", move)
+    assert drives.execute(for_good=["STICK"]) == {}
+    assert allowed == {"1.jpg": False, "2.jpg": True, "3.jpg": True}
+
+
+def test_the_first_file_that_misses_the_bin_is_the_last_that_goes(drives, monkeypatch):
+    """Catches: what the app knows of the size of a bin is wrong, and one file after the other
+    is gone for good."""
+    drives.write("D/1.jpg", "D/2.jpg", "D/3.jpg")
+
+    def miss(path):
+        Path(path).unlink()
+        raise GoneForGood(None, "not in the bin", path)
+
+    monkeypatch.setattr(delete_service, "send2trash", miss)
+    answer = execute_decisions(drives.path, allowed_roots=[str(drives.folder)])
+    assert [Path(path).name for path in answer["gone_with_error"]] == ["1.jpg"]
+    assert (answer["success_paths"], answer["stopped"]) == (answer["gone_with_error"], True)
+    assert drives.on_disk() == {"D/kept.jpg", "D/2.jpg", "D/3.jpg"}
+    assert drives.asked()["D"]["files"] == 2, "the one that went is out of the list"
 
 
 def test_a_bin_turned_off_since_the_question_keeps_the_files(drives):

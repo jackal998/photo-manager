@@ -48,6 +48,7 @@ export type Reason =
   | "room_unknown"
   | "too_large"
   | "no_bin"
+  | "no_bin_here"
   | "interrupted"
   | "stopped";
 

@@ -40,8 +40,8 @@ from core.app_service.lock_gate import (
     verdict_from_named,
 )
 from core.app_service.path_safety import below_by_name, is_under_roots, split_by_roots
-from infrastructure.delete_service import DeleteService
-from infrastructure.deleted_places import AWAY, RealDrives
+from infrastructure.delete_service import GONE_FOR_GOOD, NO_BIN_HERE, DeleteService
+from infrastructure.deleted_places import AWAY, BIN, RealDrives
 from infrastructure.logging import write_delete_log
 from infrastructure.manifest_repository import DecisionWrite, DeleteSession, ManifestRepository
 
@@ -66,6 +66,7 @@ _IN_THE_LOG = {
     ROOM_UNKNOWN: "Windows does not say how much room is in the Recycle Bin: not deleted",
     TOO_LARGE: "larger than the Recycle Bin of its drive: not deleted",
     NO_BIN: "no recycle bin on its drive: not deleted",
+    NO_BIN_HERE: "Windows has no Recycle Bin for this file: not deleted",
     AWAY: "its drive did not answer: not deleted",
 }
 
@@ -286,10 +287,11 @@ def _gate_execute(
         return frozenset(named or ()) & tx.locked_paths(outcome="")
 
 
-def _delete(service: DeleteService, path: str, recycle: bool) -> str | None:
+def _delete(service: DeleteService, path: str, recycle: bool, needs_a_bin: bool) -> str | None:
     """Delete one file. None when it went, or the error that the system gave for it."""
     if recycle:
-        result = service.delete_to_recycle([path])
+        # Windows says at the last moment whether it has a bin for this file, and then it stays.
+        result = service.delete_to_recycle([path], **({} if needs_a_bin else {"may_be_for_good": True}))
         if result.success_paths:
             return None
         return result.failed[0][1] if result.failed else "unknown"
@@ -523,7 +525,7 @@ def execute_decisions(
                 continue
 
             try:
-                error = _delete(svc, path, recycle)
+                error = _delete(svc, path, recycle, places is None or places.kind_of(path) == BIN)
             except Exception as exc:
                 if not is_gone(path):
                     raise
@@ -536,6 +538,8 @@ def execute_decisions(
                 logger.warning("{} is gone, although its delete failed: {}", path, error)
                 gone_with_error.append(path)
                 log_reason[path] = f"gone, although the delete failed: {error}"
+            if error == GONE_FOR_GOOD:  # what the app knows of the bin is wrong, so nothing more goes
+                stopped_by = OSError(f"{GONE_FOR_GOOD}:{path}")
             # D7: write outcome PER FILE immediately after success.
             try:
                 session.record_deleted(path)

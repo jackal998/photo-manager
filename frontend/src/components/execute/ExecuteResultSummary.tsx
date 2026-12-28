@@ -42,6 +42,7 @@ const KEPT: readonly string[] = [
   "room_unknown",
   "too_large",
   "no_bin",
+  "no_bin_here",
   "away",
   "locked_meanwhile",
   "handled_meanwhile",
@@ -94,6 +95,11 @@ function reasonText(reason: string, t: ReturnType<typeof useT>): string {
       return t(
         "web.execute_dialog.reason.no_bin",
         "The drive has no recycle bin, or it is turned off by now. There they would have been gone for good, and you did not agree to that."
+      );
+    case "no_bin_here":
+      return t(
+        "web.execute_dialog.reason.no_bin_here",
+        "Windows cannot put this file into the Recycle Bin and would have deleted it for good. Its path may be too long: move it to a folder with a shorter path first."
       );
     case "away":
       return t(

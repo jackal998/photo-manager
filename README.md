@@ -663,7 +663,8 @@ photo-manager/
 │
 ├── infrastructure/          # I/O: manifest repo, delete service, image cache
 │   ├── manifest_repository.py   # load(); write_txn/ManifestTxn; batch_update_lock_state
-│   ├── delete_service.py         # send2trash recycle-bin delete; per-path success/failure results
+│   ├── delete_service.py         # recycle-bin delete; per-path success/failure results
+│   ├── to_bin.py                 # one file to the Windows Recycle Bin, or not at all
 │   ├── image_service.py          # Thumbnail loading; disk + memory LRU cache
 │   ├── transcode_service.py      # HEVC → H.264 via the bundled ffmpeg
 │   ├── device_key.py             # Per-device read budgeting for the scan pipeline

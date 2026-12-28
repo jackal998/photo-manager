@@ -179,6 +179,7 @@ describe("the end", () => {
   it.each([
     ["room_unknown", /did not say how much room/, "Go on with 1 file"],
     ["too_large", /Larger than the Recycle Bin/, "again"],
+    ["no_bin_here", /cannot put it into the Recycle Bin/, "again"],
   ])("does not tell the user to empty the bin when that does not help: %s", (reason, words, button) => {
     show(overview([pair("a.jpg")], { last: { ...cleared, left: { [reason]: 1 } } }), { step: "done" });
     expect(screen.getByText(words)).toBeInTheDocument();
