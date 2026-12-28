@@ -135,6 +135,36 @@ class TestRunPipelineHappyPath:
         names = [s[0] for s in bus.stages]
         assert names.index("SCORE") < names.index("SIMILARITY") < names.index("WRITE")
 
+    def test_the_summary_is_in_the_language_of_the_scan(self, tmp_path):
+        """Real failure mode (#945): the summary in the log stayed English for a user
+        who reads Traditional Chinese, and a language that the app does not have must
+        cost no scan."""
+        from core.app_service.cancel_token import _CancelToken
+        from core.app_service.dtos import ScanConfig
+        from core.app_service.scan_runner import run_pipeline
+
+        photos = tmp_path / "photos"
+        photos.mkdir()
+        _write_jpeg(photos / "a.jpg")
+
+        def log_of(**language) -> str:
+            bus = _SpyBus()
+            config = ScanConfig(
+                sources={"src": photos}, output_path=tmp_path / "list.sqlite", workers=1, **language
+            )
+            run_pipeline(config, _CancelToken(), bus)
+            assert bus.finished_paths
+            return "\n".join(bus.logs)
+
+        chinese = log_of(locale="zh_TW")
+        for label in ("掃描結果摘要", "列入清單的檔案", "完全重複", "群組摘要", "沒有相似檔案"):
+            assert label in chinese
+        for label in ("Manifest Summary", "Indexed in", "exact duplicates", "Group Summary", "Isolated"):
+            assert label not in chinese
+        for english in (log_of(), log_of(locale="fr")):
+            assert "Indexed in manifest" in english
+            assert "exact duplicates" in english
+
 
 class TestRunPipelinePreCancel:
     def test_pre_cancel_skips_manifest_write(self, tmp_path, monkeypatch):

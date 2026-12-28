@@ -1638,7 +1638,7 @@ def decide_and_write(
 
     buf = io.StringIO()
     with redirect_stdout(buf):
-        print_summary(rows, skipped=skipped)
+        print_summary(rows, skipped=skipped, locale=config.locale)
     for line in buf.getvalue().splitlines():
         bus.log(line)
 

@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 
 import { useAppStore } from "@/store/useAppStore";
+import { useI18nStore } from "@/i18n/useI18nStore";
 import { useT } from "@/i18n/useT";
 import { formatEta, isEtaReady } from "@/lib/scanProgress";
 import { getSettings, patchSettings } from "@/api/client";
@@ -567,6 +568,7 @@ export function ScanDialog({ open, onOpenChange }: ScanDialogProps) {
       threshold: phashThreshold,
       dhash_threshold: dhashThreshold,
       mean_color_threshold: meanColorThreshold,
+      locale: useI18nStore.getState().locale,
     };
 
     // Persist the source list + output for the next launch (#678-E /

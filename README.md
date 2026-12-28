@@ -664,7 +664,7 @@ photo-manager/
 │   ├── image_service.py          # Thumbnail loading; disk + memory LRU cache
 │   ├── transcode_service.py      # HEVC → H.264 via the bundled ffmpeg
 │   ├── device_key.py             # Per-device read budgeting for the scan pipeline
-│   ├── i18n.py                   # YAML translator catalog + t() lookup helper
+│   ├── i18n.py                   # YAML translator catalog + lookup
 │   ├── logging.py                # loguru configuration and file rotation
 │   ├── settings.py               # settings.json loader
 │   └── utils.py                  # Shared utilities

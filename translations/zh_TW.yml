@@ -9,14 +9,18 @@ _meta:
   locale: zh_TW
 
 manifest_summary:
+  title: "掃描結果摘要"
+  indexed: "列入清單的檔案"
+  skipped: "略過 (無法讀取)"
   keep: "已保留 (無動作)"
   exact: "完全重複"
   review_duplicate: "近似重複 (待檢閱)"
   undated: "無拍攝日期"
   other: "其他"
-
-preview:
-  rebuilding_cache: "正在重建縮圖快取(版本 {version})— 這是一次性操作。"
+  groups_title: "群組摘要"
+  groups: "群組 (至少 2 個相似檔案)"
+  in_groups: "群組中的檔案"
+  isolated: "沒有相似檔案"
 
 # Web UI 字串 — 僅供瀏覽器版使用。
 # 鍵前綴:web.*

@@ -14,20 +14,23 @@ _meta:
   display_name: English
   locale: en
 
-# Friendly row labels for the scan-dialog progress log's action-count
-# summary table (scanner.manifest.print_summary). The raw action
-# strings ("KEEP", "MOVE", "EXACT", "REVIEW_DUPLICATE", "UNDATED")
-# stay internal — they drive sort order and tree rendering — but the
-# user only sees these labels.
+# Labels of the summary at the end of the scan log
+# (scanner.manifest.print_summary). The raw action strings ("KEEP",
+# "EXACT", "REVIEW_DUPLICATE", "UNDATED") stay internal — they drive
+# sort order and tree rendering — but the user only sees these labels.
 manifest_summary:
+  title: "Migration Manifest Summary"
+  indexed: "Indexed in manifest"
+  skipped: "Skipped (unreadable)"
   keep: "kept (no action)"
   exact: "exact duplicates"
   review_duplicate: "near-duplicates (review)"
   undated: "no shot date"
   other: "other"
-
-preview:
-  rebuilding_cache: "Rebuilding thumbnail cache (version {version}) — this is a one-time operation."
+  groups_title: "Group Summary"
+  groups: "Groups (≥2 similar files)"
+  in_groups: "Files in groups"
+  isolated: "Isolated (no match)"
 
 # Web UI strings — used by the browser-based port only.
 # Dotted-key prefix: web.*

@@ -382,6 +382,8 @@ class WebScanRequest(BaseModel):
     burst_grouping: Literal["camera_run", "content"] | None = None
     autotune_read_knee: bool = False
     autotune_knees: dict = {}
+    # The language the page shows. The settings do not know it while nobody has chosen one.
+    locale: str = "en"
 
     def resolved_with(self, settings) -> "WebScanRequest":
         """Return a NEW WebScanRequest with calibration fields read back from settings.
@@ -481,6 +483,8 @@ class WebScanRequest(BaseModel):
             burst_grouping=self.burst_grouping or DEFAULT_BURST_GROUPING,
             autotune_read_knee=self.autotune_read_knee,
             autotune_knees=dict(self.autotune_knees),
+            # It names a file in translations/, so never a path.
+            locale=self.locale if self.locale.isidentifier() else "en",
         )
 
 

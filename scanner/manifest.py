@@ -276,7 +276,7 @@ def _keep_again(conn: sqlite3.Connection, paths: Collection[str]) -> None:
     )
 
 
-def print_summary(rows: list[ManifestRow], skipped: int = 0) -> None:
+def print_summary(rows: list[ManifestRow], skipped: int = 0, locale: str = "en") -> None:
     """Print an action-count summary table to stdout.
 
     Args:
@@ -286,6 +286,7 @@ def print_summary(rows: list[ManifestRow], skipped: int = 0) -> None:
             ``Skipped (unreadable)`` line is printed so the headline number
             reconciles with the ``Skipped N unreadable file(s):`` line that
             scan_worker / scan.py emit earlier in the log (#87).
+        locale: The language of the labels; English for one the app does not have.
 
     The headline label is ``Indexed in manifest`` — accurately describing
     ``len(rows)``, which is the manifest row count, not a "files scanned"
@@ -293,7 +294,8 @@ def print_summary(rows: list[ManifestRow], skipped: int = 0) -> None:
     every file was decode-skipped (#87).
     """
     from collections import Counter
-    from infrastructure.i18n import t
+    from infrastructure.i18n import Translator
+    t = Translator(locale).t
     counts: Counter = Counter(r.action for r in rows)
     total = len(rows)
 
@@ -306,10 +308,13 @@ def print_summary(rows: list[ManifestRow], skipped: int = 0) -> None:
         ("UNDATED", "manifest_summary.undated"),
     )
 
-    print("\n── Migration Manifest Summary ──────────────────────")
-    print(f"  Indexed in manifest : {total:>7,}")
+    def heading(key: str) -> str:
+        return f"\n── {t(key)} ".ljust(53, "─")
+
+    print(heading("manifest_summary.title"))
+    print(f"  {t('manifest_summary.indexed'):<20}: {total:>7,}")
     if skipped:
-        print(f"  Skipped (unreadable): {skipped:>7,}")
+        print(f"  {t('manifest_summary.skipped'):<20}: {skipped:>7,}")
     for action, key in action_label_keys:
         label = t(key)
         n = counts.get(action, 0)
@@ -323,8 +328,8 @@ def print_summary(rows: list[ManifestRow], skipped: int = 0) -> None:
 
     n_groups = len({r.group_id for r in rows if r.group_id})
     n_grouped = sum(1 for r in rows if r.group_id)
-    print(f"\n── Group Summary ───────────────────────────────────")
-    print(f"  Groups (≥2 similar files) : {n_groups:>7,}")
-    print(f"  Files in groups           : {n_grouped:>7,}")
-    print(f"  Isolated (no match)       : {total - n_grouped:>7,}")
+    print(heading("manifest_summary.groups_title"))
+    print(f"  {t('manifest_summary.groups'):<26}: {n_groups:>7,}")
+    print(f"  {t('manifest_summary.in_groups'):<26}: {n_grouped:>7,}")
+    print(f"  {t('manifest_summary.isolated'):<26}: {total - n_grouped:>7,}")
     print("────────────────────────────────────────────────────\n")

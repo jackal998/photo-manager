@@ -221,6 +221,26 @@ describe("ScanDialog", () => {
     expect(req.recursive_map).toEqual({ MyPhotos: true });
   });
 
+  it("asks for the scan log in the language of the page, also after a change (#945)", async () => {
+    const user = userEvent.setup();
+    const startScanMock = vi.fn().mockResolvedValue(undefined);
+    useAppStore.setState({ startScan: startScanMock } as never);
+    useI18nStore.setState({ locale: "zh_TW", catalog: {} });
+    renderDialog();
+    await user.type(screen.getByRole("textbox", { name: /source label/i }), "MyPhotos");
+    await user.type(screen.getByRole("textbox", { name: /source path/i }), "D:/pics");
+    await user.type(screen.getByTestId(SCAN_OUTPUT_PATH), "D:/out.db");
+
+    await user.click(screen.getByTestId(SCAN_START_BUTTON));
+    act(() => useI18nStore.setState({ locale: "en" }));
+    await user.click(screen.getByTestId(SCAN_START_BUTTON));
+
+    expect(startScanMock.mock.calls.map(([req]) => (req as { locale: string }).locale)).toEqual([
+      "zh_TW",
+      "en",
+    ]);
+  });
+
   it("a new source row includes subfolders by default (#896)", async () => {
     const user = userEvent.setup();
     renderDialog();

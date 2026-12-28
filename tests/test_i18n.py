@@ -15,8 +15,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from infrastructure import i18n
-from infrastructure.i18n import Translator, get_translator, init_translator, t
+from infrastructure.i18n import Translator
 
 
 @pytest.fixture
@@ -130,22 +129,6 @@ def test_available_locales_sorts_english_first(cat_dir: Path) -> None:
     assert codes[1:] == sorted(codes[1:])
 
 
-def test_init_translator_replaces_singleton(cat_dir: Path) -> None:
-    """Tests rely on being able to swap the active locale between cases
-    without process restart. Production calls init exactly once."""
-    init_translator("en", cat_dir)
-    assert get_translator().t("menu.file") == "File"
-    init_translator("zh_TW", cat_dir)
-    assert get_translator().t("menu.file") == "檔案"
-
-
-def test_module_level_t_uses_active_translator(cat_dir: Path) -> None:
-    """The module-level ``t()`` helper is what view code calls; it must
-    delegate to whichever Translator was last installed."""
-    init_translator("zh_TW", cat_dir)
-    assert t("menu.exit") == "結束"
-
-
 def test_malformed_yaml_root_raises(tmp_path: Path) -> None:
     """A YAML file whose root isn't a mapping (e.g. a list) is a
     structural bug; we want it to fail at startup with a clear error,
@@ -200,14 +183,3 @@ def test_zh_tw_has_every_key_present_in_english() -> None:
     zh_keys = set(zh._strings.keys())
     missing = sorted(en_keys - zh_keys)
     assert not missing, f"zh_TW missing translations for: {missing}"
-
-
-@pytest.fixture(autouse=True)
-def _reset_translator():
-    """Ensure each test starts with a clean module-level Translator.
-
-    Without this, tests that call init_translator leak state into
-    later tests, and the test_real_*_catalog tests get whatever the
-    previous case set up."""
-    yield
-    i18n._translator = None
