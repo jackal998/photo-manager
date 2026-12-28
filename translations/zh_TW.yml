@@ -577,7 +577,7 @@ web:
     # 設定檔的原始鍵名移到滑鼠停留說明，不再出現在可見標籤上（ST1）；
     # 自動調整那一列改用掃描對話框的同一個說法，兩處讀起來一致。
     prune_singletons_label: "清除單一群組"
-    prune_singletons_desc: "「執行」或「略過」之後，一個群組可能只剩一個檔案。這裡設定是否也把它從清單中移除。檔案本身會留在磁碟上。設定鍵：ui.prune_singletons"
+    prune_singletons_desc: "「執行」或「立即略過」之後，一個群組可能只剩一個檔案。這裡設定是否也把它從清單中移除。檔案本身會留在磁碟上。設定鍵：ui.prune_singletons"
     prune_ask: "每次詢問"
     prune_always: "永遠清除"
     prune_never: "永不清除"

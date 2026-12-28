@@ -137,11 +137,11 @@ another language (e.g. Japanese, Simplified Chinese):
 3. Translate every value. Keep the keys unchanged.
 4. Add a parity test in `tests/test_i18n.py` mirroring
    `test_zh_tw_has_every_key_present_in_english`.
-5. Restart the app — the new locale appears automatically in
-   `View → Language`.
+5. Add the language to the controls in `frontend/src/components/MenuBar.tsx`
+   and `frontend/src/components/Toolbar.tsx`: they name their languages in
+   the code, so a new file alone does not appear there.
 
-No Python edits required to ship a locale. The picker walks
-`translations/*.yml` at startup.
+No Python edits required to ship a locale.
 
 ---
 

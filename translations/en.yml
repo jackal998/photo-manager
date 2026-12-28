@@ -680,7 +680,7 @@ web:
     # wording (scan_dialog.autotune_read_knee_label) so the same toggle reads
     # the same in both dialogs.
     prune_singletons_label: "Prune singletons"
-    prune_singletons_desc: "Execute or Skip can leave only one file of a group. This sets whether that file then leaves the list too. The file itself stays on disk. Config key: ui.prune_singletons"
+    prune_singletons_desc: "Execute or Skip now can leave only one file of a group. This sets whether that file then leaves the list too. The file itself stays on disk. Config key: ui.prune_singletons"
     prune_ask: "Ask each time"
     prune_always: "Always prune"
     prune_never: "Never prune"
