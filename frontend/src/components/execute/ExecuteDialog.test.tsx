@@ -31,6 +31,7 @@ import {
   EXECUTE_ALL_DELETE_CONFIRM_YES,
   EXECUTE_TYPE_FILTER,
   EXECUTE_TREE,
+  EXECUTE_PREVIEW_IMAGE,
   EXECUTE_PREVIEW_PANE,
   EXECUTE_RESULT_MISSING,
   EXECUTE_RESULT_FAILED,
@@ -806,7 +807,31 @@ describe("ExecuteDialog", () => {
   });
 
   // The dialog stays mounted (App renders it unconditionally), so its local
-  // highlight survives Cancel. Reopening via "Execute (only selected)" on a
+  // highlight would survive Cancel.
+  it("opens with no row selected and no preview, also when one was selected before (#966)", () => {
+    act(() => {
+      openDialog([MIXED_GROUP]);
+    });
+    render(<ExecuteDialog />);
+    const row = () => screen.getByTestId("execute-row-1-ref.jpg");
+    act(() => {
+      fireEvent.click(row());
+    });
+    expect(row()).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId(EXECUTE_PREVIEW_IMAGE)).toBeInTheDocument();
+    act(() => {
+      useAppStore.getState().closeExecuteDialog();
+    });
+
+    act(() => {
+      openDialog([MIXED_GROUP]);
+    });
+    expect(row()).toHaveAttribute("aria-selected", "false");
+    expect(screen.queryByTestId(EXECUTE_PREVIEW_IMAGE)).not.toBeInTheDocument();
+    expect(screen.getByTestId(EXECUTE_BTN_EXECUTE_SELECTED)).toBeDisabled();
+  });
+
+  // Reopening via "Execute (only selected)" on a
   // DIFFERENT group must not let that out-of-scope row ride along: it is not
   // in the tree, and the confirm gate sees an empty in-scope subset, so the
   // base code sent it with no prompt at all.

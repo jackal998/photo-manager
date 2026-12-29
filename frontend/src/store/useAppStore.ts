@@ -882,6 +882,9 @@ export const useAppStore = create<AppStore>()(
         set((state) => {
           state.execute.executeRunning = false;
           state.execute.executeResult = result;
+          if (result.groups === null && listOnScreen.isOpen(manifestPath)) {
+            state.execute.executeError = "409 Conflict: list_not_read";
+          }
         });
         // Offer / auto-run a singleton prune now the groups reflect the execute
         // (the Qt `_maybe_offer_singleton_prune` tail).

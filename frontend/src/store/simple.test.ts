@@ -435,6 +435,23 @@ describe("clearing", () => {
     expect(state()).toMatchObject({ step: "found", note: { key: "run_no_room" } });
   });
 
+  it("shows what went when an error stopped it, and the error", async () => {
+    api.getClearing.mockResolvedValue(ended({ error: "disk I/O error" }));
+    found = overview([pair("a.jpg")], { last: { ...LAST, interrupted: true } });
+    await state().clear(yes(2));
+    expect(state()).toMatchObject({
+      step: "done",
+      note: { key: "start_failed", params: { error: "disk I/O error" } },
+    });
+  });
+
+  it("does not show the clearing before this one when an error came before the first file", async () => {
+    api.getClearing.mockResolvedValue(ended({ done: 0, error: "disk I/O error" }));
+    found = overview([pair("a.jpg")], { last: { ...LAST, interrupted: true } });
+    await state().clear(yes(2));
+    expect(state()).toMatchObject({ step: "found", note: { key: "run_failed" } });
+  });
+
   it("says so when it could not start", async () => {
     api.startClearing.mockRejectedValue(new Error("busy"));
     await state().clear(yes(2));

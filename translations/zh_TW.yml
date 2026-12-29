@@ -144,7 +144,7 @@ web:
   # 對應 en.yml 的 web.error.* — 後端拋出的原始開發訊息改由此處的完整句子呈現，
   # 原始文字仍以次要的技術細節行顯示。
   error:
-    execute_failed: "無法完成這個動作。"
+    execute_failed: "沒辦法開始執行，所以沒有刪除任何檔案。"
     remove_failed: "無法略過這些列。"
     prune_failed: "無法清除單一群組。"
     classify_failed: "無法檢查單一群組。"
@@ -166,6 +166,7 @@ web:
     files_after_all: "{n} 個檔案的變更其實已經儲存。"
     group_after_all: "群組 {g} 其實已經儲存。"
     undo_after_all: "這次復原其實已經儲存。"
+    list_not_read: "執行已經結束，但沒辦法重新讀取清單。請重新開啟清單，就會看到最新的內容。"
     marks_not_saved: "有一項變更無法儲存，所以沒有刪除任何檔案。請查看清單後再試一次。"
     reveal_failed: "無法開啟檔案總管。"
     already_running: "已有動作正在執行中 — 請等待它完成。"
@@ -453,11 +454,24 @@ web:
   execute_dialog:
     files_not_found_title: "找不到檔案"
     files_failed_title: "刪除失敗"
-    # 原況照片的影片為什麼列在這裡。
+    # 刻意保留的檔案，或原本就不打算刪除的檔案。
+    files_kept_title: "保留的檔案"
+    # 檔案為什麼列在上面兩份名單裡。
     reason:
+      locked_meanwhile: "執行期間這個檔案被鎖定了，所以保留下來。"
+      handled_meanwhile: "執行期間這個檔案已從清單移除，所以保留下來。"
+      unmarked_meanwhile: "輪到這個檔案時，它已經不再標記為刪除，所以保留下來。"
+      outside_allowed_roots: "這個檔案不在這份清單的資料夾裡，所以沒有動它。"
+      skip_not_saved: "這個檔案原本要略過，但沒辦法存檔。檔案沒有被動過，也還在清單裡，請再按一次「執行」。"
+      skip_locked: "這個檔案原本要略過，但執行期間被鎖定了，所以還留在清單裡。"
+      stopped_in_doubt: "處理這個檔案時出了問題，所以程式停在這裡，沒有再刪除其他檔案。還有標記的檔案，請再按一次「執行」。"
       clip_photo_not_deleted: "這張原況照片還有照片留著，所以影片也一起保留。"
       not_recorded: "沒辦法先把要刪除的檔案記下來，所以沒有動它。"
-      clip_photo_not_recorded: "這張原況照片的照片已刪除，但清單無法更新。下次執行時會刪除這段影片。"
+    # 已經刪掉，但過程出了狀況的檔案。
+    files_gone_title: "已刪除，但過程出了狀況"
+    gone_with_error: "檔案已經不在了，但刪除時出現過錯誤，資源回收筒裡可能找不到它。"
+    gone_not_written: "檔案已經刪除，但清單無法更新，所以清單上還是有刪除標記。下次執行時只會顯示找不到這個檔案。"
+    gone_stopped: "程式停在這裡，沒有再刪除其他檔案。還有標記的檔案，請再按一次「執行」。"
     # 補回 Qt execute_dialog.title 的「— 檢閱」（E6）：這個對話框是破壞性
     # 動作前的檢閱關卡，只寫「執行動作」會讀成動作本身。
     title: "執行動作 — 檢閱"

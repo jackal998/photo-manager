@@ -323,9 +323,15 @@ export interface ExecuteResult {
   failed: [string, string][];
   ignored: string[];
   missing: string[];
+  /** Of success_paths too: gone, but still marked in the list file. */
   db_write_failed: string[];
+  /** Of success_paths too: gone, although the delete reported an error. */
+  gone_with_error?: string[];
+  /** An error ended the deletes early. */
+  stopped?: boolean;
   log_path: string | null;
-  groups: Group[];
+  /** null: the list could not be read again. */
+  groups: Group[] | null;
 }
 
 // POST /api/remove
@@ -340,7 +346,8 @@ export interface RemoveRequest {
 
 export interface RemoveResult {
   removed: number;
-  groups: Group[];
+  /** null: the list could not be read again. */
+  groups: Group[] | null;
 }
 
 // POST /api/restore (#909 — the Undo of an immediate Skip)
@@ -361,7 +368,7 @@ export interface RestoreRequest {
 
 export interface RestoreResult {
   restored: number;
-  groups: Group[];
+  groups: Group[] | null;
 }
 
 // POST /api/prune
@@ -388,7 +395,7 @@ export interface PruneRequest {
 export interface PruneResult {
   pruned: string[];
   locked_skipped: string[];
-  groups: Group[];
+  groups: Group[] | null;
 }
 
 // POST /api/prune/candidates (#686)
