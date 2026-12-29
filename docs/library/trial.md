@@ -97,7 +97,23 @@ often a later pick is of a day of an earlier one, against chance. If that is far
 
 - **A day added to a topic** (stars, then "same day") shows the whole day with the stars first. Wanted: only the stars of that day. The
   order has no line below which a photo is no star, so this needs a rule for where to stop, or a mark on the page where it gets doubtful.
-- **Names only the user knows** (a person, a pet, a nickname) cannot be found by looks. They have to be taught once: board 5 of the drawings.
+- **Names only the user knows** (a person, a pet) have to be taught once: board 5 of the drawings. The owner puts this far back.
+
+### Jargon: what a trade or a hobby calls a thing
+
+The owner's 小阿魯 was not found. It is no private name: Taiwanese riders call the Suzuki GSX-R150 so. Two things have to work: somebody has to know
+what the word means, and the model has to see it. Tried on common jargon and nicknames of many trades, none from the owner:
+
+| Who knows | Test | Result |
+|---|---|---|
+| The model that looks at pictures | 57 words; is the word nearest to its own plain description among all 57? | first for 60%, in the first three for 79%. It misses nicknames: 怪手, 大羊, 普悠瑪 |
+| Qwen3 1.7B, on this computer | 32 words, "what is it?", answers read by eye | some 13 right, nearly all of them ordinary words. Of the nicknames most are wrong, and told as if certain: 怪手 a ghost, 麵包板 the crust of bread |
+| A web search | 小阿魯 only | right at once |
+
+- A small model that makes things up is worse than none. What the word may mean has to come from a source, and be shown as a choice beside the
+  typed word, never in place of it.
+- First to find out: does the real library give the photos for "Suzuki GSX-R150"? If not, knowing the meaning would not help.
+- Then the owner decides where the knowledge comes from: a list that ships with the app, a larger model, or looking up the word alone on the web, when asked to.
 
 ## What decides
 
