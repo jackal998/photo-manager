@@ -30,6 +30,8 @@ _INK, _LINE, _GROW, _HEIGHT = 0.3, 0.6, 1.5, 48
 # The widest line that is read at once, in pixels at that height.
 _WIDEST = 1600
 _SURE = 0.7
+# Lines read at once. More are slower: they no longer fit in the fast memory of the processor.
+_TOGETHER = 2
 
 
 def fetch(folder: Path) -> None:
@@ -56,8 +58,8 @@ class Letters:
         # Lines of like length together, so little is computed for empty space.
         lines.sort(key=lambda line: line.shape[1])
         found = []
-        for at in range(0, len(lines), 8):
-            found += self._say(lines[at:at + 8])
+        for at in range(0, len(lines), _TOGETHER):
+            found += self._say(lines[at:at + _TOGETHER])
         return [(text, sure) for text, sure in found if text.strip() and sure >= _SURE]
 
     def _lines(self, image: Image.Image, long_side: int) -> Iterator[np.ndarray]:

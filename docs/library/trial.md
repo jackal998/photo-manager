@@ -217,10 +217,12 @@ three kinds of facts that were all left to the look of a picture. Each was teste
     originals at 960 pixels, 11,278 at 1920. That is more than the twice that was set as the limit before, so the originals are read, at 960.
     On the free photos this brings the names from 70% to 73%, ordinary words stay. Videos are read from their small pictures only.
   - A raw photo is read from the finished picture the camera keeps in it, not from the whole file.
-  - The first run on the real library did about 1.2 originals a second. Finding the letters does 10 a second on four cores of the
-    cloud, so opening the files is the likely brake; that is not measured on the real computer yet. A photo of 1 MB was fetched in
-    some 20 to 40 pieces, each a trip to the drive. Now it is read in one go, eight at once from a network drive. With a made-up wait
-    of 20 ms a trip that is 131 photos a second instead of 9, with 1 ms 136 instead of 77.
+  - On the real library 1.2 to 1.3 originals a second are read. The drive was the first guess, and wrong: read in one go, eight at once, it
+    stayed at 1.3. Opening takes under a second; finding the letters 5.5 s, because the first photos are full of text (113 letters more a
+    photo). A line of text costs nearly a tenth of a second on one core, a photo without any 0.4 s in all.
+  - Two causes were in the program. A group of 16 photos waited for its slowest, so only some 7 of 12 workers were busy. And eight lines
+    were read together, which is slower than two. On 80 made-up originals, 30 of them full of text, on four cores: 1.9 a second before, 2.5
+    now. The text differs in some 20 of 33,857 letters, mostly spaces, for better as often as for worse. Not yet measured on the real computer.
   - `read`, `letters` and `places` run below normal priority, so the computer stays usable meanwhile.
 
 The page has no limit any more: it sends 120 photos at once and the next ones while the user scrolls, down to the last.

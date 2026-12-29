@@ -267,8 +267,8 @@ def read_originals(db: sqlite3.Connection, letters, side: int) -> None:
         start = time.perf_counter()
         return original_at(job[1], side), time.perf_counter() - start
 
-    def written(image: Image.Image | str) -> tuple[list[str], float]:
-        start = time.perf_counter()
+    def written(job: tuple[tuple[int, str], tuple[Image.Image | str, float]]) -> tuple[list[str], float]:
+        image, start = job[1][0], time.perf_counter()
         lines = [] if isinstance(image, str) else [line for line, _ in letters.read(image, side)]
         return lines, time.perf_counter() - start
 
@@ -276,10 +276,10 @@ def read_originals(db: sqlite3.Connection, letters, side: int) -> None:
     at_once, cores = default_hash_workers({Path(path).anchor for _, path in waiting}), os.cpu_count() or 1
     try:
         with ThreadPoolExecutor(at_once) as readers, ThreadPoolExecutor(cores) as workers:
-            for group in _groups(_in_order(readers, opened, waiting), _BATCH):
-                found = list(workers.map(written, [image for _, (image, _) in group]))
+            # No photo waits for a group to end: one full of text takes twenty times as long as another.
+            for group in _groups(_in_order(workers, written, _in_order(readers, opened, waiting)), _BATCH):
                 with db:
-                    for ((photo, path), (image, opening)), (lines, reading) in zip(group, found):
+                    for ((photo, path), (image, opening)), (lines, reading) in group:
                         missing = missing + 1 if image == "missing" else 0
                         if image == "missing":
                             continue
@@ -452,7 +452,7 @@ def _packed(vector: np.ndarray) -> bytes:
     return vector.astype(np.float16).tobytes()
 
 
-def _in_order(readers: ThreadPoolExecutor, work, jobs: list) -> Iterator:
+def _in_order(readers: ThreadPoolExecutor, work, jobs: Iterable) -> Iterator:
     """``(job, result)`` in order, with only a few results waiting in memory."""
     ahead: deque = deque()
     for job in jobs:
