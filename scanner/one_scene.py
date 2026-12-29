@@ -49,7 +49,7 @@ SHORT_BURST = 4
 _LOOKS = 8
 
 # Of the look-alikes of one picture, this many are compared, the nearest first.
-_LOOKS_AT_LINKS = 32
+_LOOKS_AT_LINKS = 16
 
 Link = tuple[str, str]
 
@@ -205,8 +205,8 @@ class _Fits:
         for parts in shown.values():
             if len(parts) <= SHORT_BURST:
                 self._next.update(combinations(sorted(parts), 2))
-        in_a_burst = {path for link in burst for path in link}
-        self._beside = {part for part, paths in pictures.items() if not in_a_burst.issuperset(paths)}
+        shot_in_a_burst = {path: when[path] for link in burst for path in link if path in when}
+        self._beside = {part for part, paths in pictures.items() if _is_also_of_another_time(paths, shot_in_a_burst, when)}
         self.of = lru_cache(maxsize=None)(self._of)
 
     def _of(self, a: str, b: str) -> float:
@@ -237,6 +237,20 @@ class _Fits:
                 if least < 1:
                     return least
         return least
+
+
+def _is_also_of_another_time(
+    paths: Iterable[str], shot_in_a_burst: Mapping[str, datetime], when: Mapping[str, datetime]
+) -> bool:
+    """Whether something else is in a part than shots of a burst and their copies."""
+    dates = [shot_in_a_burst[path] for path in paths if path in shot_in_a_burst]
+    others = [when[path] for path in paths if path in when and path not in shot_in_a_burst]
+    if not dates or not others:
+        return bool(others)
+    first, last = min(dates), max(dates)
+    return any(
+        not first <= other <= last and _are_apart(other, first) and _are_apart(other, last) for other in others
+    )
 
 
 def _fit_at_other_times(pairs: Iterable[tuple[Scene, Scene]]) -> float:

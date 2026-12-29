@@ -30,14 +30,18 @@ finding the limit.
 
 | | GROUPING 24 | GROUPING 25 |
 |---|---|---|
-| Groups | 7,606 | 7,619 |
+| Groups | 7,606 | 7,618 |
 | Groups with 5 or more different pictures | 146 | 140 |
 | Groups split | | 36 |
-| Files left without a group | | 36 |
+| Files that leave their group for none | | 35 |
 | The two groups of screen pages | 146, 62 | 112 + 30 + 4 single or pairs, 34 + 28 |
 | Delete marks | 12,588 | 12,588, the same files |
 | What **Keep best** would mark | 10,218 | 10,218, the same files |
 | Time of the grouping step | 59 s | 57 s |
+
+Worst case, made up: 600 pictures of one smooth view with other fine detail, one a day, take 15 s
+(before: 6 s, in one group). It grows with the number of pictures, not with its square, and can be
+stopped.
 
 All 36 were looked at. In 28 of them different pictures are apart now. Eight could as well have
 stayed together: a monument with and without a person in front of it, fields shot a quarter of
@@ -50,6 +54,11 @@ are not PNG files (screens saved as PNG are not asked).
 - Asking also within a minute: right groups fall apart, because people turn and move.
 - Not counting time zones: two shots in a row were split when one file tells the local time
   and the other one that of Greenwich (6 groups).
+
+A review found, and tests now pin: every refused pair was compared once more (60 s for the 600
+pictures above), and a copy without a date or a camera changed a long burst. It also found that a
+proven copy in a burst can get its delete mark when the burst is split by this rule; the picture
+itself stays, so this is right. It does not happen in the library.
 
 ## Still open
 

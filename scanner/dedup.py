@@ -1295,8 +1295,7 @@ def _mean_color_passes(a: HashResult, b: HashResult, threshold: int) -> bool:
 # "25": what is around a picture is not the picture. Slides shot from one seat, or the pages
 # of one screen, had one group because of the frame they share. Pictures shot more than a
 # minute apart now need detail that agrees nearly everywhere (``only_a_frame`` for the content
-# groups, ``links_that_hold`` for the rest). A pair refused by the first is no duplicate; it
-# gets the second look of "21".
+# groups, ``links_that_hold`` for the rest). A pair refused by the first is no duplicate.
 GROUPING_STRATEGY_VERSION = "25"
 
 
@@ -1327,7 +1326,7 @@ def _classify_near_duplicates(
     that a later high pair could have flagged.
 
     GROUPING "25" — neither does a pair that ``only_framed`` names: too little of the two
-    pictures is alike. It gets a second look, like a pair whose dHash disagrees.
+    pictures is alike.
     """
     if not _IMAGEHASH_AVAILABLE:
         return [], [], []
@@ -1393,7 +1392,6 @@ def _classify_near_duplicates(
     framed = only_framed([(a, b) for _, a, b in nearest_first])
     for hr_a, hr_b, distance, confidence in near:
         if tuple(sorted((str(hr_a.record.path), str(hr_b.record.path)))) in framed:
-            second_look.append((hr_a, hr_b))
             continue
         # #538 — record the union-find edge for EVERY surviving high pair,
         # decoupled from the in-rows classification guard below. The edge

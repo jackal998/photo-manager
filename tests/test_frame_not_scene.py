@@ -112,9 +112,22 @@ def test_a_view_from_dusk_to_night_stays_one_group():
 
 
 def test_a_picture_with_a_copy_from_another_day_is_judged_by_what_it_shows():
-    """Catches: a copy with a wrong date takes the next slide into its group."""
-    shots = [_shot(0, SLIDES[0], 0), _shot(1, SLIDES[0], 86400), _shot(2, SLIDES[1], 86400 + 90)]
-    assert _groups(shots) == [[0, 1], [2]]
+    """Catches: a copy with a wrong date, half a minute before the next slide, takes it into its group."""
+    first = _shot(0, SLIDES[0], 0)
+    copy = replace(_shot(1, SLIDES[0], 86400), phash=first.phash)
+    assert _groups([first, copy, _shot(2, SLIDES[1], 86400 + 30)]) == [[0, 1], [2]]
+
+
+@pytest.mark.parametrize("changes", [
+    pytest.param({"exif_date": None}, id="no-date"), pytest.param({"camera": None}, id="no-camera"),
+])
+def test_a_copy_without_its_facts_does_not_change_a_burst(changes):
+    """Catches: such a copy is in no burst, and the shot after which the phone was turned is left alone."""
+    shots = [_shot(n, SLIDES[0], n * 2) for n in range(40)]
+    turned = replace(_shot(40, SLIDES[1], 80), phash="0f0f0f0f0f0f0f0f", dhash="0f0f0f0f0f0f0f0f")
+    copy = replace(shots[0], record=replace(shots[0].record, path=Path("/a/99.jpg")), **changes)
+    assert _groups([*shots, turned]) == [list(range(41))]
+    assert _groups([*shots, turned, copy]) == [[*range(41), 99]]
 
 
 def test_the_order_of_the_files_does_not_matter():
@@ -134,6 +147,14 @@ def test_many_look_alikes_are_not_all_compared(monkeypatch):
     when = {path: T0 + timedelta(days=n) for n, path in enumerate(paths)}
     assert one_scene.only_a_frame(links, [], lambda path: path, when) == set(links)
     assert len(asked) < len(links) / 3
+
+
+def test_what_was_refused_is_not_compared_once_more(monkeypatch):
+    """Catches: every refused pair was laid over each other again, minutes for 1,000 pictures."""
+    from scanner import dedup
+
+    monkeypatch.setattr(dedup, "same_scene", lambda a, b: pytest.fail("compared again"))
+    assert _groups([_shot(n, SLIDES[n], n * 86400) for n in range(4)]) == [[0], [1], [2], [3]]
 
 
 def test_the_look_at_the_detail_can_be_stopped(monkeypatch):
