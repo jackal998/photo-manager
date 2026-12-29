@@ -25,9 +25,9 @@ export function ClearQuestion({ result }: { result: Overview }) {
   const question = useMemo(() => questionOf(result, rooms ?? {}), [result, rooms]);
   const yes = agreed(question, ticked);
   const { mode } = question;
-  const isLooking = rooms === null;
+  const isLooking = rooms === null || result.rest !== null;
 
-  // Back from the window of the Recycle Bin: there may be room now.
+  // Back from the window of the Recycle Bin: there may be room now, or the drive answers.
   const isWaiting = isShort(question);
   useEffect(() => {
     if (!isAsking || !isWaiting) return undefined;
@@ -36,14 +36,9 @@ export function ClearQuestion({ result }: { result: Overview }) {
     return () => window.removeEventListener("focus", look);
   }, [isAsking, isWaiting, followBins]);
 
-  const close = () => {
-    setTicked(NONE);
-    ask(false);
-  };
-  const start = () => {
-    setTicked(NONE);
-    void clear(yes);
-  };
+  // However it was closed: the next question starts without a tick.
+  if (!isAsking && ticked !== NONE) setTicked(NONE);
+  const close = () => ask(false);
 
   return (
     <SimpleDialog
@@ -62,7 +57,7 @@ export function ClearQuestion({ result }: { result: Overview }) {
             className="bt red"
             data-testid={SIMPLE_YES}
             disabled={yes.files === 0 || isLooking}
-            onClick={start}
+            onClick={() => void clear(yes)}
           >
             <Glyph name="go" size={16} />
             {isLooking ? say("conf_bin_yes") : yesOf(question, yes, say)}

@@ -42,6 +42,8 @@ _LEADS_ELSEWHERE = 0x20000000
 
 # A network drive that is switched off keeps a question waiting for half a minute.
 _PATIENCE_S = 3.0
+# The disks of this computer answer in a few thousandths of a second.
+_AT_ONCE_S = 0.2
 # How much is in a bin takes Windows longer to say, the more files are in it.
 _BIN_PATIENCE_S = 20.0
 
@@ -92,7 +94,8 @@ def one_name(drive: str) -> str:
 
 def drive_of(path: str) -> str:
     """ "D:" or "\\\\nas\\photo", by the name of ``path``. Asks no disk."""
-    return one_name(os.path.splitdrive(path)[0])
+    # Asked for each file of a list: taking a path apart takes ten times as long.
+    return path[:2].upper() if path[1:2] == ":" else one_name(os.path.splitdrive(path)[0])
 
 
 class RealDrives:
@@ -147,6 +150,10 @@ class RealDrives:
             # The folder itself when nobody can say: it is taken for a drive without a bin then.
             drive = folder if found is None else found
             self._ask({drive})
+            if found is not None:
+                _led_to[folder] = found
+        elif folder in _led_to:
+            del _led_to[folder]
         self._drives[folder, named] = drive
         return drive
 
@@ -155,6 +162,30 @@ class RealDrives:
         that lies on a share."""
         kind = self.bins[drive].kind
         return kind == BIN or (kind == GONE and (sys.platform != "win32" or drive_type(drive) in _DRIVES_HERE))
+
+
+# Where a folder that leads elsewhere led to last. Only to count with, as _last_said.
+_led_to: dict[str, str] = {}
+
+
+class KnownDrives:
+    """As :class:`RealDrives`, at once: looks at no folder, and asks only the disks of this computer.
+    For numbers on the page, and never for what may go."""
+
+    def __init__(self, paths: Iterable[str]) -> None:
+        self._drives: dict[tuple[str, str], str] = {}
+        self.bins = disk_bins(sorted({self.of(path) for path in paths}))
+
+    def of(self, path: str) -> str:
+        named = drive_of(path)
+        return self._of_folder(os.path.dirname(path), named) if _led_to else named  # nearly always empty
+
+    def _of_folder(self, folder: str, named: str) -> str:
+        if (folder, named) not in self._drives:
+            above = os.path.dirname(folder)
+            known = _led_to.get(folder) or (named if above == folder else self._of_folder(above, named))
+            self._drives[folder, named] = known
+        return self._drives[folder, named]
 
 
 def _leads_elsewhere(folder: str) -> bool:
@@ -217,10 +248,44 @@ def drive_bin(drive: str) -> DriveBin:
     return DriveBin(NAS_BIN if has_nas_bin else GONE)
 
 
+# What each drive said last. Only to count with while one is slow.
+_last_said: dict[str, DriveBin] = {}
+
+
+def last_said(drive: str) -> DriveBin | None:
+    return _last_said.get(drive)
+
+
 def drive_bins(drives: list[str]) -> dict[str, DriveBin]:
     """The bin of each drive. AWAY for one that does not answer: nothing there may go, also
     when the user would agree to it, because nobody can tell him what becomes of it."""
-    return dict(zip(drives, ask_all(drive_bin, drives, lambda drive: DriveBin(AWAY)), strict=True))
+    return dict(zip(drives, ask_all(_ask, drives, lambda drive: DriveBin(AWAY)), strict=True))
+
+
+def disk_bins(drives: list[str]) -> dict[str, DriveBin]:
+    """The same for the disks of this computer only, at once: a NAS that sleeps takes seconds.
+    Without the others: only a disk has a bin with a size, so no number waits for them."""
+    found = ask_all(
+        lambda drive: [_ask(drive)] if _is_disk(drive) else [], drives, lambda drive: [DriveBin(AWAY)], _AT_ONCE_S
+    )
+    return {drive: one for drive, some in zip(drives, found, strict=True) for one in some}
+
+
+def late_disks(bins: dict[str, DriveBin]) -> list[str]:
+    """The disks of this computer among those that are AWAY."""
+    away = [drive for drive, found in bins.items() if found.kind == AWAY]
+    are_disks = ask_all(_is_disk, away, lambda drive: True, _AT_ONCE_S)
+    return [drive for drive, is_one in zip(away, are_disks, strict=True) if is_one]
+
+
+def _ask(drive: str) -> DriveBin:
+    """In a thread of its own, so an answer that comes too late is still there the next time."""
+    _last_said[drive] = found = drive_bin(drive)
+    return found
+
+
+def _is_disk(drive: str) -> bool:
+    return sys.platform != "win32" or (not drive.startswith("\\\\") and is_fixed(drive))
 
 
 def bin_rooms(drives: list[str]) -> dict[str, int | None]:

@@ -819,9 +819,9 @@ describe("FullResViewer", () => {
     // Fallback text is shown.
     expect(screen.getByText(/file too large for in-browser full-res/i)).toBeInTheDocument();
 
-    // Fallback "Open in default app" button is shown.
+    // Fallback "Show in Explorer" button is shown.
     expect(
-      screen.getByRole("button", { name: /open in default app/i })
+      screen.getByRole("button", { name: /show in explorer/i })
     ).toBeInTheDocument();
 
     // The fullres image should no longer be in the DOM after an error
@@ -829,7 +829,7 @@ describe("FullResViewer", () => {
     expect(screen.queryByTestId(FULLRES_IMAGE)).not.toBeInTheDocument();
   });
 
-  it("fallback 'Open in default app' button calls store.revealInExplorer", () => {
+  it("fallback 'Show in Explorer' button calls store.revealInExplorer", () => {
     useAppStore.setState({
       preview: { selectedFilePath: null, fullResPath: FILE_PATH, selectedGroupId: null },
     });
@@ -843,7 +843,7 @@ describe("FullResViewer", () => {
       fireEvent.error(img);
     });
 
-    const revealBtn = screen.getByRole("button", { name: /open in default app/i });
+    const revealBtn = screen.getByRole("button", { name: /show in explorer/i });
     act(() => {
       fireEvent.click(revealBtn);
     });

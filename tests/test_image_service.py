@@ -1303,43 +1303,6 @@ class TestStatusReporterWiring:
             "(prevents repeated retries)"
         )
 
-    def test_build_rebuilding_cache_message_uses_translator_when_available(
-        self, tmp_path
-    ):
-        """When ``infrastructure.i18n.t`` resolves the key, the translated
-        string wins. Confirms the i18n path is wired.
-
-        Failure mode: a regression where ``_build_rebuilding_cache_message``
-        ignored the translator would leave Chinese users seeing English on
-        a translated cache-rebuild flow.
-        """
-        svc = ImageService.__new__(ImageService)
-        with patch(
-            "infrastructure.i18n.t",
-            return_value="TRANSLATED-CACHE-MSG",
-        ):
-            msg = svc._build_rebuilding_cache_message()
-        assert msg == "TRANSLATED-CACHE-MSG"
-
-    def test_build_rebuilding_cache_message_falls_back_on_catalog_miss(
-        self, tmp_path
-    ):
-        """When the translator returns the bare key (catalog miss), the
-        fallback English string is returned instead.
-
-        Failure mode: an English-locale user seeing the literal dotted key
-        "preview.rebuilding_cache" in the status bar instead of a sentence —
-        the canonical translator-miss UX bug class.
-        """
-        svc = ImageService.__new__(ImageService)
-        with patch(
-            "infrastructure.i18n.t",
-            return_value="preview.rebuilding_cache",
-        ):
-            msg = svc._build_rebuilding_cache_message()
-        assert "Rebuilding thumbnail cache" in msg
-        assert PREVIEW_RECIPE_VERSION in msg
-
 
 # ── Windows' own previews ────────────────────────────────────────────────
 

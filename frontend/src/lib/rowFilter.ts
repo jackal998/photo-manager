@@ -109,6 +109,23 @@ export function filterGroups(
 }
 
 /**
+ * Those of `paths` that are files of the list shown, the same array when all are. A file
+ * that was skipped or deleted a moment ago can still be among the chosen ones, and what
+ * nobody sees may not be changed.
+ */
+export function pathsInList<Paths extends readonly string[]>(
+  groups: readonly Group[],
+  paths: Paths
+): Paths | string[] {
+  const missing = new Set(paths);
+  for (const { items } of groups) {
+    if (missing.size === 0) return paths;
+    for (const row of items) missing.delete(row.file_path);
+  }
+  return missing.size === 0 ? paths : paths.filter((path) => !missing.has(path));
+}
+
+/**
  * The selected paths that are actually ON SCREEN under the current filter.
  *
  * The selection survives a filter (typing in the box must not destroy what the
@@ -123,8 +140,8 @@ export function filterGroups(
  * drift apart. Order follows the SELECTION, not the tree, matching the
  * unfiltered case.
  *
- * Returns `selectedPaths` by identity when both filters are off: the common
- * case pays nothing, and the array stays reference-stable for React.
+ * Returns `selectedPaths` by identity when both filters are off and all of them
+ * are in the list, so the array stays reference-stable for React.
  */
 export function visibleSelectedPaths(
   groups: readonly Group[],
@@ -132,7 +149,7 @@ export function visibleSelectedPaths(
   selectedPaths: readonly string[],
   look: LookFilter | null = null
 ): readonly string[] {
-  if (filterText.trim() === "" && look === null) return selectedPaths;
+  if (filterText.trim() === "" && look === null) return pathsInList(groups, selectedPaths);
   const visible = new Set<string>();
   for (const group of filterGroups(groups, filterText, look)) {
     for (const row of group.items) visible.add(row.file_path);

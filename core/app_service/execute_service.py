@@ -19,9 +19,7 @@ we never act on one that escapes the allowed roots.
 from __future__ import annotations
 
 import os
-import shutil
-import sqlite3
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from typing import Any
@@ -42,6 +40,7 @@ from core.app_service.lock_gate import (
 from core.app_service.path_safety import below_by_name, is_foreign_share, is_under_roots, split_by_roots, without_foreign_shares
 from infrastructure.delete_service import DeleteService
 from infrastructure.deleted_places import AWAY, RealDrives
+from infrastructure.list_file import after, connect, copy_list, open_list
 from infrastructure.logging import write_delete_log
 from infrastructure.manifest_repository import DecisionWrite, DeleteSession, ManifestRepository
 
@@ -136,7 +135,7 @@ def _load_decided_rows(
         - locked_ignore_paths: paths decided 'ignore' that are locked (#972:
           a locked Skip is gated exactly like a locked Delete)
     """
-    conn = _connect(manifest_path)
+    conn = open_list(manifest_path)
     try:
         rows = conn.execute(
             """
@@ -179,15 +178,16 @@ def _load_decided_rows(
     return delete_paths, ignore_paths, locked_delete_paths, locked_ignore_paths
 
 
-def _connect(manifest_path: str) -> sqlite3.Connection:
-    """Open a SQLite connection (mirrors ManifestRepository._connect)."""
-    import sqlite3 as _sqlite3
-    conn = _sqlite3.connect(manifest_path)
-    conn.execute("PRAGMA journal_mode = WAL")
-    conn.execute("PRAGMA synchronous = NORMAL")
-    conn.execute("PRAGMA cache_size = -32000")
-    conn.execute("PRAGMA temp_store = MEMORY")
-    return conn
+def _groups_after(verb: str, manifest_path: str) -> list[dict[str, Any]] | None:
+    """The groups as they are now. None when the list cannot be read: what ``verb`` did is
+    done and saved, and an empty list would look as if every group had gone."""
+    from core.app_service.review_service import load_review
+
+    try:
+        return load_review(manifest_path)["groups"]
+    except Exception as exc:
+        logger.warning("Failed to reload groups after {}: {}", verb, exc)
+        return None
 
 
 def _verdict(confirmed_locked: Collection[str]) -> tuple[LockVerdict, list[str] | None]:
@@ -443,7 +443,7 @@ def execute_decisions(
 
     # After the plan above: a mark that changes from here on is caught by the
     # re-check of its row, and a new one is not in the plan.
-    from core.app_service.review_service import load_review, saved_list_state
+    from core.app_service.review_service import saved_list_state
     if shown_state is not None and shown_state != saved_list_state(manifest_path):
         logger.warning("Execute refused: the list changed since it was shown")
         raise ValueError("list_changed")
@@ -559,10 +559,11 @@ def execute_decisions(
     ignored: list[str] = []
     if safe_ignore_paths:
         try:
-            _transition_outcome(
-                repo, manifest_path, safe_ignore_paths, verdict,
-                from_outcome="", to_outcome="ignored", named=named, verb="execute_skip",
-            )
+            with after(stopped_by):
+                _transition_outcome(
+                    repo, manifest_path, safe_ignore_paths, verdict,
+                    from_outcome="", to_outcome="ignored", named=named, verb="execute_skip",
+                )
             ignored = safe_ignore_paths
         except Exception as exc:
             # #985: the rows keep their lock and stay in review; report them
@@ -588,14 +589,8 @@ def execute_decisions(
         except Exception as exc:
             logger.warning("Failed to write delete audit log: {}", exc)
 
-    # --- Reload post-execute groups -------------------------------------
-    try:
-        review = load_review(manifest_path)
-        groups = review["groups"]
-    except Exception as exc:
-        logger.warning("Failed to reload groups after execute: {}", exc)
-        groups = None  # an empty list would say that nothing is left to look at
-
+    with after(stopped_by):
+        groups = _groups_after("execute", manifest_path)
     return {
         "success_paths": success_paths,
         "failed": [[p, r] for p, r in failed.items()],
@@ -624,7 +619,7 @@ def look_before_execute(
     away = real.away(ours)
     inside = away.union(_under_roots([path for path in paths if path not in away], allowed_roots, "a look at the drive"))
     paths = [path for path in paths if path in inside]
-    conn = _connect(manifest_path)
+    conn = open_list(manifest_path)
     try:
         sizes = dict(conn.execute("SELECT source_path, COALESCE(file_size_bytes, 0) FROM migration_manifest"))
     finally:
@@ -683,15 +678,7 @@ def remove_from_review(
         verb="skip_now", unmark_staying=safe_unmark,
     )
 
-    from core.app_service.review_service import load_review
-    try:
-        review = load_review(manifest_path)
-        groups = review["groups"]
-    except Exception as exc:
-        logger.warning("Failed to reload groups after remove: {}", exc)
-        groups = None  # as in execute_decisions
-
-    return {"removed": written, "groups": groups}
+    return {"removed": written, "groups": _groups_after("remove", manifest_path)}
 
 
 def restore_to_review(
@@ -759,14 +746,7 @@ def restore_to_review(
         relock=relock, unmark=unmark, unmark_staying=unmark, mark=mark,
     )
 
-    from core.app_service.review_service import load_review
-    try:
-        groups = load_review(manifest_path)["groups"]
-    except Exception as exc:
-        logger.warning("Failed to reload groups after restore: {}", exc)
-        groups = None  # as in execute_decisions
-
-    return {"restored": restored, "groups": groups}
+    return {"restored": restored, "groups": _groups_after("restore", manifest_path)}
 
 
 def _fetch_singleton_rows(conn) -> list:
@@ -818,7 +798,7 @@ def classify_singletons(
     repo = ManifestRepository()
     repo.ensure_schema(manifest_path)
 
-    conn = _connect(manifest_path)
+    conn = open_list(manifest_path)
     try:
         rows = _fetch_singleton_rows(conn)
     finally:
@@ -892,7 +872,7 @@ def prune_singletons(
     repo = ManifestRepository()
     repo.ensure_schema(manifest_path)
 
-    conn = _connect(manifest_path)
+    conn = open_list(manifest_path)
     try:
         # Find group_ids with exactly one remaining in-review row.
         rows = _fetch_singleton_rows(conn)
@@ -937,18 +917,10 @@ def prune_singletons(
         verb="prune",
     )
 
-    from core.app_service.review_service import load_review
-    try:
-        review = load_review(manifest_path)
-        groups = review["groups"]
-    except Exception as exc:
-        logger.warning("Failed to reload groups after prune: {}", exc)
-        groups = None  # as in execute_decisions
-
     # locked_skipped is always empty since #983: a locked singleton in scope is
     # either refused (409) or pruned and unlocked. Kept so PruneResult's shape
     # does not change for existing callers.
-    return {"pruned": to_prune, "locked_skipped": [], "groups": groups}
+    return {"pruned": to_prune, "locked_skipped": [], "groups": _groups_after("prune", manifest_path)}
 
 
 def save_manifest(
@@ -959,38 +931,25 @@ def save_manifest(
 
     Args:
         manifest_path: Source manifest path (must exist).
-        target_path: If provided, checkpoint the WAL and copy to this path.
-            If None, save in-place.
+        target_path: If provided, copy the list to this path. If None, save in-place.
 
     Returns:
-        Dict with keys: saved_to, updated.
+        Dict with keys: saved_to, updated (the number of rows in review).
 
-    Implementation notes (FIX 4 — dead code removed):
-    - In-place: run a WAL checkpoint (PRAGMA wal_checkpoint(FULL)) to flush
-      the -wal file into the main db, making it durable/copy-safe, then
-      return a count of in-review rows (outcome='').  The dead load_review +
-      MainVM dance is gone — decisions are already persisted per-PATCH.
-    - Save-as: WAL checkpoint THEN shutil.copy2.  Because the checkpoint
-      flushed decisions into the main db file, copy2 already carries them —
-      the redundant MainVM load + repo.save into the copy is removed.
+    In-place only moves what is in the ``-wal`` file into the list file: every decision was
+    saved when it was made.
     """
     _require_manifest(manifest_path)
 
-    # Count in-review rows (outcome='') — used as the `updated` return value.
-    conn = sqlite3.connect(manifest_path)
-    try:
-        conn.execute("PRAGMA wal_checkpoint(FULL)")
-        row = conn.execute(
+    if target_path is not None and os.path.exists(target_path) and os.path.samefile(manifest_path, target_path):
+        raise ValueError("target_is_the_list")
+
+    with closing(connect(manifest_path)) as conn:
+        if target_path is None:
+            conn.execute("PRAGMA wal_checkpoint(FULL)")
+        else:
+            copy_list(conn, target_path)
+        (in_review,) = conn.execute(
             "SELECT COUNT(*) FROM migration_manifest WHERE outcome = ''"
         ).fetchone()
-        in_review_count: int = row[0] if row else 0
-    finally:
-        conn.close()
-
-    if target_path is None:
-        # In-place: WAL already checkpointed above; decisions already persisted.
-        return {"saved_to": manifest_path, "updated": in_review_count}
-    else:
-        # Save-as: copy the (now-checkpointed) main db file.
-        shutil.copy2(manifest_path, target_path)
-        return {"saved_to": target_path, "updated": in_review_count}
+    return {"saved_to": target_path or manifest_path, "updated": in_review}

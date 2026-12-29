@@ -217,6 +217,8 @@ export interface WebScanRequest {
   burst_grouping?: BurstGrouping;
   autotune_read_knee?: boolean;
   autotune_knees?: Record<string, number>;
+  /** The language of the summary in the scan log. */
+  locale?: string;
 }
 
 // ---------------------------------------------------------------------------

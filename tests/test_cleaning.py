@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -24,10 +26,10 @@ from core.app_service.execute_service import execute_decisions
 from core.app_service.review_service import load_review, set_decisions, set_locks
 from core.app_service.scan_runner import run_pipeline
 from core.services.auto_select import SMALLER_COPY_REASON, copies_of_kept
-from infrastructure import copies_facts, delete_service, deleted_places
+from infrastructure import copies_facts, delete_service, deleted_places, list_file
 from infrastructure.copies_facts import SAME_FILE, SAME_PHOTO, SMALLER, Copy
 from infrastructure.deleted_places import AWAY, BIN, GONE, NAS_BIN, DriveBin, bin_used, drive_bin
-from infrastructure.manifest_repository import DeleteSession
+from infrastructure.manifest_repository import DeleteSession, ManifestRepository
 from scanner.dedup import ManifestRow
 from scanner.manifest import write_manifest
 from tests.test_execute_places import link, looks_at, when
@@ -85,7 +87,7 @@ class Shelf:
     def _name(self, path: str) -> str:
         return Path(path).relative_to(self.folder).as_posix()
 
-    def clear(self, *names: str, files: int | None = None, for_good=(), look=None, progress=None) -> dict:
+    def clear(self, *names: str, files: int | None = None, for_good=(), away=(), look=None, progress=None) -> dict:
         """The user agrees to ``names``, or to all that is offered."""
         shown = [self._name(pair["copy"]["path"]) for pair in cleaning.overview(self.list)["pairs"] if not pair["kept"]]
         progress = progress or cleaning.Progress(self.list, 0)
@@ -93,7 +95,7 @@ class Shelf:
         more = {"look": look} if look else {}
         try:
             cleaning.clear(
-                self.list, [str(self.folder)], progress, [self.full(name) for name in names or shown], for_good, **more
+                self.list, [str(self.folder)], progress, [self.full(name) for name in names or shown], for_good, away, **more
             )
         finally:
             assert not progress.is_running
@@ -297,6 +299,52 @@ def test_a_list_from_a_scan_that_asked_for_less_proof_needs_a_new_search(tmp_pat
     assert len(cleaning.find(_simple_scan(tmp_path))[0]) == 1
 
 
+def _as_of_version(list_path: str, proof: int | None) -> None:
+    """The list as the version with this proof wrote it down; the first one had no number."""
+    scanned = copies_facts.read_scanned(list_path)
+    with sqlite3.connect(list_path) as conn:
+        copies_facts.write_value(conn, "scanned", json.dumps({**scanned, "proof": proof}))
+
+
+@pytest.mark.parametrize("earlier", [None, copies_facts.PROOF - 1])
+def test_a_list_of_an_older_version_says_where_it_looked_and_what_was_cleared(client, make, monkeypatch, earlier):
+    """Catches: after an update the page asked where to look as if there had never been a search,
+    and nobody said what became of a clearing that was cut off."""
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(BIN, 10_000))
+    shelf = make({"b.jpg": ("a.jpg", SAME_FILE), "c.jpg": ("a.jpg", SAME_FILE)})
+    shelf.clear("b.jpg")
+    cut_off = {"going": {shelf.full("b.jpg"): 50, shelf.full("c.jpg"): 50}, "left": {}}
+    copies_facts.write_cleared(shelf.list, copies_facts.read_cleared(shelf.list) | cut_off)
+    _as_of_version(shelf.list, earlier)
+    found, first = (
+        client.get("/api/cleaning", params={"list_path": shelf.list, "part": part}).json()["found"]
+        for part in ("question", "first")
+    )
+    assert first == found and found["rest"] is None, "nothing follows that the page would wait for"
+    assert found["is_older"] is True
+    assert (found["scanned"]["folders"], found["looked_at"]) == ([str(shelf.folder)], 3)
+    assert (found["last"]["files"], found["last"]["left"], found["last"]["interrupted"]) == (1, {"interrupted": 1}, True)
+    assert found["pairs"] == [], "nothing that an older version called a copy is offered"
+    _simple_scan(shelf.folder)
+    now = client.get("/api/cleaning", params={"list_path": str(shelf.folder / "list.sqlite")}).json()["found"]
+    assert "is_older" not in now
+
+
+def test_a_scan_that_looked_for_no_copies_is_no_result_of_an_older_version(client, tmp_path):
+    _photo(tmp_path / "a.jpg", 1)
+    out = _simple_scan(tmp_path, auto_select_aggressive_delete=False)
+    list(ManifestRepository().load(out))  # as the full window reads it
+    assert client.get("/api/cleaning", params={"list_path": out}).json() == {"found": None}
+
+
+def test_a_list_of_a_newer_version_offers_nothing_and_is_not_called_older(client, make):
+    """Catches: after going back to an earlier version, the page said that the app now checks
+    more strictly than the version that made the list."""
+    shelf = make({"b.jpg": ("a.jpg", SAME_FILE)})
+    _as_of_version(shelf.list, copies_facts.PROOF + 1)
+    assert client.get("/api/cleaning", params={"list_path": shelf.list}).json() == {"found": None}
+
+
 def test_a_scan_without_delete_marks_did_not_look_for_copies(tmp_path):
     _photo(tmp_path / "a.jpg", 1)
     shutil.copy(tmp_path / "a.jpg", tmp_path / "b.jpg")
@@ -445,7 +493,64 @@ def test_a_file_too_large_for_the_bin_is_not_offered(make, monkeypatch):
     assert [place["size"] for place in last["places"].values()] == [60], "the page at the end says what it holds"
 
 
+def test_what_is_too_large_for_the_bin_is_counted_once_and_with_its_clips(make, monkeypatch):
+    """Catches: these copies were in no sentence of the page, or in one about something else
+    ("marked for delete in All tools", "look alike")."""
+    shelf = make({
+        **LIVE, "b.jpg": ("a.jpg", SAME_FILE), "large file.jpg": ("a.jpg", SAME_FILE),
+        "another large file.jpg": ("a.jpg", SAME_FILE),
+    })
+    cleaning.keep_too(shelf.list, shelf.full("large file.jpg"), True)
+
+    def numbers(size: int) -> tuple[int, int, dict[str, int]]:
+        monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(BIN, size))
+        result = cleaning.overview(shelf.list)
+        others = {name: result[name] for name in ("alike", "unsure", "not_proven", "other_marks")}
+        return sum(1 + len(pair["clips"]) for pair in result["pairs"]), result["too_large"], others
+
+    offered, too_large, others = numbers(10_000)
+    assert (offered, too_large, others["other_marks"]) == (5, 0, 0)
+    # Two photos, and a Live Photo, which is two files.
+    assert numbers(130) == (1, 4, others)
+
+
 # ------------------------------------------------------------------------ clearing
+
+
+@pytest.mark.parametrize("now", [DriveBin(BIN, 10_000), DriveBin(BIN), DriveBin(GONE), DriveBin(AWAY)], ids=str)
+def test_what_stays_on_a_drive_that_did_not_answer_says_so(make, monkeypatch, now):
+    """Catches: a disk is slow while the user is asked and answers a moment later, and the last
+    page sends the user to empty its Recycle Bin, or says nothing of the files."""
+    shelf = make({"b.jpg": ("a.jpg", SAME_FILE), "slow/b.jpg": ("slow/a.jpg", SAME_FILE)})
+    monkeypatch.setattr(deleted_places, "drive_of", lambda path: "S:" if "slow" in Path(path).parts else "D:")
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: now if drive == "S:" else DriveBin(BIN, 10_000))
+    last = shelf.clear("b.jpg", away=["S:"])
+    assert (last["files"], last["left"], last["left_drives"]) == (1, {"away": 1}, {})
+
+
+def test_a_disk_that_answers_late_and_does_not_say_how_full_its_bin_is_ends_nothing_early(make, monkeypatch):
+    """Catches: the files went, and the page ends with an error in place of the result."""
+    shelf = make({"b.jpg": ("a.jpg", SAME_FILE), "slow/b.jpg": ("slow/a.jpg", SAME_FILE)})
+    monkeypatch.setattr(deleted_places, "drive_of", lambda path: "S:" if "slow" in Path(path).parts else "D:")
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(BIN, 10_000))
+    monkeypatch.setattr(deleted_places, "bin_used", lambda drive: None if drive == "S:" else 0)
+    last = shelf.clear("b.jpg", away=["S:"])
+    assert (last["files"], last["left"]) == (1, {"away": 1})
+
+
+def test_nothing_goes_on_a_disk_that_does_not_say_whether_it_has_a_bin(make, monkeypatch):
+    """Catches: a disk that is slow for a moment counts as one without a bin, and after a tick its
+    files are deleted for good."""
+    shelf = make({"b.jpg": ("a.jpg", SAME_FILE)})
+    awake = threading.Event()
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: awake.wait() and DriveBin(BIN))
+    monkeypatch.setattr(deleted_places, "_PATIENCE_S", 0.05)
+    try:
+        with pytest.raises(ValueError, match="list_changed"):
+            shelf.clear("b.jpg", for_good=[deleted_places.drive_of(shelf.full("b.jpg"))])
+    finally:
+        awake.set()
+    assert shelf.on_disk() == {"a.jpg", "b.jpg"}
 
 
 def test_clearing_moves_the_copies_to_the_bin(make, bin_folder):
@@ -644,7 +749,7 @@ def test_a_long_list_does_not_make_each_file_slow(make, monkeypatch):
     monkeypatch.setattr(cleaning, "open_to_read", counted)
     shelf.clear()
     with sqlite3.connect(shelf.list) as conn:
-        plans = [conn.execute("EXPLAIN QUERY PLAN " + sql).fetchall() for sql in asked if "user_decision" in sql]
+        plans = [conn.execute("EXPLAIN QUERY PLAN " + sql).fetchall() for sql in asked if "COALESCE(user_decision, '')" in sql]
     whole = [plan for plan in plans if any(step[3].startswith("SCAN") for step in plan)]
     assert len(whole) == 1
     assert len(plans) == 6
@@ -780,6 +885,24 @@ def test_every_file_is_in_one_number_after_an_error_with_a_drive_that_is_over(ma
     assert shelf.on_disk() == {"a.jpg", "X1.jpg", "X2.jpg", "Y1.jpg", "Y2.jpg", "Z0.jpg"}
 
 
+def test_a_list_that_stays_held_is_waited_for_once(make, monkeypatch, bin_folder):
+    monkeypatch.setattr(list_file, "WAIT_SECONDS", 1)
+    monkeypatch.setattr(list_file, "_WAIT_AGAIN_SECONDS", 0, raising=False)
+    shelf = make({"b.jpg": ("a.jpg", SAME_FILE), "c.jpg": ("a.jpg", SAME_FILE)})
+    with closing(sqlite3.connect(shelf.list, isolation_level=None)) as other:
+
+        def trash(path):
+            other.execute("BEGIN IMMEDIATE")  # held from here on
+            shutil.move(path, bin_folder)
+
+        monkeypatch.setattr(delete_service, "send2trash", trash)
+        started = time.monotonic()
+        with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+            shelf.clear()
+        assert time.monotonic() - started < 1.9
+    assert shelf.on_disk() == {"a.jpg", "c.jpg"}
+
+
 def test_what_cannot_come_back_goes_last_or_not_at_all(make, monkeypatch):
     copies = {f"{drive}{n}.jpg": ("a.jpg", SAME_FILE) for n in range(2) for drive in "XY"}
     shelf = make(copies)
@@ -812,6 +935,28 @@ def two_drives(make, monkeypatch) -> Shelf:
     monkeypatch.setattr(deleted_places, "drive_of", drive_of)
     monkeypatch.setattr(deleted_places, "_disk_of", drive_of)
     return shelf
+
+
+def test_the_page_opens_without_a_look_at_any_folder_and_keeps_what_the_question_found(two_drives, monkeypatch):
+    """Catches: a folder that leads to a NAS that sleeps holds up the first numbers; or a file that is
+    too large for the bin where it really lies comes and goes on the page."""
+    monkeypatch.setattr(deleted_places, "_led_to", {})
+    bins = {"S:": DriveBin(BIN, 40), "C:": DriveBin(BIN, 10_000)}
+    monkeypatch.setattr(deleted_places, "drive_bin", bins.__getitem__)
+    looked = []
+    really = deleted_places._leads_elsewhere
+    monkeypatch.setattr(deleted_places, "_leads_elsewhere", lambda folder: looked.append(folder) or really(folder))
+
+    def shown(part):
+        found = cleaning.overview(two_drives.list, part)
+        return found["too_large"], {Path(pair["copy"]["path"]).name: pair["drive"] for pair in found["pairs"]}
+
+    assert shown("first") == shown("all") == (0, {"b.jpg": "C:", "c.jpg": "C:"})
+    assert looked == []
+    assert shown("question") == (1, {"b.jpg": "C:"})
+    looked.clear()
+    assert shown("first") == shown("all") == (1, {"b.jpg": "C:"})
+    assert looked == []
 
 
 def test_a_copy_in_a_folder_that_leads_to_a_stick_is_not_promised_the_bin(two_drives, monkeypatch):
@@ -1166,6 +1311,22 @@ def test_a_clip_on_a_share_goes_with_its_photo_also_when_their_originals_are_apa
     client.post("/api/cleaning/clear", json={**_yes(shelf, "two/live.jpg"), "files": 2})
     assert _until_done(client)["done"] == 2
     assert shelf.on_disk() == {"a/live.jpg", "b/live.mov"}
+
+
+def test_a_list_that_cannot_be_read_is_not_a_missing_one(client, make):
+    """Catches: while another program holds the list, or after it was damaged, the page asks
+    where to look as if there had never been a search."""
+    shelf = make({"b.jpg": ("a.jpg", SAME_FILE)})
+    with closing(sqlite3.connect(shelf.list, isolation_level=None)) as other:
+        other.execute("PRAGMA locking_mode = EXCLUSIVE")
+        other.execute("BEGIN EXCLUSIVE")
+        busy = client.get("/api/cleaning", params={"list_path": shelf.list})
+    assert (busy.status_code, busy.json()["detail"]) == (503, {"code": "list_unreadable"})
+    assert len(client.get("/api/cleaning", params={"list_path": shelf.list}).json()["found"]["pairs"]) == 1
+    damaged = shelf.folder / "damaged.sqlite"
+    damaged.write_bytes(b"no list" * 1000)
+    answer = client.get("/api/cleaning", params={"list_path": str(damaged)})
+    assert (answer.status_code, answer.json()["detail"]) == (422, {"code": "list_damaged"}), "to try again is no use"
 
 
 def test_a_clearing_that_cannot_start_says_so(client, make):

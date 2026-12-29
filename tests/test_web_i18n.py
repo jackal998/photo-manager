@@ -115,19 +115,16 @@ def test_zh_tw_all_web_keys_present() -> None:
 
 
 def test_strings_are_web_namespace_only() -> None:
-    """The route serves ONLY web.* keys — not the ~300 Qt-only desktop strings.
+    """The route serves ONLY web.* keys — not those that the server reads itself.
 
     Real failure mode: a regression drops the web.* filter and the route ships
-    the full catalog, leaking internal desktop copy (menu mnemonics, tooltip
-    HTML) over HTTP and bloating every locale-switch response ~22x. It surfaces
-    as a Qt-only key (e.g. menu.file.scan_sources) appearing in the payload."""
+    the full catalog, texts for the server included."""
     client = _client()
     strings = client.get("/api/i18n/en").json()["strings"]
     assert strings, "web catalog is empty"
     non_web = [k for k in strings if not k.startswith("web.")]
     assert not non_web, f"non-web keys leaked into the i18n payload: {non_web[:5]}"
-    # Spot-check a known Qt-only key is absent from the web payload.
-    assert "menu.file.scan_sources" not in strings
+    assert "manifest_summary.keep" not in strings
 
 
 # ---------------------------------------------------------------------------

@@ -34,7 +34,7 @@ import itertools
 import os
 import sqlite3
 import threading
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -57,6 +57,7 @@ from infrastructure.decision_log import (
     snapshot_paths,
 )
 from infrastructure.decision_log import read as read_decision_log
+from infrastructure.list_file import open_list
 from infrastructure.list_settings import (
     GROUPING_WAYS,
     LOOK_ALIKES,
@@ -71,20 +72,6 @@ from infrastructure.utils import get_exif_datetime_original, get_filesystem_crea
 from scanner.look_alikes import ALONE, Member, look_alike_groups
 from scanner.media import SKIP_DIRECTORIES, is_video
 
-
-def _connect(path: str) -> sqlite3.Connection:
-    """Open a SQLite connection with performance pragmas.
-
-    WAL mode is persisted in the DB file after the first write connection.
-    synchronous=NORMAL is session-level (safe for local desktop use —
-    survives OS crashes but not power loss mid-write, which is acceptable here).
-    """
-    conn = sqlite3.connect(path)
-    conn.execute("PRAGMA journal_mode = WAL")
-    conn.execute("PRAGMA synchronous = NORMAL")
-    conn.execute("PRAGMA cache_size = -32000")   # 32 MB page cache
-    conn.execute("PRAGMA temp_store = MEMORY")
-    return conn
 
 _REVIEW_STATE_SQL = """
 SELECT source_path, group_id, {key}, user_decision, is_locked, group_handled
@@ -124,6 +111,28 @@ _EXECUTED = ("delete", "ignore")
 # Paths per query: SQLite before 3.32 takes at most 999 variables.
 _PATH_CHUNK = 900
 
+# The order of the review.
+_REVIEW_ORDER_SQL = """ORDER  BY
+    group_id,
+    -- "Ref tier" first (KEEP / UNDATED / unset all render as "Ref"
+    -- per core/app_service/review_view.compute_similarity), then
+    -- duplicates in descending similarity: EXACT (100%) before
+    -- REVIEW_DUPLICATE (near-match). Top-down a group reads as "winner"
+    -- → strongest match → weaker matches (#55, #76). The legacy MOVE
+    -- action (and dest_path column) were dropped in #433 — old MOVE rows
+    -- are migrated to '' (undecided) by the drop-move migration below,
+    -- which also falls into tier 1 via the '' branch.
+    CASE action
+        WHEN 'KEEP'             THEN 1
+        WHEN 'UNDATED'          THEN 1
+        WHEN ''                 THEN 1
+        WHEN 'EXACT'            THEN 2
+        WHEN 'REVIEW_DUPLICATE' THEN 3
+        ELSE 4
+    END,
+    id
+"""
+
 _LOAD_ALL_SQL = """
 SELECT id, source_path, source_label, group_id, hamming_distance, reason,
        action, executed, user_decision, is_locked,
@@ -156,25 +165,18 @@ SELECT id, source_path, source_label, group_id, hamming_distance, reason,
        {key}
 FROM   migration_manifest
 WHERE  outcome = '' AND group_id IS NOT NULL {only}
-ORDER  BY
-    group_id,
-    -- "Ref tier" first (KEEP / UNDATED / unset all render as "Ref"
-    -- per core/app_service/review_view.compute_similarity), then
-    -- duplicates in descending similarity: EXACT (100%) before
-    -- REVIEW_DUPLICATE (near-match). Top-down a group reads as "winner"
-    -- → strongest match → weaker matches (#55, #76). The legacy MOVE
-    -- action (and dest_path column) were dropped in #433 — old MOVE rows
-    -- are migrated to '' (undecided) by the drop-move migration below,
-    -- which also falls into tier 1 via the '' branch.
-    CASE action
-        WHEN 'KEEP'             THEN 1
-        WHEN 'UNDATED'          THEN 1
-        WHEN ''                 THEN 1
-        WHEN 'EXACT'            THEN 2
-        WHEN 'REVIEW_DUPLICATE' THEN 3
-        ELSE 4
-    END,
-    id
+{order}"""
+
+# The fields of ListedFile, in its order. In one pass over the table: with 40,000 files each
+# pass takes a tenth of the time that the page has.
+_LISTED_SQL = """
+SELECT id, source_path, group_id, file_size_bytes, content_identifier,
+       -- Not "NOT is_locked": a "yes" that another program wrote is a lock as well.
+       COALESCE(user_decision = 'delete' AND (is_locked IS NULL OR is_locked IN (0, '')), 0),
+       COALESCE(action = 'EXACT' AND match_confidence = 'low', 0),
+       outcome
+FROM   migration_manifest
+WHERE  outcome <> '' OR group_id <> '' OR content_identifier <> ''
 """
 
 # Migration list: (column_name, DDL_snippet)
@@ -657,7 +659,82 @@ def _records(
 
 def _load_sql(way: str, only: str = "") -> str:
     """_LOAD_ALL_SQL for one way of grouping."""
-    return _LOAD_ALL_SQL.format(key=group_key(way), similarity=similarity_column(way), only=only)
+    return _LOAD_ALL_SQL.format(
+        key=group_key(way), similarity=similarity_column(way), only=only, order=_REVIEW_ORDER_SQL
+    )
+
+
+class ListedFile(NamedTuple):
+    """A file of the list, with what the simple cleanup needs to find its pairs. Whole
+    records of 25,000 files take half a second; ``details_of`` has the rest, for a few."""
+
+    row: int
+    file_path: str
+    group_id: str | None
+    file_size_bytes: int
+    content_identifier: str | None
+    is_leaving: int  # it has a delete mark that no lock holds back
+    is_unsure: int  # an exact duplicate by its content, but with low confidence
+    outcome: str
+
+    @property
+    def folder_path(self) -> str:
+        return _folder_of(self.file_path)
+
+
+class Details(NamedTuple):
+    """What the scan read of a file."""
+
+    shot_date: str | None  # both as ISO text
+    modified_date: str | None
+    pixel_width: int | None
+    pixel_height: int | None
+    source_hash: str | None
+
+
+def listed_files(conn: sqlite3.Connection) -> tuple[list[ListedFile], list[ListedFile]]:
+    """The files that :meth:`ManifestRepository.load` gives in the widest way of grouping, and
+    the others: those with an outcome, and those of a Live Photo that are in no group.
+
+    Changes nothing: the caller sees to the schema and to the skip directories."""
+    rows = conn.execute(_LISTED_SQL).fetchall()
+    if len({row[1] for row in rows}) < len(rows):  # a damaged list: the last one counts, as there
+        rows = conn.execute(_LISTED_SQL + _REVIEW_ORDER_SQL).fetchall()
+    files = list(map(ListedFile._make, rows))
+    files_of_group = Counter([file.group_id for file in files if not file.outcome])
+    shown, others = [], []
+    for file in files:
+        is_shown = not file.outcome and file.group_id and files_of_group[file.group_id] > 1
+        if is_shown and file.file_size_bytes is None:  # an old list
+            file = file._replace(file_size_bytes=_size_on_disk(file.file_path))
+        (shown if is_shown else others).append(file)
+    return shown, others
+
+
+def may_hold_skip_directory(paths: Iterable[str]) -> bool:
+    """Whether ``reconcile_skip_directory_rows`` has something to look at in these paths. As
+    LIKE there, it ignores the case of ASCII letters only."""
+    text = "\n".join(paths).encode(errors="surrogatepass").lower()
+    return any(name.lower().encode() in text for name in SKIP_DIRECTORIES)
+
+
+def details_of(conn: sqlite3.Connection, files: Collection[ListedFile]) -> dict[str, Details] | None:
+    """By path. None when the list is another one than that of ``files``."""
+    sql = "SELECT id, source_path, shot_date, mtime, pixel_width, pixel_height, source_hash FROM migration_manifest"
+    rows = {file.row: file.file_path for file in files}
+    if len(rows) > _PATH_CHUNK:
+        found = conn.execute(sql)
+    else:
+        found = conn.execute(f"{sql} WHERE id IN ({', '.join('?' * len(rows))})", tuple(rows))
+    details = {path: Details._make(facts) for row, path, *facts in found if rows.get(row) == path}
+    return details if len(details) == len(set(rows.values())) else None
+
+
+def _size_on_disk(path: str) -> int:
+    try:
+        return int(os.path.getsize(path))
+    except OSError:
+        return 0
 
 
 def _photo_record(row: tuple, group_number: int) -> PhotoRecord:
@@ -694,13 +771,7 @@ def _photo_record(row: tuple, group_number: int) -> PhotoRecord:
     read_exif = action == "REVIEW_DUPLICATE" and not has_scan_meta
 
     # file_size_bytes — DB first, filesystem fallback
-    if file_size_bytes is not None:
-        size: int = file_size_bytes
-    else:
-        try:
-            size = int(os.path.getsize(source_path))
-        except OSError:
-            size = 0
+    size: int = file_size_bytes if file_size_bytes is not None else _size_on_disk(source_path)
 
     # shot_date — DB first, Pillow EXIF fallback (only for REVIEW_DUPLICATE)
     if shot_date is not None:
@@ -1105,7 +1176,7 @@ class ManifestRepository:
         path = Path(manifest_path)
         if not path.exists():
             raise FileNotFoundError(f"Manifest not found: {manifest_path}")
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         try:
             migrate_manifest_schema(conn)
         finally:
@@ -1129,7 +1200,7 @@ class ManifestRepository:
         ctx = make_context(verb=verb, source=source)
         self.ensure_schema(manifest_path)
         key = _txn_key(manifest_path)
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         conn.isolation_level = None  # BEGIN is issued explicitly below
         _open_txn_paths().add(key)
         try:
@@ -1158,7 +1229,7 @@ class ManifestRepository:
         """
         make_context(verb=verb)  # validate before the file is touched
         self.ensure_schema(manifest_path)
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         conn.isolation_level = None  # autocommit reads; BEGIN is explicit
         try:
             yield DeleteSession(conn, verb)
@@ -1181,7 +1252,7 @@ class ManifestRepository:
             raise ValueError(f"limit must be between 1 and 10000, got {limit}")
         _guard_no_open_txn(manifest_path)
         self.ensure_schema(manifest_path)
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         try:
             return read_decision_log(conn, source_path=source_path, limit=limit)
         finally:
@@ -1234,7 +1305,7 @@ class ManifestRepository:
 
         _guard_no_open_txn(manifest_path)
         self.ensure_schema(manifest_path)
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         try:
             # The SQL only narrows: it also finds a file NAMED "#recycle.jpg".
             skipped = [
@@ -1297,7 +1368,7 @@ class ManifestRepository:
         if not row_ids:
             return 0
         try:
-            conn = _connect(manifest_path)
+            conn = open_list(manifest_path)
             try:
                 conn.isolation_level = None  # BEGIN is issued explicitly
                 dismissed = _dismiss_in_txn(conn, row_ids)
@@ -1330,7 +1401,7 @@ class ManifestRepository:
         What a decision write can change, for a caller that has just loaded the
         rest and does not want to build every record again.
         """
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         try:
             sql = _REVIEW_STATE_SQL.format(key=group_key(read_grouping(conn)))
             rows = conn.execute(sql).fetchall()
@@ -1345,7 +1416,7 @@ class ManifestRepository:
 
     def grouping(self, manifest_path: str) -> str:
         """The way of grouping in use."""
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         try:
             return read_grouping(conn)
         finally:
@@ -1355,7 +1426,7 @@ class ManifestRepository:
         """Group the list in another way from now on. No row changes: no mark, no lock,
         no handled group. So it is no decision, and the decision log does not have it."""
         _guard_no_open_txn(manifest_path)
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         try:
             with conn:
                 write_grouping(conn, way)
@@ -1406,7 +1477,7 @@ class ManifestRepository:
         # would be per-row I/O.
         # Fail-soft: a write failure logs a WARNING and leaves the rows.
         self.reconcile_skip_directory_rows(manifest_path)
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         try:
             all_rows = conn.execute(_load_sql(grouping or read_grouping(conn))).fetchall()
             skipped_photos = _live_photos(conn.execute(_SKIPPED_LIVE_SQL))
@@ -1428,7 +1499,7 @@ class ManifestRepository:
         """
         if way not in GROUPING_WAYS:
             raise ValueError(f"Unknown way of grouping {way!r}. Known: {GROUPING_WAYS}")
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         try:
             sql = _GROUP_KEYS_SQL.format(key=group_key(way), parts=group_key(LOOK_ALIKES))
             rows = conn.execute(sql).fetchall()
@@ -1520,7 +1591,7 @@ class ManifestRepository:
         # source_hash, phash, hamming_distance, duplicate_of, reason —
         # those don't affect scoring but the dataclass demands them, so
         # we fill placeholders.
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         try:
             rows_data = conn.execute(
                 """
@@ -1576,7 +1647,7 @@ class ManifestRepository:
         if not updates:
             return 0
 
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         try:
             conn.executemany(
                 "UPDATE migration_manifest SET score = ? WHERE source_path = ?",

@@ -58,17 +58,6 @@ _FIELD_TO_ATTR: dict[str, str] = {
 PATTERN_CMP_PREFIX = "__cmp__:"
 PATTERN_TOP_N_PREFIX = "__top_n__:"
 
-# Threshold-comparison operators (label, i18n-key) — order matches the
-# Qt dialog dropdown so encode/decode round-trips are predictable.
-_CMP_OPS: list[tuple[str, str]] = [
-    (">",  "action_dialog.cmp_op_gt"),
-    (">=", "action_dialog.cmp_op_ge"),
-    ("<",  "action_dialog.cmp_op_lt"),
-    ("<=", "action_dialog.cmp_op_le"),
-    ("==", "action_dialog.cmp_op_eq"),
-    ("!=", "action_dialog.cmp_op_ne"),
-]
-
 
 # ---------------------------------------------------------------------------
 # _get_record_field — mirrors file_operations._get_record_field

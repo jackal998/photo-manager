@@ -2432,7 +2432,7 @@ describe("setLocks – one PATCH for the whole list, reverts all on failure", ()
 // ---------------------------------------------------------------------------
 
 describe("selection is cleared whenever manifest.groups is replaced", () => {
-  it("removeFromList success clears the selection", async () => {
+  it("removeFromList success leaves only the other files chosen", async () => {
     seedManifest([makeGroup(1, ["/p/h.jpg", "/p/i.jpg"])]);
     useAppStore.getState().setSelection(["/p/h.jpg", "/p/i.jpg"]);
 
@@ -2442,8 +2442,8 @@ describe("selection is cleared whenever manifest.groups is replaced", () => {
 
     await useAppStore.getState().removeFromList(["/p/h.jpg"]);
 
-    expect(useAppStore.getState().selection.selectedPaths).toEqual([]);
-    expect(useAppStore.getState().selection.anchorPath).toBeNull();
+    expect(useAppStore.getState().selection.selectedPaths).toEqual(["/p/i.jpg"]);
+    expect(useAppStore.getState().selection.anchorPath).toBe("/p/i.jpg");
   });
 
   it("loadManifest clears any selection from the previous manifest", async () => {

@@ -20,6 +20,9 @@ here with their scan roots narrowed to the surviving trees:
 * every `ScanProgressBus` method implemented by `SseScanBus` (T7)
 * translation VALUE sweeps — English passthroughs and legacy MOVE wording
 
+Added since: every part of the app opens a list file through
+`infrastructure/list_file.py` (#1029).
+
 What did NOT come back, and why, is recorded in #646 PR A's body: nine of the
 dropped probes read a module under `app/views/` that no longer exists. The
 other two — `image_service_has_zero_pyside6_references` and
@@ -421,13 +424,11 @@ def _yaml_values_with_path(node, path: tuple[str, ...] = ()):
 # that are not localized. Keep this tiny; a new entry needs its reason in the
 # PR description.
 _TRANSLATION_EXEMPT_KEYS: frozenset[str] = frozenset({
-    "main_window.title",  # "Photo Manager" — product name, untranslated by design
     # `{field} {op} {value}` is placeholders plus a mathematical operator, with
     # nothing language-specific to translate. The other three pattern_summary
     # keys ARE translated (Simple / Regex / TopN have natural-language structure
     # that differs by locale); this is the format-template degenerate case.
-    "action_dialog.pattern_summary_numeric_threshold",
-    "web.action_dialog.pattern_summary_numeric_threshold",  # web analog (#741)
+    "web.action_dialog.pattern_summary_numeric_threshold",
     # Language autonyms in the View → Language switcher: each language is shown
     # in its own name in every locale (standard i18n practice), so "English"
     # stays "English" in zh_TW. The zh entry "中文 (繁體)" passes via the CJK check.
@@ -1676,6 +1677,32 @@ def test_probe_decision_log_bypass_must_fail(name):
 def test_probe_decision_log_bypass_must_pass(name):
     violations = _log_bypass_violations({"fixture.ok": _LOG_BYPASS_MUST_PASS_FIXTURES[name]})
     assert not violations, f"probe flagged the must-pass fixture {name!r}: {violations}"
+
+
+# ---------------------------------------------------------------------------
+# #1029 — one way to open a list file
+# ---------------------------------------------------------------------------
+# SQLite waits five seconds for another connection and then says "database is locked". A
+# network drive can need longer, so infrastructure/list_file.py waits longer. A connection
+# that is opened beside it would give up early again, and only on a slow drive.
+
+_OPENS_NO_LIST = {
+    "infrastructure/list_file.py": "it is the one way",
+    "infrastructure/two_shots_facts.py": "a file of its own in the app data folder",
+}
+
+
+def test_probe_a_list_file_is_opened_in_one_place():
+    found = {
+        path.relative_to(REPO).as_posix()
+        for root in ("app", "core", "infrastructure")
+        for path in (REPO / root).rglob("*.py")
+        if re.search(r"sqlite3\.connect\([^)]|from sqlite3 import .*connect", path.read_text(encoding="utf-8"))
+    }
+    assert found == set(_OPENS_NO_LIST), (
+        "Open a list file with infrastructure/list_file.py, or name here why the file is no list: "
+        f"{sorted(found ^ set(_OPENS_NO_LIST))}"
+    )
 
 
 # ---------------------------------------------------------------------------
