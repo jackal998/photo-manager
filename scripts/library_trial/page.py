@@ -2,9 +2,13 @@
 from __future__ import annotations
 
 from contextlib import closing
+import io
 import json
+import os
 from pathlib import Path
 import sqlite3
+import subprocess
+import sys
 import threading
 import time
 from typing import Literal
@@ -15,14 +19,18 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.web.security import OriginHostGuard
+from scanner.media import is_video
 from scripts.library_trial.places import Places
 from scripts.library_trial.search import Answer, Clue, Library
+from scripts.library_trial.traces import original_at
 from scripts.library_trial.when import split_time
 
 # Photos sent at once. The page asks for the next ones as the user comes near the end, down to the last.
 _SHOWN = 120
 # How many of the first ones a user looks at before picking. For the notes, to see whether the next ones get better.
 _LOOKED_AT = 24
+# The longest side of an original on the page.
+_LARGE = 2560
 
 
 class Said(BaseModel):
@@ -40,6 +48,8 @@ class Asked(BaseModel):
     start: int = Field(0, ge=0)
     # What the user decided about a place: only from there, or not only.
     places: dict[str, bool] = Field({}, max_length=20)
+    # Only photos of these days, such as 20120503: those of the picked photos.
+    days: list[int] = Field([], max_length=1000)
 
 
 class Verdict(BaseModel):
@@ -74,6 +84,8 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
                 words, here = library.places.named(words, lambda place: library.taken_in(place)[0].any(), asked.places)
                 places += here
             names += [words] if words else []
+        if asked.days:
+            times.append([(day, day) for day in asked.days])
         with one_at_a_time:
             # What was typed, piece by piece, and as one sentence. Nothing is added to it.
             sentences = names if len(names) < 2 else [*names, " ".join(names)]
@@ -87,6 +99,7 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
             kinds = {photo: library.kind(photo) for group in groups for photo in group}
             named = [int(library.named(name).sum()) for name in names]
             lettered = sorted(set().union(*map(library.showing, names)).intersection(kinds))
+            days = sorted({library.day(said.photo) for said in asked.answers if said.kind == "right"} - {0})
             bound = [place for place in places if place.strict]
             lost = sorted(library.unknown_place(bound).intersection(kinds)) if bound else []
             told = [{"name": place.name, "strict": place.strict, "inside": int(library.taken_in(place)[0].sum())}
@@ -94,10 +107,25 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
             took = (time.perf_counter() - start) * 1000
             if asked.text.strip() and not asked.start:
                 _note(folder / "answers.jsonl", asked.model_dump() | {"looked_at": [group[0] for group in groups[:_LOOKED_AT]]})
-        return {"groups": groups, "lost": lost, "lettered": lettered, "kinds": kinds, "next": then, "places": told,
+        return {"days": days, "on_days": library.taken_on(days), "taken": {photo: library.day(photo) for photo in kinds},
+                "groups": groups, "lost": lost, "lettered": lettered, "kinds": kinds, "next": then, "places": told,
                 "newest": newest, "ms": round(took), "left": len(ranked),
                 "named": [[name, count] for name, count in zip(names, named) if count],
                 "undated": library.undated() if times or newest else 0}
+
+    @app.get("/api/topics")
+    def topics() -> list[dict]:
+        """What was looked for before and led to picked photos, the latest first."""
+        with one_at_a_time:
+            noted = _noted(folder / "answers.jsonl")
+        last: dict[str, dict] = {}
+        for one in noted:
+            answers = [said for said in one.get("answers", ()) if said["kind"] in ("right", "not") and library.has(said["photo"])]
+            if any(said["kind"] == "right" for said in answers):
+                last.pop(one["text"].strip(), None)
+                last[one["text"].strip()] = {key: one[key] for key in ("text", "hints", "places", "colour", "days") if key in one} | {
+                    "answers": answers}
+        return list(last.values())[::-1]
 
     @app.post("/api/verdict")
     def verdict(said: Verdict) -> dict:
@@ -112,7 +140,36 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
             moments = db.execute("SELECT COUNT(*) FROM picture WHERE photo = ?", (photo,)).fetchone()[0]
         if row is None:
             raise HTTPException(404)
-        return {"path": row[0], "taken": row[1], "moments": moments}
+        return {"path": row[0], "taken": row[1], "moments": moments, "video": is_video(row[0])}
+
+    def path_of(photo: int) -> str:
+        with one_at_a_time:
+            row = db.execute("SELECT path FROM photo WHERE id = ?", (photo,)).fetchone()
+        if row is None:
+            raise HTTPException(404)
+        return row[0]
+
+    @app.get("/original/{photo}")
+    def original(photo: int) -> Response:
+        """The photo itself, made smaller for a screen. Not for a video, and not while the drive is away."""
+        path = path_of(photo)
+        image = "video" if is_video(path) else original_at(path, _LARGE)
+        if isinstance(image, str):
+            raise HTTPException(404, image)
+        out = io.BytesIO()
+        image.save(out, "JPEG", quality=90)
+        return Response(out.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+
+    @app.post("/api/reveal/{photo}")
+    def reveal(photo: int) -> dict:
+        """Show the file in the Explorer of Windows."""
+        path = path_of(photo)
+        if not Path(path).is_file():
+            raise HTTPException(404, "missing")
+        if sys.platform != "win32":
+            raise HTTPException(501)
+        subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])  # pylint: disable=consider-using-with
+        return {}
 
     @app.get("/picture/{photo}/{at}")
     def picture(photo: int, at: int) -> Response:
@@ -147,6 +204,7 @@ def judge(folder: Path, library: Library, model) -> None:
                                        if answer["kind"] == "right")) for text, all_of in asked.items()}
     print(f"clues typed {len(asked)}, with at least one right photo {sum(map(bool, picked.values()))}")
     _rounds(asked)
+    _topics({text: [photo for photo in photos if library.has(photo)] for text, photos in picked.items()}, asked, said, library)
     _replay({text: photos for text, photos in picked.items() if photos}, library, model)
 
 
@@ -163,6 +221,25 @@ def _rounds(asked: dict[str, list[dict]]) -> None:
                 at += 1
     for at, shares in sorted(rounds.items()):
         print(f"round {at + 1}: picked {sum(shares) / len(shares):.0%} of the first {_LOOKED_AT} photos, {len(shares)} clues")
+
+
+def _topics(picked: dict[str, list[int]], asked: dict[str, list[dict]], ended: dict[str, dict], library: Library) -> None:
+    """One line for each topic with picked photos, by number. Then whether photos of one topic were taken on the same days."""
+    later = together = chance = 0
+    for number, (text, photos) in enumerate(picked.items(), 1):
+        if not photos:
+            continue
+        days = {library.day(photo) for photo in photos} - {0}
+        end = {True: "found", False: "not found"}[ended[text]["found"]] if text in ended else "left open"
+        print(f"topic {number}: searches {len(asked[text])}, words added {max(len(one.get('hints', ())) for one in asked[text])}, picked "
+              f"{len(photos)} on {len(days)} days with {library.taken_on(days):,} photos, {end}")
+        for at, photo in enumerate(photos[1:], 1):
+            before = {library.day(one) for one in photos[:at]} - {0}
+            if library.day(photo) and before:
+                later, together = later + 1, together + (library.day(photo) in before)
+                chance += library.taken_on(before) / len(library.ids)
+    if later:
+        print(f"of {later} later picks {together / later:.0%} were taken on a day of an earlier one; by chance {chance / later:.1%}")
 
 
 def _replay(picked: dict[str, list[int]], library: Library, model) -> None:

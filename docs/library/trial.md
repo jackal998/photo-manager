@@ -76,6 +76,10 @@ Think of something you really want to find. Begin with a topic, a vague one is f
   from the name of a folder, such as a school
 - Open a photo and add its day, month or year, or start again with this photo only
 - "One step back" undoes the last step
+- "Larger" opens the original, with its date and its place on the disk; "Show the file" opens the folder. Without the drive the small picture stays.
+- To find all of one thing: pick some, then "only the 2 days of the picked photos". Photos of one thing are often of the same days, also
+  those that look different. If those days hold no more of it, there are no more of that visit.
+- What led to picked photos is listed on the empty page, also after "found it", and can be opened again
 
 Every condition is shown and can be taken out again. Then press "found it" or "not found"; that is
 noted with the number of steps. After 20 topics:
@@ -85,6 +89,15 @@ python -m scripts.library_trial judge
 ```
 
 It prints numbers only, no clue and no name, so its output can be shared.
+
+`judge` also prints one line for each topic with picked photos, by number only: searches, words added, photos and days picked. And how
+often a later pick is of a day of an earlier one, against chance. If that is far more, the days can count by themselves.
+
+### Wishes noted, not begun
+
+- **A day added to a topic** (stars, then "same day") shows the whole day with the stars first. Wanted: only the stars of that day. The
+  order has no line below which a photo is no star, so this needs a rule for where to stop, or a mark on the page where it gets doubtful.
+- **Names only the user knows** (a person, a pet, a nickname) cannot be found by looks. They have to be taught once: board 5 of the drawings.
 
 ## What decides
 

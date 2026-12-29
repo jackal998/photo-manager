@@ -207,6 +207,17 @@ class Library:
         """The ending of the file, such as DNG."""
         return os.path.splitext(self._paths[self._row_of[photo]])[1].lstrip(".").upper()
 
+    def has(self, photo: int) -> bool:
+        return photo in self._row_of
+
+    def day(self, photo: int) -> int:
+        """The day it was taken as 20120503, 0 when nobody knows."""
+        return int(self._days[self._row_of[photo]]) if photo in self._row_of else 0
+
+    def taken_on(self, days: Collection[int]) -> int:
+        """How many photos were taken on these days."""
+        return int(np.isin(self._days, list(days)).sum())
+
     def stems(self) -> dict[int, str]:
         """The names of the files without folder and ending."""
         return {photo: os.path.splitext(re.split(r"[\\/]", path)[-1])[0]

@@ -340,6 +340,48 @@ def test_a_word_added_after_many_picks_still_changes_what_comes_first():
     assert len(set(before) & set(range(51, 61))) < 7 <= len(set(after) & set(range(51, 61)))
 
 
+def test_picks_lead_to_their_days_and_a_topic_can_be_opened_again(tmp_path, photos, capsys):
+    store, days = tmp_path / "store", {"a.jpg": "2025-05-17T10:00:00", "b.jpg": "2025-05-17T11:00:00", "c.jpg": "2024-01-01T00:00:00"}
+    with closing(traces.open_store(store, "colours")) as db:
+        traces.add(db, [(path, days.get(path.replace("\\", "/").rsplit("/", 1)[-1])) for path, _ in traces.files_of(photos)])
+        traces.read_wholes(db, ColourModel())
+        library = Library(db, WIDTH)
+        number = {row[1].replace("\\", "/").rsplit("/", 1)[-1]: row[0] for row in db.execute("SELECT id, path FROM photo")}
+        client = TestClient(page.build(store, db, library, ColourModel()))
+        assert client.get("/api/topics").json() == []
+        client.post("/api/search", json={"text": "blue"})
+        clue = {"text": "red", "hints": ["2025"], "answers": [{"photo": number["a.jpg"], "kind": "right", "alike": []}]}
+        found = client.post("/api/search", json=clue).json()
+        assert (found["days"], found["on_days"], found["taken"]) == ([20250517], 2, {str(number["b.jpg"]): 20250517})
+        same = client.post("/api/search", json=clue | {"days": found["days"]}).json()
+        assert same["groups"] == [[number["b.jpg"]]]
+        assert client.get("/api/topics").json() == [clue | {"places": {}, "colour": "", "days": [20250517]}]
+        both = clue["answers"] + [{"photo": number["b.jpg"], "kind": "right"}]
+        client.post("/api/search", json=clue | {"answers": both})
+    capsys.readouterr()
+    page.judge(store, library, ColourModel())
+    said = capsys.readouterr().out
+    assert "searches 3, words added 1, picked 2 on 1 days with 2 photos, left open" in said
+    assert "of 1 later picks 100% were taken on a day of an earlier one; by chance 50.0%" in said
+    assert "red" not in said
+
+
+def test_the_page_shows_the_original_and_says_when_it_is_out_of_reach(tmp_path, photos):
+    Image.new("RGB", (3000, 1500), RED).save(photos / "large.jpg")
+    store = tmp_path / "store"
+    library, names = _read(store, photos, ColourModel())
+    large = next(photo for photo, name in names.items() if name == "large.jpg")
+    with closing(traces.open_store(store, "colours")) as db:
+        client = TestClient(page.build(store, db, library, ColourModel()))
+        with Image.open(io.BytesIO(client.get(f"/original/{large}").content)) as shown:
+            assert shown.size == (2560, 1280)
+        (photos / "large.jpg").unlink()
+        assert client.get(f"/original/{large}").status_code == 404
+        assert client.get(f"/picture/{large}/0").status_code == 200
+        assert client.post(f"/api/reveal/{large}").status_code == 404
+        assert client.get("/original/999").status_code == client.post("/api/reveal/999").status_code == 404
+
+
 def test_judge_counts_what_the_user_said_and_prints_no_clue(tmp_path, photos, capsys):
     store = tmp_path / "store"
     library, _ = _read(store, photos, ColourModel())
