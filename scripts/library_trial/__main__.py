@@ -2,6 +2,7 @@
 
     python -m scripts.library_trial model [--full]    download the model, --full for better Chinese
     python -m scripts.library_trial read LIST|FOLDER  read photos, can be stopped and goes on
+    python -m scripts.library_trial parts             look at parts of the photos too: hours, brings little
     python -m scripts.library_trial letters           read the letters in the small pictures
     python -m scripts.library_trial letters --originals  and in the originals, needs the drive
     python -m scripts.library_trial page              open the page on this computer
@@ -27,13 +28,13 @@ _PORT = 8766
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("what", choices=("model", "read", "page", "judge", "count", "places", "letters"))
+    parser.add_argument("what", choices=("model", "read", "parts", "page", "judge", "count", "places", "letters"))
     parser.add_argument("source", nargs="?", type=Path)
     parser.add_argument("--folder", type=Path, default=app_data_root() / "library-trial")
     parser.add_argument("--full", action="store_true", help="with model: also the large text half, 1.1 GB")
     parser.add_argument("--originals", action="store_true", help="with letters: also in the originals")
     asked = parser.parse_args()
-    if asked.what in ("read", "letters", "places"):
+    if asked.what in ("read", "parts", "letters", "places"):
         _give_way()
     folder = asked.folder.resolve()
     model = models.Model(folder / "model")
@@ -44,6 +45,12 @@ def main() -> int:
     with closing(traces.open_store(folder, models.NAME)) as db:
         if asked.what == "read":
             return _read(db, model, asked.source)
+        if asked.what == "parts":
+            try:
+                traces.read_parts(db, model)
+            except KeyboardInterrupt:
+                print("Stopped. The same command goes on from here.")
+            return 0
         if asked.what == "letters":
             return _letters(db, folder / "model", asked.originals)
         if asked.what == "places":
@@ -118,7 +125,6 @@ def _read(db, model, source: Path | None) -> int:
         traces.add(db, traces.files_of(source))
     try:
         traces.read_wholes(db, model)
-        traces.read_parts(db, model)
     except KeyboardInterrupt:
         print("Stopped. The same command without a list goes on from here.")
     except traces.DriveGone:

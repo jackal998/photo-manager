@@ -51,9 +51,18 @@ Ctrl+C at any time; the same command goes on where it was. The order is mixed, s
 already a fair sample of the whole library, and the page can be tried with it. The page shows what was
 there when it was started.
 
-The whole pictures come first and need the drive. The parts come second and are made from the small
-pictures, so the drive may be off by then. Parts are most of the work and brought little on the test
-pictures (below), so the first try can start as soon as the whole pictures are done.
+`read` looks at whole pictures only, and that is all the page needs. `parts` looks at five parts of each picture too, from the small
+pictures, so the drive may be off. On the real library that is some 9 hours for little:
+
+| Right photos in the first 20 after four rounds (simulation, the half that numbers are set on) | No parts | 1 photo in 20 has them | All |
+|---|---|---|---|
+| Words, 1 in 4 picked | 63% | 64% | 65% |
+| Words, 4 in 5 picked | 69% | 67% | 69% |
+| Described alike, 1 in 4 picked | 58% | 56% | 57% |
+| Described alike, 4 in 5 picked | 62% | 63% | 62% |
+| The words alone, no pick | 53% | 53% | 56% |
+
+So it can be left out, and a run stopped half way does no harm. Whether small things, such as a sign of a brand, need the parts, these pictures cannot tell.
 
 ## What to do on the page
 
