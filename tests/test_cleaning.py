@@ -518,13 +518,15 @@ def test_what_is_too_large_for_the_bin_is_counted_once_and_with_its_clips(make, 
 # ------------------------------------------------------------------------ clearing
 
 
+@pytest.mark.parametrize("missed", [set(), {"S:"}], ids=["", "its bin missed a file"])
 @pytest.mark.parametrize("now", [DriveBin(BIN, 10_000), DriveBin(BIN), DriveBin(GONE), DriveBin(AWAY)], ids=str)
-def test_what_stays_on_a_drive_that_did_not_answer_says_so(make, monkeypatch, now):
+def test_what_stays_on_a_drive_that_did_not_answer_says_so(make, monkeypatch, now, missed):
     """Catches: a disk is slow while the user is asked and answers a moment later, and the last
     page sends the user to empty its Recycle Bin, or says nothing of the files."""
     shelf = make({"b.jpg": ("a.jpg", SAME_FILE), "slow/b.jpg": ("slow/a.jpg", SAME_FILE)})
     monkeypatch.setattr(deleted_places, "drive_of", lambda path: "S:" if "slow" in Path(path).parts else "D:")
     monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: now if drive == "S:" else DriveBin(BIN, 10_000))
+    monkeypatch.setattr(deleted_places, "_have_missed", missed)
     last = shelf.clear("b.jpg", away=["S:"])
     assert (last["files"], last["left"], last["left_drives"]) == (1, {"away": 1}, {})
 
@@ -1018,11 +1020,13 @@ def test_the_page_opens_without_a_look_at_any_folder_and_keeps_what_the_question
     assert looked == []
 
 
+@pytest.mark.parametrize("missed", [set(), {"S:"}], ids=["", "its bin missed a file"])
 @pytest.mark.parametrize("now", [DriveBin(BIN, 10_000), DriveBin(NAS_BIN), DriveBin(GONE)], ids=str)
-def test_what_stays_in_a_folder_that_did_not_answer_says_so(two_drives, monkeypatch, now):
+def test_what_stays_in_a_folder_that_did_not_answer_says_so(two_drives, monkeypatch, now, missed):
     """Catches: the NAS behind a folder sleeps while the user is asked and wakes up a moment later,
     and the last page says that the user left its files out, or that a bin is full."""
     monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: now if drive == "S:" else DriveBin(BIN, 10_000))
+    monkeypatch.setattr(deleted_places, "_have_missed", missed)
     last = two_drives.clear("b.jpg", away=[two_drives.full("more")])
     assert (last["files"], last["left"], last["left_drives"]) == (1, {"away": 1}, {})
 
