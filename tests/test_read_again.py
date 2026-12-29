@@ -249,6 +249,11 @@ def test_a_copy_stays_when_one_of_the_two_cannot_be_read(library, monkeypatch, d
     assert delete(out, library, copy) == reason
     assert copy.exists()
 
+    _scan(library)
+    with sqlite3.connect(out) as conn:
+        taken_over = {path for (path,) in conn.execute("SELECT path FROM unread_files")}
+    assert str(unreadable) not in taken_over, "it is refused once more after each scan"
+
 
 @pytest.mark.parametrize("delete, meanwhile, reason", [
     (_clear, "removed", "staying_file_gone"), (_execute, "removed", "staying_file_gone"), (_clear, "marked", "decided"),

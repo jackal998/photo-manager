@@ -109,7 +109,11 @@ class ReadAgain:
                 is_same = self._read(one).result().sha256 == self._hashes[one]
             except (OSError, ValueError, ReadCancelled) as error:
                 logger.warning("Cannot be read before the delete: {}", error)
-                return reason if os.path.isdir(os.path.dirname(one)) else AWAY
+                if not os.path.isdir(os.path.dirname(one)):
+                    return AWAY
+                if not isinstance(error, ReadCancelled):
+                    forget(one)  # or the next scan takes it over, and it cannot be read here again
+                return reason
             if not is_same:
                 logger.warning("Not what the scan knew of it: {}", one)
                 forget(one)  # or the next scan says the same again
