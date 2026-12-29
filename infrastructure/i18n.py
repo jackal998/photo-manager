@@ -2,17 +2,17 @@
 
 YAML-based string catalog. One file per locale under ``translations/``,
 each carrying every UI string keyed by dotted path
-(e.g. ``menu.file.scan_sources``). Phase 1 ships ``en.yml`` (canonical
+(e.g. ``web.toolbar.scan``). Phase 1 ships ``en.yml`` (canonical
 reference) and ``zh_TW.yml`` (Traditional Chinese).
 
-The ``t(key, **fmt)`` helper looks the key up in the active locale,
+``Translator.t(key, **fmt)`` looks the key up in the active locale,
 falls back to English, and finally falls back to the key itself so
 missing keys never crash the UI — they just stay visibly untranslated,
 which is the right failure mode for a translation gap.
 
-Locale switching requires app restart: ``init_translator`` is called
-once from ``main.py`` before any widget is constructed, so widget text
-captured at import time gets the right language.
+The browser gets the catalog of its language from ``GET /api/i18n/{locale}``. The
+server makes a ``Translator`` of its own for each piece of work that speaks to the user,
+so a language chosen in the middle changes nothing in it.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ import yaml
 # The page shows nothing before its texts are there. The one written in C reads the same,
 # nine times as fast; it comes with PyYAML on Windows.
 _LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+TRANSLATIONS_DIR = Path(__file__).resolve().parent.parent / "translations"
 
 
 def _flatten(data: Any, prefix: str = "") -> dict[str, str]:
@@ -52,9 +53,9 @@ def _flatten(data: Any, prefix: str = "") -> dict[str, str]:
 class Translator:
     """Loads YAML catalogs and resolves dotted-key lookups."""
 
-    def __init__(self, locale: str, translations_dir: Path) -> None:
+    def __init__(self, locale: str, translations_dir: Path | None = None) -> None:
         self._locale = locale
-        self._dir = Path(translations_dir)
+        self._dir = Path(translations_dir or TRANSLATIONS_DIR)
         # Always load English as the fallback — even when the locale
         # IS English, we keep the reference around for parity with
         # other locales (no special-case branches downstream).
@@ -127,7 +128,8 @@ class Translator:
 
     def _load_locale(self, code: str) -> dict[str, str]:
         path = self._dir / f"{code}.yml"
-        if not path.exists():
+        # One of the files that are there: ``code`` comes from outside, and could be a path.
+        if path not in self._dir.glob("*.yml"):
             return {}
         with path.open("r", encoding="utf-8") as f:
             raw = yaml.load(f, Loader=_LOADER) or {}
@@ -140,37 +142,3 @@ class Translator:
         # shouldn't pollute the lookup namespace.
         raw.pop("_meta", None)
         return _flatten(raw)
-
-
-_translator: Translator | None = None
-
-
-def init_translator(locale: str, translations_dir: Path) -> Translator:
-    """Initialize the process-global Translator singleton.
-
-    Called exactly once at application startup, before any widget
-    construction. Re-calling with the same locale is idempotent;
-    re-calling with a different locale replaces the singleton (used by
-    tests; production switches locale by restarting).
-    """
-    global _translator
-    _translator = Translator(locale, translations_dir)
-    return _translator
-
-
-def get_translator() -> Translator:
-    """Return the active Translator. Auto-initializes English-only if unset.
-
-    The auto-init is a safety net for code paths that touch ``t()``
-    before ``main.py`` runs (notably unit tests that import view modules
-    in isolation). Production always hits ``init_translator`` first.
-    """
-    global _translator
-    if _translator is None:
-        _translator = Translator("en", Path(__file__).parent.parent / "translations")
-    return _translator
-
-
-def t(key: str, **fmt: object) -> str:
-    """Module-level lookup helper. See ``Translator.t``."""
-    return get_translator().t(key, **fmt)

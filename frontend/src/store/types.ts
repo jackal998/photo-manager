@@ -274,7 +274,8 @@ export interface UndoToast {
     | "undone";
   /** Delete marks that "Keep all, unmark n" took back. */
   unmarkedCount?: number;
-  /** The group a group decision is about; null for a toolbar verb. */
+  /** The group a group decision is about; null for a toolbar verb, and when no group of
+   *  the list has exactly these files, as after a change of the way of grouping. */
   groupNumber: number | null;
   /**
    * The decision a toolbar verb wrote — the word its sentence uses. Null for
@@ -294,6 +295,13 @@ export interface UndoToast {
    *  `affectedCount`) are in no group of the list now. */
   wayBefore?: GroupingWay;
   notInListCount?: number;
+  /** The way of grouping was changed while this message was up: that message, with its own
+   *  Undo. Both are shown, for the Undo of the action must not go with the change. */
+  regrouped?: UndoToast;
+  /** Of a change of the way of grouping: an Undo came after it, so marks have changed. */
+  isBeforeUndo?: boolean;
+  /** Kind "undone": it worked, and the list does not show that by itself. */
+  isReopened?: boolean;
   /** Group decision only: files kept, and all files of the group. */
   keptCount?: number;
   totalCount?: number;
@@ -404,7 +412,10 @@ export interface GroupUndo {
 export interface GroupDecision {
   id: number;
   manifestPath: string;
-  /** Null: it is about a page. */
+  /** The way of grouping in which it was made. */
+  grouping?: string;
+  /** Null: it is about a page, or no group has exactly these files in the way of
+   *  grouping in use. */
   groupNumber: number | null;
   /** The files of each group of a page. Absent: all of `after` are one group. */
   groups?: readonly (readonly string[])[];

@@ -421,13 +421,11 @@ def _yaml_values_with_path(node, path: tuple[str, ...] = ()):
 # that are not localized. Keep this tiny; a new entry needs its reason in the
 # PR description.
 _TRANSLATION_EXEMPT_KEYS: frozenset[str] = frozenset({
-    "main_window.title",  # "Photo Manager" — product name, untranslated by design
     # `{field} {op} {value}` is placeholders plus a mathematical operator, with
     # nothing language-specific to translate. The other three pattern_summary
     # keys ARE translated (Simple / Regex / TopN have natural-language structure
     # that differs by locale); this is the format-template degenerate case.
-    "action_dialog.pattern_summary_numeric_threshold",
-    "web.action_dialog.pattern_summary_numeric_threshold",  # web analog (#741)
+    "web.action_dialog.pattern_summary_numeric_threshold",
     # Language autonyms in the View → Language switcher: each language is shown
     # in its own name in every locale (standard i18n practice), so "English"
     # stays "English" in zh_TW. The zh entry "中文 (繁體)" passes via the CJK check.
@@ -1672,3 +1670,24 @@ def test_probe_decision_log_bypass_must_fail(name):
 def test_probe_decision_log_bypass_must_pass(name):
     violations = _log_bypass_violations({"fixture.ok": _LOG_BYPASS_MUST_PASS_FIXTURES[name]})
     assert not violations, f"probe flagged the must-pass fixture {name!r}: {violations}"
+
+
+# ---------------------------------------------------------------------------
+# Probe — Execute gives a code for each file it left, and the page has the words (#1025)
+# ---------------------------------------------------------------------------
+
+
+def test_probe_page_has_words_for_every_reason_execute_leaves_a_file():
+    """A code without words is shown to the user as it is: ``locked_meanwhile``."""
+    from core.app_service import execute_service, live_clips
+
+    codes = {
+        value
+        for module in (execute_service, live_clips)
+        for name, value in vars(module).items()
+        if name.startswith(("ROW_", "CLIP_"))
+    }
+    assert len(codes) >= 8, f"The probe finds the codes by their names, and found only {codes}"
+    page = (REPO / "frontend/src/components/execute/ExecuteResultSummary.tsx").read_text("utf-8")
+    without_words = sorted(code for code in codes if f'case "{code}":' not in page)
+    assert not without_words, f"ExecuteResultSummary.tsx has no words for {without_words}"

@@ -142,8 +142,9 @@ def _shape() -> dict:
         "hash_recipe": HASH_RECIPE_VERSION,
         "fields": {name: [f.name for f in dataclasses.fields(c)] for name, c in _CLASSES.items()},
         "fingerprint": list(Fingerprint._fields),
-        # Every setting, so that one the second half starts to read is noticed.
-        "settings": [f.name for f in dataclasses.fields(ScanConfig)],
+        # Every setting, so that one the second half starts to read is noticed. Not the
+        # language: it only words the log.
+        "settings": [f.name for f in dataclasses.fields(ScanConfig) if f.name != "locale"],
     }
 
 

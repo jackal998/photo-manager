@@ -607,12 +607,13 @@ class _Clearing:
         self._going: dict[str, Pair] = {}
         self._details: dict[str, Details] = {}
         self._bins: dict[str, DriveBin] = {}
-        self._gone: list[str] = []
+        self._gone: set[str] = set()
         self._reasons: dict[str, str] = {}
         self._ids: dict[str, int] = {}
         self._clips: dict[tuple, list[str]] = defaultdict(list)
         self._room: BinRoom
         self._has_room: set[str] = set()
+        self._is_cut = False  # by an error, before all had their turn
 
     def run(self, paths: set[str], for_good: set[str]) -> None:
         self._plan(paths, for_good)
@@ -630,6 +631,9 @@ class _Clearing:
             for batch in batches:
                 if batch and not self._progress.stop.is_set():
                     self._clear(batch)
+        except Exception:
+            self._is_cut = True
+            raise
         finally:
             if self._is_same_list():
                 happened = self._what_happened()
@@ -696,7 +700,7 @@ class _Clearing:
             should_stop=self._progress.stop.is_set,
             stays={path: (self._going[path].stays.file_path, self._going[path].why) for path in batch},
         )
-        for path in set(result["missing"]) - set(self._gone):  # a damaged list can name one twice
+        for path in set(result["missing"]) - self._gone:  # a damaged list can name one twice
             self._note(path, _not_there(path, ALREADY_GONE))
         known = {
             service.ROW_LOCKED_AFTER_GATE: DECIDED,
@@ -705,7 +709,10 @@ class _Clearing:
             service.ROW_NOT_RECORDED: NO_RECORD,
         }
         for path, reason in result["failed"]:
-            self._note(path, known.get(reason, NOT_ALLOWED))
+            if reason != service.ROW_STOPPED_HERE:
+                self._note(path, known.get(reason, NOT_ALLOWED))
+        if result["error"] is not None:  # nor may the next batch go
+            raise result["error"]
         self._take_marks_away([path for path in result["missing"] if self._reasons.get(path) == ALREADY_GONE])
 
     def _with_clips(self, path: str) -> list[str]:
@@ -740,15 +747,17 @@ class _Clearing:
         return None
 
     def _note(self, path: str, reason: str | None) -> None:
-        """Why ``path`` stays, and its clips with it."""
+        """Why ``path`` stays, and its clips with it. A clip can be gone when its photo is
+        found missing: then it does not stay."""
         if reason is not None:
             for one in self._with_clips(path):
-                self._reasons.setdefault(one, reason)
+                if one not in self._gone:
+                    self._reasons.setdefault(one, reason)
 
     def _after(self, path: str, is_deleted: bool) -> None:
         self._progress.done += 1
         if is_deleted:
-            self._gone.append(path)
+            self._gone.add(path)
             self._progress.bytes += _size(self._going[path].copy)
 
     def _states(self, ids: Collection[int] = ()) -> dict[str, tuple]:
@@ -789,7 +798,7 @@ class _Clearing:
         it. The rest is about this time only."""
         known = _FINAL | {DECIDED, NO_RECORD, AWAY, NO_ROOM}
         left = Counter(reason if reason in known else NOT_ALLOWED for reason in self._reasons.values())
-        left[STOPPED] = len(self._going) - len(self._gone) - len(self._reasons)
+        left[INTERRUPTED if self._is_cut else STOPPED] = len(self._going) - len(self._gone) - len(self._reasons)
         # The user leaves out only drives without a bin. The rest waits for its drive, which may
         # have answered since the question, or for room in a bin.
         left_drives = self._left_drives()
@@ -814,4 +823,4 @@ class _Clearing:
                 *self._before.get("refused", ()),
                 *(path for path, reason in self._reasons.items() if reason in _FINAL),
             ],
-        }
+        } | ({"interrupted": True} if self._is_cut else {})

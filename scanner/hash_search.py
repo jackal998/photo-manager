@@ -11,6 +11,29 @@ _NEAR = 10
 _FAR = 16
 
 
+def near_pairs(
+    phashes: list[int], dhashes: list[int | None], threshold: int, dhash_threshold: int
+) -> Iterator[tuple[int, list[tuple[int, int, bool | None]]]]:
+    """For each picture ``i`` that has any: ``(j, bits between the pHashes, do the dHashes
+    agree)`` of the pictures ``j > i`` with a pHash 1 to ``threshold`` bits away, in order.
+    None where one of the two has no dHash."""
+    known = np.array(phashes, dtype=np.uint64)
+    other = np.array([value or 0 for value in dhashes], dtype=np.uint64)
+    has_other = np.array([value is not None for value in dhashes], dtype=bool)
+    for i in range(len(phashes)):
+        apart = np.bitwise_count(known[i + 1:] ^ known[i])
+        near = np.flatnonzero((apart > 0) & (apart <= threshold))
+        if not len(near):
+            continue
+        after = near + i + 1
+        agree = (np.bitwise_count(other[after] ^ other[i]) <= dhash_threshold).tolist()
+        if not has_other[i]:
+            agree = [None] * len(after)
+        elif not has_other[after].all():
+            agree = [vote if known else None for vote, known in zip(agree, has_other[after].tolist(), strict=True)]
+        yield i, list(zip(after.tolist(), apart[near].tolist(), agree, strict=True))
+
+
 def _near_dup_neighbors(int_hashes: list[int], threshold: int):
     """Return ``neighbors(i) -> list[int]``: the indices ``j > i`` whose pHash
     is within ``threshold`` Hamming of record ``i``, ascending (#526)."""

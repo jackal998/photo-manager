@@ -15,8 +15,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from infrastructure import i18n
-from infrastructure.i18n import Translator, get_translator, init_translator, t
+from infrastructure.i18n import Translator
 
 
 @pytest.fixture
@@ -130,20 +129,12 @@ def test_available_locales_sorts_english_first(cat_dir: Path) -> None:
     assert codes[1:] == sorted(codes[1:])
 
 
-def test_init_translator_replaces_singleton(cat_dir: Path) -> None:
-    """Tests rely on being able to swap the active locale between cases
-    without process restart. Production calls init exactly once."""
-    init_translator("en", cat_dir)
-    assert get_translator().t("menu.file") == "File"
-    init_translator("zh_TW", cat_dir)
-    assert get_translator().t("menu.file") == "檔案"
-
-
-def test_module_level_t_uses_active_translator(cat_dir: Path) -> None:
-    """The module-level ``t()`` helper is what view code calls; it must
-    delegate to whichever Translator was last installed."""
-    init_translator("zh_TW", cat_dir)
-    assert t("menu.exit") == "結束"
+def test_a_language_is_one_of_the_files_and_never_a_path(cat_dir: Path) -> None:
+    """The page sends the language, and it names a file."""
+    inner = cat_dir / "inner"
+    inner.mkdir()
+    (inner / "en.yml").write_text("greet: Hi\n", encoding="utf-8")
+    assert Translator("../zh_TW", inner).t("greet") == "Hi"
 
 
 def test_malformed_yaml_root_raises(tmp_path: Path) -> None:
@@ -173,11 +164,8 @@ def test_real_en_catalog_loads_in_repo() -> None:
     test-time rather than at app startup."""
     repo_root = Path(__file__).resolve().parent.parent
     tr = Translator("en", repo_root / "translations")
-    # Spot-check a key from each major namespace.
-    assert tr.t("menu.file.scan_sources")
-    assert tr.t("scan_dialog.title")
-    assert tr.t("execute_dialog.title")
-    assert tr.t("main_window.title") == "Photo Manager"
+    assert tr.t("web.toolbar.scan") == "Scan"
+    assert tr.t("manifest_summary.exact") == "exact duplicates"
 
 
 def test_real_zh_tw_catalog_loads_in_repo() -> None:
@@ -187,8 +175,8 @@ def test_real_zh_tw_catalog_loads_in_repo() -> None:
     repo_root = Path(__file__).resolve().parent.parent
     tr = Translator("zh_TW", repo_root / "translations")
     # Spot-check that zh_TW is loaded (not falling through to English).
-    assert tr.t("menu.file.scan_sources") == "掃描來源…"
-    assert tr.t("scan_dialog.title") == "掃描來源"
+    assert tr.t("web.toolbar.scan") == "掃描"
+    assert tr.t("manifest_summary.exact") == "完全重複"
 
 
 def test_zh_tw_has_every_key_present_in_english() -> None:
@@ -214,14 +202,3 @@ def test_the_texts_are_not_read_by_the_slow_reader(monkeypatch):
     translator = Translator("zh_TW", Path(__file__).resolve().parents[1] / "translations")
     assert translator.available_locales()
     assert not slow
-
-
-@pytest.fixture(autouse=True)
-def _reset_translator():
-    """Ensure each test starts with a clean module-level Translator.
-
-    Without this, tests that call init_translator leak state into
-    later tests, and the test_real_*_catalog tests get whatever the
-    previous case set up."""
-    yield
-    i18n._translator = None

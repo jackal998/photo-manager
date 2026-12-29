@@ -102,6 +102,13 @@ export const ENGLISH = {
   "web.decide.list.collapse_tip": "Collapse (Space)",
   "web.decide.list.expand_tip": "Expand (Space)",
   "web.decide.message.undo_failed": "Group {g} could not be undone. Your decision still holds.",
+  "web.decide.message.undone_files":
+    "Undone. The files of your last decision are as they were before.",
+  "web.decide.message.undo_failed_files": "Your last decision could not be undone. It still holds.",
+  "web.decide.message.undo_failed_files_locked":
+    "Your last decision could not be undone: a file in it is locked. It still holds.",
+  "web.decide.message.undo_not_known_files":
+    "It is not known whether the Undo of your last decision was saved.",
   "web.decide.message.save_not_known": "It is not known whether group {g} was saved.",
   "web.decide.message.save_not_known_gone":
     "It is not known whether a group was saved. It is no longer in the list.",
@@ -198,6 +205,9 @@ export const ENGLISH = {
 export const LIST_ENGLISH = {
   "web.tree.done_as_marked": "Done, as marked",
   "web.tree.keep_all_unmark": "Keep all, unmark {n}",
+  "web.toast.last_decision": "Your last decision: {d} of {m} files marked for delete.",
+  "web.toast.last_decision_kept": "Your last decision: all {m} files kept.",
+  "web.toast.undone_none": "There is nothing left to undo",
   "web.toast.regrouped": "Now grouping {w}. No mark changed.",
   "web.grouping.look_alikes_in_text": "look-alikes",
   "web.grouping.look_alikes_and_bursts_in_text": "look-alikes and bursts",

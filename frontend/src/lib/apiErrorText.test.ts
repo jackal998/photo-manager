@@ -88,7 +88,7 @@ describe("describeApiError", () => {
       "HTTP 422: Execute failed: [WinError 32] The process cannot access the file",
       en
     );
-    expect(message).toBe("The action could not be completed.");
+    expect(message).toBe("This could not be started, so nothing was deleted.");
     expect(detail).toBe("[WinError 32] The process cannot access the file");
   });
 
@@ -212,7 +212,7 @@ describe("describeApiError", () => {
     );
     expect(zh).toHaveBeenCalledWith(
       "web.error.execute_failed",
-      "The action could not be completed."
+      "This could not be started, so nothing was deleted."
     );
   });
 
