@@ -19,7 +19,7 @@ import pytest
 from core.app_service import cleaning, read_again
 from core.app_service.cancel_token import _CancelToken
 from core.app_service.dtos import ScanConfig
-from core.app_service.execute_service import execute_decisions
+from core.app_service.execute_service import execute_decisions, remove_from_review
 from core.app_service.read_again import ReadAgain
 from core.app_service.review_service import set_decisions
 from core.app_service.scan_runner import run_pipeline
@@ -175,6 +175,53 @@ def test_an_old_file_goes_when_the_one_that_stays_is_new(library, quality):
     set_decisions(out, {str(old): "delete", str(new): ""})
     assert _execute(out, library, old) is None
     assert new.exists() and not old.exists()
+
+
+@pytest.mark.parametrize("has_a_comment", [False, True])
+@pytest.mark.parametrize("settle", ["skip", "remove"])
+def test_a_copy_that_was_skipped_before_has_to_be_good_too(library, settle, has_a_comment):
+    """It is off the list and still on the disk. Without a look at it, the last good copy went."""
+    going, skipped = library / "one.jpg", library / "one copy.jpg"
+    if has_a_comment:  # the same picture, with other bytes
+        data = going.read_bytes()
+        skipped.write_bytes(data[:2] + b"\xff\xfe\x00\x07hello" + data[2:])
+    with Image.open(going) as opened:
+        larger = opened.resize((1600, 1200))
+        larger.paste((255, 0, 0), (700, 500, 860, 620))
+        larger.save(library / "better.jpg", quality=95, exif=opened.getexif())
+    _scan(library, auto_select=False)
+    out = _scan(library, auto_select=False)
+    if settle == "skip":
+        set_decisions(out, {str(skipped): "ignore"})
+        execute_decisions(out, scope_paths=[str(skipped)], allowed_roots=[str(library)])
+    else:
+        remove_from_review(out, [str(skipped)])
+    _with_its_old_date(skipped, _zeros)
+
+    set_decisions(out, {str(going): "delete"})
+    assert _execute(out, library, going) == "staying_file_gone"
+    assert going.exists()
+
+
+def test_when_what_stays_goes_meanwhile_the_other_copies_stay(library, monkeypatch):
+    """Something else removes the original right after the first copy has gone."""
+    copies = [library / f"one copy {n}.jpg" for n in range(3)]
+    for copy in copies:
+        shutil.copy2(library / "one.jpg", copy)
+    (library / "one copy.jpg").unlink()
+    _scan(library)
+    out = _scan(library)
+    set_decisions(out, {str(library / "one.jpg"): "", **{str(copy): "delete" for copy in copies}})
+    look = ReadAgain.reason_to_stay
+
+    def look_and_lose_the_original(self, *args):
+        reason = look(self, *args)
+        (library / "one.jpg").unlink(missing_ok=True)
+        return reason
+
+    monkeypatch.setattr(ReadAgain, "reason_to_stay", look_and_lose_the_original)
+    execute_decisions(out, scope_paths=[str(copy) for copy in copies], allowed_roots=[str(library)])
+    assert sum(copy.exists() for copy in copies) == 2
 
 
 def test_of_three_that_look_alike_the_best_has_to_be_good(library):

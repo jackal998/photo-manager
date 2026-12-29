@@ -33,7 +33,8 @@ STAYING_FILE_GONE = "staying_file_gone"
 # A server hands out several files at once in the time of one or two.
 _READERS = 4
 _AHEAD = 8
-# The files of a burst that stay are looked at for each one that goes.
+# When many stay for one file, as in a burst, they are not looked at again for each that goes.
+_MANY = 20
 _LOOK_AGAIN_S = 2
 
 _ROWS_SQL = """
@@ -95,7 +96,11 @@ class ReadAgain:
         if not self.is_read(path):
             return None
         self._read_ahead(path, can_look_at)
-        for one, reason in self._all(path):
+        good = self._all(path)
+        for one, _ in good:  # side by side
+            if one in self._hashes and can_look_at(one):
+                self._read(one)
+        for one, reason in good:
             if one not in self._hashes:
                 continue
             if not can_look_at(one):
@@ -110,8 +115,8 @@ class ReadAgain:
                 forget(one)  # or the next scan says the same again
                 return reason
         # The other one was read meanwhile, and the one that stays perhaps long ago.
-        for one, reason in self._all(path):
-            if one != path and time.monotonic() - self._looked.get(one, -_LOOK_AGAIN_S) < _LOOK_AGAIN_S:
+        for one, reason in good:
+            if len(good) > _MANY and one != path and time.monotonic() - self._looked.get(one, -_LOOK_AGAIN_S) < _LOOK_AGAIN_S:
                 continue
             if not can_look_at(one):
                 return AWAY
@@ -169,11 +174,14 @@ def _seen(path: str) -> tuple[int, int, int]:
 def _that_stay(
     order: Iterable[str], rows: Mapping[str, Sequence], named: Mapping[str, str]
 ) -> dict[str, tuple[str, ...]]:
-    """For each file of ``order`` those that have to be good when it goes."""
+    """For each file of ``order`` those that have to be good when it goes.
+
+    One that the user skipped or took off the list is still on the disk, and can be the only
+    other one with the same picture."""
     going = set(order)
     groups: dict[str, list[str]] = {}
     for path, (_, group, _, _, outcome, decision) in rows.items():
-        if group is not None and path not in going and not outcome and decision != "delete":
+        if group is not None and path not in going and outcome != "deleted" and decision != "delete":
             groups.setdefault(group, []).append(path)
 
     def of(path: str) -> tuple[str, ...]:
@@ -184,7 +192,7 @@ def _that_stay(
         sha256, group, look_alike, *_ = rows[path]
         staying = groups[group]
         if same_bytes := [one for one in staying if sha256 and rows[one][0] == sha256]:
-            return (min(same_bytes),)
+            return (min(same_bytes, key=lambda one: (rows[one][4], one)),)  # one on the list first
         # Any of them can be the one with the same picture; the best need not be.
         alike = tuple(sorted(one for one in staying if rows[one][2] == look_alike))
         return alike or (max(staying, key=lambda one: (rows[one][3], one)),)
