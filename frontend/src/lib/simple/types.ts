@@ -60,6 +60,8 @@ export interface Cleared {
 
 export interface Overview {
   list_path: string;
+  /** Found by an older version of the app. Then only `scanned`, `looked_at` and `last` say something. */
+  is_older?: boolean;
   scanned: { folders: string[]; at: string | null };
   looked_at: number;
   deleted: number;
@@ -67,6 +69,8 @@ export interface Overview {
   unsure: number;
   /** They seem to be copies, but the scan could not prove it. */
   not_proven: number;
+  /** Copies that Windows would delete for good: larger than the Recycle Bin of their drive. */
+  too_large: number;
   other_marks: number;
   pairs: Pair[];
   drives: Record<string, Drive>;

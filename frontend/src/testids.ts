@@ -9,6 +9,7 @@ export const MAIN_STATUS_ERROR = "main-status-error";
 export const MAIN_EXECUTE_ERROR = "main-execute-error";
 export const MAIN_TOAST = "main-toast";
 export const MAIN_TOAST_UNDO = "main-toast-undo";
+export const MAIN_TOAST_GROUPING_UNDO = "main-toast-grouping-undo";
 export const MAIN_SCAN_BUTTON = "main-scan-button";
 export const MAIN_EXECUTE_BUTTON = "main-execute-button";
 export const MAIN_LANG_TOGGLE = "main-lang-toggle";

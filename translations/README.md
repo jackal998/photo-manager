@@ -15,8 +15,9 @@ cp en.yml <code>.yml         # e.g. ja.yml, zh_CN.yml
 # Translate every value; leave keys untouched
 ```
 
-Restart the app — the new locale appears automatically in
-`View → Language`.
+The new locale does not appear in `View → Language` by itself: add it to
+the controls in `frontend/src/components/MenuBar.tsx` and
+`frontend/src/components/Toolbar.tsx`, which name their languages in the code.
 
 See [`docs/i18n.md`](../docs/i18n.md) for the full key-naming
 convention, format-placeholder rules, and what's deliberately not

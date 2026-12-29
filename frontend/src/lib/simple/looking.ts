@@ -1,7 +1,7 @@
 // What the page of pairs shows, and in which order.
 
 import type { TextKey } from "./english";
-import { KINDS, type Kind, type Pair } from "./types";
+import { KINDS, type Cleared, type Kind, type Pair } from "./types";
 
 export const KIND_TEXTS: Record<Kind, { name: TextKey; about: TextKey }> = {
   same_file: { name: "k1", about: "k1_d" },
@@ -12,6 +12,12 @@ export const REASONS: Record<Kind, TextKey> = {
   same_file: "see_r1",
   same_photo: "see_r2",
 };
+
+export function doneHeading(last: Cleared): TextKey {
+  if (last.interrupted) return "done_cut_h";
+  if ((last.left.stopped ?? 0) > 0) return "done_stop_h";
+  return last.files === 0 ? "done_zero_h" : "done_h";
+}
 
 export const PAGE = 6;
 const OF_EACH_KIND = 3;

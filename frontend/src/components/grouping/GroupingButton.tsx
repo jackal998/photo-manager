@@ -8,7 +8,7 @@ import { wayText } from "@/components/grouping/groupingText";
 import { useWork } from "@/components/grouping/useWork";
 import { useT } from "@/i18n/useT";
 import { listedGroups } from "@/lib/listed";
-import { GROUPING_WAYS, isKnownWay, type GroupingWay } from "@/lib/regroup";
+import { GROUPING_WAYS, isKnownWay, WIDEST_WAY, type GroupingWay } from "@/lib/regroup";
 import { useAppStore } from "@/store/useAppStore";
 import {
   MAIN_GROUPING_BUTTON,
@@ -21,7 +21,6 @@ const TESTID: Record<GroupingWay, string> = {
   look_alikes: MAIN_GROUPING_LOOK_ALIKES,
   look_alikes_and_bursts: MAIN_GROUPING_LOOK_ALIKES_AND_BURSTS,
 };
-const WIDEST = GROUPING_WAYS[GROUPING_WAYS.length - 1];
 const NUMBER = "w-[104px] flex-none text-right";
 
 function WayRow({ way, onPick }: { way: GroupingWay; onPick: () => void }) {
@@ -82,7 +81,7 @@ export function GroupingButton({ className }: { className: string }) {
 
   if (!isKnownWay(grouping)) return null;
   // A stricter way can leave no group at all; then this is the only way back.
-  const isEmpty = listedGroups(groups).length === 0 && grouping === WIDEST;
+  const isEmpty = listedGroups(groups).length === 0 && grouping === WIDEST_WAY;
 
   return (
     <DropdownMenu.Root open={open} onOpenChange={setOpen}>

@@ -85,10 +85,17 @@ export function acceptedMessage({ groups, takenOut, kept, marked }: Totals): Pag
   return { kind: "decided", texts: takenOut > 0 ? [accepted, out] : [accepted], hasUndo: true };
 }
 
-/** @param n All groups of the page. `left`: files that were touched since. */
-export function undoneMessage(n: number, { restored, left, isReopened }: GroupUndo): PageMessage {
+/**
+ * @param n All groups of the page. Null: the list is grouped in another way now, and has no
+ *          such groups. `left`: files that were touched since.
+ */
+export function undoneMessage(
+  n: number | null,
+  { restored, left, isReopened }: GroupUndo
+): PageMessage {
   const undone = () => {
-    if (left === 0) return manyText(`message.undone_${plural(n)}`, { n });
+    if (left === 0 && n === null) return text("message.undone_files");
+    if (left === 0 && n !== null) return manyText(`message.undone_${plural(n)}`, { n });
     return restored > 0 || isReopened
       ? manyText("message.undone_part", { n: left })
       : manyText("message.undone_none");

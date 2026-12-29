@@ -5,7 +5,8 @@ import { useMemo } from "react";
 import { openRecycleBin } from "@/api/client";
 import type { TextKey } from "@/lib/simple/english";
 import { count, size } from "@/lib/simple/format";
-import { totalsOf } from "@/lib/simple/numbers";
+import { doneHeading } from "@/lib/simple/looking";
+import { bytesInBins, totalsOf } from "@/lib/simple/numbers";
 import type { Cleared, Overview, Reason } from "@/lib/simple/types";
 import { useSimple } from "@/store/simple";
 import { SIMPLE_GO_ON, SIMPLE_KEPT, SIMPLE_OPEN_BIN, SIMPLE_OTHER, SIMPLE_SIMILAR } from "@/testids";
@@ -25,14 +26,17 @@ const REASONS: Record<Reason, TextKey> = {
   interrupted: "not_11",
 };
 
-function LeftBox({ result, last }: { result: Overview; last: Cleared }) {
+/** There is nothing to go on with after an older version. */
+const OLDER_REASONS: Record<Reason, TextKey> = { ...REASONS, away: "old_away", no_room: "old_no_room" };
+
+export function LeftBox({ result, last }: { result: Overview; last: Cleared }) {
   const { say, drive } = useSimpleText();
   const ask = useSimple((s) => s.ask);
   const again = useMemo(() => totalsOf(result).files, [result]);
   const rows = [
     ...Object.entries(last.left).map(([reason, files]) => ({
       files: files ?? 0,
-      text: say(REASONS[reason as Reason]),
+      text: say((result.is_older ? OLDER_REASONS : REASONS)[reason as Reason]),
     })),
     ...Object.entries(last.left_drives).map(([name, files]) => ({
       files,
@@ -69,10 +73,7 @@ function SpaceBox({ last }: { last: Cleared }) {
   const { say, drive } = useSimpleText();
   const places = Object.entries(last.places).filter(([, place]) => place.bytes > 0);
   if (places.length === 0) return null;
-  // A bin that is too small keeps only what it holds.
-  const inBin = places
-    .filter(([, place]) => place.kind === "bin")
-    .reduce((sum, [, place]) => sum + Math.min(place.bytes, place.size ?? place.bytes), 0);
+  const inBin = bytesInBins(last);
   const others = places.filter(([, place]) => place.kind !== "bin");
   const lines = others.map(([name, place]) => (
     <p key={name}>
@@ -114,9 +115,6 @@ export function DoneStep({ result, last }: { result: Overview; last: Cleared }) 
   const otherPlaces = useSimple((s) => s.otherPlaces);
   const lookAt = useSimple((s) => s.lookAt);
   const kept = useMemo(() => totalsOf(result).kept, [result]);
-  const heading: TextKey = last.interrupted
-    ? "done_cut_h"
-    : (last.left.stopped ?? 0) > 0 ? "done_stop_h" : last.files === 0 ? "done_zero_h" : "done_h";
   const isShort = Object.keys(last.left).length + Object.keys(last.left_drives).length > 0;
   return (
     <>
@@ -128,7 +126,7 @@ export function DoneStep({ result, last }: { result: Overview; last: Cleared }) 
               <Glyph name="tick" size={22} />
             </span>
             <div>
-              <Heading className="hero small">{say(heading, { n: last.files })}</Heading>
+              <Heading className="hero small">{say(doneHeading(last), { n: last.files })}</Heading>
               {last.files > 0 && <p className="lead">{say("done_p", { size: size(last.bytes) })}</p>}
             </div>
           </div>

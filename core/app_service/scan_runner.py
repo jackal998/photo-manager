@@ -1445,14 +1445,11 @@ def decide_and_write(
     ``read_photos`` off, no photo is opened again: the small copies keep their first
     reason, and no two photos are found to be two shots. Nothing else depends on these
     steps."""
-    import io
-    from contextlib import redirect_stdout
-
     from core.app_service.similarity_pass import apply_similarity_to_rows
     from core.app_service.same_pixels_pass import name_same_pixels
     from core.app_service.small_copy_pass import name_reduced_copies
     from scanner.dedup import classify
-    from scanner.manifest import print_summary, write_manifest
+    from scanner.manifest import write_manifest
     from scanner.scoring import apply_scoring_to_rows
 
     grey_put_failures = grey_store.failures
@@ -1636,10 +1633,7 @@ def decide_and_write(
     # That was the last reader; free the disk before the write.
     thumb_store.close_and_delete()
 
-    buf = io.StringIO()
-    with redirect_stdout(buf):
-        print_summary(rows, skipped=skipped)
-    for line in buf.getvalue().splitlines():
+    for line in _summary(rows, skipped, config.locale):
         bus.log(line)
 
     def write_list(path: Path, two_shots: Collection[tuple[str, str]] = ()) -> None:
@@ -1674,6 +1668,25 @@ def decide_and_write(
 
     bus.log("Done.")
     bus.finished(str(config.output_path))
+
+
+def _summary(rows: list, skipped: int, locale: str) -> list[str]:
+    """The lines of the summary, in English when ``locale`` does not work. Trouble with a
+    text must not cost the scan, whose list is not written yet."""
+    import io
+    from contextlib import redirect_stdout
+
+    from scanner.manifest import print_summary
+
+    for language in (locale, "en"):
+        buf = io.StringIO()
+        try:
+            with redirect_stdout(buf):
+                print_summary(rows, skipped=skipped, locale=language)
+            return buf.getvalue().splitlines()
+        except Exception as error:  # noqa: BLE001
+            logger.exception("No summary in {!r}: {}", language[:20], error)
+    return []
 
 
 def _doubt(rows: list, config: ScanConfig) -> set[str]:
