@@ -29,8 +29,6 @@ _WORDS = 0.02
 _PICKED, _HALF = 2.0, 4
 _UNLIKE = 0.5  # one "not this" against one pick
 _NAME = 5.0
-# What is usual for the days of picked photos counts as much as so many picks.
-_USUAL_COUNTS = 4
 # How often a word that names the wanted photo is also written in it. The result hardly depends on it.
 _WRITTEN = 0.3
 _LATIN, _NO_SIGN = re.compile(r"[a-z0-9]+"), re.compile(r"[^\w\n]|_")
@@ -106,11 +104,8 @@ class Library:
         parts = _unit(_by_photo(np.add, self._part, self._part_of, len(rows), 0.0))
         self._look = _telling_apart(_unit(self._mean + parts))
 
-    def rank(self, clue: Clue, part_weight: float = PART_WEIGHT, same_days: float = 0.0) -> list[int]:
-        """All photos of the wanted time, best first.
-
-        ``same_days`` is on trial, see :meth:`_together`; the page does not use it.
-        """
+    def rank(self, clue: Clue, part_weight: float = PART_WEIGHT) -> list[int]:
+        """All photos of the wanted time, best first."""
         score = np.zeros(len(self.ids), np.float32)
         for sentence in clue.sentences:
             score += self._fit(sentence, part_weight) / _WORDS
@@ -119,8 +114,6 @@ class Library:
         for name in clue.names:
             score += _NAME * self.named(name) + self._lettered(self.written(name))
         score += self._alike(clue.answers)
-        if same_days:
-            score += self._together([said.photo for said in clue.answers if said.kind == "right"], same_days)
         left = np.ones(len(self.ids), bool)
         for place, _ in clue.places:
             if not place.strict:
@@ -292,22 +285,6 @@ class Library:
         newer = np.cumsum(best[::-1])[::-1] - best
         # The day itself decides only between photos that are equal in everything else.
         return np.log(fit) - np.log1p(newer[of]) + 1e-9 * of
-
-    def _together(self, picked: Sequence[int], usual: float) -> np.ndarray:
-        """What it says for a photo to be of a day of the picked ones: more, the fewer photos those days have.
-
-        ``usual`` is how often one more wanted photo is of such a day. The picked ones correct it: those of one visit
-        raise it, those from all over the years lower it.
-        """
-        days = [day for day in map(self.day, picked) if day]
-        told = np.zeros(len(self.ids), np.float32)
-        if days:
-            of_these = np.isin(self._days, days)
-            share = (_USUAL_COUNTS * usual + sum(days.count(day) > 1 for day in days if len(days) > 1)) / (
-                _USUAL_COUNTS + (len(days) if len(days) > 1 else 0))
-            told[:] = np.log(1 - share)
-            told[of_these] = np.log(1 - share + share / of_these.mean())
-        return told
 
     def _alike(self, answers: Sequence[Answer]) -> np.ndarray:
         """How much each photo has in common with the picked ones, and not with those the user does not want."""

@@ -107,9 +107,10 @@ often a later pick is of a day of an earlier one, against chance. If that is far
 Read with care: only what the page showed could be picked, and the page used the picks, so the second row of places flatters them. Most topics were left
 open, which says nothing for or against. The share picked in round 1 and 2 (6% and 7%) shows no rise yet; round 2 has three clues.
 
-**The days of the picks, on trial.** `judge` also replays the picks with their days counted (three settings). Set before looking: it goes into the page only
-if more photos come in the first 24 with every one of the three, by at least 10 points, and the middle place is no worse. The simulation cannot tell, for
-the free photos have no dates.
+**The days of the picks, tried and left out.** A photo was made to count for more when it is of a day of a picked one, the more so the fewer photos that
+day has. The mark was set before looking: at least 10 points more in the first 24, with each of three settings. It did worse with all three: 54% in the first 24
+against 62%, middle place 20 against 11 (13 against 15 photos of 24, so a small difference, and these records favour the order the page had). The settings do change
+the order; that they gave the same numbers is chance on so few photos. The button "only the days of the picked photos" stays: there the user decides.
 
 ### Wishes noted, not begun
 
