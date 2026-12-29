@@ -1045,10 +1045,12 @@ class DeleteSession:
         try:
             ensure_decision_log(self._conn)
             ManifestTxn(self._conn, ctx).record_deleted(path)
+            self._conn.commit()
         except BaseException:
+            # Also when the commit fails: left open, it would hold up every other write
+            # to the list, such as a lock, until Execute is done.
             self._conn.rollback()
             raise
-        self._conn.commit()
 
 
 def _dismiss_in_txn(conn: sqlite3.Connection, row_ids: list[int]) -> int:

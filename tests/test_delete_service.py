@@ -168,3 +168,28 @@ class TestWriteDeleteLog:
             ["1", "/a/ok.jpg", "1", ""],
             ["2", "/a/bad.jpg", "0", "access denied"],
         ]
+
+
+def test_two_delete_logs_of_one_second_are_both_kept(tmp_path, monkeypatch):
+    """The simple cleanup can write two in a row. The first names files that are gone."""
+    from datetime import datetime
+    from pathlib import Path
+
+    from infrastructure import logging as delete_logs
+
+    class _SameSecond(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 1, 2, 3, 4, 5, tzinfo=tz)
+
+    monkeypatch.setattr(delete_logs, "datetime", _SameSecond)
+
+    written = [
+        delete_logs.write_delete_log([(0, name, True, "")], log_dir=str(tmp_path))
+        for name in ("first.jpg", "second.jpg", "third.jpg")
+    ]
+
+    assert len(set(written)) == 3
+    for path, name in zip(written, ("first.jpg", "second.jpg", "third.jpg"), strict=True):
+        assert name in Path(path).read_text(encoding="utf-8")
+    assert set(tmp_path.glob("delete_*.csv")) == set(map(Path, written)), "found as before"
