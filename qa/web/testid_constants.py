@@ -662,6 +662,14 @@ whose result carries a non-empty `failed` list (#742), each row showing the
 decoded winerror reason (infrastructure/winerror_reasons.py) when available —
 web parity with the desktop's execute_dialog.files_failed_* QMessageBox."""
 
+EXECUTE_RESULT_KEPT = "execute-result-kept"
+"""Files-Kept section after an Execute (#1025): the files of `failed` that stay on
+purpose (locked or decided otherwise while it ran, the clip of a photo that stays)."""
+
+EXECUTE_RESULT_GONE = "execute-result-gone"
+"""Files that an Execute deleted, but not as it should be: the list could not be updated,
+or the delete reported an error although the file is gone."""
+
 # ---------------------------------------------------------------------------
 # Lock-conflict confirmation dialog
 # ---------------------------------------------------------------------------

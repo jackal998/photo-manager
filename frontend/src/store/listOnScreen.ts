@@ -76,8 +76,9 @@ type BesideWrites<T> = Omit<
   "change" | "pressed" | "takenBack" | "send" | "saved"
 > & {
   send: (groups: Group[]) => Promise<T>;
-  /** The whole list in the answer. */
-  saved: (answer: T) => Group[];
+  /** The whole list in the answer, or null when the server could not read it again: then
+   * the list shown stays, without what `own` takes off. */
+  saved: (answer: T) => Group[] | null;
   /** What this request alone did to the list. */
   own: (answer: T) => Change;
 };
@@ -331,8 +332,10 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
       const isCrossed = wasBusy || isBusy() || tasksStarted() !== started;
       if (isOpen(list)) {
         const said = saved(answer);
-        const groups = isCrossed ? changedHere(serverHas(list), own(answer), said) : said;
+        const groups =
+          isCrossed || said === null ? changedHere(serverHas(list), own(answer), said ?? []) : said;
         learn(list, groups, (state) => done?.(state, answer));
+        if (said === null) inDoubt.add(list);
       }
       if (isCrossed) {
         inDoubt.add(list);

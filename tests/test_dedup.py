@@ -1313,8 +1313,9 @@ class TestDimensionGate:
 # ---------------------------------------------------------------------------
 
 import random as _random
+from itertools import combinations
 
-from scanner.dedup import _near_dup_neighbors
+from scanner.hash_search import _near_dup_neighbors, near_pairs
 
 
 def _popcount(x: int) -> int:
@@ -1340,6 +1341,51 @@ def _clustered(rng, clusters: int, per_cluster: int, max_flips: int) -> list[int
                 v ^= 1 << rng.randint(0, 63)
             out.append(v)
     return out
+
+
+def test_near_pairs_are_those_of_a_loop_over_all_pairs():
+    """Catches: a pair lost, out of order, or with the vote of another picture; a picture
+    without a dHash taken for one that agrees or disagrees."""
+    rng = _random.Random(7)
+    hashes = _clustered(rng, 25, 12, 7)
+    others = [None if rng.random() < 0.2 else h ^ rng.getrandbits(5) for h in hashes]
+    others = [other and other ^ (0xFFFF if rng.random() < 0.3 else 0) for other in others]
+
+    def vote(i: int, j: int) -> bool | None:
+        return None if None in (others[i], others[j]) else _popcount(others[i] ^ others[j]) <= 6
+
+    expected = {
+        i: [(j, apart, vote(i, j)) for j in range(i + 1, len(hashes)) if 0 < (apart := _popcount(hashes[i] ^ hashes[j])) <= 9]
+        for i in range(len(hashes))
+    }
+    found = list(near_pairs(hashes, others, 9, 6))
+    assert found == [(i, pairs) for i, pairs in expected.items() if pairs]
+    assert {agrees for _, pairs in found for _, _, agrees in pairs} == {True, False, None}
+
+
+def test_look_alikes_of_look_alikes_are_one_group():
+    """Catches: a link left out because it seems to join nothing new, although it does. A chain
+    of similar shots then falls into two groups."""
+    rng = _random.Random(11)
+    for _ in range(40):
+        shots = [(rng.getrandbits(64), rng.getrandbits(64))]
+        while len(shots) < 12:
+            near, far = rng.choice(shots[-5:])
+            shots.append((near ^ sum(1 << bit for bit in rng.sample(range(64), 6)), far ^ rng.getrandbits(4)))
+        rng.shuffle(shots)
+        groups = [{n} for n in range(12)]
+        for i, j in combinations(range(12), 2):
+            if _popcount(shots[i][0] ^ shots[j][0]) <= 10 and _popcount(shots[i][1] ^ shots[j][1]) <= 10:
+                both = next(g for g in groups if i in g) | next(g for g in groups if j in g)
+                groups = [g for g in groups if not g & both] + [both]
+        records = [
+            HashResult(FileRecord(Path(f"/a/{n:02}.jpg"), "a", "jpeg"), f"s{n}", f"{near:016x}", None, dhash=f"{far:016x}")
+            for n, (near, far) in enumerate(shots)
+        ]
+        found: dict[str, set[int]] = {}
+        for row in classify(records):
+            found.setdefault(row.group_id or row.source_path, set()).add(int(Path(row.source_path).stem))
+        assert sorted(map(sorted, found.values())) == sorted(map(sorted, groups))
 
 
 class TestNearDupNeighbors:

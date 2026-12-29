@@ -11,6 +11,7 @@ import sqlite3
 import threading
 import time
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -27,6 +28,7 @@ from core.services.auto_select import SMALLER_COPY_REASON, copies_of_kept
 from infrastructure import copies_facts, delete_service, deleted_places
 from infrastructure.copies_facts import SAME_FILE, SAME_PHOTO, SMALLER, Copy
 from infrastructure.deleted_places import BIN, GONE, NAS_BIN, DriveBin, bin_used, drive_bin
+from infrastructure.manifest_repository import DeleteSession
 from scanner.dedup import ManifestRow
 from scanner.manifest import write_manifest
 from tests.test_jpeg_live_identity import CID, _apple_note, _cid_entry
@@ -583,7 +585,9 @@ def test_what_the_user_says_during_the_clearing_counts(make, monkeypatch, say, h
 
     last = shelf.clear(look=look, for_good=["y"])
     assert "y.jpg" in shelf.on_disk()
-    assert (last["files"], last["left"]) == (1, {"decided": 1})
+    # "Keep all" is about the group, so also about b.jpg, which had its turn just then.
+    both = say is _keep_group
+    assert (last["files"], last["left"]) == ((0, {"decided": 2}) if both else (1, {"decided": 1}))
 
 
 @pytest.mark.parametrize("say", [
@@ -713,6 +717,42 @@ def test_what_went_before_an_error_is_written_down(make, monkeypatch):
         shelf.clear(look=look)
     last = cleaning.overview(shelf.list)["last"]
     assert (last["files"], last["bytes"]) == (1, 50)
+
+
+def test_the_numbers_add_up_when_a_clip_goes_after_its_photo_is_gone_already(make, monkeypatch):
+    """The list did not take the photo, so the clearing stopped. Then the user goes on."""
+    shelf = make(LIVE)
+    with monkeypatch.context() as patch:
+        patch.setattr(DeleteSession, "record_deleted", Mock(side_effect=sqlite3.OperationalError("full")))
+        with pytest.raises(sqlite3.OperationalError):
+            shelf.clear()
+    assert shelf.on_disk() == {"one/live.jpg", "one/live.mov", "two/live.mov"}
+    last = shelf.clear()
+    assert shelf.on_disk() == {"one/live.jpg", "one/live.mov"}
+    assert (last["files"], last["left"]) == (1, {"already_gone": 1})
+
+
+def test_after_an_error_each_file_that_stays_has_its_own_reason(make, monkeypatch, bin_folder):
+    """Nobody has pressed Stop, and the first file was in use before the error came."""
+    shelf = make(dict.fromkeys(("b.jpg", "c.jpg", "d.jpg", "e.jpg"), ("a.jpg", SAME_FILE)))
+
+    def trash(path):
+        if path.endswith("b.jpg"):
+            raise OSError("in use")
+        shutil.move(path, bin_folder)
+
+    monkeypatch.setattr(delete_service, "send2trash", trash)
+
+    def look(pair):
+        if pair.copy.file_path.endswith("d.jpg"):
+            raise OSError("disk I/O error")
+        return None
+
+    with pytest.raises(OSError, match="disk I/O error"):
+        shelf.clear(look=look)
+    last = cleaning.overview(shelf.list)["last"]
+    assert (last["files"], last["left"]) == (1, {"not_allowed": 1, "interrupted": 2})
+    assert last["interrupted"]
 
 
 def test_what_cannot_come_back_goes_last_or_not_at_all(make, monkeypatch):
