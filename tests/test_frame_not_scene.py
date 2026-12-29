@@ -118,6 +118,13 @@ def test_a_picture_with_a_copy_from_another_day_is_judged_by_what_it_shows():
     assert _groups([first, copy, _shot(2, SLIDES[1], 86400 + 30)]) == [[0, 1], [2]]
 
 
+def test_a_burst_stays_whole_when_one_of_its_shots_was_taken_again_later():
+    """Catches: people move in a burst, and one more shot minutes later takes those shots of the
+    burst away that look like it."""
+    shots = [_shot(n, SLIDES[n % 2], n) for n in range(6)]
+    assert _groups([*shots, _shot(6, SLIDES[0], 360)]) == [list(range(7))]
+
+
 def test_a_copy_that_a_tool_dated_later_does_not_split_a_series():
     """Catches: three shots within a minute stay together, but not once one of them has an
     edited or downloaded copy with the date of the next day."""
