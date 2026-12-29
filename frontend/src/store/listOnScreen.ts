@@ -25,6 +25,7 @@ import {
   withoutDeletes,
   type Change,
 } from "../lib/patchGroups";
+import { renumberDecision } from "./decidedGroup";
 import type { AppStore, ImmerSetFn, ManifestState } from "./types";
 import { inOrder, tasksStarted, writesOnTheirWay } from "./writeQueue";
 
@@ -151,7 +152,11 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
     if (!isNew && also === undefined) return;
     frozenAsOne(groups);
     set((state) => {
-      if (isNew) Object.assign(state.manifest, { groups, ...totalsOf(groups) });
+      if (isNew) {
+        Object.assign(state.manifest, { groups, ...totalsOf(groups) });
+        // Every group after one that has left the list has another number now.
+        renumberDecision(state, groups);
+      }
       also?.(state);
     });
   }

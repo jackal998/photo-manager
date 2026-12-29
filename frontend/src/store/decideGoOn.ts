@@ -7,6 +7,9 @@ import type { Group } from "../api/types";
 import type { ListIndex, Round } from "../lib/decide/listIndex";
 import { firstLeft } from "../lib/decide/navigation";
 import {
+  canTakeBack,
+  lastDecisionText,
+  messageOf,
   notRegroupedMessage,
   openSummary,
   regroupedMessage,
@@ -70,14 +73,21 @@ export function createGoOn(view: View) {
     view.setCameFrom(from);
   }
 
-  /** The page or the list with the button again. The groups come back on their own. */
+  /** The page or the list with the button again. The groups come back on their own. What
+   *  was decided before it can be taken back next, so that is said. */
   function goBack({ switches, round }: From): void {
     view.setCameFrom(null);
     useAppStore.setState((state) => {
       Object.assign(state.resultView, switches);
     });
     if (round === null) view.close();
-    else view.step((now) => ({ ...openSummary(now), round, message: null }));
+    else {
+      const { groupDecision } = app();
+      const message = canTakeBack(groupDecision)
+        ? messageOf("decided", [lastDecisionText(groupDecision)])
+        : null;
+      view.step((now) => ({ ...openSummary(now), round, message }));
+    }
   }
 
   /** The way of grouping is not what was asked for. The list says it itself. */

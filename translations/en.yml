@@ -135,12 +135,22 @@ web:
     group_unmarked_singular: "Group {g}: all {m} {fileWord} kept, 1 mark taken back."
     group_unmarked_plural: "Group {g}: all {m} {fileWord} kept, {u} marks taken back."
     group_none_kept: "Group {g}: no file kept, {d} marked for delete."
+    # The same decision after a change of the way of grouping, when no group has exactly
+    # its files any more. Also in the views that decide.
+    last_decision: "Your last decision: {d} of {m} files marked for delete."
+    last_decision_kept: "Your last decision: all {m} files kept."
     regrouped: "Now grouping {w}. No mark changed."
     regrouped_marked_singular: "Now grouping {w}. No mark changed: still 1 file to delete."
     regrouped_marked_plural: "Now grouping {w}. No mark changed: still {n} files to delete."
     regrouped_not_in_list_singular: "Now grouping {w}. No mark changed: still 1 file to delete, {m} not in this list."
     regrouped_not_in_list_plural: "Now grouping {w}. No mark changed: still {n} files to delete, {m} not in this list."
     regrouped_back: "Grouping {w} again. No mark changed."
+    # The same after an Undo of what was decided before the change: marks have changed.
+    regrouped_undone: "Now grouping {w}. No file is marked for delete."
+    regrouped_undone_singular: "Now grouping {w}. 1 file to delete."
+    regrouped_undone_plural: "Now grouping {w}. {n} files to delete."
+    regrouped_undone_not_in_list_singular: "Now grouping {w}. 1 file to delete, {m} not in this list."
+    regrouped_undone_not_in_list_plural: "Now grouping {w}. {n} files to delete, {m} not in this list."
     # Slice TB reuses the same single slot for the toolbar's bulk verbs. Their
     # selection can span groups, so the sentence names the VERB instead of a
     # group — {verb} is interpolated from web.decision.*, the one decision
@@ -162,10 +172,14 @@ web:
     # After an Undo that left files alone, because they were touched since.
     undone: "Undone for {count} {fileWord}"
     undone_group: "Undone: group {g} is open again"
+    undone_last: "Undone: your last decision is taken back"
     undone_none: "There is nothing left to undo"
     changed_since_singular: "1 file touched since stays as it is"
     changed_since_plural: "{count} files touched since stay as they are"
     undo: "Undo"
+    # For a screen reader: there can be two of these buttons.
+    undo_action: "Undo the last action"
+    undo_grouping: "Undo the change of grouping"
   # Human sentences for the closed set of backend failure shapes surfaced in
   # the status bar (copy audit S2). Before this, the raw developer strings the
   # routes raise ("Execute failed: {exc}", "Failed to launch Explorer: {exc}")
@@ -901,6 +915,11 @@ web:
       save_failed_handled: "Group {g} could not be saved. The decision from before still holds."
       save_failed_gone: "A group could not be saved. It is no longer in the list."
       undo_failed: "Group {g} could not be undone. Your decision still holds."
+      # After a change of the way of grouping: no group has exactly the files of the decision.
+      undone_files: "Undone. The files of your last decision are as they were before."
+      undo_failed_files: "Your last decision could not be undone. It still holds."
+      undo_failed_files_locked: "Your last decision could not be undone: a file in it is locked. It still holds."
+      undo_not_known_files: "It is not known whether the Undo of your last decision was saved."
       save_not_known: "It is not known whether group {g} was saved."
       save_not_known_gone: "It is not known whether a group was saved. It is no longer in the list."
       undo_not_known: "It is not known whether the Undo of group {g} was saved."

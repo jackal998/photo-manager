@@ -4,11 +4,10 @@
 import { ApiConflictError, postGrouping } from "../api/client";
 import type { Group } from "../api/types";
 import { deleteTotals } from "../lib/deleteTotals";
-import { findGroup } from "../lib/groupState";
 import { inOtherWay, isKnownWay, wayBack, type GroupingWay } from "../lib/regroup";
+import { isGroupToast, renumberDecision } from "./decidedGroup";
 import { textOf, type ListOnScreen } from "./listOnScreen";
 import { readAhead, readyWay } from "./otherWays";
-import { groupsOf, isGroupToast } from "./sendDecision";
 import type { AppActions, AppStore, ImmerSetFn, UndoToast } from "./types";
 
 export function createGroupingActions(
@@ -61,12 +60,15 @@ export function createGroupingActions(
       let isAsRead = false;
       let atOnce: readonly Group[] | null = null;
 
-      /** What was pressed after this change keeps its message and its Undo. */
+      /** What was pressed after this change keeps its message; and what was decided before
+       *  it keeps its Undo, beside the one of the change. */
       const offerUndo = (state: AppStore, groups: readonly Group[]) => {
-        keepNewerDecision(state, pressId, groups);
-        if (state.toast === null || state.toast.id < pressId) {
-          state.toast = message(pressId, before, groups, isUndo);
-        }
+        followDecision(state, pressId, groups);
+        const { toast } = state;
+        if (toast !== null && toast.id > pressId) return;
+        const said = message(pressId, before, groups, isUndo);
+        if (toast === null || hasNoAction(toast)) state.toast = said;
+        else toast.regrouped = said;
       };
       const show = (groups: readonly Group[]) => (state: AppStore) => {
         state.manifest.grouping = way;
@@ -77,6 +79,7 @@ export function createGroupingActions(
       const takenBack = (state: AppStore) => {
         state.manifest.grouping = before;
         if (state.toast?.kind.startsWith("regrouped")) state.toast = null;
+        else if (state.toast !== null) delete state.toast.regrouped;
         // It stays also when its group is not there: the change can have been saved, and if
         // not, the server refuses the decision and that takes it away.
         renumberDecision(state, state.manifest.groups);
@@ -130,29 +133,16 @@ export function createGroupingActions(
 const isSameList = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((path, i) => path === b[i]);
 
-/** Drops the last decision about a group when it is older than `pressId` or has no group. */
-function keepNewerDecision(state: AppStore, pressId: number, groups: readonly Group[]): void {
-  if (state.groupDecision === null) return;
-  if (state.groupDecision.id > pressId && renumberDecision(state, groups)) return;
+/** It offers no Undo of something that was done to files. */
+const hasNoAction = ({ kind }: UndoToast) => kind === "undone" || kind.startsWith("regrouped");
+
+/**
+ * The last decision has the number of its group in `groups` from here on. One that was
+ * pressed after the change (`pressId`) for a group that is not there will be refused, for
+ * the server groups the other way by then: it goes.
+ */
+function followDecision(state: AppStore, pressId: number, groups: readonly Group[]): void {
+  if (renumberDecision(state, groups) || (state.groupDecision?.id ?? 0) < pressId) return;
   state.groupDecision = null;
   if (isGroupToast(state.toast)) state.toast = null;
-}
-
-/** Gives the last decision the number of its group in `groups`. False: that, or one of its page, is not there. */
-function renumberDecision(state: AppStore, groups: readonly Group[]): boolean {
-  const decision = state.groupDecision;
-  if (decision === null) return false;
-  const now = groupsOf(decision).map((paths) => {
-    const group = findGroup(groups, decision.groupNumber ?? 0, paths);
-    return group?.items.length === paths.length ? group : undefined;
-  });
-  const group = now[0];
-  if (group === undefined || now.includes(undefined)) return false;
-  // A page has no number of its own, and its message is on its own screen.
-  if (decision.groupNumber === null) return true;
-  decision.groupNumber = group.group_number;
-  if (state.toast !== null && isGroupToast(state.toast)) {
-    state.toast.groupNumber = group.group_number;
-  }
-  return true;
 }
