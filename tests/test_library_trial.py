@@ -616,7 +616,7 @@ def test_the_signs_of_the_model_are_read_with_their_quotes(tmp_path):
     assert letters._signs(tmp_path / "x.yml") == ["一", "'", "-", "\\", "1"]
 
 
-def test_letters_of_the_originals_are_added_once_and_a_lost_drive_loses_nothing(tmp_path, photos, monkeypatch):
+def test_letters_of_the_originals_are_added_once_and_a_lost_drive_loses_nothing(tmp_path, photos, monkeypatch, capsys):
     store, small = tmp_path / "store", _Lines()
     _raw_photo(photos / "camera.DNG")
     _read(store, photos, ColourModel())
@@ -641,6 +641,10 @@ def test_letters_of_the_originals_are_added_once_and_a_lost_drive_loses_nothing(
         for _ in range(2):
             traces.read_originals(db, Large(), 300)
         assert Large.asked == len(before)
+        said = capsys.readouterr().out
+        # Four letters and a line break more on every photo.
+        assert f"with letters in the small picture: {len(before)}, the original has more in 100%, 5.0 letters a photo" in said
+        assert "opening .dng" in said and "camera" not in said
         assert {row for row in db.execute("SELECT text, original FROM written")} == {("出口\nEXIT\n營業時間", 1)}
     assert {path.name: path.read_bytes() for path in photos.iterdir()} == before
 

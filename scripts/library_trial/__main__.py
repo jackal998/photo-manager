@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import closing
+import os
 from pathlib import Path
 import sys
 import webbrowser
@@ -32,6 +33,8 @@ def main() -> int:
     parser.add_argument("--full", action="store_true", help="with model: also the large text half, 1.1 GB")
     parser.add_argument("--originals", action="store_true", help="with letters: also in the originals")
     asked = parser.parse_args()
+    if asked.what in ("read", "letters", "places"):
+        _give_way()
     folder = asked.folder.resolve()
     model = models.Model(folder / "model")
     if asked.what == "model":
@@ -69,6 +72,18 @@ def main() -> int:
         print(f"http://127.0.0.1:{_PORT}/  Stop with Ctrl+C.")
         uvicorn.run(page.build(folder, db, library, model), host="127.0.0.1", port=_PORT, log_level="warning")
     return 0
+
+
+def _give_way() -> None:
+    """Hours of work wait for whatever else the computer is used for."""
+    if sys.platform == "win32":
+        import ctypes  # pylint: disable=import-outside-toplevel
+
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel.SetPriorityClass(ctypes.c_void_p(kernel.GetCurrentProcess()), 0x4000)  # below normal
+    else:
+        os.nice(10)
 
 
 def _letters(db, folder: Path, originals: bool) -> int:

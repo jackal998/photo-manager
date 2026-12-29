@@ -27,6 +27,7 @@ from scanner.hasher import ReadFailure, compute_from_bytes, read_for_record
 from scanner.media import get_file_type, is_video
 from scanner.thumbnail import THUMBNAIL_SIDE, thumbnail_from_image, turn_upright, with_transparency
 from scanner.walker import FileRecord, scan_sources
+from scanner.workers import default_hash_workers
 
 COLOURS = ("red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "brown", "black", "grey", "white")
 # Left and top of each part, as a share of the picture: the four corners and the middle.
@@ -254,30 +255,60 @@ def read_letters(db: sqlite3.Connection, letters) -> None:
 def read_originals(db: sqlite3.Connection, letters, side: int) -> None:
     """The letters in the originals of photos, which small pictures lose. Needs the drive, can be stopped.
 
-    Photos with letters in the small picture come first: they are the likeliest to have more.
+    Photos with letters in the small picture come first: they are the likeliest to have more. At the end, or when it is
+    stopped, it prints what takes the time and how much the originals add, so one can tell whether the rest is worth it.
     """
     waiting = [row for row in db.execute(
         "SELECT id, path FROM photo JOIN written ON photo = id WHERE original = 0 ORDER BY text = '', id") if not is_video(row[1])]
     progress = _Progress("letters in originals", len(waiting))
-    missing = 0
+    missing, facts = 0, Counter()
 
-    def written(image: Image.Image | str) -> list[str]:
-        return [] if isinstance(image, str) else [line for line, _ in letters.read(image, side)]
+    def opened(job: tuple[int, str]) -> tuple[Image.Image | str, float]:
+        start = time.perf_counter()
+        return original_at(job[1], side), time.perf_counter() - start
 
-    with ThreadPoolExecutor(_READERS) as readers, ThreadPoolExecutor(os.cpu_count() or 1) as workers:
-        for group in _groups(_in_order(readers, lambda job: original_at(job[1], side), waiting), _BATCH):
-            found = list(workers.map(written, [image for _, image in group]))
-            with db:
-                for ((photo, _), image), lines in zip(group, found):
-                    missing = missing + 1 if image == "missing" else 0
-                    if image != "missing":
+    def written(image: Image.Image | str) -> tuple[list[str], float]:
+        start = time.perf_counter()
+        lines = [] if isinstance(image, str) else [line for line, _ in letters.read(image, side)]
+        return lines, time.perf_counter() - start
+
+    # A drive on the network answers slowly but many at once.
+    at_once, cores = default_hash_workers({Path(path).anchor for _, path in waiting}), os.cpu_count() or 1
+    try:
+        with ThreadPoolExecutor(at_once) as readers, ThreadPoolExecutor(cores) as workers:
+            for group in _groups(_in_order(readers, opened, waiting), _BATCH):
+                found = list(workers.map(written, [image for _, (image, _) in group]))
+                with db:
+                    for ((photo, path), (image, opening)), (lines, reading) in zip(group, found):
+                        missing = missing + 1 if image == "missing" else 0
+                        if image == "missing":
+                            continue
                         known = db.execute("SELECT text FROM written WHERE photo = ?", (photo,)).fetchone()[0]
                         text = "\n".join(dict.fromkeys([line for line in known.split("\n") if line] + lines))
                         db.execute("UPDATE written SET text = ?, original = 1 WHERE photo = ?", (text, photo))
-            progress.add(len(group), len(group))
-            if missing >= _GONE:
-                raise DriveGone
-    progress.end()
+                        kind = Path(path).suffix.lower()
+                        some = "with letters" if known else "without letters"
+                        facts.update({"done": 1, "reading": reading, (kind, "files"): 1, (kind, "opening"): opening,
+                                      (some, "photos"): 1, (some, "more"): text != known, (some, "added"): len(text) - len(known)})
+                progress.add(len(group), len(group))
+                if missing >= _GONE:
+                    raise DriveGone
+    finally:
+        progress.end()
+        _tell_originals(facts, at_once, cores)
+
+
+def _tell_originals(facts: Counter, at_once: int, cores: int) -> None:
+    """Numbers only: no name, no letters."""
+    if not facts["done"]:
+        return
+    print(f"finding letters: {facts['reading'] / facts['done']:.2f} s a photo, {cores} at once")
+    for kind, files in sorted((key[0], count) for key, count in facts.items() if key[1:] == ("files",)):
+        print(f"opening {kind}: {facts[kind, 'opening'] / files:.2f} s a photo, {at_once} at once, {files:,} photos")
+    for some in ("with letters", "without letters"):
+        if photos := facts[some, "photos"]:
+            print(f"{some} in the small picture: {photos:,}, the original has more in {facts[some, 'more'] / photos:.0%}, "
+                  f"{facts[some, 'added'] / photos:.1f} letters a photo")
 
 
 def original_at(path: str, side: int) -> Image.Image | str:
@@ -285,7 +316,9 @@ def original_at(path: str, side: int) -> Image.Image | str:
     if not Path(path).is_file():
         return "missing"
     try:
-        with (_raw_picture(path) if get_file_type(Path(path))[0] == "raw" else None) or Image.open(path) as image:
+        inside = _raw_picture(path) if get_file_type(Path(path))[0] == "raw" else None
+        # Read in one go: opened by its path, a photo takes dozens of trips to the drive, each a wait on a network.
+        with inside or Image.open(io.BytesIO(Path(path).read_bytes())) as image:
             image.draft("RGB", (side, side))  # a JPG is decoded no larger than needed
             turn_upright(image)
             small = with_transparency(image).convert("RGB")

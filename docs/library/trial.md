@@ -43,7 +43,9 @@ python -m scripts.library_trial letters
 `letters` reads what is written in the small pictures, so the drive may be off. The first time it downloads the model
 (21 MB, PP-OCRv5 small, by PaddlePaddle, Apache 2.0). If the drive is there, it ends with a comparison on 200 photos: how
 many letters it finds in the small picture and in the original. With `--originals` it then reads the originals too, those with
-letters in the small picture first; that needs the drive, can be stopped with Ctrl+C, and goes on where it was. `places` reads where photos and videos were taken, from the heads of the files that have it. It needs the drive, and
+letters in the small picture first; that needs the drive, can be stopped with Ctrl+C, and goes on where it was. At the end, or
+when it is stopped, it prints seconds a photo for opening and for finding letters, and how much the originals add, for photos with
+and without letters in the small picture. If those without gain next to nothing, the rest can be left out. `places` reads where photos and videos were taken, from the heads of the files that have it. It needs the drive, and
 prints how often the place of a photo without one is told rightly by the photos around it. `read` takes the list of a scan (each content comes once, with its date) or a folder. It can be stopped with
 Ctrl+C at any time; the same command goes on where it was. The order is mixed, so an hour of reading is
 already a fair sample of the whole library, and the page can be tried with it. The page shows what was
@@ -215,6 +217,11 @@ three kinds of facts that were all left to the look of a picture. Each was teste
     originals at 960 pixels, 11,278 at 1920. That is more than the twice that was set as the limit before, so the originals are read, at 960.
     On the free photos this brings the names from 70% to 73%, ordinary words stay. Videos are read from their small pictures only.
   - A raw photo is read from the finished picture the camera keeps in it, not from the whole file.
+  - The first run on the real library did about 1.2 originals a second. Finding the letters does 10 a second on four cores of the
+    cloud, so opening the files is the likely brake; that is not measured on the real computer yet. A photo of 1 MB was fetched in
+    some 20 to 40 pieces, each a trip to the drive. Now it is read in one go, eight at once from a network drive. With a made-up wait
+    of 20 ms a trip that is 131 photos a second instead of 9, with 1 ms 136 instead of 77.
+  - `read`, `letters` and `places` run below normal priority, so the computer stays usable meanwhile.
 
 The page has no limit any more: it sends 120 photos at once and the next ones while the user scrolls, down to the last.
 
