@@ -565,6 +565,8 @@ web:
       no_bin: "The drive has no recycle bin, or it is turned off by now. There they would have been gone for good, and you did not agree to that."
       no_bin_here: "Windows cannot put this file into the Recycle Bin and would have deleted it for good. Its path may be too long, or it may only be online (OneDrive): move it to a folder with a shorter path, or download it first."
       away: "The drive did not answer. Try again when it is there."
+      file_changed: "It has changed since the scan, so it was kept. Scan again to see what it is now."
+      staying_file_gone: "The file that was to stay in its place has changed since the scan, or cannot be read. Scan again to see what is left."
       missed: "A file before it did not land in the Recycle Bin of this drive. Look whether that Recycle Bin is large enough, then close the app and open it again."
     # Files that are gone, but not as it should be.
     files_gone_title: "Deleted, With a Problem"
@@ -1264,7 +1266,7 @@ web:
     done_other: "Look in other places"
     done_other_d: "Choose other folders or drives."
     not_h: "{n} files were not cleared"
-    not_1: "The copy that was to stay is gone, so this one was left alone"
+    not_1: "The copy that was to stay is gone or has changed, so this one was left alone"
     not_2: "The file has changed since the search"
     not_3: "The file was no longer there"
     not_4: "The file is in use, or Windows does not allow it"

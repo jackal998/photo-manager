@@ -174,7 +174,7 @@ export const ENGLISH = {
   "web.simple.done_other": "Look in other places",
   "web.simple.done_other_d": "Choose other folders or drives.",
   "web.simple.not_h": "{n} files were not cleared",
-  "web.simple.not_1": "The copy that was to stay is gone, so this one was left alone",
+  "web.simple.not_1": "The copy that was to stay is gone or has changed, so this one was left alone",
   "web.simple.not_2": "The file has changed since the search",
   "web.simple.not_3": "The file was no longer there",
   "web.simple.not_4": "The file is in use, or Windows does not allow it",

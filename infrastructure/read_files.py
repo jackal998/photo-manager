@@ -175,5 +175,17 @@ class ReadFiles:
         return None
 
 
+def forget(path: str) -> None:
+    """The next scan reads this file: what is known of it is wrong."""
+    memory = app_data_root() / "read_files.sqlite"
+    if not memory.is_file():
+        return
+    try:
+        with closing(sqlite3.connect(memory)) as conn, conn:
+            conn.execute("UPDATE files SET stamp = '' WHERE path = ?", (path,))
+    except (sqlite3.Error, UnicodeEncodeError) as error:
+        logger.warning("The next scan will still trust what it knows of a changed file: {}", error)
+
+
 def _today() -> int:
     return int(time.time() // 86400)

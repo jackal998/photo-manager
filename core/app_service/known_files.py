@@ -73,6 +73,12 @@ class Known(NamedTuple):
     results: dict[int, HashResult]  # by the place in the records
     extracts: dict[Path, MediaExtract]
 
+    @property
+    def not_sure(self) -> list[str]:
+        """Files on a drive that does not tell of every change."""
+        records = [result.record for result in self.results.values()]
+        return [str(one.path) for one in records if one.stamp is None or not one.stamp.tells_every_change]
+
 
 def recall(
     records: list[FileRecord],

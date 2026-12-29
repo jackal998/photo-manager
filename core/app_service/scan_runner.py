@@ -734,11 +734,12 @@ def _run_pipeline(
         return
 
     # --- 1.5: what an earlier scan read of the files that have not changed since ---
-    found_records, known = records, {}
+    found_records, known, unread = records, {}, []
     if saver is not None and not config.read_every_file:
         bus.log("Looking which files have changed since they were last read…")
-        known, known_extracts = recall(records, saver.memory, grey_store, thumb_store, cancel_token)
-        extracts.update(known_extracts)
+        recalled = recall(records, saver.memory, grey_store, thumb_store, cancel_token)
+        known, unread = recalled.results, recalled.not_sure
+        extracts.update(recalled.extracts)
         records = [record for at, record in enumerate(found_records) if at not in known]
         if known:
             bus.log(
@@ -1460,7 +1461,7 @@ def _run_pipeline(
     decide_and_write(
         config, cancel_token, bus, hash_results, extracts, grey_store, thumb_store,
         keep_thumbnail, shot_answers=shot_answers, skipped=len(skipped),
-        known_files=saver.memory if saver is not None else None,
+        known_files=saver.memory if saver is not None else None, unread=unread,
     )
 
 
@@ -1478,6 +1479,7 @@ def decide_and_write(
     skipped: int = 0,
     read_photos: bool = True,
     known_files: KnownFiles | None = None,
+    unread: Collection[str] = (),
 ) -> None:
     """Group the files, mark them and write the list.
 
@@ -1694,6 +1696,7 @@ def decide_and_write(
             two_shots=two_shots,
             copies=copies,
             folders=[str(folder) for folder in config.sources.values()],
+            unread=unread,
         )
 
     # --- 4.8: which photos the review need not ask about, as something moved in them ---

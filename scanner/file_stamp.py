@@ -6,6 +6,11 @@ itself, whenever anything in or about the file changes, and programs do not set 
 back. On Windows it is the ``ChangeTime``, which Python does not show; elsewhere it is
 ``st_ctime``. Where there is none (FAT, exFAT, some servers) the file has no stamp and is
 read again every time.
+
+Some servers do give one, and it is only a copy of the modification date (seen on a NAS,
+2026-12-29). A program that writes a new file and renames it is noticed there by the number
+of the file. One that writes into the file and puts the old date back is not. So a file whose
+two times are the same is read again before it is deleted: ``tells_every_change``.
 """
 from __future__ import annotations
 
@@ -15,12 +20,21 @@ from pathlib import Path
 from typing import NamedTuple
 
 
+# A server can round one of the two.
+_SAME_TIME_NS = 2 * 10**9
+
+
 class FileStamp(NamedTuple):
     size: int
     mtime_ns: int
     number: int  # of the file, on its volume
     created_ns: int
     changed_ns: int
+
+    @property
+    def tells_every_change(self) -> bool:
+        """False when the time of the last change may be a copy of the modification date."""
+        return abs(self.changed_ns - self.mtime_ns) > _SAME_TIME_NS
 
 
 def stamp_of(path: Path) -> FileStamp | None:
