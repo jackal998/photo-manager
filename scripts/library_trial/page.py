@@ -1,4 +1,4 @@
-"""The trial page: type a clue, look, say which photo is right or nearest. Only on this computer."""
+"""The trial page: type a clue, look, pick the photos of the right kind. Only on this computer."""
 from __future__ import annotations
 
 from contextlib import closing
@@ -21,18 +21,21 @@ from scripts.library_trial.when import split_time
 
 # Photos sent at once. The page asks for the next ones as the user comes near the end, down to the last.
 _SHOWN = 120
+# How many of the first ones a user looks at before picking. For the notes, to see whether the next ones get better.
+_LOOKED_AT = 24
 
 
 class Said(BaseModel):
     photo: int
-    kind: Literal["right", "nearest", "not"]
-    shown: list[int] = Field([], max_length=_SHOWN)
+    kind: Literal["right", "not"]
+    # Those that look nearly the same, which the page showed as one.
+    alike: list[int] = []
 
 
 class Asked(BaseModel):
     text: str = Field("", max_length=300)
     hints: list[str] = Field([], max_length=12)
-    answers: list[Said] = Field([], max_length=200)
+    answers: list[Said] = Field([], max_length=1000)
     colour: str = Field("", max_length=10)
     start: int = Field(0, ge=0)
     # What the user decided about a place: only from there, or not only.
@@ -72,11 +75,15 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
                 places += here
             names += [words] if words else []
         with one_at_a_time:
-            clue = Clue([model.sentence(name) for name in names], names, times, newest,
-                        [Answer(said.photo, said.kind, said.shown) for said in asked.answers], asked.colour,
+            # What was typed, piece by piece, and as one sentence. Nothing is added to it.
+            sentences = names if len(names) < 2 else [*names, " ".join(names)]
+            clue = Clue([model.sentence(sentence) for sentence in sentences], names, times, newest,
+                        [Answer(said.photo, said.kind) for said in asked.answers], asked.colour,
                         [(place, model.sentence(place.name)) for place in places])
             ranked = library.rank(clue)
-            groups, then = library.moments(ranked, _SHOWN, [said.photo for said in asked.answers], asked.start)
+            groups, then = library.moments(
+                ranked, _SHOWN, {photo for said in asked.answers for photo in (said.photo, *said.alike)},
+                [said.photo for said in asked.answers if said.kind == "not"], asked.start)
             kinds = {photo: library.kind(photo) for group in groups for photo in group}
             named = [int(library.named(name).sum()) for name in names]
             lettered = sorted(set().union(*map(library.showing, names)).intersection(kinds))
@@ -86,7 +93,7 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
                     for place in places]
             took = (time.perf_counter() - start) * 1000
             if asked.text.strip() and not asked.start:
-                _note(folder / "answers.jsonl", asked)
+                _note(folder / "answers.jsonl", asked.model_dump() | {"looked_at": [group[0] for group in groups[:_LOOKED_AT]]})
         return {"groups": groups, "lost": lost, "lettered": lettered, "kinds": kinds, "next": then, "places": told,
                 "newest": newest, "ms": round(took), "left": len(ranked),
                 "named": [[name, count] for name, count in zip(names, named) if count],
@@ -95,7 +102,7 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
     @app.post("/api/verdict")
     def verdict(said: Verdict) -> dict:
         with one_at_a_time:
-            _note(folder / "verdicts.jsonl", said)
+            _note(folder / "verdicts.jsonl", said.model_dump())
         return {}
 
     @app.get("/api/photo/{photo}")
@@ -118,43 +125,67 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
     return app
 
 
-def _note(path: Path, said: BaseModel) -> None:
+def _note(path: Path, said: dict) -> None:
     with path.open("a", encoding="utf-8") as out:
-        out.write(json.dumps(said.model_dump(), ensure_ascii=False) + "\n")
+        out.write(json.dumps(said, ensure_ascii=False) + "\n")
 
 
 def judge(folder: Path, library: Library, model) -> None:
-    """Print how often the user found it, and how the sentences alone would have done.
+    """Print how often the user found it, and whether the photos got better with every round.
 
     Numbers only: no sentence, no name.
     """
-    said = {}
-    if (folder / "verdicts.jsonl").is_file():
-        for line in (folder / "verdicts.jsonl").read_text(encoding="utf-8").splitlines():
-            said[json.loads(line)["text"].strip()] = json.loads(line)
+    said = {one["text"].strip(): one for one in _noted(folder / "verdicts.jsonl")}
     steps = sorted(one["steps"] for one in said.values() if one["found"])
     print(f"the user said: found {len(steps)} of {len(said)} clues"
           + (f", steps to narrow it: middle {steps[len(steps) // 2]}, most {steps[-1]}" if steps else ""))
-    last: dict[str, dict] = {}
-    path = folder / "answers.jsonl"
-    if path.is_file():
-        for line in path.read_text(encoding="utf-8").splitlines():
-            asked = json.loads(line)
-            last[asked["text"].strip()] = asked
-    clues = [(text, right) for text, asked in last.items()
-             if (right := {said["photo"] for said in asked.get("answers", ()) if said["kind"] == "right"})]
-    print(f"clues typed {len(last)}, with at least one right photo {len(clues)}")
-    if not clues:
-        return
-    sentences = [model.sentence(split_time(text)[0] or text) for text, _ in clues]
-    for title, weight in (("whole pictures only", 0.0), ("whole and parts, half", 0.5), ("best part only", 1.0)):
-        first = []
-        for (_, right), sentence in zip(clues, sentences):
-            groups, _ = library.moments(library.rank(Clue([sentence]), weight), _SHOWN)
-            first.append(next((n for n, group in enumerate(groups, 1) if right & set(group)), _SHOWN + 1))
-        hits = sum(place <= 20 for place in first)
-        print(f"{title}: a right photo in the first 20 for {hits} of {len(clues)} clues,"
-              f" middle place of the first one {sorted(first)[len(first) // 2]}")
+    asked: dict[str, list[dict]] = {}
+    for one in _noted(folder / "answers.jsonl"):
+        asked.setdefault(one["text"].strip(), []).append(one)
+    # In the order in which they were picked; a pick that was taken back counts too, for it was right to the eye once.
+    picked = {text: list(dict.fromkeys(answer["photo"] for one in all_of for answer in one.get("answers", ())
+                                       if answer["kind"] == "right")) for text, all_of in asked.items()}
+    print(f"clues typed {len(asked)}, with at least one right photo {sum(map(bool, picked.values()))}")
+    _rounds(asked)
+    _replay({text: photos for text, photos in picked.items() if photos}, library, model)
+
+
+def _rounds(asked: dict[str, list[dict]]) -> None:
+    """The share of the first photos that the user picked, round by round. It should rise."""
+    rounds: dict[int, list[float]] = {}
+    for all_of in asked.values():
+        at = 0
+        for now, then in zip(all_of, all_of[1:]):
+            before = {answer["photo"] for answer in now.get("answers", ())}
+            new = {answer["photo"] for answer in then.get("answers", ()) if answer["kind"] == "right"} - before
+            if now.get("looked_at") and new:
+                rounds.setdefault(at, []).append(len(new.intersection(now["looked_at"])) / len(now["looked_at"]))
+                at += 1
+    for at, shares in sorted(rounds.items()):
+        print(f"round {at + 1}: picked {sum(shares) / len(shares):.0%} of the first {_LOOKED_AT} photos, {len(shares)} clues")
+
+
+def _replay(picked: dict[str, list[int]], library: Library, model) -> None:
+    """Hide the later half of the picked photos and see how far in front they come, without and with the earlier half."""
+    known = set(library.ids.tolist())
+    for title, use in (("the words alone", False), ("the words and the earlier picks", True)):
+        places = []
+        for text, photos in picked.items():
+            photos = [photo for photo in photos if photo in known]
+            words, half = split_time(text)[0] or text, len(photos) // 2
+            if not half:
+                continue
+            clue = Clue([model.sentence(words)], [words], answers=[Answer(photo, "right") for photo in photos[:half]] if use else ())
+            place = {photo: at for at, photo in enumerate(library.rank(clue))}
+            places += [place[photo] - sum(place[one] < place[photo] for one in photos[:half]) for photo in photos[half:]]
+        if places:
+            places.sort()
+            print(f"{title}: of {len(places)} photos picked later, {sum(at < _LOOKED_AT for at in places) / len(places):.0%} come in the"
+                  f" first {_LOOKED_AT}, {sum(at < _SHOWN for at in places) / len(places):.0%} in the first {_SHOWN}; middle place {places[len(places) // 2] + 1:,}")
+
+
+def _noted(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.is_file() else []
 
 
 def load(folder: Path, width: int) -> Library:

@@ -57,14 +57,16 @@ pictures (below), so the first try can start as soon as the whole pictures are d
 
 Think of something you really want to find. Begin with a topic, a vague one is fine ("experiment"), and narrow it:
 
-- "right, this kind" on a photo that is what you want
-- "nearest" when none is right: say which comes closest, as often as you like; every answer leads nearer
-- "not this", or "similar to this" for one photo alone
-- add a hint: a time ("2012", "2012-2015", "民國101年", "去年", "最近"), what is to be seen ("white lab coat"), or a word
+- Click the photos of the kind you want, as many as you like, and press the button at the bottom ("find more like these 5").
+  Nothing moves before that. When none is right, click those that come closest. A photo that is not clicked means nothing.
+- "Not this kind" takes a photo away, with those that look nearly the same.
+- The photos you picked stay in a row at the top. The page says how many of the first 24 changed and marks the new ones.
+- Add a word: a time ("2012", "2012-2015", "民國101年", "去年", "最近"), what is to be seen ("white lab coat"), or a word
   from the name of a folder, such as a school
-- open a photo and go on to the same day, month or year
+- Open a photo and add its day, month or year, or start again with this photo only
+- "One step back" undoes the last step
 
-Every condition is shown and can be taken out again. Then press "found it" or "not found, give up"; that is
+Every condition is shown and can be taken out again. Then press "found it" or "not found"; that is
 noted with the number of steps. After 20 topics:
 
 ```bash
@@ -79,7 +81,8 @@ It prints numbers only, no clue and no name, so its output can be shared.
 |---|---|---|
 | Topics where the user found it | 8 of 10 | try the larger model |
 | Steps to get there | middle 4 or fewer | more kinds of traces |
-| "whole pictures only" against "whole and parts" | parts find clearly more | leave the parts out, they are most of the work |
+| Share of the first 24 photos that is picked, round by round (`judge`) | rises | the picks do not lead anywhere: look for another reason before anything else is built |
+| Photos picked later, found with the help of the earlier picks (`judge`, also for topics of an earlier version) | clearly more in the first 24 than by the words alone | the same |
 | Letters in the originals against the small pictures | less than twice as many | read the originals too |
 | Traces a second | 8 or more | use the graphics card, or whole pictures only |
 
@@ -104,44 +107,67 @@ The right photos of the short clues were taken from words in the English descrip
 description does not say the word counts as wrong. The comparison between languages is fair, the level is
 too low.
 
-### How the answers work, and how a change is judged
+### Picking photos: what was wrong, and how a change is judged
 
-Three times the search was changed after one remark of the owner and tested on tasks made for that remark. Each
-time those tasks got better. On random tasks the last of these changes made no difference at all (47% before and
-after). So changes are now judged by `simulate.py`, on tasks nobody chooses:
+The owner picked only right photos for two rounds, and the others did not get better; a word added after that did
+nothing. Both were true, and the numbers of the version before had hidden it: they counted the picked photos themselves as found.
 
-- **Random sets.** Photos that people described alike in 36 languages, 4 to 60 of them, or that share two random
-  words. The model that is tested has no part in this.
-- **Words of people.** The topic typed is a word that Chinese descriptions of these photos use, often a poor one.
-- **A user who errs.** Sees 20 photos, takes a wrong one for a right one in 1 of 10, and slips when saying which is nearest.
-- **Two halves.** Numbers are set on one half. The other is looked at once, when the change is finished.
+Now the test is `simulate.py`, on clues nobody chooses:
+
+- **Judged on what the user never saw.** Half of the photos are kept away from the user. What counts is how many of the first
+  20 of that half are right after each round.
+- **Clues.** Words for what a person can see (83; a word counts only if the descriptions in 36 languages together predict where it is
+  used), and sets of 40 to 250 photos that people described alike. The model that is tested has no part in this.
+- **A user who errs.** Looks at 24 photos, overlooks right ones, picks 1 in 50 wrong ones, and picks the closest when none is right.
+- **Two halves.** Numbers are set on one half of the clues. The other half is for the last look.
 
 ```bash
-python -m scripts.library_trial.simulate FOLDER captions.jsonl
+python -m scripts.library_trial.simulate FOLDER captions.jsonl --only picks
 ```
 
-What limited the search was not how strongly it learned. One right photo as an example brings 41% of the others
-into the first 20, half of the set only 57%, and the descriptions of people themselves reach 60%. But in 4 of 10
-tasks no right photo ever came into sight, and the page had no answer for that. So:
+What was wrong, and what is done now:
 
-- **One rule for everything** in place of a weight for each button: every photo has a chance of being the wanted
-  one, and each word or answer changes it by how likely the user would have said that if it were. A later answer
-  cannot undo an earlier one.
-- **"Nearest"** can be said when nothing is right. It replaces the six directions, which did less (51%).
+| Fault | Now |
+|---|---|
+| Two photos were compared mostly by what all photos share, so a pick said little | What many photos share counts little, what is rare counts much |
+| Every pick added more weight, so a later word drowned: it changed 8% of the page | All picks together weigh less than two sentences, however many they are. A word is compared alone and as one sentence with the topic |
+| "Right" also meant "more than the others on the page", which pushed away right photos not pressed yet | A photo that is not picked means nothing |
+| One press at a time, and the page moved after each | Many are picked, then one button |
+| Photos nearly the same as a right one vanished, so the page always showed what was left over | Only the picked ones move to the row at the top |
+| Picks were compared by the whole picture only | By the whole and its parts, half and half |
 
-Right photos in the first 20, on 400 sets that nothing was set on, with the same user for both:
+Right photos in the first 20 of those never shown, on clues that nothing was set on. The rule before got as many picks here, which its page did not allow:
 
-| Steps | 0 | 1 | 2 | 3 | 4 | 5 | Under a quarter at the end |
+| Clues | Picked of the right ones in sight | Rule | Start | 1 | 2 | 3 | 4 |
 |---|---|---|---|---|---|---|---|
-| Before | 17% | 28% | 35% | 40% | 44% | 47% | 40% of the sets |
-| Now | 17% | 28% | 39% | 47% | 53% | 59% | 17% of the sets |
+| Words (42) | 1 in 4 | before | 54% | 54% | 58% | 61% | 62% |
+| | | now | 54% | 60% | 65% | 68% | 71% |
+| Words (42) | 4 in 5 | before | 54% | 58% | 65% | 68% | 70% |
+| | | now | 54% | 65% | 70% | 72% | 74% |
+| Described alike (60) | 1 in 4 | before | 32% | 39% | 41% | 45% | 46% |
+| | | now | 32% | 42% | 50% | 53% | 56% |
+| Described alike (60) | 4 in 5 | before | 32% | 48% | 54% | 58% | 61% |
+| | | now | 32% | 48% | 56% | 60% | 63% |
+| A word is added after round 2, then only what fits both counts (100) | 1 in 4 | before | 53% | 51% | 24% | 28% | 28% |
+| | | now | 53% | 59% | 35% | 38% | 41% |
 
-- It holds for each kind of set (described alike 49 to 59, two words 26 to 35, 30 particular things 69 to 92) and
-  each size, and when the user slips four times as much (41 against 55, on the first half).
-- Changing the numbers in the rule by a third to a half moves the result by about 3 points, so it does not hang on them.
-- "Not this" made no difference. It stays because it takes the photo away.
-- What this cannot show: series, screenshots, documents, and names of people or places. The photos are single
-  ones from the web, and there are 3,700, not a whole library.
+As the page was used before, one right photo and then the next page, it is worse than that. This is what the owner saw:
+
+| Clues, one right photo a round | Rule | Start | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|---|---|
+| Words (42) | before | 54% | 43% | 43% | 45% | 46% |
+| | now | 54% | 56% | 58% | 58% | 60% |
+| Described alike (60) | before | 32% | 34% | 39% | 42% | 44% |
+| | now | 32% | 36% | 40% | 42% | 45% |
+
+- **Many picks at once do most of it**, more than the rule: after two rounds 70% against 58%. So picking must cost one click.
+- **This is the end of what a better rule can do with these traces.** With every right photo of the user's half picked, 71% to 75% are reached. Nine other ways
+  to learn from the picks (the photos in front as further examples, the nearest picks, a fitted border) were not better.
+- Photos on the page that were not picked, taken as "not this", help a user who picks all and harm one who picks some. They are left out.
+- The picks may count between 1 and 4 with nearly the same result. One pick alone must count little, or the next photos get worse at first.
+- The last look was taken three times, after the rule, the parts and the weight of a single pick. Each was chosen on the other half.
+- What this cannot show: series, screenshots, documents, brands and names of people. The photos are single
+  ones from the web, and there are 3,554, not a whole library. Whether it holds on the real one, `judge` tells.
 
 ### Time, places and words the model does not know
 

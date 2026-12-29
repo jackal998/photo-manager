@@ -1,10 +1,14 @@
 """Many made-up users look for many random sets of photos. Every change of the search has to pass here.
 
-    python -m scripts.library_trial.simulate FOLDER CAPTIONS [--check]
+    python -m scripts.library_trial.simulate FOLDER CAPTIONS [--check] [--only PART]
 
 FOLDER is a trial folder that has read the photos of Crossmodal-3600, CAPTIONS its captions.jsonl. What
 belongs together is decided by what people wrote about the photos in 36 languages, never by the
-model that is tested. The user types a word that people wrote, sees 20 photos, and answers with mistakes.
+model that is tested. The user types a word that people wrote, looks at 24 photos, and picks, with mistakes.
+
+What counts is how good the photos are that the user has not picked. So half of the photos are kept away from
+the user, and the first 20 of that half are judged after each round. To count the picked ones as found, as an earlier
+version did, hides a search that learns nothing.
 
 Tune on the usual sets only. The sets of --check are for the last look at a change that is finished.
 """
@@ -24,7 +28,7 @@ from scripts.library_trial import model as models
 from scripts.library_trial import page
 from scripts.library_trial.search import Answer, Clue, Library
 
-STEPS, SHOWN = 5, 20
+ROUNDS, SHOWN, LOOKED_AT = 4, 20, 24
 _COLUMNS = 1 << 14
 _OTHER_WRITING = ("zh", "ja", "th", "ko", "ru", "uk", "el", "he", "ar", "fa", "hi", "bn", "te")
 _NO_SPACES = ("zh", "ja", "th")
@@ -40,11 +44,11 @@ _GLUE = set("的一在是了和与有个上下着中里正这那张只位名条�
 
 @dataclass
 class Wanted:
-    seed: int
-    photos: np.ndarray  # yes or no for each photo
-    close: np.ndarray  # how near each photo is for a person
     topic: str
-    hint: str | None
+    photos: np.ndarray  # their rows
+    unsure: np.ndarray  # rows of which the descriptions do not say whether they belong
+    hint: str | None = None
+    both: np.ndarray | None = None  # those that fit the hint too
 
 
 class World:
@@ -76,30 +80,36 @@ class World:
         self.meaning = _unit((vectors[:, -200:-1] * np.sqrt(np.maximum(values[-200:-1], 0))).astype(np.float32))
         self.words = _words(chinese)
 
-    def wanted(self, seed: int) -> Wanted:
-        """A random set: photos described like a random one, or that share two random words."""
-        dice = np.random.default_rng(seed)
-        while True:
-            if dice.random() < 0.7:
-                size = round(float(np.exp(dice.uniform(np.log(4), np.log(60)))))
-                rows = np.argsort(-(self.meaning @ self.meaning[dice.integers(self.size)]))[:size]
-            else:
-                first, second = (self.words[str(word)] for word in dice.choice(sorted(self.words), 2, replace=False))
-                rows = np.intersect1d(first, second)
-                if not 4 <= len(rows) <= 60:
-                    continue
-            share = {word: len(np.intersect1d(has, rows)) / len(rows) for word, has in self.words.items()}
-            said = [word for word, part in share.items() if part >= 0.3]
-            if not said:
+    def topics(self) -> list[Wanted]:
+        """Words for what a person can see: the descriptions in all languages together predict where the word is used."""
+        spread = np.cov(self.meaning.T)
+        sharp = np.linalg.inv(spread + 0.3 * np.trace(spread) / len(spread) * np.eye(len(spread)))
+        centre = self.meaning.mean(axis=0)
+        ready, fold, found = (self.meaning - centre) @ sharp, np.random.default_rng(1).integers(0, 5, self.size), []
+        for word, rows in sorted(self.words.items()):
+            if not 25 <= len(rows) <= 400:
                 continue
-            # People begin with a wide word, and add a narrower one when they have to.
-            odds = np.array([share[word] * np.sqrt(len(self.words[word])) for word in said])
-            topic = str(dice.choice(said, p=odds / odds.sum()))
-            other = [word for word in said if word not in topic and topic not in word]
-            hint = max(other, key=lambda word: share[word] * np.log(self.size / len(self.words[word])), default=None)
-            photos = np.zeros(self.size, bool)
-            photos[rows] = True
-            return Wanted(seed, photos, self.meaning @ self.meaning[rows].mean(axis=0), topic, hint)
+            said, score = np.isin(np.arange(self.size), rows), np.empty(self.size)
+            for part in range(5):
+                near = ready @ (self.meaning[said & (fold != part)].mean(axis=0) - centre)
+                score[fold == part] = ((near - near[fold != part].mean()) / near[fold != part].std())[fold == part]
+            place = np.argsort(np.argsort(-score))
+            if said[place < len(rows)].mean() < 0.4:
+                continue
+            sure = (place < len(rows)) | said & (place < 4 * len(rows))
+            found.append(Wanted(word, np.flatnonzero(sure), np.flatnonzero((said | (place < 2 * len(rows))) & ~sure)))
+        return found
+
+    def alike(self, dice) -> Wanted:
+        """40 to 250 photos that people described like a random one, and a word that is said of many of them."""
+        while True:
+            size = round(float(np.exp(dice.uniform(np.log(40), np.log(250)))))
+            rows = np.argsort(-(self.meaning @ self.meaning[dice.integers(self.size)]))[:size]
+            share = {word: len(np.intersect1d(has, rows)) / size for word, has in self.words.items()}
+            said = [word for word, part in share.items() if part >= 0.3]
+            if said:
+                odds = np.array([share[word] * np.sqrt(len(self.words[word])) for word in said])
+                return Wanted(str(dice.choice(said, p=odds / odds.sum())), rows, np.array([], np.int64))
 
 
 def _names(told: list[dict]) -> dict[str, np.ndarray]:
@@ -138,38 +148,57 @@ def _words(texts: list[str]) -> dict[str, np.ndarray]:
             if all(len(kept[more]) <= 0.7 * len(rows) for more in longer[word])}
 
 
-def play(library: Library, wanted: Wanted, vector, slips: float) -> list[float]:
-    """The share of the wanted photos that is in sight or marked, at the start and after each step."""
-    dice = np.random.default_rng([wanted.seed, 7])
-    clue, row_of = Clue([vector(wanted.topic)], answers=[]), {photo: row for row, photo in enumerate(library.ids.tolist())}
-    marked, shares = set(), []
-    for step in range(STEPS + 1):
-        if step == 1 and wanted.hint and dice.random() < 0.2:
-            clue.sentences.append(vector(wanted.hint))
-        elif step:
-            _answer(clue, marked, shown, wanted, row_of, dice, slips)
-        done = {answer.photo for answer in clue.answers if answer.kind != "nearest"}
-        shown = [photo for photo in library.rank(clue, 0) if photo not in done][:SHOWN]
-        right = sum(wanted.photos[row_of[photo]] for photo in {*shown, *marked})
-        shares.append(min(1.0, right / min(wanted.photos.sum(), SHOWN)))
+def play(library: Library, world: World, wanted: Wanted, vector, picks: float, seed: int) -> list[float]:
+    """The share of right photos in the first 20 of the hidden half, at the start and after each round.
+
+    ``picks`` is how many of the right photos in sight the user picks. A hint comes after two rounds.
+    """
+    dice, sentences, answers, done, shares = np.random.default_rng(seed), [vector(wanted.topic)], [], set(), []
+    hidden = dice.random(world.size) < 0.5
+    rows = wanted.photos
+    row_of = {photo: row for row, photo in enumerate(library.ids.tolist())}
+    for step in range(ROUNDS + 1):
+        if step == 2 and wanted.hint:
+            rows = wanted.both
+            sentences += [vector(wanted.hint), vector(f"{wanted.topic} {wanted.hint}")]
+        right = np.isin(np.arange(world.size), rows)
+        order = np.array([row_of[photo] for photo in library.rank(Clue(sentences, answers=answers))])
+        order = order[~np.isin(order, wanted.unsure)]
+        shares.append(right[order[hidden[order]][:SHOWN]].sum() / min(SHOWN, max(1, (right & hidden).sum())))
+        close = world.meaning @ world.meaning[rows].mean(axis=0)
+        looked = [row for row in order[~hidden[order]] if row not in done][:LOOKED_AT]
+        good, bad = [row for row in looked if right[row]], [row for row in looked if not right[row]]
+        picked = [row for row in good if dice.random() < picks] + [row for row in bad if dice.random() < 0.02]
+        # Without a right one in sight the user takes the one that comes closest.
+        picked = picked or [max(looked, key=lambda row: close[row])]
+        unwanted = [row for row in sorted(bad, key=lambda row: close[row])[:2] if dice.random() < 0.5 and row not in picked]
+        answers += [Answer(int(library.ids[row]), "right") for row in picked] + [Answer(int(library.ids[row]), "not") for row in unwanted]
+        done.update(picked, unwanted)
     return shares
 
 
-def _answer(clue, marked, shown, wanted, row_of, dice, slips) -> None:
-    close = np.array([wanted.close[row_of[photo]] for photo in shown])
-    right = [photo for photo in shown if wanted.photos[row_of[photo]]]
-    wrong = [at for at, photo in enumerate(shown) if photo not in right]
-    if not right or dice.random() < 0.3:
-        nearest = int((close + dice.normal(0, slips * close.std() + 1e-6, len(close))).argmax())
-        clue.answers.append(Answer(shown[nearest], "nearest", shown))
-        return
-    for photo in right[:2]:
-        if wrong and dice.random() < 0.1:  # taken for a right one
-            photo = shown[max(wrong, key=lambda at: close[at])]
-        clue.answers.append(Answer(photo, "right", shown))
-        marked.add(photo)
-    if wrong:
-        clue.answers.append(Answer(shown[min(wrong, key=lambda at: close[at])], "not"))
+def sessions(library: Library, world: World, vector, check: bool) -> None:
+    """Rounds of picking, for all kinds of clues."""
+    print(f"right photos in the first {SHOWN} of those never shown, at the start and after each round")
+    dice = np.random.default_rng(77 if check else 76)
+    topics = {topic.topic: topic for topic in world.topics()}
+    names = sorted(topics)
+    np.random.default_rng(8).shuffle(names)
+    topics = [topics[name] for name in (names[len(names) // 2:] if check else names[: len(names) // 2])]
+    hinted = []
+    for _ in range(20_000):
+        one, other = (topics[at] for at in dice.integers(len(topics), size=2))
+        both = np.intersect1d(one.photos, other.photos)
+        if one.topic not in other.topic and other.topic not in one.topic and 10 <= len(both) <= 0.6 * len(one.photos):
+            hinted.append(Wanted(one.topic, one.photos, one.unsure, other.topic, both))
+        if len(hinted) == 100:
+            break
+    for title, sets in (("words for what is seen", topics), ("photos described alike", [world.alike(dice) for _ in range(60)]),
+                        ("a hint after round 2, then only what fits both counts", hinted)):
+        for picks in (0.25, 0.8):
+            shares = np.array([play(library, world, wanted, vector, picks, seed) for seed, wanted in enumerate(sets)])
+            print(f"{title}, {len(sets)} clues, picks {picks:.0%} of the right ones in sight: "
+                  + " ".join(f"{share:.0%}" for share in shares.mean(axis=0)), flush=True)
 
 
 def lettered(library: Library, world: World, vector, check: bool) -> None:
@@ -247,9 +276,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("folder", type=Path)
     parser.add_argument("captions", type=Path)
-    parser.add_argument("--sets", type=int, default=200)
     parser.add_argument("--check", action="store_true", help="the sets that nothing was tuned on")
-    parser.add_argument("--quick", action="store_true", help="the names alone")
+    parser.add_argument("--only", choices=("picks", "names", "recent", "places"), help="one part; several can run beside each other")
     asked = parser.parse_args()
     model, library = models.Model(asked.folder / "model"), page.load(asked.folder, models.WIDTH)
     world = World(library, library.stems(), asked.captions)
@@ -260,19 +288,9 @@ def main() -> None:
             known[word] = model.sentence(word)
         return known[word]
 
-    if asked.quick:
-        lettered(library, world, vector, asked.check)
-        return
-    first = 10_000 if asked.check else 0
-    sets = [world.wanted(seed) for seed in range(first, first + asked.sets)]
-    print(f"{asked.sets} random sets; right photos in the first {SHOWN}, at the start and after each step")
-    for slips in (0.35, 0.7, 1.5):
-        shares = np.array([play(library, wanted, vector, slips) for wanted in sets])
-        print(f"slips {slips}: " + " ".join(f"{share:.0%}" for share in shares.mean(axis=0))
-              + f", still under a quarter at the end {np.mean(shares[:, -1] < 0.25):.0%}", flush=True)
-    lettered(library, world, vector, asked.check)
-    recent(library, world, vector, asked.check)
-    places(library, world, vector, asked.check)
+    for part, play_it in (("names", lettered), ("recent", recent), ("places", places), ("picks", sessions)):
+        if asked.only in (None, part):
+            play_it(library, world, vector, asked.check)
 
 
 if __name__ == "__main__":

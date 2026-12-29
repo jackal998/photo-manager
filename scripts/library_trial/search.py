@@ -1,12 +1,12 @@
 """Finds photos by words, answers, a colour and a time. No list of categories anywhere.
 
-There is one rule for everything the user does. Each photo has a chance of being what is wanted, and
-every word and every answer changes it by one question: if this photo were the wanted one, how
-likely would the user have said that? So nothing said later undoes what was said before.
+Two things are added up: how well a photo fits the words, and how much it has in common with the photos the
+user picked. The second never weighs more than :data:`_PICKED`, so a word that is added later is still heard after
+many picks.
 """
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import date
 import os
@@ -24,9 +24,10 @@ PART_WEIGHT = 0.5
 # How sharply each kind of evidence tells photos apart. Not set by taste: fitted on random sets of
 # photos that people described alike, checked on others. See simulate.py and docs/library/trial.md.
 _WORDS = 0.02
-_SAME_SLOPE, _SAME_START = 10.8, -6.9
-_NEAREST = 8.0
-_SLIP = 0.1  # so often the user picks something else than the nearest
+# How much many picked photos count together, against one sentence, and how many make half of that. One photo alone says
+# little about what is meant: if it counts for much, the next photos get worse at first.
+_PICKED, _HALF = 2.0, 4
+_UNLIKE = 0.5  # one "not this" against one pick
 _NAME = 5.0
 # How often a word that names the wanted photo is also written in it. The result hardly depends on it.
 _WRITTEN = 0.3
@@ -45,11 +46,10 @@ _SAME_MOMENT = 0.93
 _LOAD_ROWS = 20_000
 @dataclass
 class Answer:
-    """What the user said of a photo: "right", "nearest" of those ``shown``, or "not"."""
+    """What the user said of a photo: "right" or "not"."""
 
     photo: int
     kind: str
-    shown: Sequence[int] = ()
 
 
 @dataclass
@@ -100,8 +100,9 @@ class Library:
         self.traces = len(self._whole) + len(self._part)
         # One vector for each photo; the moments of a video are averaged.
         self._mean = _unit(_by_photo(np.add, self._whole, self._whole_of, len(rows), 0.0))
-        # What all photos share says nothing about any of them.
-        self._own = _unit(self._mean - self._mean.mean(axis=0)) if len(rows) else self._mean
+        # What the picks are compared by: the whole and its parts, half and half.
+        parts = _unit(_by_photo(np.add, self._part, self._part_of, len(rows), 0.0))
+        self._look = _telling_apart(_unit(self._mean + parts))
 
     def rank(self, clue: Clue, part_weight: float = PART_WEIGHT) -> list[int]:
         """All photos of the wanted time, best first."""
@@ -112,9 +113,7 @@ class Library:
             score += np.log(self._colours[:, COLOURS.index(clue.colour)] + 0.02)
         for name in clue.names:
             score += _NAME * self.named(name) + self._lettered(self.written(name))
-        for answer in clue.answers:
-            if answer.photo in self._row_of:
-                score += self._told(answer)
+        score += self._alike(clue.answers)
         left = np.ones(len(self.ids), bool)
         for place, _ in clue.places:
             if not place.strict:
@@ -237,20 +236,20 @@ class Library:
     def undated(self) -> int:
         return int((self._days == 0).sum())
 
-    def moments(self, ranked: list[int], most: int, marked: Sequence[int] = (), start: int = 0,
-                ) -> tuple[list[list[int]], int]:
+    def moments(self, ranked: list[int], most: int, done: Collection[int] = (), unwanted: Sequence[int] = (),
+                start: int = 0) -> tuple[list[list[int]], int]:
         """Up to ``most`` groups from the place ``start`` on, and the place where the next ones begin.
 
-        A group is the best photo, then those that look nearly the same. Photos in ``marked``, and those
-        that look nearly the same as one of them, are left out: the user has answered for them.
+        A group is the best photo, then those that look nearly the same. Photos in ``done`` are left out, for the page
+        shows them elsewhere, and so are the ``unwanted`` ones with all that look nearly the same.
         """
         leads = np.empty((most, self._mean.shape[1]), np.float32)
-        answered = self._vectors(marked)
+        unwanted = self._vectors(unwanted)
         groups: list[list[int]] = []
         for at in range(start, len(ranked)):
             photo = ranked[at]
             vector = self._mean[self._row_of[photo]]
-            if photo in marked or len(answered) and (answered @ vector).max() >= _SAME_MOMENT:
+            if photo in done or len(unwanted) and (unwanted @ vector).max() >= _SAME_MOMENT:
                 continue
             near = leads[: len(groups)] @ vector
             if len(near) and near.max() >= _SAME_MOMENT:
@@ -276,18 +275,18 @@ class Library:
         # The day itself decides only between photos that are equal in everything else.
         return np.log(fit) - np.log1p(newer[of]) + 1e-9 * of
 
-    def _told(self, answer: Answer) -> np.ndarray:
-        """For each photo, the logarithm of how likely this answer is if that photo is wanted."""
-        same = _SAME_SLOPE * (self._own @ self._own[self._row_of[answer.photo]]) + _SAME_START
-        if answer.kind == "not":
-            return -np.logaddexp(0, same)
-        told = -np.logaddexp(0, -same) if answer.kind == "right" else np.zeros(len(self.ids), np.float32)
-        others = [self._row_of[photo] for photo in answer.shown if photo in self._row_of and photo != answer.photo]
-        if others:
-            near = _NEAREST * (self._own @ self._own[[self._row_of[answer.photo], *others]].T)
-            chance = 1 / np.exp(near - near[:, :1]).sum(axis=1)
-            told = told + np.log((1 - _SLIP) * chance + _SLIP / near.shape[1])
-        return told
+    def _alike(self, answers: Sequence[Answer]) -> np.ndarray:
+        """How much each photo has in common with the picked ones, and not with those the user does not want."""
+        rows = {kind: [self._row_of[said.photo] for said in answers if said.kind == kind and said.photo in self._row_of]
+                for kind in ("right", "not")}
+        wanted = np.zeros(self._look.shape[1], np.float32)
+        if rows["right"]:
+            wanted += self._look[rows["right"]].mean(axis=0)
+        if rows["not"]:
+            wanted -= _UNLIKE * self._look[rows["not"]].mean(axis=0)
+        alike = self._look @ wanted
+        said = len(rows["right"]) + _UNLIKE * len(rows["not"])
+        return _PICKED * said / (said + _HALF) * (alike - alike.mean()) / (alike.std() + 1e-6)
 
     def _fit(self, sentence: np.ndarray, part_weight: float) -> np.ndarray:
         whole = _by_photo(np.maximum, self._whole @ sentence, self._whole_of, len(self.ids), -1.0)
@@ -348,3 +347,15 @@ def _by_photo(join: np.ufunc, values: np.ndarray, owners: np.ndarray, photos: in
 
 def _unit(vectors: np.ndarray) -> np.ndarray:
     return vectors / np.maximum(np.linalg.norm(vectors, axis=1, keepdims=True), 1e-6)
+
+
+def _telling_apart(vectors: np.ndarray) -> np.ndarray:
+    """The same vectors, in which what many photos have in common counts little and what is rare counts much.
+
+    Without it two photos are alike mostly by what all photos share, and picking right ones changes next to nothing.
+    """
+    if not len(vectors):
+        return vectors
+    own = vectors - vectors.mean(axis=0)
+    spread, along = np.linalg.eigh((own.T @ own / len(own)).astype(np.float64))
+    return _unit((own @ (along / np.sqrt(np.maximum(spread, 0) + spread.mean() + 1e-9))).astype(np.float32))

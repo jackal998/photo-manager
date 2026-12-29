@@ -16,24 +16,33 @@
   .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px; font-size:14px; color:var(--muted) }
   .dot { width:26px; height:26px; padding:0; border-radius:50% }
   .dot[aria-pressed=true] { box-shadow:0 0 0 2px var(--app),0 0 0 4px var(--ink) }
-  .picked { display:flex; gap:6px; overflow-x:auto; flex:1; min-width:0; padding:2px }
-  .picked button { flex:none }
-  .picked button { padding:0; border-width:3px; line-height:0; border-radius:8px; overflow:hidden }
-  .picked img { width:46px; height:46px; object-fit:cover }
-  .right { border-color:var(--yes) !important } .not { border-color:var(--no) !important } .nearest { border-color:#d9a441 !important }
+  #mine { padding:12px 20px 0 } #mine[hidden] { display:none }
+  .strip { display:flex; gap:8px; overflow-x:auto; padding:3px }
+  .strip button { flex:none; position:relative; padding:0; border:3px solid var(--yes); line-height:0; overflow:hidden }
+  .strip button.not { border-color:var(--no) }
+  .strip img { width:84px; height:64px; object-fit:cover }
+  .strip span { position:absolute; right:0; top:0; padding:0 6px; background:#1d1b19cc; color:#fff; font-size:14px; line-height:20px }
   main { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:14px; padding:18px 20px }
   figure { margin:0; background:var(--panel); border:1px solid var(--line); border-radius:12px; overflow:hidden }
-  figure>button { display:block; width:100%; padding:0; border:0; border-radius:0; background:#e9e1d3 }
+  figure>button { display:block; position:relative; width:100%; padding:0; border:0; border-radius:0; background:#e9e1d3 }
   figure img { display:block; width:100%; height:180px; object-fit:contain }
+  figure.right { outline:4px solid var(--yes); outline-offset:-1px } figure.not { outline:4px solid var(--no); outline-offset:-1px }
+  figure.not img { opacity:.35 }
+  .tick { position:absolute; left:8px; top:8px; display:flex; gap:5px; align-items:center; padding:3px 10px; border-radius:99px; background:#fffdf9f0; color:var(--ink); font-size:14px; border:1px solid #a89f8f }
+  .right .tick { background:var(--yes); border-color:var(--yes); color:#fff }
+  .new { position:absolute; right:8px; top:8px; padding:3px 8px; border-radius:6px; background:#f6d66f; font-size:13px }
   figcaption { display:flex; gap:6px; padding:8px; flex-wrap:wrap }
-  figcaption button { flex:1; font-size:14px; white-space:nowrap }
-  figcaption [aria-pressed=true] { background:var(--ink); color:var(--panel) }
+  figcaption button { flex:1; font-size:14px; white-space:nowrap; min-height:36px }
+  .not .no { background:var(--no); border-color:var(--no); color:#fff }
+  #bar { position:sticky; bottom:0; z-index:1; display:flex; flex-wrap:wrap; gap:10px 14px; align-items:center; padding:12px 20px; background:#2c2823; color:#fffdf9; font-size:17px }
+  #bar[hidden] { display:none }
+  #again { font-size:17px; font-weight:600; padding:10px 22px; background:#fffdf9; color:var(--ink) } #again:disabled { opacity:.45; cursor:default }
+  #none { background:transparent; color:inherit; border-color:#a89f8f }
   dialog { border:0; border-radius:14px; padding:16px; background:var(--panel); color:inherit; max-width:min(900px,94vw) }
   dialog::backdrop { background:#2c2823b0 }
   dialog img { max-width:100%; max-height:70vh; display:block; margin:auto }
   dialog p { overflow-wrap:anywhere; font-size:14px; color:var(--muted) }
   h2 { font-size:15px; font-weight:600; margin:0 0 8px }
-  figure > button { position:relative }
   .kind { position:absolute; right:6px; bottom:6px; padding:1px 7px; border-radius:6px; background:#1d1b19cc; color:#fff; font-size:12px }
   #hint { font-size:16px; padding:7px 12px }
   .chip { border-radius:99px; background:var(--ink); color:var(--panel); display:inline-flex; gap:6px; align-items:center; padding:4px 12px }
@@ -43,89 +52,123 @@
 </style>
 <header>
   <form id="ask"><input id="text" autocomplete="off" autofocus><button id="go"></button><button type="button" id="clear"></button></form>
-  <form id="add" style="margin-top:8px"><input id="hint" autocomplete="off"><button id="addGo"></button></form>
-  <div class="row" id="chips"></div>
-  <div class="row"><span id="colourLabel"></span><span id="colours" style="display:flex;gap:6px;flex-wrap:wrap"></span></div>
-  <div class="row"><span id="told" role="status"></span><span class="end"><button type="button" id="found1"></button><button type="button" id="lost"></button><button type="button" id="language"></button></span></div>
-  <div class="row"><span class="picked" id="picked"></span></div>
+  <div class="row" id="clues"><span id="cluesLabel"></span><span id="chips" style="display:contents"></span>
+    <form id="add"><input id="hint" autocomplete="off" size="26"><button id="addGo"></button></form><button type="button" id="back"></button></div>
+  <div class="row"><span id="colourLabel"></span><span id="colours" style="display:flex;gap:6px;flex-wrap:wrap"></span>
+    <span class="end"><button type="button" id="found1"></button><button type="button" id="lost"></button><button type="button" id="language"></button></span></div>
+  <div class="row"><span id="told" role="status"></span></div>
 </header>
+<section id="mine"><h2 id="mineLabel"></h2><div class="strip" id="picked"></div></section>
 <div id="note"></div>
 <main id="found"></main>
 <div id="end" style="height:1px"></div>
+<div id="bar"><span id="said" role="status" style="flex:1 1 260px"></span><button type="button" id="none"></button><button type="button" id="again"></button></div>
 <footer style="padding:12px 20px;font-size:12px;opacity:.7">Places: <a href="https://www.geonames.org">GeoNames</a>, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, shortened</footer>
 <dialog id="big"><div id="frames"></div><p id="path"></p><div class="row" id="around"></div><button id="close" style="margin-top:10px"></button></dialog>
 <script>
 const WORDS = {
-  zh: { title:"找照片試用", hint:"先打一個主題，模糊也可以，例如：實驗", go:"找", clear:"重新開始", colour:"主要顏色", right:"對，就是這種", nearest:"最接近", unlike:"不要這種", only:"只找類似的",
-        more:"再加一句提示，縮小範圍，例如：2012、實驗袍、學校名", add:"加上",
-        alike:(n,kinds)=>`另有 ${n} 張很像的（${kinds}）`, told:(p,ms,all,last)=>`${all ? "共" : "剩"} ${p} 張照片和影片，${last ? "符合的裡面最近的在前面" : "最像的在前面"}，花了 ${ms} 毫秒`, about:p=>`共 ${p} 張照片和影片`, close:"關閉", other:"English",
+  zh: { title:"找照片試用", hint:"想找什麼？模糊也可以，例如：實驗", go:"找", clear:"找別的", colour:"主要顏色", clues:"你要找的",
+        more:"再加一個詞，例如：2012、學校名", add:"加上", back:"回上一步",
+        want:"要找這種", unwant:"不要這種", larger:"放大看", fresh:"新換上來", only:"只用這張照片重新找", pickedMark:"已選",
+        alike:(n,kinds)=>`幾乎一樣的還有 ${n} 張（${kinds}）`, mine:(n,m)=>`你選的 ${n} 張${m ? `，不要的 ${m} 張` : ""}（點一下可以取消）`,
+        idle:"點照片，選出你要找的那種。可以選很多張，選越多越準。都不對的話，選最像的那幾張。",
+        chosen:(n,m)=>[n ? `要找這種：${n} 張` : "", m ? `不要這種：${m} 張` : ""].filter(Boolean).join("，"), again:(n,more)=>n ? `${more ? "加上" : "照"}這 ${n} 張再找` : "再找一次", none:"取消這次選的",
+        changed:(n,of)=>n ? `前 ${of} 張裡，除了補上你選走的，另外換了 ${n} 張` : `前 ${of} 張沒有變，這一步沒有幫上忙`, told:(p,all,last)=>`${all ? "共" : "剩"} ${p} 張，${last ? "符合的裡面最近的在前面" : "最像的在前面"}`, about:p=>`共 ${p} 張照片和影片`, close:"關閉", other:"English",
         somewhere:"地點不明", lettered:"圖中有這些字", there:(name,n)=>`只看在${name}拍的（${n} 張）`, thereNow:(name,n)=>`只看在${name}拍的，共 ${n} 張，別處拍的已排除`,
-        named:n=>`資料夾或檔名有這個詞：${n} 張`, undated:(n,last)=>`${last ? "" : "另有 "}${n} 張沒有日期，${last ? "排在最後" : "沒有列入"}`, found:"找到了", lost:"找不到，放棄", noted:"記下了，換下一個主題吧。",
-        day:"同一天", month:"同一個月", year:"同一年",
-        start:"先打一個主題。有對的就按「對，就是這種」；都不對也沒關係，在最像的那張按「最接近」，每按一次就會往那邊靠。也可以再加一句提示。找到或放棄時按右邊的按鈕，就會記下來。",
-        none:"沒有符合的。拿掉一個條件試試。", failed:"沒有成功，試用程式可能已經關閉。", open:"放大", drop:"拿掉", picture:"照片",
+        named:n=>`資料夾或檔名有這個詞：${n} 張`, undated:(n,last)=>`${last ? "" : "另有 "}${n} 張沒有日期，${last ? "排在最後" : "沒有列入"}`, found:"找到了，換下一題", lost:"找不到，換下一題", noted:"記下了，換下一個主題吧。",
+        day:"加上條件：同一天", month:"加上條件：同一個月", year:"加上條件：同一年",
+        start:"打一個主題，按「找」。",
+        none1:"沒有符合的。拿掉一個條件試試。", failed:"沒有成功，試用程式可能已經關閉。", drop:"取消", picture:"照片",
         colours:["紅","橙","黃","綠","青","藍","紫","粉紅","棕","黑","灰","白"] },
-  en: { title:"Search trial", hint:"Start with a topic, a vague one is fine, for example: experiment", go:"Find", clear:"Start over", colour:"Main colour", right:"Right, this kind", nearest:"Nearest", unlike:"Not this", only:"Similar to this",
-        more:"Add a hint to narrow it, for example: 2012, lab coat, name of a school", add:"Add",
-        alike:(n,kinds)=>`${n} more that look the same (${kinds})`, told:(p,ms,all,last)=>`${p} photos and videos${all ? "" : " left"}, ${last ? "the latest that fit" : "the closest"} first, took ${ms} ms`, about:p=>`${p} photos and videos`, close:"Close", other:"中文",
+  en: { title:"Search trial", hint:"What are you looking for? Vague is fine, for example: experiment", go:"Find", clear:"Find something else", colour:"Main colour", clues:"You look for",
+        more:"Add a word, for example: 2012, a school", add:"Add", back:"One step back",
+        want:"I want this kind", unwant:"Not this kind", larger:"Larger", fresh:"new here", only:"Start again with this photo only", pickedMark:"picked",
+        alike:(n,kinds)=>`${n} more that are nearly the same (${kinds})`, mine:(n,m)=>`You picked ${n}${m ? `, and ${m} you do not want` : ""} (click one to take it back)`,
+        idle:"Click the photos of the kind you want. Pick many: the more, the better it gets. If none is right, pick those that come closest.",
+        chosen:(n,m)=>[n ? `this kind: ${n}` : "", m ? `not this kind: ${m}` : ""].filter(Boolean).join(", "), again:(n,more)=>n ? `${more ? "Add these" : "Find more like these"} ${n}` : "Find again", none:"Clear these",
+        changed:(n,of)=>n ? `${n} of the first ${of} are new, beside those that fill the gaps` : `the first ${of} are the same, this did not help`, told:(p,all,last)=>`${p} photos and videos${all ? "" : " left"}, ${last ? "the latest that fit" : "the closest"} first`, about:p=>`${p} photos and videos`, close:"Close", other:"中文",
         somewhere:"place unknown", lettered:"written in it", there:(name,n)=>`Only taken in ${name} (${n})`, thereNow:(name,n)=>`Only taken in ${name}: ${n}, others are left out`,
-        named:n=>`in the name of a folder or file: ${n}`, undated:(n,last)=>`${n} without a date ${last ? "come last" : "are left out"}`, found:"Found it", lost:"Not found, give up", noted:"Noted. On to the next topic.",
-        day:"Same day", month:"Same month", year:"Same year",
-        start:"Start with a topic. If a photo is right, press “Right, this kind”. If none is, press “Nearest” on the one that comes closest; every answer brings you nearer. You can also add a hint. Press the button on the right when you found it or give up, and it is noted.",
-        none:"Nothing fits. Take one condition out.", failed:"That did not work. The trial program may be closed.", open:"Larger", drop:"Take out", picture:"photo",
+        named:n=>`in the name of a folder or file: ${n}`, undated:(n,last)=>`${n} without a date ${last ? "come last" : "are left out"}`, found:"Found it, next topic", lost:"Not found, next topic", noted:"Noted. On to the next topic.",
+        day:"Add: same day", month:"Add: same month", year:"Add: same year",
+        start:"Type a topic and press “Find”.",
+        none1:"Nothing fits. Take one condition out.", failed:"That did not work. The trial program may be closed.", drop:"Take out", picture:"photo",
         colours:["red","orange","yellow","green","teal","blue","purple","pink","brown","black","grey","white"] } };
 const NAMES = WORDS.en.colours, PAINT = ["#d33a2c","#ee8a26","#f2cf3b","#4c9a49","#2fa7a0","#3470c4","#8353b5","#f09dbb","#8a5a35","#1d1b19","#949494","#ffffff"];
 const NOTHING = { groups:[], kinds:{}, lost:[], lettered:[], next:0, newest:false, named:[], places:[], undated:0, ms:null, left:0 }, $ = id => document.getElementById(id);
 const fresh = (text = "") => ({ text, hints:[], answers:[], places:{}, colour:"" });
+const LOOKED = 24;
 let words = WORDS[navigator.language.startsWith("zh") ? "zh" : "en"], photos = 0, turn = 0, seen = NOTHING, clue = fresh(), message = "";
-const steps = () => clue.hints.length + clue.answers.length + (clue.colour ? 1 : 0);
-const asked = () => clue.text || steps();
+// Picked on this page and not used yet; the photos in front before the last step; the steps to go back to.
+let picks = new Map(), before = null, past = [];
+const leads = () => seen.groups.map(group => group[0]);
+const step = change => { past.push(structuredClone(clue)); change(); find(); scrollTo(0, 0); };
+const steps = () => past.length;
+const asked = () => clue.text || clue.hints.length || clue.answers.length || clue.colour;
 const make = (tag, props = {}, ...inside) => { const e = Object.assign(document.createElement(tag), props); e.append(...inside); return e; };
 const shot = (id, at = 0) => make("img", { src:`/picture/${id}/${at}`, alt:`${words.picture} ${id}`, loading:"lazy" });
 const post = (where, what) => fetch(where, { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(what) });
 
-// What the user could compare: the first photos, down to the one that was picked.
-function answer(id, kind) {
-  const leads = seen.groups.map(group => group[0]), at = leads.indexOf(id);
-  clue.answers.push({ photo:id, kind, shown:kind === "not" ? [] : [...new Set([id, ...leads.slice(0, Math.max(20, at + 1))])].slice(0, 60) });
-  find(); scrollTo(0, 0);
+function pick(id, kind, figure) {
+  if (picks.get(id)?.kind === kind) picks.delete(id);
+  else picks.set(id, { photo:id, kind, alike:figure.alike });
+  mark(id, figure); bar();
+}
+function mark(id, figure) {
+  const kind = picks.get(id)?.kind;
+  figure.className = kind || "";
+  figure.querySelector(".tick").textContent = kind === "right" ? `✓ ${words.pickedMark}` : words.want;
+  figure.firstChild.ariaPressed = String(kind === "right"); figure.querySelector(".no").ariaPressed = String(kind === "not");
 }
 function card(id, alike) {
-  const act = (label, onclick) => make("button", { textContent:label, onclick });
-  const caption = make("figcaption", {}, act(words.right, () => answer(id, "right")), act(words.nearest, () => answer(id, "nearest")), act(words.unlike, () => answer(id, "not")),
-    act(words.only, () => { clue = fresh(); clue.answers = [{ photo:id, kind:"right", shown:[] }]; $("text").value = ""; find(); scrollTo(0, 0); }));
-  const figure = make("figure", {}, make("button", { ariaLabel:words.open, onclick:() => enlarge(id) }, shot(id), make("span", { className:"kind", textContent:[...(seen.lettered.includes(id) ? [words.lettered] : []), ...(seen.lost.includes(id) ? [words.somewhere] : []), seen.kinds[id]].join(" · ") })), caption);
-  if (alike.length) caption.append(act(words.alike(alike.length, [...new Set(alike.map(x => seen.kinds[x]))].join(" ")), e => { e.target.remove(); figure.after(...alike.map(x => card(x, []))); }));
+  const act = (label, onclick, className = "") => make("button", { type:"button", textContent:label, onclick, className });
+  const facts = [...(seen.lettered.includes(id) ? [words.lettered] : []), ...(seen.lost.includes(id) ? [words.somewhere] : []), seen.kinds[id]].join(" · ");
+  const figure = make("figure");
+  const caption = make("figcaption", {}, act(words.unwant, () => pick(id, "not", figure), "no"), act(words.larger, () => enlarge(id)));
+  figure.append(make("button", { type:"button", ariaLabel:words.want, onclick:() => pick(id, "right", figure) }, shot(id), make("span", { className:"tick" }), make("span", { className:"kind", textContent:facts }),
+    ...(before && !before.has(id) && leads().indexOf(id) < LOOKED && leads().includes(id) ? [make("span", { className:"new", textContent:words.fresh })] : [])), caption);
+  figure.alike = alike;
+  if (alike.length) caption.append(act(words.alike(alike.length, [...new Set(alike.map(x => seen.kinds[x]))].join(" ")), e => { e.target.remove(); figure.alike = []; if (picks.has(id)) picks.get(id).alike = []; figure.after(...alike.map(x => card(x, []))); }));
+  mark(id, figure);
   return figure;
+}
+function bar() {
+  const of = kind => [...picks.values()].filter(said => said.kind === kind).reduce((sum, said) => sum + 1 + said.alike.length, 0);
+  $("bar").hidden = !seen.groups.length; $("said").textContent = words.chosen(of("right"), of("not")) || words.idle;
+  $("again").textContent = words.again(of("right"), clue.answers.some(said => said.kind === "right")); $("again").disabled = $("none").hidden = !picks.size; $("none").textContent = words.none;
 }
 function chip(onclick, ...inside) { return make("button", { type:"button", className:"chip", title:words.drop, onclick }, ...inside, "×"); }
 function draw() {
   document.documentElement.lang = words === WORDS.zh ? "zh-Hant" : "en"; document.title = words.title;
-  for (const [id, text] of [["go", words.go], ["clear", words.clear], ["addGo", words.add], ["colourLabel", words.colour], ["close", words.close], ["language", words.other], ["found1", words.found], ["lost", words.lost]]) $(id).textContent = text;
+  for (const [id, text] of [["go", words.go], ["clear", words.clear], ["addGo", words.add], ["colourLabel", words.colour], ["cluesLabel", words.clues], ["back", words.back], ["close", words.close], ["language", words.other], ["found1", words.found], ["lost", words.lost]]) $(id).textContent = text;
   for (const [id, text] of [["text", words.hint], ["hint", words.more]]) { $(id).placeholder = text; $(id).ariaLabel = text; }
-  $("add").hidden = !asked(); $("add").style.display = asked() ? "" : "none"; $("found1").hidden = $("lost").hidden = !clue.text;
+  $("clues").style.display = asked() || past.length ? "" : "none"; $("back").hidden = !past.length; $("found1").hidden = $("lost").hidden = !clue.text;
   $("colours").replaceChildren(...NAMES.map((name, i) => { const b = make("button", { type:"button", className:"dot", title:words.colours[i], ariaLabel:words.colours[i],
-    ariaPressed:String(clue.colour === name), onclick:() => { clue.colour = clue.colour === name ? "" : name; find(); } }); b.style.background = PAINT[i]; return b; }));
+    ariaPressed:String(clue.colour === name), onclick:() => step(() => { clue.colour = clue.colour === name ? "" : name; }) }); b.style.background = PAINT[i]; return b; }));
   const without = (list, i) => list.filter((_, at) => at !== i);
-  $("chips").replaceChildren(...clue.hints.map((text, i) => chip(() => { clue.hints = without(clue.hints, i); find(); }, text)));
+  $("chips").replaceChildren(...(clue.text ? [make("b", { textContent:clue.text })] : []), ...clue.hints.map((text, i) => chip(() => step(() => { clue.hints = without(clue.hints, i); }), text)));
   $("chips").append(...seen.places.map(({ name, strict, inside }) => make("button", { type:"button", className:strict ? "chip" : "",
-    ariaPressed:String(strict), onclick:() => { clue.places = { ...clue.places, [name]:!strict }; find(); } }, `📍 ${(strict ? words.thereNow : words.there)(name, inside.toLocaleString())}`)));
+    ariaPressed:String(strict), onclick:() => step(() => { clue.places = { ...clue.places, [name]:!strict }; }) }, `📍 ${(strict ? words.thereNow : words.there)(name, inside.toLocaleString())}`)));
   $("found").replaceChildren(...seen.groups.map(([first, ...alike]) => card(first, alike)));
-  $("note").textContent = message || (seen.groups.length ? "" : asked() && seen.ms !== null ? words.none : words.start);
-  $("told").textContent = seen.ms === null ? words.about(photos.toLocaleString()) : [words.told(seen.left.toLocaleString(), seen.ms, seen.left === photos, seen.newest),
+  $("note").textContent = message || (seen.groups.length ? "" : asked() && seen.ms !== null ? words.none1 : words.start);
+  const now = leads().slice(0, LOOKED), changed = before && now.length ? [words.changed(Math.max(0, now.filter(id => !before.has(id)).length - clue.answers.filter(said => before.has(said.photo)).length), now.length)] : [];
+  $("told").textContent = seen.ms === null ? words.about(photos.toLocaleString()) : [...changed, words.told(seen.left.toLocaleString(), seen.left === photos, seen.newest),
     ...seen.named.map(([name, n]) => `「${name}」${words.named(n.toLocaleString())}`), ...(seen.undated ? [words.undated(seen.undated.toLocaleString(), seen.newest)] : [])].join("  ·  ");
-  $("picked").replaceChildren(...clue.answers.map((said, i) =>
-    make("button", { className:said.kind, title:words.drop, ariaLabel:words.drop, onclick:() => { clue.answers = without(clue.answers, i); find(); } }, shot(said.photo))));
+  const all = kind => clue.answers.filter(said => said.kind === kind).reduce((sum, said) => sum + 1 + said.alike.length, 0);
+  $("mine").hidden = !clue.answers.length; $("mineLabel").textContent = words.mine(all("right").toLocaleString(), all("not"));
+  $("picked").replaceChildren(...clue.answers.map((said, i) => [said, i]).sort(([a], [b]) => (a.kind === "not") - (b.kind === "not")).map(([said, i]) =>
+    make("button", { type:"button", className:said.kind, title:words.drop, ariaLabel:words.drop, onclick:() => step(() => { clue.answers = without(clue.answers, i); }) }, shot(said.photo),
+      ...(said.alike.length ? [make("span", { textContent:`+${said.alike.length}` })] : []))));
+  bar();
 }
 async function find() {
-  const mine = ++turn; message = "";
-  if (!asked()) { seen = NOTHING; return draw(); }
-  draw();
+  const mine = ++turn, shown = past.length && seen.groups.length ? new Set(leads().slice(0, LOOKED)) : null;
+  message = ""; picks = new Map();
+  if (!asked()) { seen = NOTHING; before = null; return draw(); }
   try {
     const answer = await post("/api/search", clue);
     if (!answer.ok) throw 0;
     const found = await answer.json();
-    if (mine === turn) { seen = found; draw(); near.unobserve($("end")); near.observe($("end")); }
+    if (mine === turn) { before = shown; seen = found; draw(); near.unobserve($("end")); near.observe($("end")); }
   } catch { if (mine === turn) $("told").textContent = words.failed; }
 }
 // All photos can be reached: the next ones are there before the user comes to the end.
@@ -150,18 +193,22 @@ async function enlarge(id) {
   const facts = await (await fetch(`/api/photo/${id}`)).json(), day = (facts.taken || "").match(/^\d{4}\D?\d\d\D?\d\d/)?.[0].replace(/\D/g, "");
   $("frames").replaceChildren(...Array.from({ length:facts.moments }, (_, at) => shot(id, at)));
   $("path").textContent = [facts.taken, facts.path].filter(Boolean).join("  ·  ");
-  const near = (label, date) => make("button", { textContent:label, onclick:() => { $("big").close(); clue.hints.push(date); find(); scrollTo(0, 0); } });
-  $("around").replaceChildren(...(day ? [near(words.day, `${day.slice(0,4)}-${day.slice(4,6)}-${day.slice(6)}`), near(words.month, `${day.slice(0,4)}-${day.slice(4,6)}`), near(words.year, day.slice(0,4))] : []));
+  const near = (label, date) => make("button", { textContent:label, onclick:() => { $("big").close(); step(() => clue.hints.push(date)); } });
+  $("around").replaceChildren(...(day ? [near(words.day, `${day.slice(0,4)}-${day.slice(4,6)}-${day.slice(6)}`), near(words.month, `${day.slice(0,4)}-${day.slice(4,6)}`), near(words.year, day.slice(0,4))] : []),
+    make("button", { textContent:words.only, onclick:() => { $("big").close(); step(() => { clue = fresh(); clue.answers = [{ photo:id, kind:"right", alike:[] }]; $("text").value = ""; }); } }));
   $("big").showModal();
 }
 async function end(found) {
   try { if (!(await post("/api/verdict", { text:clue.text, found, steps:steps() })).ok) throw 0; } catch { $("told").textContent = words.failed; return; }
-  turn++; clue = fresh(); seen = NOTHING; message = words.noted; $("text").value = $("hint").value = ""; draw(); $("text").focus();
+  turn++; clue = fresh(); seen = NOTHING; past = []; picks = new Map(); before = null; message = words.noted; $("text").value = $("hint").value = ""; draw(); $("text").focus();
 }
 // Another topic is another search: what narrowed the last one would only disturb it.
-$("ask").onsubmit = e => { e.preventDefault(); const text = $("text").value.trim(); if (text !== clue.text) clue = fresh(text); find(); scrollTo(0, 0); };
-$("add").onsubmit = e => { e.preventDefault(); const text = $("hint").value.trim(); if (text && !clue.hints.includes(text)) { clue.hints.push(text); $("hint").value = ""; find(); scrollTo(0, 0); } };
-$("clear").onclick = () => { clue = fresh(); $("text").value = $("hint").value = ""; find(); $("text").focus(); };
+$("ask").onsubmit = e => { e.preventDefault(); const text = $("text").value.trim(); if (text !== clue.text) { clue = fresh(text); past = []; seen = NOTHING; } find(); scrollTo(0, 0); };
+$("add").onsubmit = e => { e.preventDefault(); const text = $("hint").value.trim(); if (text && !clue.hints.includes(text)) { $("hint").value = ""; step(() => clue.hints.push(text)); } };
+$("again").onclick = () => step(() => clue.answers.push(...picks.values()));
+$("none").onclick = () => { picks = new Map(); draw(); };
+$("back").onclick = () => { clue = past.pop(); $("text").value = clue.text; find(); scrollTo(0, 0); };
+$("clear").onclick = () => { clue = fresh(); past = []; $("text").value = $("hint").value = ""; find(); $("text").focus(); };
 $("found1").onclick = () => end(true); $("lost").onclick = () => end(false);
 $("language").onclick = () => { words = words === WORDS.zh ? WORDS.en : WORDS.zh; draw(); };
 $("close").onclick = () => $("big").close();

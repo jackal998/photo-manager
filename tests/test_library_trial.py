@@ -92,13 +92,16 @@ def test_a_wanted_photo_brings_its_like_and_a_refused_one_pushes_its_like_away(t
     assert {names[photo] for photo in found[-2:]} == {"b.jpg", "b2.jpg"}
 
 
-def test_a_photo_the_user_answered_for_makes_room_for_one_not_seen_yet(tmp_path, photos):
+def test_what_looks_like_a_picked_photo_stays_in_sight_and_what_looks_like_a_refused_one_goes(tmp_path, photos):
     _photo(photos / "a2.jpg", (201, 31, 31))
     library, names = _read(tmp_path / "store", photos, ColourModel())
     ranked = library.rank(Clue([np.array([1, 0, 0, 0], np.float32)]))
     number = {name: photo for photo, name in names.items()}
-    shown = {names[photo] for group in library.moments(ranked, 9, [number["a.jpg"]])[0] for photo in group}
-    assert shown == {"b.jpg", "c.jpg", "corner.jpg"}
+
+    def shown(**answered):
+        return {names[photo] for group in library.moments(ranked, 9, **answered)[0] for photo in group}
+    assert shown(done=[number["a.jpg"]]) == {"a2.jpg", "b.jpg", "c.jpg", "corner.jpg"}
+    assert shown(done=[number["a.jpg"]], unwanted=[number["a.jpg"]]) == {"b.jpg", "c.jpg", "corner.jpg"}
 
 
 def test_a_stopped_run_goes_on_and_reads_no_photo_twice(tmp_path, photos):
@@ -295,7 +298,10 @@ def _library_of_kinds():
     """Five kinds of 40 photos, each kind made of four narrower ones of 10. The id says which: 1-10, 11-20, ..."""
     dice, width = np.random.default_rng(1), 64
     kinds, narrow = dice.normal(size=(5, width)), dice.normal(size=(20, width))
-    vectors = [kinds[n // 40] + 0.8 * narrow[n // 10] + 0.6 * dice.normal(size=width) for n in range(200)]
+    return _library_of([kinds[n // 40] + 0.8 * narrow[n // 10] + 0.6 * dice.normal(size=width) for n in range(200)])
+
+
+def _library_of(vectors):
     with closing(sqlite3.connect(":memory:")) as db:
         db.executescript(traces._SCHEMA)
         for photo, vector in enumerate(vectors, 1):
@@ -303,25 +309,35 @@ def _library_of_kinds():
                        (photo, f"{photo}.jpg", np.ones(12, np.float32).tobytes()))
             db.execute("INSERT INTO trace VALUES (?, 0, 0, ?)",
                        (photo, traces._packed(vector / np.linalg.norm(vector))))
-        return Library(db, width)
+        return Library(db, len(vectors[0]))
 
 
-def test_saying_which_photo_is_nearest_leads_to_the_wanted_ones_without_one_right_photo_in_sight():
+def test_picks_that_only_come_close_lead_to_the_wanted_ones():
     library, wanted = _library_of_kinds(), set(range(51, 61))
     # 41-50, 61-70 and 71-80 are of the same wide kind as the wanted ones; the others are not.
-    shown = [1, 2, 3, 45, 85, 86, 125, 165]
-    first = library.rank(Clue(answers=[Answer(45, "nearest", shown)]))[:40]
-    assert len(set(first) & set(range(41, 81))) >= 35
-    answers = [Answer(45, "nearest", shown), Answer(55, "nearest", [45, 46, 55, 65, 66, 75, 76])]
-    assert len(wanted & set(library.rank(Clue(answers=answers))[:10])) >= 9
+    first = library.rank(Clue(answers=[Answer(photo, "right") for photo in (45, 65, 75)]))[:40]
+    assert len(set(first) & set(range(41, 81))) >= 30 and wanted & set(first)
+    assert len(wanted & set(library.rank(Clue(answers=[Answer(55, "right"), Answer(45, "not")]))[:10])) >= 9
 
 
-def test_a_later_answer_does_not_undo_an_earlier_one():
+def test_picks_are_heard_although_all_photos_share_much_more_than_what_tells_them_apart():
+    dice, width = np.random.default_rng(2), 64
+    # What varies most, such as bright and dark, has nothing to do with the kind.
+    loud, kinds = np.linalg.qr(dice.normal(size=(width, 8)))[0].T, np.repeat(np.arange(4), 50)
+    vectors = 3 * dice.normal(size=(200, 4)) @ loud[:4] + 2 * loud[4 + kinds] + 0.1 * dice.normal(size=(200, width))
+    library = _library_of(vectors)
+    found = library.rank(Clue(answers=[Answer(1, "right"), Answer(2, "right"), Answer(3, "right")]))[:50]
+    assert sum(photo <= 50 for photo in found) >= 30
+
+
+def test_a_word_added_after_many_picks_still_changes_what_comes_first():
     library = _library_of_kinds()
-    wide = Answer(45, "nearest", [1, 45, 85, 125, 165])
-    slip = Answer(1, "nearest", [1, 41, 61, 71])
-    first = library.rank(Clue(answers=[wide, wide, slip]))[:20]
-    assert len(set(first) & set(range(41, 81))) >= 15
+    picks = [Answer(photo, "right") for photo in range(41, 81, 2)]
+    # A sentence tells photos apart by a few hundredths, as those of the real model do.
+    towards = library._mean[50:60].mean(axis=0)
+    sentence = 0.08 * towards / np.linalg.norm(towards)
+    before, after = (library.rank(Clue(said, answers=picks))[:10] for said in ([], [sentence]))
+    assert len(set(before) & set(range(51, 61))) < 7 <= len(set(after) & set(range(51, 61)))
 
 
 def test_judge_counts_what_the_user_said_and_prints_no_clue(tmp_path, photos, capsys):
@@ -331,7 +347,11 @@ def test_judge_counts_what_the_user_said_and_prints_no_clue(tmp_path, photos, ca
         client = TestClient(page.build(store, db, library, ColourModel()))
         first = client.post("/api/search", json={"text": "red", "hints": ["2012"]}).json()
         assert (first["groups"], first["undated"]) == ([], 4)
-        client.post("/api/search", json={"text": "red", "answers": [{"photo": int(library.ids[0]), "kind": "right"}]})
+        ids = library.ids.tolist()
+        client.post("/api/search", json={"text": "red"})
+        picked = [{"photo": ids[0], "kind": "right", "alike": [ids[1]]}, {"photo": ids[2], "kind": "right"}]
+        left = client.post("/api/search", json={"text": "red", "answers": picked}).json()["groups"]
+        assert left == [[ids[3]]]
         client.post("/api/verdict", json={"text": "red", "found": True, "steps": 3})
         client.post("/api/verdict", json={"text": "green", "found": False, "steps": 5})
     with (store / "answers.jsonl").open("a", encoding="utf-8") as notes:
@@ -340,6 +360,8 @@ def test_judge_counts_what_the_user_said_and_prints_no_clue(tmp_path, photos, ca
     page.judge(store, library, ColourModel())
     said = capsys.readouterr().out
     assert "found 1 of 2 clues, steps to narrow it: middle 3" in said
+    assert "round 1: picked 50% of the first 24 photos, 1 clues" in said
+    assert "the words and the earlier picks: of 1 photos picked later, 100% come in the first 24" in said
     assert "red" not in said.replace("narrowed", "")
 
 
@@ -381,7 +403,7 @@ def test_the_simulated_user_finds_sets_that_people_described_alike(tmp_path):
     looks = dice.normal(size=(len(words), 32))
     with closing(sqlite3.connect(":memory:")) as db:
         db.executescript(traces._SCHEMA)
-        for photo in range(1, 241):
+        for photo in range(1, 721):
             kind = photo % len(words)
             vector = looks[kind] + 0.7 * dice.normal(size=32)
             db.execute("INSERT INTO photo (id, path, taken, colours, state) VALUES (?, ?, NULL, ?, 'all')",
@@ -393,10 +415,12 @@ def test_the_simulated_user_finds_sets_that_people_described_alike(tmp_path):
     captions = tmp_path / "captions.jsonl"
     captions.write_text("\n".join(lines), encoding="utf-8")
     world = simulate.World(library, library.stems(), captions)
-    small = [one for one in map(world.wanted, range(30)) if one.photos.sum() <= 10]
-    assert all(len({photo % len(words) for photo in library.ids[one.photos]}) == 1 for one in small)
-    # A topic that says nothing: only the answers can lead there.
-    shares = np.array([simulate.play(library, one, lambda _: np.zeros(32, np.float32), 0.35) for one in small])
+    topics = world.topics()
+    assert {topic.topic for topic in topics} == set(words)
+    assert all(len({photo % len(words) for photo in library.ids[topic.photos]}) == 1 for topic in topics)
+    # A topic that says nothing: only the picks can lead there, and only photos that were never shown count.
+    shares = np.array([simulate.play(library, world, topic, lambda _: np.zeros(32, np.float32), 0.8, seed)
+                       for seed, topic in enumerate(topics)])
     assert shares[:, 0].mean() < 0.3
     assert shares[:, -1].mean() > 0.6
 
