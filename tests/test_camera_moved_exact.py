@@ -63,7 +63,8 @@ def _plain_shared_detail(a: np.ndarray, b: np.ndarray) -> float:
 
 
 def _pictures() -> list[bytes]:
-    """Shapes that moved, in other light and with noise; and pictures with nothing on them."""
+    """Shapes that moved, in other light and with noise, some of it just at the limit of what counts
+    as detail; and pictures with nothing on them."""
     rng = np.random.default_rng(5)
     y, x = np.mgrid[0:170, 0:170]
     pictures = [bytes(128 * 128), bytes([255]) * (128 * 128)]
@@ -72,7 +73,7 @@ def _pictures() -> list[bytes]:
         room = sum(spot * light for spot, light in zip(spots, rng.uniform(-60, 60, 12), strict=True)) + 120.0
         for _ in range(3):
             top, left = rng.integers(0, 42, 2)
-            shot = room[top:top + 128, left:left + 128] * rng.uniform(0.4, 1.1) + rng.normal(0, rng.choice([1, 12]), (128, 128))
+            shot = room[top:top + 128, left:left + 128] * rng.uniform(0.4, 1.1) + rng.normal(0, rng.choice([1, 4, 12]), (128, 128))
             pictures.append(np.clip(shot, 0, 255).astype(np.uint8).tobytes())
     return pictures
 
