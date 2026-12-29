@@ -1,0 +1,301 @@
+"""A scan does not read a file again that has not changed (R-SCAN-26): whole scans.
+
+What can go wrong for the user: a file that did change and is judged by what it was, so that
+the only copy of something is offered for delete; a list that differs from the one a full
+scan makes; and a scan that a damaged or full disk stops.
+"""
+from __future__ import annotations
+
+from contextlib import closing
+from datetime import datetime
+import os
+from pathlib import Path
+import random
+import shutil
+import sqlite3
+import time
+
+from PIL import Image
+import pytest
+
+from core.app_service import known_files
+from core.app_service.cancel_token import _CancelToken
+from core.app_service.dtos import ScanConfig
+from core.app_service.scan_runner import run_pipeline
+from infrastructure import read_files
+from infrastructure.image_service import ImageService
+from infrastructure.read_files import ReadFiles
+from scanner import hasher
+from scanner.exif import ExiftoolProcess
+from scanner.file_stamp import stamp_of
+from tests.test_scan_runner import _SpyBus
+
+SANDBOX = Path(__file__).parents[1] / "qa" / "sandbox"
+
+
+@pytest.fixture(autouse=True)
+def app_data(tmp_path, monkeypatch) -> Path:
+    monkeypatch.setenv("PHOTO_MANAGER_DATA_DIR", str(tmp_path / "app"))
+    monkeypatch.setattr(known_files, "_SETTLED_NS", 0)  # the photos here were made just now
+    return tmp_path / "app"
+
+
+@pytest.fixture
+def read(monkeypatch) -> list[str]:
+    """The names of the files that the scan opened to learn what is in them."""
+    names: list[str] = []
+    real = hasher._stamped
+
+    def noted(record, handle):
+        names.append(record.path.name)
+        return real(record, handle)
+
+    monkeypatch.setattr(hasher, "_stamped", noted)
+    return names
+
+
+def _photo(path: Path, seed: int, *, second: int | None = 0, quality: int = 92, **options) -> Path:
+    cells = Image.frombytes("RGB", (12, 9), random.Random(seed).randbytes(12 * 9 * 3))
+    exif = Image.Exif()
+    if second is not None:
+        exif[0x8769] = {0x9003: datetime(2024, 5, 5, 10, 0, second).strftime("%Y:%m:%d %H:%M:%S")}
+        exif[0x010F], exif[0x0110] = "maker", "phone"
+    cells.resize((800, 600), Image.Resampling.BICUBIC).save(path, quality=quality, exif=exif, **options)
+    return path
+
+
+@pytest.fixture
+def library(tmp_path) -> Path:
+    """Every kind of file, copies of several kinds, and files that no scan can read."""
+    folder = tmp_path / "library"
+    folder.mkdir()
+    for name in ("formats", "format-dup", "live-photo", "videos", "exif-edge", "corrupted"):
+        shutil.copytree(SANDBOX / name, folder / name)
+    _photo(folder / "one.jpg", 1)
+    _photo(folder / "one again.jpg", 1, quality=70)
+    shutil.copy(folder / "one.jpg", folder / "one copy.jpg")
+    _photo(folder / "one small.jpg", 1, second=None, quality=60)
+    _photo(folder / "two.png", 2)
+    _photo(folder / "alone.jpg", 3, second=30)
+    return folder
+
+
+def _scan(library: Path, *, memory: bool = True, bus: _SpyBus | None = None, **config) -> tuple[dict, list[str]]:
+    """All that the scan wrote into the list, and its log."""
+    out, bus = library.parent / "list.sqlite", bus or _SpyBus()
+    out.unlink(missing_ok=True)
+    run_pipeline(
+        ScanConfig(sources={"src": library}, output_path=out, auto_select_enabled=True,
+                   auto_select_aggressive_delete=True, **config),
+        _CancelToken(), bus, known_files=ReadFiles("this version") if memory else None,
+    )
+    assert bus.finished_paths, bus.failed_msgs
+    return _written(out), bus.logs
+
+
+def _written(path: Path) -> dict[str, list]:
+    with closing(sqlite3.connect(path)) as conn:
+        tables = [name for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        found = {name: sorted(conn.execute(f"SELECT * FROM {name}").fetchall(), key=repr) for name in tables}
+    found["list_settings"] = [row for row in found["list_settings"] if row[0] != "scanned"]  # when it was
+    found.pop("decision_log", None)
+    return found
+
+
+def test_a_second_scan_reads_nothing_and_writes_the_same_list(library, read):
+    full, _ = _scan(library, memory=False)
+    first, _ = _scan(library)
+    everything = sorted(read[: len(read) // 2])
+    read.clear()
+
+    second, log = _scan(library)
+
+    assert first == full
+    assert second == full
+    assert any(row[-1] is not None for row in full["migration_manifest"]), "nothing to compare"
+    # Only what no scan can read is tried again.
+    assert set(read) <= {"corrupted_truncated.jpg", "corrupted_garbage.jpg", "corrupted_empty.jpg"}
+    assert len(everything) > 20
+    assert any("have not changed since they were last read" in line for line in log)
+
+
+def _with_its_old_date(path: Path, change) -> None:
+    seen = path.stat()
+    change(path)
+    os.utime(path, ns=(seen.st_atime_ns, seen.st_mtime_ns))
+    assert (path.stat().st_size, path.stat().st_mtime_ns) == (seen.st_size, seen.st_mtime_ns)
+
+
+def _one_byte(path: Path) -> None:
+    with path.open("r+b") as handle:
+        handle.seek(-100, os.SEEK_END)
+        old = handle.read(1)
+        handle.seek(-1, os.SEEK_CUR)
+        handle.write(bytes([old[0] ^ 1]))
+
+
+def _swap(library: Path) -> None:
+    one, other = library / "alone.jpg", library / "two.png"
+    one.rename(library / "x")
+    other.rename(one)
+    (library / "x").rename(other)
+
+
+@pytest.mark.parametrize("change, expected", [
+    (lambda folder: _with_its_old_date(folder / "one copy.jpg", _one_byte), {"one copy.jpg"}),
+    (lambda folder: _photo(folder / "one.jpg", 9), {"one.jpg"}),
+    (lambda folder: _photo(folder / "alone again.jpg", 3, second=30, quality=70), {"alone again.jpg"}),
+    (lambda folder: (folder / "one.jpg").unlink(), set()),
+    (_swap, {"alone.jpg", "two.png"}),
+], ids=["same size and date", "edited", "a copy came", "one went", "two names swapped"])
+def test_what_changed_is_read_and_the_list_is_that_of_a_full_scan(library, read, change, expected):
+    _scan(library)
+    time.sleep(0.02)  # the clock of the file system goes in steps
+    change(library)
+    read.clear()
+    known, _ = _scan(library)
+    now_read = {name for name in read if not name.startswith("corrupted")}
+
+    full, _ = _scan(library, memory=False)
+
+    assert known == full
+    assert expected <= now_read
+    # A changed file is compared with its group, whose pictures are wanted then. No others.
+    assert not now_read & {"scene_a.heic", "scene_a.jpg", "fmt_heic.heic", "subsecond.jpg", "IMG_0001.MOV"}
+
+
+def test_a_file_without_a_time_of_its_last_change_is_always_read(library, read, monkeypatch):
+    """A USB stick has no such time: an edit that keeps size and date would go unseen."""
+    monkeypatch.setattr(hasher, "stamp_of_open", lambda fd: None)
+    monkeypatch.setattr(known_files, "stamp_of", lambda path: None)
+    _scan(library)
+    read.clear()
+    _scan(library)
+    assert "one.jpg" in read
+
+
+def test_a_file_that_changed_right_before_it_was_read_is_read_again(library, read, monkeypatch):
+    monkeypatch.setattr(known_files, "_SETTLED_NS", 10**12)
+    _scan(library)
+    read.clear()
+    _scan(library)
+    assert "one.jpg" in read
+
+
+def test_the_user_can_have_every_file_read(library, read):
+    _scan(library)
+    read.clear()
+    _scan(library, read_every_file=True)
+    assert "one.jpg" in read
+
+
+def test_a_stopped_scan_goes_on_where_it_was(library, read, monkeypatch):
+    monkeypatch.setattr(known_files, "_SAVE_EVERY", 1)
+    token, read_first = _CancelToken(), []
+
+    class _StopsSoon(_SpyBus):
+        def stage(self, stage_name, completed, total, files_per_sec):
+            if stage_name == "HASH" and completed >= 12:
+                token.request()
+
+    bus = _StopsSoon()
+    monkeypatch.setattr("core.app_service.scan_runner._STAGE_EMIT_INTERVAL_SECONDS", 0)
+    run_pipeline(ScanConfig(sources={"src": library}, output_path=library.parent / "x.sqlite", workers=1),
+                 token, bus, known_files=ReadFiles("this version"))
+    assert bus.failed_msgs == ["Scan cancelled."]
+    read_first += read
+    read.clear()
+
+    known, _ = _scan(library)
+
+    assert set(read_first) - set(read), "nothing was kept of the stopped scan"
+    assert known == _scan(library, memory=False)[0]
+
+
+def test_what_exiftool_could_not_read_is_asked_again(library, read, monkeypatch):
+    """A date that is missing for one bad moment must not be missing for good."""
+    with monkeypatch.context() as broken:
+        broken.setattr(ExiftoolProcess, "execute", lambda *_, **__: (_ for _ in ()).throw(OSError("gone")))
+        _scan(library)
+    read.clear()
+    known, _ = _scan(library)
+    assert "scene_a.heic" in read and "subsecond.jpg" not in read
+    assert known == _scan(library, memory=False)[0]
+
+
+def _garbage(path: Path) -> None:
+    path.write_bytes(b"no database" * 5000)
+
+
+def _torn(path: Path) -> None:
+    data = bytearray(path.read_bytes())
+    data[8192:] = os.urandom(len(data) - 8192)
+    path.write_bytes(bytes(data))
+
+
+@pytest.mark.parametrize("damage", [_garbage, _torn])
+def test_a_damaged_memory_costs_time_and_nothing_else(library, read, app_data, damage):
+    full, _ = _scan(library)
+    damage(app_data / "read_files.sqlite")
+
+    assert _scan(library)[0] == full
+    assert _scan(library)[0] == full
+    read.clear()
+    assert _scan(library)[0] == full
+    assert "one.jpg" not in read, "it never recovers"
+
+
+def test_another_version_reads_everything(library, read):
+    _scan(library)
+    read.clear()
+    run_pipeline(ScanConfig(sources={"src": library}, output_path=library.parent / "x.sqlite"),
+                 _CancelToken(), _SpyBus(), known_files=ReadFiles("the next version"))
+    assert "one.jpg" in read
+
+
+def test_a_full_disk_is_left_alone(library, app_data, monkeypatch):
+    monkeypatch.setattr(read_files, "_ROOM_LEFT", 10**18)
+    full, _ = _scan(library)
+    assert full["migration_manifest"]
+    memory = app_data / "read_files.sqlite"
+    assert not memory.exists() or memory.stat().st_size < 100_000
+
+
+def test_files_that_no_scan_asks_for_are_forgotten(library, app_data, monkeypatch):
+    _scan(library)
+    (library / "alone.jpg").unlink()
+    real = read_files._today()
+    monkeypatch.setattr(read_files, "_today", lambda: real + 60)
+    _scan(library)
+    monkeypatch.setattr(read_files, "_today", lambda: real + 100)
+    _scan(library)
+    with closing(sqlite3.connect(app_data / "read_files.sqlite")) as conn:
+        names = {Path(path).name for (path,) in conn.execute("SELECT path FROM files")}
+        counts = {conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone() for t in ("files", "pictures", "used")}
+    assert "one.jpg" in names and "alone.jpg" not in names
+    assert len(counts) == 1
+
+
+def test_pictures_that_the_review_threw_away_are_not_made_from_all_photos(library, read, tmp_path):
+    """After weeks without use the small pictures go. Making them here would read the
+    photos one after the other."""
+    service = ImageService({"thumbnail_disk_cache_dir": str(tmp_path / "cache")})
+
+    def scan() -> None:
+        run_pipeline(ScanConfig(sources={"src": library}, output_path=tmp_path / "x.sqlite"),
+                     _CancelToken(), _SpyBus(), service.keep_thumbnail, known_files=ReadFiles("this version"))
+
+    scan()
+    pictures = list((tmp_path / "cache").rglob("*.jpg"))
+    assert pictures
+    for picture in pictures:
+        picture.unlink()
+    read.clear()
+    scan()
+    assert "one.jpg" not in read
+
+
+def test_the_stamp_is_the_same_for_an_open_file(library):
+    path = library / "one.jpg"
+    with path.open("rb") as handle:
+        assert hasher.stamp_of_open(handle.fileno()) == stamp_of(path)

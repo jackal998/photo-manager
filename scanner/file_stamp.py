@@ -20,7 +20,7 @@ class FileStamp(NamedTuple):
     mtime_ns: int
     number: int  # of the file, on its volume
     created_ns: int
-    changed: int  # in units of the system; only equality matters
+    changed_ns: int
 
 
 def stamp_of(path: Path) -> FileStamp | None:
@@ -79,6 +79,7 @@ if sys.platform == "win32":  # pragma: no cover - the coverage gate runs on ever
         wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD,
     ]
     _INVALID = wintypes.HANDLE(-1).value
+    _WINDOWS_ZERO = 116_444_736_000_000_000  # 1970, in steps of 100 ns since 1601
 
     def _open_to_look(path: Path) -> int:
         """Only to look: it does not fetch a file that is only online, and nobody is kept
@@ -95,4 +96,4 @@ if sys.platform == "win32":  # pragma: no cover - the coverage gate runs on ever
         done = _kernel32.GetFileInformationByHandleEx(
             msvcrt.get_osfhandle(fd), _FILE_BASIC_INFO, ctypes.byref(info), ctypes.sizeof(info)
         )
-        return info.changed if done else 0
+        return (info.changed - _WINDOWS_ZERO) * 100 if done and info.changed > 0 else 0

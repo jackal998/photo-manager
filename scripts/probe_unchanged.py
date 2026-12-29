@@ -56,10 +56,10 @@ def look(root: Path) -> None:
     print(f"  the same when asked again: {sum(a == b for a, b in zip(first, second, strict=False))} of {len(second)};"
           f" while open: {sum(a == b for a, b in zip(first, opened, strict=False))} of {len(opened)};"
           f" after reading: {sum(a == b for a, b in zip(first, third, strict=False))} of {len(third)}")
-    apart = [s.changed / 1e7 - 11644473600 - s.mtime_ns / 1e9 for s in stamps] if os.name == "nt" else []
+    apart = [(s.changed_ns - s.mtime_ns) / 1e9 for s in stamps]
     print(f"  change time later than the date by more than 2 s: {sum(x > 2 for x in apart)},"
           f" within 2 s: {sum(abs(x) <= 2 for x in apart)}, earlier: {sum(x < -2 for x in apart)}")
-    changed = [s.changed for s in stamps]
+    changed = [s.changed_ns for s in stamps]
     print(f"  different change times: {len(set(changed))}; no file number: {sum(not s.number for s in stamps)}")
 
 
@@ -80,7 +80,7 @@ def write(folder: Path) -> None:
         print(f"has a change time: {before is not None}")
         if before and at_once and later:
             print(f"  size and date as before: {before[:2] == at_once[:2]}; noticed at once: "
-                  f"{before.changed != at_once.changed}, after 12 s: {before.changed != later.changed}")
+                  f"{before.changed_ns != at_once.changed_ns}, after 12 s: {before.changed_ns != later.changed_ns}")
     finally:
         path.unlink()
 

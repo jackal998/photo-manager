@@ -56,6 +56,7 @@ from typing import TYPE_CHECKING, BinaryIO, Optional, Union
 
 from scanner.dedup import HashResult
 from scanner.exif import extract_pil_scoring_signals, parse_exif_date
+from scanner.file_stamp import stamp_of_open
 from scanner.grey_store import GREY_SIDE, GreyBytes
 from scanner.movie_digest import MovieDigest
 from scanner.facts import Fingerprint
@@ -214,7 +215,10 @@ def _stamped(record: "FileRecord", handle: BinaryIO) -> "FileRecord":
     """``record`` with what the system says about the file that is open."""
     seen = os.fstat(handle.fileno())
     created = getattr(seen, "st_birthtime_ns", seen.st_ctime_ns)
-    return replace(record, mtime_ns=seen.st_mtime_ns, file_id=(seen.st_ino, created), size=seen.st_size)
+    return replace(
+        record, mtime_ns=seen.st_mtime_ns, file_id=(seen.st_ino, created), size=seen.st_size,
+        stamp=stamp_of_open(handle.fileno()),
+    )
 
 
 def _streamed(handle: BinaryIO, file_type: str) -> tuple[str, Fingerprint | None]:

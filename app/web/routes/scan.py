@@ -18,8 +18,10 @@ from core.app_service.cancel_token import _CancelToken
 from core.app_service.dtos import ScanConfig
 from core.app_service.scan_runner import run_pipeline
 from core.app_service.thumbnail_handover import KeepThumbnail
+from infrastructure.read_files import ReadFiles
 from infrastructure.settings import load_settings
 from infrastructure.two_shots_facts import TwoShotsMemory
+from scanner.read_recipe import read_recipe
 
 router = APIRouter()
 
@@ -203,7 +205,10 @@ def _run_scan(
     desktop ScanWorker.run did the same).
     """
     try:
-        run_pipeline(config, cancel_token, bus, keep_thumbnail, shot_answers=TwoShotsMemory())
+        run_pipeline(
+            config, cancel_token, bus, keep_thumbnail,
+            shot_answers=TwoShotsMemory(), known_files=ReadFiles(read_recipe()),
+        )
     except Exception as exc:  # pylint: disable=broad-exception-caught
         logger.exception("Scan pipeline failed: {}", exc)
         bus.failed(str(exc))

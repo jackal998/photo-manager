@@ -9,15 +9,27 @@ from __future__ import annotations
 
 import io
 from collections.abc import Callable, Iterable
+from functools import partial
 from pathlib import Path
 
 from PIL import Image
 
+from core.app_service.known_files import PictureLater
 from scanner.dedup import HashResult, ManifestRow
 from scanner.thumbnail import DRAFT_UNDERSHOOT, SCAN_ONLY, THUMBNAIL_SIDE
 
-#: ``(resolved path, source mtime in ns, JPEG bytes) -> stored?``
-KeepThumbnail = Callable[[str, int, bytes], bool]
+#: ``(resolved path, source mtime in ns, what gives the JPEG bytes or None) -> stored?``
+KeepThumbnail = Callable[[str, int, Callable[[], bytes | None]], bool]
+
+
+def _picture(hashed: HashResult) -> bytes | None:
+    """None: the review makes it itself. So it does for a photo that this scan did not read
+    and whose picture was removed after weeks without use: to read thousands of photos here
+    would cost what the scan has just saved."""
+    if isinstance(hashed.thumb, PictureLater) and not hashed.thumb.is_here:
+        return None
+    jpeg = hashed.thumb.bytes()
+    return jpeg if _as_the_review_makes_it(jpeg, hashed) else None
 
 
 def _as_the_review_makes_it(jpeg: bytes, hashed: HashResult) -> bool:
@@ -63,13 +75,10 @@ def hand_over_thumbnails(
         if hashed.thumb is None or record.mtime_ns is None or str(record.path) not in grouped:
             continue
         try:
-            jpeg = hashed.thumb.bytes()
-            if not _as_the_review_makes_it(jpeg, hashed):
-                continue
             parent = str(record.path.parent)
             if parent not in folders:
                 folders[parent] = record.path.parent.resolve()
-            stored += keep(str(folders[parent] / record.path.name), record.mtime_ns, jpeg)
+            stored += keep(str(folders[parent] / record.path.name), record.mtime_ns, partial(_picture, hashed))
         except (OSError, ValueError, IndexError, RuntimeError):
             failed += 1
     return stored, failed
