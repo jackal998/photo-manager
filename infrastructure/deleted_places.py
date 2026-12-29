@@ -152,8 +152,8 @@ class RealDrives:
             self._ask({drive})
             if found is not None:
                 _led_to[folder] = found
-        elif folder in _led_to:
-            del _led_to[folder]
+        else:
+            _led_to.pop(folder, None)
         self._drives[folder, named] = drive
         return drive
 

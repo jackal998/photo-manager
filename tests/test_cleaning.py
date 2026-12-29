@@ -959,6 +959,15 @@ def test_the_page_opens_without_a_look_at_any_folder_and_keeps_what_the_question
     assert looked == []
 
 
+@pytest.mark.parametrize("now", [DriveBin(BIN, 10_000), DriveBin(NAS_BIN), DriveBin(GONE)], ids=str)
+def test_what_stays_in_a_folder_that_did_not_answer_says_so(two_drives, monkeypatch, now):
+    """Catches: the NAS behind a folder sleeps while the user is asked and wakes up a moment later,
+    and the last page says that the user left its files out, or that a bin is full."""
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: now if drive == "S:" else DriveBin(BIN, 10_000))
+    last = two_drives.clear("b.jpg", away=[two_drives.full("more")])
+    assert (last["files"], last["left"], last["left_drives"]) == (1, {"away": 1}, {})
+
+
 def test_a_copy_in_a_folder_that_leads_to_a_stick_is_not_promised_the_bin(two_drives, monkeypatch):
     """Catches: the path begins with C:, so the page says "Recycle Bin", and the copy is gone for good."""
     shelf = two_drives

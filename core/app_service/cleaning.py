@@ -702,8 +702,13 @@ class _Clearing:
             raise ValueError(ROOM_UNKNOWN if self._agreed.room.unknown else NO_ROOM)
 
     def _left_drives(self) -> Counter[str]:
-        """How many files on each drive were not agreed to."""
-        return Counter(self._drives[path] for path in self._files if path not in self._going)
+        """How many files on each drive were not agreed to. What did not answer the question keeps the
+        name that it had there: a folder may lead to a drive that answers by now."""
+        away = [(os.path.normcase(one).rstrip(os.sep) + os.sep, one) for one in self._away]
+        return Counter(
+            next((one for start, one in away if os.path.normcase(path).startswith(start)), self._drives[path])
+            for path in self._files if path not in self._going
+        )
 
     def _is_a_silent_bin_named(self, left: dict[str, int]) -> bool:
         """Corrects why files stay on drives of which none was agreed to: nobody has asked Windows

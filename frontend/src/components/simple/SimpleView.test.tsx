@@ -102,6 +102,18 @@ describe("the question", () => {
     expect(screen.queryByTestId(SIMPLE_NO_ROOM)).toBeNull();
   });
 
+  it("asks again when more files would be gone for good than at the tick", async () => {
+    const asleep = pair("y.jpg", { copy: file("C:\\nas\\y.jpg"), drive: "C:\\nas" });
+    const silent = { ...drives, "C:\\nas": { kind: "away", size: null } } as const;
+    show(overview([onStick, asleep], { drives: silent }), { step: "found", isAsking: true, rooms: {} });
+    fireEvent.click(screen.getByTestId(SIMPLE_GONE_TICK));
+    expect(screen.getByTestId(SIMPLE_YES)).toBeEnabled();
+    // The folder answers while the question is open: it leads to the same place.
+    act(() => useSimple.setState({ result: overview([onStick, { ...asleep, drive: "X:" }], { drives }) }));
+    expect(screen.getByTestId(SIMPLE_GONE_TICK)).not.toBeChecked();
+    expect(screen.getByTestId(SIMPLE_YES)).toBeDisabled();
+  });
+
   it("forgets the ticks when it is closed", async () => {
     show(overview([onStick], { drives }), { step: "found", isAsking: true, rooms: {} });
     fireEvent.click(screen.getByTestId(SIMPLE_GONE_TICK));
