@@ -1,32 +1,35 @@
-"""Web scenario s65 — passenger-bridge forms correctly on real burst photos.
+"""Web scenario s65 — a passenger is grouped by its bridge, and shown with a star.
 
 Ported from the desktop s65_passenger_bridge driver (desktop + sqlite-direct, #544).
 
 Qt intent:
   Scan the two passenger-bridge fixture directories (passenger-bridge-a and
-  passenger-bridge-b) in a single scan and verify that the three real burst
-  frames form the "passenger" structure introduced by PR #538's true transitive
+  passenger-bridge-b) in a single scan and verify that the three
+  pictures form the "passenger" structure introduced by PR #538's true transitive
   closure:
 
-    - ``scene_left.jpg``  (source A, Ref-tier)
-    - ``scene_right.jpg`` (source A, Ref-tier — the "passenger", 2nd Ref in group)
+    - ``scene_right.jpg`` (source A, Ref-tier; the largest file, so the Ref)
+    - ``scene_left.jpg``  (source A, Ref-tier — the "passenger", 2nd Ref in group)
     - ``scene_bridge.jpg`` (source B, lower priority, REVIEW_DUPLICATE)
 
   ``scene_bridge`` is a near-dup of BOTH ``scene_left`` AND ``scene_right``
   while left ≁ right.  After transitive closure all three unite in ONE group,
   the two source-A frames stay Ref-tier, and the lower-priority bridge becomes
-  REVIEW_DUPLICATE.  Because every frame has a real pHash the passenger renders
-  a numeric similarity (``N%`` / ``N*%``), never a bare ``—`` (which signals a
-  no-pHash row like a Live Photo MOV).
+  REVIEW_DUPLICATE.  The passenger shows a number with a star (``★ N%``), never
+  a bare ``—`` (which signals a row without a number, like a Live Photo MOV).
+
+  Nothing but the bridge holds the three together.  The scan also joins two shots
+  of one scene with the camera moved a little (GROUPING 22), and pictures with more
+  detail are joined by that too: the scenario then passes with #538 undone.
 
   The Qt driver reads the manifest directly via sqlite3 to avoid desktop-tree row
   y-filtering; this web port does the same via GET /api/manifest.
 
 PRE-CONDITIONS:
   qa/sandbox/passenger-bridge-a (scene_left.jpg, scene_right.jpg) and
-  qa/sandbox/passenger-bridge-b (scene_bridge.jpg) must exist as REAL photos
-  (not regenerable); the scenario raises a clear RuntimeError if either dir is
-  missing.
+  qa/sandbox/passenger-bridge-b (scene_bridge.jpg) must exist. They are drawn by
+  scripts/make_qa_sandbox.py; the scenario raises a clear RuntimeError if either
+  dir is missing.
 
 Web slice:
   1. Copy each fixture dir into its OWN flat tmpdir source dir, then scan
@@ -51,8 +54,9 @@ Web slice:
      D. The remaining 2 items are Ref-tier: action in ('', 'KEEP', 'UNDATED').
         (Ref-tier action values are sourced from dedup.py / the s65 desktop
         driver's REF_TIER_ACTIONS constant.)
-     E. Every item has a non-empty phash so the passenger renders a real
-        similarity %, not '—'.
+     E. Every item has a non-empty phash.
+     F. One of the two Ref-tier items is the Ref, the other one is the passenger
+        with a number, and its row on the page says '★ N%'.
 
 Qt divergences:
   (i)  The Qt driver reads rows via sqlite3 after the scan; the web port reads
@@ -133,20 +137,19 @@ def run(*, base_url: str) -> None:
     Copies passenger-bridge-a and passenger-bridge-b into a single tmpdir,
     scans it as one source, then asserts via GET /api/manifest that all three
     frames unite in one group with the expected Ref-tier / REVIEW_DUPLICATE
-    split and that every frame carries a non-empty phash.
+    split, that every picture carries a non-empty phash, and that the passenger's
+    row shows its number with a star.
     """
     # ── Pre-condition: fixture directories must exist ────────────────────────
     if not _BRIDGE_A.is_dir():
         raise RuntimeError(
             f"passenger-bridge-a fixture directory not found: {_BRIDGE_A}\n"
-            "These are REAL photos and cannot be regenerated.  "
-            "Ensure qa/sandbox/passenger-bridge-a/ is checked out."
+            "Run scripts/make_qa_sandbox.py."
         )
     if not _BRIDGE_B.is_dir():
         raise RuntimeError(
             f"passenger-bridge-b fixture directory not found: {_BRIDGE_B}\n"
-            "These are REAL photos and cannot be regenerated.  "
-            "Ensure qa/sandbox/passenger-bridge-b/ is checked out."
+            "Run scripts/make_qa_sandbox.py."
         )
 
     tmpdir = tempfile.mkdtemp(prefix="qa_s65_")
@@ -259,18 +262,39 @@ def run(*, base_url: str) -> None:
                 )
 
             # ── Assertion E: every item has a non-empty phash ────────────────
-            # A missing phash causes the passenger similarity to render '—'
-            # rather than a real numeric % — which is a regression of the #538
-            # pHash-bridge rendering fix.
+            # Without one a picture cannot be anybody's near-duplicate.
             no_phash = [
                 Path(it["file_path"]).name
                 for it in all_items
                 if not it.get("phash")
             ]
             assert not no_phash, (
-                f"Items {no_phash} have no phash in the manifest — the passenger "
-                f"would render '—' instead of a real similarity %.  "
-                f"Check that exiftool / the scanner computed pHash for these files."
+                f"Items {no_phash} have no phash in the manifest.  "
+                f"Check that the scanner computed pHash for these files."
+            )
+
+            # ── Assertion F: the passenger is shown, with a star ─────────────
+            kinds = {
+                Path(it["file_path"]).name: it["similarity"]["kind"] for it in all_items
+            }
+            passengers = [
+                it for it in ref_items if it["similarity"]["kind"] == "passenger"
+            ]
+            assert len(passengers) == 1 and sorted(kinds.values()) == [
+                "passenger", "percent", "ref",
+            ], f"Expected one Ref, one passenger and one near-duplicate, got {kinds}"
+            passenger = Path(passengers[0]["file_path"]).name
+            percent = passengers[0]["similarity"]["percent"]
+            assert isinstance(percent, int), (
+                f"The passenger {passenger!r} has no number: {percent!r}"
+            )
+            row = page.locator(
+                f'[data-testid^="row-file-"][data-testid$="-{passenger}"]'
+            )
+            shown = row.inner_text(timeout=10_000)
+            assert f"★ {percent}%" in shown, (
+                f"The row of the passenger {passenger!r} does not say "
+                f"'★ {percent}%': {shown!r}"
             )
 
     finally:

@@ -1,0 +1,1 @@
+The scenario s48 no longer fails now and then on a slow machine: it pressed where the title bar of the Set Action window had been a moment before.
