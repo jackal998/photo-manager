@@ -6,470 +6,31 @@
 # code looks strings up.
 #
 # Conventions:
-#   * The "&X" prefix marks an Alt-key mnemonic. Translators may move
-#     it to a different letter (or remove it for languages where Alt
-#     mnemonics aren't used).
 #   * "…" is the proper ellipsis character (U+2026), not three dots.
 #   * Format placeholders use named braces: {n}, {path}. Never {} or
 #     positional {0}.
-#   * HTML inside <b>...</b> is rendered by Qt — keep tags around the
-#     same conceptual phrase when translating.
 
 _meta:
   display_name: English
   locale: en
 
-menu:
-  file:
-    title: "&File"
-    scan_sources: "Scan Sources…"
-    open_manifest: "Open Manifest…"
-    save_manifest: "Save Manifest Decisions…"
-    exit: "Exit"
-  action:
-    title: "&Action"
-    by_regex: "Set Action by Field…"
-    execute: "Execute Action…"
-    # #410: sibling of "execute" that pre-filters the dialog to groups
-    # containing currently-selected file rows in the main tree. Gated
-    # in MainWindow.on_tree_selection_changed — disabled when no rows
-    # are selected so the affordance is discoverable rather than the
-    # in-dialog tree-selection re-narrowing it replaces.
-    execute_selected_only: "Execute Action (only selected)…"
-  list:
-    title: "&List"
-    remove: "Remove from List"
-  log:
-    title: "Lo&g"
-    open_latest: "Open Latest Log"
-    open_latest_delete: "Open Latest Delete Log"
-    open_directory: "Open Log Directory"
-    open_delete_directory: "Open Delete Log Directory"
-  view:
-    title: "&View"
-    language:
-      title: "Language"
-
-main_window:
-  title: "Photo Manager"
-  status_ready: "Ready"
-  empty_state: "No manifest loaded.\n\nFile → Scan Sources… to begin."
-  empty_state_scan_button: "Scan Sources…"
-  empty_state_open_button: "Open Manifest…"
-  status_loaded: "Loaded manifest: {parts}"
-  load_error_title: "Load Manifest Error"
-  discard_pending_title: "Discard pending decisions?"
-  discard_pending_body: |
-    You have {pending} on the loaded manifest.
-
-    Re-scanning will replace the loaded manifest. If the scan output path matches the loaded manifest path, those decisions will be permanently lost on disk; otherwise the previous manifest is preserved on disk but no longer visible in this window.
-
-    Save first via File → Save Manifest Decisions… if you want to keep them.
-
-    Proceed with the re-scan?
-
-# Column headers shown in the main tree view.
-column:
-  similarity: "Similarity"
-  action: "Action"
-  lock: "Lock"
-  file_name: "File Name"
-  folder: "Folder"
-  size_bytes: "Size (Bytes)"
-  group_count: "Group Count"
-  creation_date: "Creation Date"
-  shot_date: "Shot Date"
-  resolution: "Resolution"
-  score: "Score"
-
-# Tree row values — the "Group 5" label and similarity tags shown in
-# the main tree view next to each group / file.
-tree:
-  group_label: "Group {n}"
-  similarity_ref: "Ref"
-  similarity_near_dup: "~dup"
-  # #241 — within a group, only one row carries "Ref"; other Ref-tier
-  # rows (e.g. Live Photo MOV passenger sibling of an HEIC primary,
-  # multi-source duplicates that union-find collapsed into one group)
-  # render this neutral sentinel rather than confusingly repeating "Ref".
-  similarity_passenger: "—"
-  # #536 Direction A — tooltip on a passenger's starred "N*%" cell, naming the
-  # nearest group member (the strongest actual link behind the star).
-  similarity_passenger_tooltip: "{pct}% similar to {name}"
-
-# Decision labels shown in context menus and the action dialog.
-# The stored value is internal ("delete" / "") — only the label is
-# user-facing.
-decision:
-  delete: "delete"
-  keep: "keep"
-  remove_from_list: "remove from list"
-  lock: "lock"
-  unlock: "unlock"
-
-# Friendly row labels for the scan-dialog progress log's action-count
-# summary table (scanner.manifest.print_summary). The raw action
-# strings ("KEEP", "MOVE", "EXACT", "REVIEW_DUPLICATE", "UNDATED")
-# stay internal — they drive sort order and tree rendering — but the
-# user only sees these labels.
+# Labels of the summary at the end of the scan log
+# (scanner.manifest.print_summary). The raw action strings ("KEEP",
+# "EXACT", "REVIEW_DUPLICATE", "UNDATED") stay internal — they drive
+# sort order and tree rendering — but the user only sees these labels.
 manifest_summary:
+  title: "Migration Manifest Summary"
+  indexed: "Indexed in manifest"
+  skipped: "Skipped (unreadable)"
   keep: "kept (no action)"
   exact: "exact duplicates"
   review_duplicate: "near-duplicates (review)"
   undated: "no shot date"
   other: "other"
-
-# ScanDialog and its inner panels.
-scan_dialog:
-  title: "Scan Sources"
-  # #425 — was "no files are moved or deleted"; the verbs implied a
-  # physical operation the read-only scan never performs. Reword to
-  # describe disk state, not actions on files.
-  notice: "Read-only scan — no files on disk are changed."
-  browse_group: "Browse source folders:"
-  path_label: "Path:"
-  path_placeholder: "Paste or type an absolute folder path…"
-  path_not_found: "Folder not found: {path}"
-  add_button: "+ Add"
-  add_selected_button: "+ Add Selected Folder"
-  source_list_header: "Source folders:"
-  remove_all: "Remove All"
-  table_col_path: "Path"
-  table_col_recursive: "Recursive"
-  tooltip_remove: "Remove from list"
-  output_label: "Save manifest to:"
-  output_placeholder: "Output manifest path (.sqlite)"
-  browse_button: "Browse…"
-  save_dialog_title: "Save Manifest As"
-  advanced_settings_label: "Advanced settings"
-  phash_label: "<b>pHash Similarity Threshold</b> (default: 10, range: 2–20)"
-  phash_desc: "How many bits two 64-bit pHashes may differ before grouping. Lower = stricter; 2 is the strictest useful setting."
-  phash_tooltip: "Perceptual hash Hamming distance between two images. A 64-bit pHash means images can differ by at most this many bits before being flagged as near-duplicates. Lower = stricter (fewer groups, less noise); higher = more permissive (catches more slightly-edited pairs). The scale starts at 2, not 1, because photographic pHashes always carry exactly 32 of their 64 bits, so the distance between any two of them is even: an odd value usually matches exactly the same files as the even value below it, and 1 would match nothing at all — it would switch near-duplicate detection off rather than tighten it. 2 is the strictest useful setting."
-  dhash_label: "<b>dHash Confidence Threshold</b> (default: 10, range: 2–20)"
-  dhash_desc: "Second hash that confirms a pHash match. Lower = stricter confirmation; 2 is the strictest useful setting."
-  dhash_tooltip: "A second, independent perceptual hash (gradient / brightness based) that confirms a pHash near-duplicate. When two files' dHashes also differ by at most this many bits the match is flagged high-confidence; otherwise low-confidence. Grouping is unchanged either way — but a low-confidence (pHash-only) near-duplicate is never auto-marked for delete by aggressive auto-select. Lower = stricter confirmation. Like the pHash scale this one starts at 2, not 1: an odd value usually confirms exactly the same pairs as the even value below it, and 1 would confirm nothing. 2 is the strictest useful setting."
-  color_label: "<b>Mean Color Gate</b> (default: 30, range: 0–100)"
-  color_desc: "Reject a pHash match when average colours differ by more than this (L2). 0 = off."
-  color_tooltip: "L2 distance between the average RGB color of two images. Read only when dHash cannot vote on a pHash match: then images whose mean colors differ by more than this value are excluded from grouping. When dHash agrees, colour never splits a pair (a colour grade or an exposure step is the same picture). 0 = disabled; higher = more permissive color gate."
-  auto_select_label: "Auto select after scan"
-  auto_select_desc: "Mark + lock the top-scored file in each group as KEEP. Never deletes on its own."
-  auto_select_tooltip: "When enabled, the highest-scoring file in each duplicate group is marked KEEP and the row is locked (lock badge in the tree) so accidental bulk-regex applies can't overwrite the keeper. Auto-select picks keepers, never deleters — unless you also enable the aggressive option below."
-  auto_select_aggressive_label: "Also mark all other files for delete"
-  auto_select_aggressive_desc: "Also pre-mark every non-keeper for delete — you still confirm at Execute."
-  auto_select_aggressive_tooltip: "Destructive-leaning, opt-in. When enabled together with Auto select, every non-keeper row in a scored group is marked for delete. The Execute Action dialog opens with the full triage pre-populated — one click ships the sweep. You still confirm the actual deletion through the standard execute flow."
-  autotune_read_knee_label: "Auto-tune reader concurrency (experimental)"
-  autotune_read_knee_desc: "Measure each device's best read concurrency at scan start instead of a fixed guess. On by default; never changes results."
-  autotune_read_knee_tooltip: "When enabled, the scan briefly ramps reader threads per device (1→2→4→8) at the start, measures read throughput, and settles on the concurrency where doubling stops paying off — instead of the static guess (NAS 8 / spinning HDD 1 / else CPU-based). The measured knee is cached per physical device and reused on later scans, so the ramp only happens once per device. Spinning HDDs stay at a single reader. On by default; turning it off only affects read speed — it never changes which duplicates are found."
-  log_placeholder: "Scan progress will appear here…"
-  # #424 — stage names shown in the stage label above the log.
-  stage_walk: "Walking sources"
-  stage_hash: "Hashing files"
-  stage_exiftool: "Reading EXIF + scoring signals"
-  stage_classify: "Classifying duplicates"
-  stage_score: "Scoring keepers"
-  stage_write: "Writing manifest"
-  start_button: "Start Scan"
-  close_button: "Close"
-  close_load_button: "Close && Load"
-  log_starting: "Starting scan…"
-  log_error: "\nERROR: {error}"
-  no_sources_title: "No sources"
-  no_sources_body: "Please add at least one source folder."
-  no_output_title: "No output"
-  no_output_body: "Please specify an output path for the manifest."
-  scan_failed_title: "Scan Failed"
-
-# ExecuteActionDialog — final review before destructive ops.
-execute_dialog:
-  title: "Execute Actions — Review"
-  select_button: "Select by Field/Regex…"
-  set_action_menu: "Set Action"
-  execute_button: "Execute"
-  execute_selected_button: "Execute selected"
-  close_button: "Close"
-  summary_decided: "<b>{count}</b> file(s) with decisions: {n_delete} delete. Right-click a file row to change its decision."
-  summary_none: "No decisions set — use 'Set Action' to mark files for deletion."
-  # #502 — type filter combo above the tree. Default "All" shows every
-  # decided row; switching to a specific type narrows the tree, summary,
-  # banner, and Execute scope to rows whose decision matches.
-  filter_label: "Show:"
-  filter_all: "All decisions"
-  filter_delete_only: "Delete only"
-  filter_remove_only: "Remove from list only"
-  warning_complete_groups: "⚠ Group(s) {groups} will have ALL files deleted. Review decisions below before clicking Execute."
-  # #502 — surfaced when the type filter is hiding pending delete-decision
-  # rows. Without this signal, switching the filter to "Remove only" while
-  # delete decisions exist would visually clear the warning state.
-  warning_hidden_destructive: "⚠ {count} pending delete row(s) hidden by the current filter — switch to All or Delete only to see them."
-  confirm_all_title: "All Files Will Be Deleted"
-  confirm_all_body: "Group(s) {groups} will have EVERY file deleted.\n\nFiles will be sent to the Recycle Bin. Continue?"
-  no_match_title: "Set Action — No Match"
-  no_match_body: "No files matched the pattern."
-  invalid_regex_title: "Invalid Regex"
-  set_action_by_regex_menu: "Set Action by Field…"
-  files_not_found_title: "Files Not Found"
-  files_not_found_body: "The following files could not be found and were skipped:\n\n{missing}{suffix}"
-  files_not_found_more: "\n…and {n} more"
-  files_failed_title: "Files Failed to Delete"
-  files_failed_body: "The following files could not be deleted:\n\n{failed}{suffix}"
-  files_failed_more: "\n…and {n} more"
-
-# LockedRowsConfirmDialog — unified confirm when an action would touch
-# locked rows. See photo-manager#182 (supersedes #175's hybrid).
-singleton_prune_confirm:
-  title: "Prune singleton groups?"
-  body: "{count} group(s) now have only one file remaining after the last action. They're no longer duplicate-review items.\n\nRemove these {count} singletons from the review list?"
-  body_mixed: "{count_plain} singleton group(s) now have only one file remaining after the last action. Additionally, {count_actioned} singleton(s) still carry a pending action that was NOT executed.\n\nRemove the {count_plain} plain singletons from the review list?"
-  body_actioned_only: "{count_actioned} singleton(s) still carry a pending action (delete / remove from list) that was NOT executed by the last operation.\n\nRemove these {count_actioned} items from the review list anyway?"
-  checkbox_include_actioned: "Also remove {count} singleton(s) with pending non-executed actions"
-  checkbox_dont_ask: "Remember my choice — don't ask again"
-  btn_remove: "Remove {count}"
-  btn_keep: "Keep all"
-
-locked_confirm:
-  title: "Locked Rows Affected"
-  # Generic shared body/button — kept as the fallback for any caller
-  # that doesn't pass a context-specific override (#417).
-  body: "Action '{action}' would affect {total} row(s); {locked} locked:\n\n{list}\n\nUnlock and apply to all {total}, apply to unlocked only ({unlocked}), or cancel?"
-  body_all_locked: "Action '{action}' would affect {locked} row(s), all locked:\n\n{list}\n\nUnlock and apply to all, or cancel?"
-  # #417 — IMMEDIATE context (pre-execute scan in _on_execute_requested):
-  # "Apply" actually DELETES files now. Wording makes the irreversible
-  # delete-now consequence unmistakable.
-  body_immediate: "You're about to DELETE {total} file(s) now; {locked} are locked:\n\n{list}\n\nUnlock and delete all {total}, delete only the {unlocked} unlocked, or cancel?"
-  body_all_locked_immediate: "You're about to DELETE {locked} file(s) now, all locked:\n\n{list}\n\nUnlock and delete all, or cancel?"
-  btn_unlock_apply_immediate: "Unlock && Delete All"
-  # #417 — DEFERRED context (decision-setting in _set_decision /
-  # _set_decision_by_regex): "Apply" only QUEUES a decision to the
-  # manifest; nothing is deleted until Execute Action runs.
-  body_deferred: "Setting action '{action}' would change {total} row(s); {locked} are locked:\n\n{list}\n\nNothing is deleted yet — this only queues the decision. Unlock and set all {total}, set only the {unlocked} unlocked, or cancel?"
-  body_all_locked_deferred: "Setting action '{action}' would change {locked} row(s), all locked:\n\n{list}\n\nNothing is deleted yet — this only queues the decision. Unlock and set all, or cancel?"
-  btn_unlock_apply_deferred: "Unlock && Set Action"
-  list_truncated_suffix: "  …and {n} more"
-  btn_unlock_apply: "Unlock && Apply to All"
-  btn_unlocked_only: "Apply to Unlocked Only"
-  btn_cancel: "Cancel"
-
-# DeleteRegexConfirmDialog — D3 from #350 (Wave 10). Confirm gate
-# inserted before regex-driven bulk delete only; other actions emit
-# immediately. Cancel is the default focus + Esc target.
-delete_regex_confirm:
-  title: "Confirm bulk-delete decision"
-  body: "This will mark {matched} files for deletion via {pattern_summary}.\n\nFiles will be sent to the Recycle Bin when you run Execute Action — this cannot be easily undone."
-  confirm_button: "Mark {matched} files for deletion"
-  cancel: "Cancel"
-
-# ActionDialog (Set Action by Field).
-action_dialog:
-  title: "Set Action by Field"
-  field_label: "Field:"
-  regex_label: "Regex:"
-  regex_placeholder: "e.g. ^IMG_\\d+\\.HEIC$"
-  # B12 from #348 (Wave 9b-trim): label rewords from the generic
-  # "Set Action:" to make the per-row scope explicit — the chosen
-  # action applies to EVERY matched row, not to one row or the group.
-  # #416: reverts #407's "Set status…" rename — "action" is the
-  # canonical user-facing noun (decision/status are internal).
-  # Three sibling labels (action_dialog.title,
-  # execute_dialog.set_action_menu, context_menu.set_action) always
-  # said "Set Action…"; this realigns the combo label with them.
-  set_action_label: "Set action for each match:"
-  # D10 from #350 (Wave 9a): keyboard mnemonics via "&X" — Alt+X fires the
-  # button. Allocations: A=Apply, R=Recent, S=Switch to Regex,
-  # W=Reset (W)indow size. (#391 dropped C=Close — button removed,
-  # dismissal goes via Esc / title-bar X.) No internal collisions;
-  # main-menu mnemonics are blocked while the dialog is
-  # ApplicationModal so no external risk.
-  apply_button: "&Apply"
-  # E5 from #351 (Wave 8): clears persisted window+splitter geometry so
-  # the dialog reopens at default size. Mode/field/op preferences are
-  # NOT touched — they live under settings.json, not window_state.ini.
-  reset_window_size_button: "Reset &window size"
-  reset_window_size_tooltip: "Reset dialog window size and pane split to defaults (Ctrl+0). Does not affect Mode, Field, or recent patterns."
-  # D3 from #350 (Wave 10): human-readable pattern summary for the
-  # delete-confirm dialog body. Simple mode shows op + text; Regex mode
-  # shows the raw pattern; numeric mode shows the comparison expression.
-  pattern_summary_simple: "{field} {op} '{text}'"
-  pattern_summary_regex: "{field} regex '{pattern}'"
-  pattern_summary_numeric_threshold: "{field} {op} {value}"
-  pattern_summary_numeric_topn: "{order} {n} per group by {field}"
-  preview_label: "Preview"
-  match_counter: "{matched} of {total} match"
-  # B6 from #348 (Wave 5): Top-N mode counter — "{matched} matched"
-  # with the per-group context that Top-N specifically operates on
-  # (≤N per group × number-of-groups). Regex and Threshold modes
-  # keep the simpler ``match_counter`` shape since they apply
-  # across all records, not per-group.
-  match_counter_topn: "{matched} matched (≤{n} per group × {group_count} groups)"
-  match_counter_invalid: "—"
-  # B9 from #348 (Wave 9b-trim): post-Apply flash in the match counter.
-  # Confirms the action emit landed without duplicating the main-window
-  # status bar's "Decision set to ..." emit (#316/#318) — this surfaces
-  # the same news inside the dialog the user is actively looking at.
-  match_counter_applied: "Applied to {matched} rows"
-  invalid_regex: "Invalid regex: {error}"
-  # A4 from #347 (Wave 5): shown when the threshold input is non-empty
-  # but ``_parse_threshold`` can't read it as a number or ISO date.
-  invalid_threshold: "Couldn't parse '{input}' as a value for this field"
-  preview_truncated: "…and {n} more"
-  preview_empty: "No matches"
-  # Phase B/C — Simple / Regex mode toggle and friends. ("Simple"
-  # #396 dropped the Simple/Regex mode toggle and the
-  # "complex pattern" affordance built around hiding state:
-  # mode_label, mode_simple, mode_regex, simple_complex_notice,
-  # and switch_to_regex are gone. Both sections are always visible
-  # and share self.regex as the single source of truth.
-  simple_prefix: "Find rows where it"
-  simple_op_contains: "contains"
-  simple_op_starts_with: "starts with"
-  simple_op_ends_with: "ends with"
-  simple_op_exact: "exactly matches"
-  simple_text_placeholder: "type the text to match…"
-  simple_text_empty_match_hint: "Leave blank with 'exactly matches' to select rows whose value is empty (e.g. no Action set)."
-  # #396 C1 informational-placeholder note: shown above the disabled
-  # Simple inputs when match_fn is None (no live-preview data source).
-  # Italic + muted-color in the dialog; this text is the only signal
-  # explaining why the inputs aren't interactive.
-  simple_disabled_no_match_fn: "Write-through preview unavailable — Simple inputs are read-only on this entry point."
-  cheatsheet_label: "Insert into pattern:"
-  cheatsheet_any: ".* — any text"
-  cheatsheet_digit: "\\d — digit"
-  cheatsheet_word: "\\w — word char"
-  cheatsheet_start: "^ — start"
-  cheatsheet_end: "$ — end"
-  cheatsheet_dot: "\\. — literal dot"
-  cheatsheet_set: "[abc] — any of these chars"
-  # C16 from #349 (Wave 8): dropdown arrow now rendered via QStyle's
-  # standard SP_ArrowDown icon (theme-aware glyph). Keep label text only.
-  recent_button: "&Recent"
-  recent_empty: "(no recent patterns)"
-  recent_clear: "Clear recent patterns"
-  # #209 — numeric-condition panel. Shown when the selected field is
-  # numeric-capable (Size, Group Count, Similarity, Score, Creation
-  # Date, Shot Date) and the dialog was opened with the raw groups
-  # (i.e. from the Execute Action dialog). Replaces the regex/simple
-  # panels in that case.
-  numeric_mode_threshold: "Threshold"
-  numeric_mode_topn: "Top N per group"
-  numeric_threshold_label: "Where the value is"
-  numeric_topn_label: "Pick the"
-  numeric_topn_suffix: "in each group"
-  numeric_order_top: "Top"
-  numeric_order_bottom: "Bottom"
-  numeric_value_placeholder_number: "type a number…"
-  numeric_value_placeholder_date: "type a date (YYYY-MM-DD)…"
-  cmp_op_gt: ">"
-  cmp_op_ge: ">="
-  cmp_op_lt: "<"
-  cmp_op_le: "<="
-  cmp_op_eq: "=="
-  cmp_op_ne: "!="
-
-# Right-click context menu on the main tree.
-context_menu:
-  set_action: "Set Action"
-  open_folder: "Open Folder"
-  set_action_by_regex: "Set Action by Field…"
-  execute_selected_only: "Execute Action (only selected)…"
-  remove_from_list: "Remove from List"
-  lock: "Lock"
-  unlock: "Unlock"
-
-# Strings produced by FileOperationsHandler / DialogHandler.
-file_op:
-  open_manifest_title: "Open Manifest"
-  opening_status: "Opening manifest…"
-  open_error_title: "Open Manifest Error"
-  open_failed_status: "Open manifest failed"
-  save_no_manifest_title: "Save Manifest"
-  save_no_manifest_body: "No manifest open."
-  save_dialog_title: "Save Manifest Decisions"
-  save_error_title: "Save Manifest Error"
-  save_failed_status: "Save manifest failed"
-  remove_title: "Remove from List"
-  remove_no_selection: "No items selected. Please select rows first."
-  remove_error_title: "Remove from List Error"
-  remove_failed_body: "Remove from list failed: {error}"
-  decision_set_status: "Decision set to '{decision}'"
-  decision_set_with_skipped_status: "Decision set to '{decision}' on {set_count}; skipped {skipped} locked"
-  locked_verb: "Locked"
-  unlocked_verb: "Unlocked"
-  noun_row_singular: "row"
-  noun_row_plural: "rows"
-  set_action_no_manifest_title: "Set Action — No Manifest"
-  set_action_no_manifest_body: "No manifest loaded."
-  set_action_no_selection_title: "Set Action — No Selection"
-  set_action_no_selection_body: "No activated files."
-  set_action_no_selection_toast: "No files selected — select rows first."
-  set_action_no_match_title: "Set Action — No Match"
-  set_action_no_match_body: "No files matched the pattern."
-  invalid_regex_title: "Invalid Regex"
-  execute_no_manifest_title: "Execute Action"
-  execute_no_manifest_body: "No manifest loaded."
-  set_action_internal_error_title: "Set Action — Internal Error"
-  set_action_internal_error_body: "Action dialog not available."
-  remove_confirm_title: "Remove from List"
-  remove_confirm_body: "Remove {count} item(s) from the list?\n\nThis only updates the manifest — no files on disk are touched. Removed rows will not appear in the review tree until you re-scan."
-
-# Exit prompt fired when there are unsaved decisions.
-exit:
-  confirm_title: "Unsaved Changes"
-  confirm_body: "You have decisions that haven't been explicitly saved.\n\nDecisions auto-persist to the loaded manifest, so leaving is safe — but you might want to save first if you intend to keep this manifest as a separate file."
-  button_save_leave: "Save && leave"
-  button_leave: "Leave"
-  button_back: "Back"
-  # #468 — defense-in-depth guard when closing the main window while a scan worker is alive.
-  scan_running_title: "Scan in progress"
-  scan_running_body: "A scan is still running.\n\nIf you exit now, the scan will be cancelled and any partial results will be discarded."
-
-# Language switch confirmation — fires before the live window rebuild.
-language:
-  confirm_title: "Switch language?"
-  confirm_body: "Switch language to {language}?\n\nThe window will rebuild — your loaded manifest and decisions stay intact, but any open dialog will close."
-
-# Status-bar verbs and nouns. Singular and plural forms are kept as
-# separate keys so locales without grammatical plurals (e.g. zh_TW)
-# can supply identical values for both.
-status:
-  verb_removed: "Removed"
-  verb_executed: "Executed"
-  verb_saved: "Saved"
-  noun_pair_singular: "pair"
-  noun_pair_plural: "pairs"
-  noun_file_singular: "file"
-  noun_file_plural: "files"
-  noun_group_singular: "group"
-  noun_group_plural: "groups"
-  noun_isolated_file_singular: "isolated file"
-  noun_isolated_file_plural: "isolated files"
-  noun_pending_decision_singular: "pending decision"
-  noun_pending_decision_plural: "pending decisions"
-  noun_decision_singular: "decision"
-  noun_decision_plural: "decisions"
-  noun_action_singular: "action"
-  noun_action_plural: "actions"
-  noun_item_from_list_singular: "item from list"
-  noun_item_from_list_plural: "items from list"
-  manifest_loaded_pairs: "Opened manifest: {pairs} to review ({files})"
-
-# Preview pane text and inline labels.
-preview:
-  header: "Preview"
-  placeholder: "(preview)"
-  loading: "Loading…"
-  failed: "(failed)"
-  video_unavailable: "Video file not found or cannot be played"
-  info_name: "Name"
-  info_folder: "Folder"
-  info_size: "Size"
-  info_size_value: "{bytes} Bytes"
-  info_resolution: "Resolution"
-  info_created: "Created"
-  info_shot: "Shot"
-  info_duration: "Duration"
-  info_duration_unknown: "--:--"
-  click_to_pause: "(Click to pause)"
-  video_not_available: "(Video not available)"
-  rebuilding_cache: "Rebuilding thumbnail cache (version {version}) — this is a one-time operation."
+  groups_title: "Group Summary"
+  groups: "Groups (≥2 similar files)"
+  in_groups: "Files in groups"
+  isolated: "Isolated (no match)"
 
 # Web UI strings — used by the browser-based port only.
 # Dotted-key prefix: web.*
@@ -787,7 +348,6 @@ web:
     match_counter: "{matched} of {total} matched"
     match_counter_topn: "{matched} matched (≤{n} per group × {group_count} groups)"
     match_counter_invalid: "—"
-    match_counter_applied: "Applied to {matched} rows"
     invalid_regex: "Invalid regex: {error}"
     invalid_threshold: "Couldn't parse '{input}' as a value for this field"
     preview_label: "Preview"
@@ -1148,7 +708,7 @@ web:
     # wording (scan_dialog.autotune_read_knee_label) so the same toggle reads
     # the same in both dialogs.
     prune_singletons_label: "Prune singletons"
-    prune_singletons_desc: "Whether singleton groups are pruned after a scan. Config key: ui.prune_singletons"
+    prune_singletons_desc: "Execute or Skip now can leave only one file of a group. This sets whether that file then leaves the list too. The file itself stays on disk. Config key: ui.prune_singletons"
     prune_ask: "Ask each time"
     prune_always: "Always prune"
     prune_never: "Never prune"
@@ -1168,7 +728,7 @@ web:
     video_cannot_be_played: "Video cannot be played"
     preparing_video: "Preparing video…"
     too_large: "File too large for in-browser full-res preview."
-    open_in_default_app: "Open in default app"
+    show_in_explorer: "Show in Explorer"
     zoom_hint: "Ctrl+scroll to zoom · Drag to pan · Esc to close"
   # Shared movable/resizable overlay chrome (#739) — full-res viewer,
   # Execute Action dialog, Set Action dialog.

@@ -120,6 +120,26 @@ class TestPostScan:
             assert started.wait(5)
         assert received == [(service.keep_thumbnail, TwoShotsMemory)]
 
+    @pytest.mark.parametrize(
+        "body, locale",
+        [({"locale": "zh_TW"}, "zh_TW"), ({}, "en")],
+    )
+    def test_the_scan_speaks_the_language_of_the_page(self, client, body, locale):
+        """The page says which language it shows (#945): the settings do not know it while
+        nobody has chosen one."""
+        got = []
+        started = threading.Event()
+
+        def _capture(config, cancel_token, bus, keep_thumbnail=None, shot_answers=None):
+            got.append(config.locale)
+            bus.finished("/fake/out.sqlite")
+            started.set()
+
+        with patch("app.web.routes.scan.run_pipeline", _capture):
+            assert client.post("/api/scan", json=_valid_scan_body(**body)).status_code == 201
+            assert started.wait(5)
+        assert got == [locale]
+
     def test_second_post_while_running_returns_409(self, client):
         """A second POST while first is still running must be rejected with 409."""
         barrier = threading.Barrier(2, timeout=5)

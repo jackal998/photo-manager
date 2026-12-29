@@ -410,6 +410,24 @@ class TestPrintSummary:
         # The 3 undecided rows land in the "other" bucket (3 of 6 total).
         assert "other" in out.lower()
 
+    def test_chinese_labels_line_up(self, capsys):
+        """Real failure mode: a Chinese character takes two columns of the log file, and
+        the numbers stood ragged below each other."""
+        import unicodedata
+
+        print_summary([_row("/a.jpg", "EXACT"), _row("/b.jpg", "")], skipped=1, locale="zh_TW")
+        lines = capsys.readouterr().out.splitlines()
+        columns = [
+            sum(2 if unicodedata.east_asian_width(c) in ("W", "F") else 1 for c in line.split(":")[0])
+            for line in lines if ":" in line
+        ]
+        assert columns == [22, 22] + [28] * 8
+        bars = {
+            sum(2 if unicodedata.east_asian_width(c) in ("W", "F") else 1 for c in line)
+            for line in lines if line.startswith("──")
+        }
+        assert len(bars) == 1
+
     def test_empty_rows_no_crash(self, capsys):
         print_summary([])
         out = capsys.readouterr().out
