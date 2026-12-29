@@ -46,7 +46,7 @@ cost a photo or change a list have a test now.
 ## Measured with made-up files
 
 40,000 files: 906 MB, 10 s to save, 10 s to take over. Not measured on the real library yet.
-136 rounds of random changes (copies, new names, edits, swaps, other settings, overlapping
+258 rounds of random changes (copies, new names, edits, swaps, other settings, overlapping
 sources), each scanned with and without what was kept: every list was the same.
 
 ## Left

@@ -14,6 +14,7 @@ from contextlib import closing
 import os
 from pathlib import Path
 import threading
+import time
 from typing import NamedTuple
 
 from loguru import logger
@@ -32,6 +33,8 @@ STAYING_FILE_GONE = "staying_file_gone"
 # A server hands out several files at once in the time of one or two.
 _READERS = 4
 _AHEAD = 8
+# The files of a burst that stay are looked at for each one that goes.
+_LOOK_AGAIN_S = 2
 
 _ROWS_SQL = """
 SELECT source_path, source_hash, group_id, COALESCE(look_alike_group_id, content_group_id, group_id),
@@ -49,17 +52,18 @@ class ReadAgain:
     """For the files ``order``, which are to go in that order.
 
     ``stays`` names for a file the one that stays in its place, and why. None: the list says
-    it. For a file of which the list does not know, it is the one of its group with the same
-    bytes, or else the best that stays, if one does."""
+    it. For a file of which the list does not know, it is one of its group with the same
+    bytes, or else all that look like it, or else the best of the group."""
 
     def __init__(
         self, list_path: str, order: Sequence[str], stays: Mapping[str, tuple[str, str]] | None = None
     ) -> None:
         self._turn = {path: at for at, path in enumerate(order)}
         self._hashes: dict[str, str] = {}
-        self._stays: dict[str, str] = {}
+        self._stays: dict[str, tuple[str, ...]] = {}
         self._reads: dict[str, Future[_Found]] = {}
         self._coming: list[tuple[int, str]] = []
+        self._looked: dict[str, float] = {}
         self._stop = threading.Event()
         self._pool: ThreadPoolExecutor | None = None
         with closing(open_to_read(list_path)) as conn:
@@ -69,24 +73,29 @@ class ReadAgain:
             rows = {path: row for path, *row in conn.execute(_ROWS_SQL)}
         self._hashes = {path: rows[path][0] for path in unread if path in rows}
         named = staying_of(list_path, order) if stays is None else {path: kept for path, (kept, _) in stays.items()}
-        self._stays = _best_that_stays(order, rows) | named
-        self._coming = [(at, one) for at, path in enumerate(order) for one in self._both(path) if one in self._hashes]
+        self._stays = _that_stay(order, rows, named)
+        coming: dict[str, int] = {}  # each once: a burst has many files that stay for many
+        for at, path in enumerate(order):
+            for one, _ in self._all(path):
+                if one in self._hashes:
+                    coming.setdefault(one, at)
+        self._coming = [(at, one) for one, at in coming.items()]
 
     @property
     def staying(self) -> set[str]:
-        """The files that stay and have to be read."""
-        return {kept for kept in self._stays.values() if kept in self._hashes}
+        """The files that stay and are looked at."""
+        return {kept for path, those in self._stays.items() if self.is_read(path) for kept in those}
 
     def is_read(self, path: str) -> bool:
         """Whether a file is read before ``path`` goes, which can take minutes."""
-        return any(one in self._hashes for one in self._both(path))
+        return any(one in self._hashes for one, _ in self._all(path))
 
     def reason_to_stay(self, path: str, can_look_at: Callable[[str], bool] = lambda path: True) -> str | None:
-        """None: ``path``, and the file that stays, are what the list says."""
+        """None: ``path``, and what stays for it, are what the list says."""
         if not self.is_read(path):
             return None
         self._read_ahead(path, can_look_at)
-        for one, reason in zip(self._both(path), (FILE_CHANGED, STAYING_FILE_GONE), strict=False):
+        for one, reason in self._all(path):
             if one not in self._hashes:
                 continue
             if not can_look_at(one):
@@ -101,7 +110,9 @@ class ReadAgain:
                 forget(one)  # or the next scan says the same again
                 return reason
         # The other one was read meanwhile, and the one that stays perhaps long ago.
-        for one, reason in zip(self._both(path), (FILE_CHANGED, STAYING_FILE_GONE), strict=False):
+        for one, reason in self._all(path):
+            if one != path and time.monotonic() - self._looked.get(one, -_LOOK_AGAIN_S) < _LOOK_AGAIN_S:
+                continue
             if not can_look_at(one):
                 return AWAY
             try:
@@ -112,6 +123,7 @@ class ReadAgain:
             if one in self._hashes and seen != self._reads[one].result().seen:
                 logger.warning("Changed while it was read: {}", one)
                 return reason
+            self._looked[one] = time.monotonic()
         return None
 
     def close(self) -> None:
@@ -126,9 +138,9 @@ class ReadAgain:
     def __exit__(self, *_: object) -> None:
         self.close()
 
-    def _both(self, path: str) -> tuple[str, ...]:
-        kept = self._stays.get(path)
-        return (path,) if kept is None else (path, kept)
+    def _all(self, path: str) -> list[tuple[str, str]]:
+        """``path`` and those that stay for it, with the reason when one is not good."""
+        return [(path, FILE_CHANGED), *((kept, STAYING_FILE_GONE) for kept in self._stays.get(path, ()))]
 
     def _read_ahead(self, path: str, can_look_at: Callable[[str], bool]) -> None:
         start = bisect_left(self._coming, (self._turn[path], ""))
@@ -154,18 +166,27 @@ def _seen(path: str) -> tuple[int, int, int]:
     return found.st_size, found.st_mtime_ns, found.st_ino
 
 
-def _best_that_stays(order: Iterable[str], rows: Mapping[str, Sequence]) -> dict[str, str]:
+def _that_stay(
+    order: Iterable[str], rows: Mapping[str, Sequence], named: Mapping[str, str]
+) -> dict[str, tuple[str, ...]]:
+    """For each file of ``order`` those that have to be good when it goes."""
     going = set(order)
     groups: dict[str, list[str]] = {}
     for path, (_, group, _, _, outcome, decision) in rows.items():
         if group is not None and path not in going and not outcome and decision != "delete":
             groups.setdefault(group, []).append(path)
 
-    def fit(path: str, kept: str) -> tuple:
-        has_same_bytes = bool(rows[path][0]) and rows[kept][0] == rows[path][0]
-        return has_same_bytes, rows[kept][2] == rows[path][2], rows[kept][3], kept
+    def of(path: str) -> tuple[str, ...]:
+        if path in named:
+            return (named[path],)
+        if path not in rows or rows[path][1] not in groups:
+            return ()
+        sha256, group, look_alike, *_ = rows[path]
+        staying = groups[group]
+        if same_bytes := [one for one in staying if sha256 and rows[one][0] == sha256]:
+            return (min(same_bytes),)
+        # Any of them can be the one with the same picture; the best need not be.
+        alike = tuple(sorted(one for one in staying if rows[one][2] == look_alike))
+        return alike or (max(staying, key=lambda one: (rows[one][3], one)),)
 
-    return {
-        path: max(groups[rows[path][1]], key=lambda kept, path=path: fit(path, kept))
-        for path in going if path in rows and rows[path][1] in groups
-    }
+    return {path: kept for path in going if (kept := of(path))}

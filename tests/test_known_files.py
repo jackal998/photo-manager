@@ -319,6 +319,13 @@ def test_a_value_that_the_disk_changed_is_not_believed(library, app_data, sql):
     assert _scan(library)[0] == full
 
 
+def test_a_number_is_only_for_a_file_with_a_picture(library):
+    """It is remembered by the bytes, and a photo can lie elsewhere with the name of a video."""
+    shutil.copy(library / "one again.jpg", library / "one again.mov")
+    _scan(library)
+    assert _scan(library)[0] == _scan(library, memory=False)[0]
+
+
 def _garbage(path: Path) -> None:
     path.write_bytes(b"no database" * 5000)
 

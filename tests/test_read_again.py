@@ -44,10 +44,11 @@ def nas(monkeypatch) -> None:
     monkeypatch.setattr(hasher, "_SETTLED_NS", 0)
 
 
-def _scan(folder: Path) -> str:
+def _scan(folder: Path, *, auto_select: bool = True) -> str:
     out = folder.parent / "list.sqlite"
     run_pipeline(
-        ScanConfig(sources={"src": folder}, output_path=out, auto_select_enabled=True, auto_select_aggressive_delete=True),
+        ScanConfig(sources={"src": folder}, output_path=out, auto_select_enabled=auto_select,
+                   auto_select_aggressive_delete=auto_select),
         _CancelToken(), _SpyBus(), known_files=ReadFiles("this version"),
     )
     return str(out)
@@ -130,11 +131,12 @@ def _zeros(path: Path) -> None:
     path.write_bytes(b"\0" * path.stat().st_size)
 
 
-@pytest.mark.parametrize("delete, by_hand, has_a_comment", [
-    (_clear, False, False), (_execute, False, False), (_execute, False, True), (_execute, True, False),
+@pytest.mark.parametrize("delete, marked_by, has_a_comment", [
+    (_clear, "scan", False), (_execute, "scan", False), (_execute, "scan", True),
+    (_execute, "user", False), (_execute, "user", True), (_execute, "user, without auto-select", True),
 ])
 def test_a_better_shot_in_the_group_does_not_stand_in_for_the_copy_that_stays(
-    library, delete, by_hand, has_a_comment
+    library, delete, marked_by, has_a_comment
 ):
     """The scan marks one of two equal files. The other is damaged, and a third photo of the
     group is better than both: with only that one read, the last good copy went."""
@@ -148,14 +150,31 @@ def test_a_better_shot_in_the_group_does_not_stand_in_for_the_copy_that_stays(
     _scan(library)
     out = _scan(library)  # which has read none of them
     copy, original = _copy_and_original(out)
-    if by_hand:  # then the list does not say which one is the copy
+    if marked_by != "scan":  # then the list does not say which one is the copy
         copy, original = original, copy
+        if marked_by != "user":
+            out = _scan(library, auto_select=False)
         set_decisions(out, {str(copy): "delete", str(original): ""})
     assert len({group for path, group in _groups(out) if Path(path) in (copy, original, library / "better.jpg")}) == 1
     _with_its_old_date(original, _zeros)
 
     assert delete(out, library, copy) == "staying_file_gone"
     assert copy.exists()
+
+
+@pytest.mark.parametrize("quality", [None, 97], ids=["the same bytes", "looks alike"])
+def test_an_old_file_goes_when_the_one_that_stays_is_new(library, quality):
+    """Only one of the two is read, and Execute has to know the drive of both."""
+    old, new = library / "two.jpg", library / "two new.jpg"
+    if quality is None:
+        (library / "two again.jpg").unlink()
+        shutil.copy2(old, new)
+    else:
+        _photo(new, 2, second=40, quality=quality)
+    out = _scan(library)
+    set_decisions(out, {str(old): "delete", str(new): ""})
+    assert _execute(out, library, old) is None
+    assert new.exists() and not old.exists()
 
 
 def test_of_three_that_look_alike_the_best_has_to_be_good(library):

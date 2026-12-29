@@ -26,7 +26,8 @@ from scanner.look_alikes import look_alike_groups_of_scan
 from scanner.similarity import Signature, percent, similarity
 
 
-_READERS = 8
+# Each can hold a RAW of 100 MB.
+_READERS = 4
 
 # The bytes of the Ref and of the other picture, each as its SHA-256.
 Pair = tuple[str, str]
@@ -192,12 +193,16 @@ def _numbers(
         if row is ref.row or row.source_hash == ref.row.source_hash:
             numbers.append(percent(1.0, identical=True))
             continue
+        hashed = hashed_by_path.get(row.source_path)
+        if hashed is None or hashed.thumb is None:  # the same bytes can lie elsewhere as a photo
+            numbers.append(None)
+            continue
         pair = (ref.row.source_hash, row.source_hash)
         number = asked.get(pair, earlier.get(pair))
         if number is None:
             if not is_read:
                 kept = next((other for other in refs if other is not None and other.row is row), None)
-                own = _signature(hashed_by_path.get(row.source_path)) if kept is None else kept.signature
+                own = _signature(hashed) if kept is None else kept.signature
                 is_read = True
             if own is not None and ref.signature is not None:
                 number = percent(similarity(ref.signature, own), identical=False)
