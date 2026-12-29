@@ -60,7 +60,18 @@ pictures above), and a copy without a date or a camera changed a long burst. It 
 proven copy in a burst can get its delete mark when the burst is split by this rule; the picture
 itself stays, so this is right. It does not happen in the library.
 
+A second review, with 14,500 made-up libraries, found no new delete mark with the default rules,
+and three faults that are now fixed and pinned: a copy with a rewritten date split a series (25 of
+25 drawn ones), one more shot minutes later split a burst (7 of 75), and with "similar photos may
+be marked" on, frames of a split burst could be marked. The table above is from before these fixes.
+
 ## Still open
+
+- Shots of one minute that are no burst (more than 2 s apart, or no camera in the files) can
+  still part when one more shot follows minutes later: 2 of 68 drawn series.
+- One look-alike without a date, or one PNG, still joins groups that this rule keeps apart.
+- Some true pairs shot minutes apart are split now: a page turned by 3 degrees, a copy with black
+  bars, a picture far too bright. This costs cleaning, never a file.
 
 - Slides with little on them agree in too many cells. Three groups of one lecture still hold
   two or three different slides. A stricter limit would split right groups.
