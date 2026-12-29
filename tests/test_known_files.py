@@ -183,8 +183,10 @@ def test_a_file_that_changed_right_before_it_was_read_is_read_again(library, rea
 
 
 def test_the_user_can_have_every_file_read(library, read):
-    _scan(library)
+    _scan(library, read_every_file=True)  # the very first one, and it is remembered
     read.clear()
+    _scan(library)
+    assert "one.jpg" not in read
     _scan(library, read_every_file=True)
     assert "one.jpg" in read
 

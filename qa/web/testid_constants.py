@@ -498,6 +498,10 @@ SCAN_AUTOTUNE = "scan-autotune"
 """'Auto-tune reader concurrency' checkbox (Advanced settings) — default ON
 (opt-out, #551 Phase 4); never changes grouping."""
 
+SCAN_READ_EVERY_FILE = "scan-read-every-file"
+"""'Read every file again' checkbox (Advanced settings) — off each time the
+window opens; without it an unchanged file is not read again."""
+
 SCAN_CLOUD_ANALYSIS_OPT_IN = "scan-cloud-analysis-opt-in"
 """'Allow cloud analysis of thumbnails' checkbox (Advanced settings) — default
 OFF; persisted as scan.cloud_analysis_opt_in. Setting only: no feature reads it yet."""

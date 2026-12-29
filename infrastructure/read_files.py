@@ -86,6 +86,7 @@ class ReadFiles:
     def keep(self, files: Iterable[ReadFile]) -> bool:
         """False when nothing more can be saved, so that nobody tries again."""
         try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
             if shutil.disk_usage(self._path.parent).free < _ROOM_LEFT:
                 logger.warning("The disk is too full to save for the next scan what this one reads")
                 return False
