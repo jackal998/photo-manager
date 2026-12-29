@@ -307,7 +307,7 @@ code decides it, and which test or scenario pins it.
 - **Pins:** `tests/test_auto_select.py::TestReducedCopyCandidates::test_not_worth_a_look`, `tests/test_small_copy.py::TestAnotherPictureStays::test_one_changed_digit`, `tests/test_small_copy.py::TestCannotTell::test_a_screenshot_or_a_scan_is_not_judged`, `tests/test_scan_runner.py::TestAutoSelectPipeline::test_a_smaller_undated_copy_is_named_and_stays`, `qa/web/scenarios/s57_scan_auto_select_aggressive.py`
 - **Status:** pinned
 
-### R-SCAN-24 — The scan enters junctions and mounted volumes, and never goes round
+### R-SCAN-25 — The scan enters junctions and mounted volumes, and never goes round
 
 - **Rule:** A junction or a mounted volume below a source is entered, so no photo that only it leads to is missing. It is not entered when it leads to a folder that holds it, in the source or above it (where Windows tells the real folder, a junction above the source does not widen the scan), or when the walk of this source was in that folder through another one; a way below a recycle bin or system folder, or one that nobody may open, does not count. When Windows cannot tell where it leads, the folder itself is recognised and entered once. Ordinary folders come first, so within a source the row of a file carries its real name.
 - **Owning code:** `scanner/walker.py::_iter_tree`, `scanner/walker.py::_is_new_place`, `scanner/walker.py::_is_junction`
