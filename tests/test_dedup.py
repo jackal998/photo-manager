@@ -1314,7 +1314,7 @@ class TestDimensionGate:
 
 import random as _random
 
-from scanner.dedup import _near_dup_neighbors
+from scanner.hash_search import _near_dup_neighbors, near_pairs
 
 
 def _popcount(x: int) -> int:
@@ -1340,6 +1340,26 @@ def _clustered(rng, clusters: int, per_cluster: int, max_flips: int) -> list[int
                 v ^= 1 << rng.randint(0, 63)
             out.append(v)
     return out
+
+
+def test_near_pairs_are_those_of_a_loop_over_all_pairs():
+    """Catches: a pair lost, out of order, or with the vote of another picture; a picture
+    without a dHash taken for one that agrees or disagrees."""
+    rng = _random.Random(7)
+    hashes = _clustered(rng, 25, 12, 7)
+    others = [None if rng.random() < 0.2 else h ^ rng.getrandbits(5) for h in hashes]
+    others = [other and other ^ (0xFFFF if rng.random() < 0.3 else 0) for other in others]
+
+    def vote(i: int, j: int) -> bool | None:
+        return None if None in (others[i], others[j]) else _popcount(others[i] ^ others[j]) <= 6
+
+    expected = {
+        i: [(j, apart, vote(i, j)) for j in range(i + 1, len(hashes)) if 0 < (apart := _popcount(hashes[i] ^ hashes[j])) <= 9]
+        for i in range(len(hashes))
+    }
+    found = list(near_pairs(hashes, others, 9, 6))
+    assert found == [(i, pairs) for i, pairs in expected.items() if pairs]
+    assert {agrees for _, pairs in found for _, _, agrees in pairs} == {True, False, None}
 
 
 class TestNearDupNeighbors:
