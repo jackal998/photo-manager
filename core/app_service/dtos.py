@@ -94,6 +94,10 @@ class ScanConfig:
     # Pre-cached per-device knees {device_key: {"knee": int, "recipe": str}}.
     autotune_knees: dict = field(default_factory=dict)
 
+    # The language of the summary in the log. It belongs to this scan: a language that is
+    # chosen later, or in another window, changes nothing in it.
+    locale: str = "en"
+
     def __post_init__(self) -> None:
         # Clamp exif_workers at the dataclass boundary so every caller —
         # ScanWorker, web API, test — gets the same safety guarantee.

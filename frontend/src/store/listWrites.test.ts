@@ -398,9 +398,22 @@ describe("Execute", () => {
           body
         ) {
           const said = usual.call(this, route, body) as object;
-          return route === "/api/execute" ? { ...said, groups: [] } : said;
+          return route === "/api/execute" ? { ...said, groups: null } : said;
         });
       }
+
+      it("the page keeps its list without the files that went, and says so", async () => {
+        serve({ [LIST]: [...group("1"), ...group("2")] });
+        await open();
+        void store().setDecisions(["/dup1"], "delete");
+        await answerAll();
+        answerWithoutList();
+        void store().executeDecisions();
+        await answerAll();
+        expect(shown()).toBe("1: best1 other1\n2: best2 dup2 other2");
+        expect(store().execute.executeResult?.success_paths).toEqual(["/dup1"]);
+        expect(store().execute.executeError).toBe("409 Conflict: list_not_read");
+      });
 
       it("its message goes when the next press finds all as wanted", async () => {
         serve({ [LIST]: [...group("1", { other: { suggestion: "delete" } }), ...group("2")] });
@@ -434,6 +447,26 @@ describe("Execute", () => {
         expect(store().manifest.error).toBeNull();
       });
     });
+  });
+});
+
+describe("Skip now", () => {
+  it("does not empty the page when the server could not read the list again", async () => {
+    await open();
+    const { answer: usual } = SavedList.prototype;
+    vi.spyOn(SavedList.prototype, "answer").mockImplementation(function (this: SavedList, route, body) {
+      const said = usual.call(this, route, body) as object;
+      return route === "/api/remove" ? { ...said, groups: null } : said;
+    });
+    const before = shown();
+    void store().removeFromList(["/dup1"]);
+    await settle();
+    await answer();
+    await step("refused"); // the read after it
+    expect(store().manifest.error).toContain("list_not_loaded");
+    expect(shown()).toBe(before);
+    await answerAll(); // it is read once more
+    expect(shown()).toBe(read(saved().view()));
   });
 });
 

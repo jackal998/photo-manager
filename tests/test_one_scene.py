@@ -145,7 +145,7 @@ def test_the_best_fit_is_joined_first():
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(one_scene, "fit", lambda a, b: fits[frozenset((a, b))])
         own = {name: name for name in "abc"}
-        held = one_scene.links_that_hold([("a", "b"), ("b", "c")], own, own, [], lambda path: path)
+        held = one_scene.links_that_hold([("a", "b"), ("b", "c")], own, own, [], lambda path: path, {})
     assert ("b", "c") in held
     assert ("a", "b") not in held
 
@@ -199,15 +199,15 @@ def test_a_long_burst_does_not_compare_every_shot_with_every_other(monkeypatch):
     monkeypatch.setattr(one_scene, "fit", lambda a, b: asked.append(1) or 2.0)
     paths = [f"{n:03}" for n in range(300)]
     links, own = list(pairwise(paths)), {path: path for path in paths}
-    held = one_scene.links_that_hold(links, own, own, links, lambda path: path)
+    held = one_scene.links_that_hold(links, own, own, links, lambda path: path, {})
     assert set(links) <= set(held)
     assert len(asked) < 300 * 299 / 2 / 4
 
 
 def test_the_question_can_be_stopped():
     links, own = [("a", "b")], {"a": "a", "b": "b"}
-    assert one_scene.links_that_hold(links, own, own, links, lambda _: None)
-    assert not one_scene.links_that_hold(links, own, own, links, lambda _: None, lambda: True)
+    assert one_scene.links_that_hold(links, own, own, links, lambda _: None, {})
+    assert not one_scene.links_that_hold(links, own, own, links, lambda _: None, {}, lambda: True)
 
 
 @pytest.mark.parametrize("between", [pytest.param(None, id="damaged"), pytest.param(_picture(PARK, 0), id="somebody-walks-past")])

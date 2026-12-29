@@ -218,6 +218,14 @@ def test_facts_that_do_not_fit_are_refused(scanned, tmp_path, capfd, damage):
     assert not (tmp_path / "again.sqlite").exists()
 
 
+def test_the_language_of_the_log_asks_for_no_new_export():
+    """Real failure mode: facts take hours to make, and every file made before was refused
+    for a setting that only words the log."""
+    settings = tool._shape()["settings"]
+    assert "locale" not in settings
+    assert "threshold" in settings
+
+
 def test_nothing_is_overwritten(scanned, tmp_path):
     mine = tmp_path / "my list.sqlite"
     shutil.copy(scanned / "scan.sqlite", mine)

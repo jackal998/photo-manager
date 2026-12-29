@@ -25,6 +25,7 @@ vi.mock("@/api/client", async (original) => ({ ...(await original<object>()), ..
 const { followSearch, useSimple } = await import("./simple");
 const { useBeforeUnloadGuard } = await import("@/hooks/useBeforeUnloadGuard");
 const { useAppStore } = await import("./useAppStore");
+const { useI18nStore } = await import("@/i18n/useI18nStore");
 
 const simpleAtFirst = useSimple.getState();
 const appAtFirst = useAppStore.getState();
@@ -106,6 +107,15 @@ describe("the search", () => {
     // Catches: a rule switched off in the full window changed what this page calls a copy.
     expect(request.auto_select_confirm_below).toBe("high");
     expect(request.auto_select_rules).toEqual({});
+  });
+
+  it("asks for the scan log in the language of the page, also after a change (#945)", async () => {
+    useI18nStore.setState({ locale: "zh_TW" });
+    await state().startSearch(["D:\\"]);
+    useI18nStore.setState({ locale: "en" });
+    await state().startSearch(["D:\\"]);
+    const asked = api.startScan.mock.calls.slice(-2).map(([request]) => request.locale);
+    expect(asked).toEqual(["zh_TW", "en"]);
   });
 
   it("opens the new result", async () => {
@@ -423,6 +433,23 @@ describe("clearing", () => {
     api.getClearing.mockResolvedValue(ended({ error: "no_room" }));
     await state().clear(yes(2));
     expect(state()).toMatchObject({ step: "found", note: { key: "run_no_room" } });
+  });
+
+  it("shows what went when an error stopped it, and the error", async () => {
+    api.getClearing.mockResolvedValue(ended({ error: "disk I/O error" }));
+    found = overview([pair("a.jpg")], { last: { ...LAST, interrupted: true } });
+    await state().clear(yes(2));
+    expect(state()).toMatchObject({
+      step: "done",
+      note: { key: "start_failed", params: { error: "disk I/O error" } },
+    });
+  });
+
+  it("does not show the clearing before this one when an error came before the first file", async () => {
+    api.getClearing.mockResolvedValue(ended({ done: 0, error: "disk I/O error" }));
+    found = overview([pair("a.jpg")], { last: { ...LAST, interrupted: true } });
+    await state().clear(yes(2));
+    expect(state()).toMatchObject({ step: "found", note: { key: "run_failed" } });
   });
 
   it("says so when it could not start", async () => {

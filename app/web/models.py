@@ -120,25 +120,31 @@ class ExecuteResult(BaseModel):
     ignored: list[str]
     missing: list[str]
     log_path: str | None = None
-    groups: list[Any]
+    # None: the list could not be read again.
+    groups: list[Any] | None
     # Paths where the file was deleted from disk but the DB outcome write
     # failed.  The deletion succeeded (file is gone); the manifest row was
     # not updated.  These paths also appear in success_paths.
     db_write_failed: list[str] = []
+    # Of success_paths too: gone, although the delete reported an error.
+    gone_with_error: list[str] = []
+    # The deletes ended early because of an error.
+    stopped: bool = False
 
 
 class RemoveResult(BaseModel):
     """Response for POST /api/remove."""
 
     removed: int
-    groups: list[Any]
+    # None: the list could not be read again.
+    groups: list[Any] | None
 
 
 class RestoreResult(BaseModel):
     """Response for POST /api/restore."""
 
     restored: int
-    groups: list[Any]
+    groups: list[Any] | None
 
 
 class PruneResult(BaseModel):
@@ -146,7 +152,7 @@ class PruneResult(BaseModel):
 
     pruned: list[str]
     locked_skipped: list[str]
-    groups: list[Any]
+    groups: list[Any] | None
 
 
 class PruneCandidatesRequest(BaseModel):
@@ -382,6 +388,8 @@ class WebScanRequest(BaseModel):
     burst_grouping: Literal["camera_run", "content"] | None = None
     autotune_read_knee: bool = False
     autotune_knees: dict = {}
+    # The language the page shows. The settings do not know it while nobody has chosen one.
+    locale: str = "en"
 
     def resolved_with(self, settings) -> "WebScanRequest":
         """Return a NEW WebScanRequest with calibration fields read back from settings.
@@ -481,6 +489,7 @@ class WebScanRequest(BaseModel):
             burst_grouping=self.burst_grouping or DEFAULT_BURST_GROUPING,
             autotune_read_knee=self.autotune_read_knee,
             autotune_knees=dict(self.autotune_knees),
+            locale=self.locale,
         )
 
 
