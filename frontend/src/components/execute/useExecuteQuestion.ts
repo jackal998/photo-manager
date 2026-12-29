@@ -4,6 +4,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { useTicks } from "@/components/simple/useTicks";
 import { agreed as agreedTo, isOnlyBin, isShort } from "@/lib/simple/question";
 import { lookBeforeExecute, type ExecuteQuestion } from "@/store/executeQuestion";
 import { textOf } from "@/store/listOnScreen";
@@ -18,21 +19,20 @@ interface Asked {
   found: ExecuteQuestion | null;
 }
 
-const NONE: ReadonlySet<string> = new Set();
-
 export function useExecuteQuestion() {
   const isDialogOpen = useAppStore((s) => s.execute.executeOpen);
   const executeDecisions = useAppStore((s) => s.executeDecisions);
   const [asked, setAsked] = useState<Asked | null>(null);
-  const [ticked, setTicked] = useState(NONE);
+  const question = asked?.found?.question ?? null;
+  const { ticked, onTick, forget } = useTicks(question);
   // A look that comes back after another press, or after Cancel, is about nothing any more.
   const turn = useRef(0);
 
   const cancel = useCallback(() => {
     turn.current += 1;
     setAsked(null);
-    setTicked(NONE);
-  }, []);
+    forget();
+  }, [forget]);
   useEffect(() => {
     if (!isDialogOpen) cancel();
   }, [isDialogOpen, cancel]);
@@ -42,7 +42,7 @@ export function useExecuteQuestion() {
       const now = (turn.current += 1);
       const scope = scopePaths === undefined ? {} : { scopePaths };
       useAppStore.setState((s) => ({ execute: { ...s.execute, executeError: null } }));
-      setTicked(NONE);
+      forget();
       setAsked({ ...scope, groupIds, found: null });
       try {
         const found = await lookBeforeExecute(scopePaths);
@@ -60,11 +60,10 @@ export function useExecuteQuestion() {
         useAppStore.setState((s) => ({ execute: { ...s.execute, executeError: textOf(error) } }));
       }
     },
-    [executeDecisions]
+    [executeDecisions, forget]
   );
 
   // Back from the window of the Recycle Bin: there may be room now.
-  const question = asked?.found?.question ?? null;
   const isWaiting = question !== null && isShort(question);
   useEffect(() => {
     if (asked === null || !isWaiting) return undefined;
@@ -99,6 +98,6 @@ export function useExecuteQuestion() {
     isOpen: asked !== null && (asked.groupIds.length > 0 || asked.found !== null),
     groupIds: asked?.groupIds ?? [],
     scopePaths: asked?.scopePaths ?? null,
-    places: { question, ticked, onTick: setTicked },
+    places: { question, ticked, onTick },
   };
 }

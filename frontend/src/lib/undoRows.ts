@@ -39,8 +39,10 @@ export type MadeOf = "gone" | { decision?: DecisionValue; locked: boolean };
 export interface FileChange {
   before: RowState;
   after: MadeOf;
-  /** The clip of a skipped photo: its group left the list when nothing else was in it.
-   *  The clip itself is still in the review then, and holds what the action made of it. */
+  /** The list need not have it although it is still in the review, and then it holds what
+   *  the action made of it: the clip of a skipped photo, whose group left the list when
+   *  nothing else was in it; and a file that is alone in this way of grouping
+   *  (store/filesAlone.ts). */
   mayBeHidden?: boolean;
 }
 

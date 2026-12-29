@@ -10,9 +10,11 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 import re
+import sqlite3
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from loguru import logger
 from pydantic import BaseModel
 
@@ -22,6 +24,11 @@ from core.app_service import cleaning
 from infrastructure import deleted_places, user_places
 
 router = APIRouter()
+
+_PASSES = {
+    sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED, sqlite3.SQLITE_PROTOCOL, sqlite3.SQLITE_CANTOPEN,
+    sqlite3.SQLITE_IOERR, sqlite3.SQLITE_FULL, sqlite3.SQLITE_READONLY, sqlite3.SQLITE_NOMEM,
+}
 
 
 class KeepRequest(BaseModel):
@@ -39,6 +46,8 @@ class ClearRequest(BaseModel):
     files: int
     # The drives without a bin that the user ticked.
     for_good: list[str] = []
+    # Those that did not answer when the user was asked: only to say why their files stay.
+    away: list[str] = []
 
 
 @router.get("/api/cleaning/places")
@@ -52,22 +61,34 @@ def get_places() -> dict[str, Any]:
 
 
 @router.get("/api/cleaning")
-def get_overview(request: Request, list_path: str = "") -> dict[str, Any]:
-    """What can be cleared in this list, by default the app's own.
+def get_overview(request: Request, list_path: str = "", part: cleaning.Part = "question") -> JSONResponse:
+    """What can be cleared in this list, by default the app's own; ``part`` says how much of it.
 
-    ``{"found": null}`` when there is no such list, or its scan did not look for copies."""
+    ``{"found": null}`` when there is no such list, or its scan did not look for copies. A list
+    of an older version of the app has ``is_older``, and nothing to clear. 503 when the list
+    cannot be read now, 422 when it is damaged, or no list."""
     path = list_path or cleaning.own_list()
     if not Path(path).is_file():
-        return {"found": None}
+        return JSONResponse({"found": None})
     try:
-        found = cleaning.overview(path)
-    except Exception as error:  # noqa: BLE001  (a file that is no list, or a damaged one)
+        found = cleaning.overview(path, part)
+        if found is None:
+            return JSONResponse({"found": cleaning.older_list(path)})
+    except Exception as error:
         logger.warning("The list cannot be read: {}", error)
-        return {"found": None}
-    if found is not None:
-        _merge_roots(request, found.pop("folders"))
-        request.app.state.opened_lists.add(list_key(path))
-    return {"found": found}
+        if _may_pass(error):
+            raise HTTPException(status_code=503, detail={"code": "list_unreadable"}) from error
+        raise HTTPException(status_code=422, detail={"code": "list_damaged"}) from error
+    _merge_roots(request, found.pop("folders"))
+    request.app.state.opened_lists.add(list_key(path))
+    # Not the dictionary: FastAPI would look at each value of it, which takes longer than all else.
+    return JSONResponse({"found": found})
+
+
+def _may_pass(error: Exception) -> bool:
+    """Whether to try again is of use: the list is in use, or its disk does not answer."""
+    code = getattr(error, "sqlite_errorcode", sqlite3.SQLITE_ERROR) & 0xFF  # without its details
+    return isinstance(error, OSError) or code in _PASSES
 
 
 @router.get("/api/cleaning/room")
@@ -106,7 +127,7 @@ async def post_clear(body: ClearRequest, request: Request) -> dict[str, Any]:
         try:
             await loop.run_in_executor(
                 None, cleaning.clear, body.list_path, [str(root) for root in state.allowed_roots],
-                progress, body.paths, body.for_good,
+                progress, body.paths, body.for_good, body.away,
             )
         except Exception as error:  # noqa: BLE001  (the window reads it from the progress)
             logger.exception("The clearing ended early: {}", error)

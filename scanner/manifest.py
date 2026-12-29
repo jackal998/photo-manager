@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import unicodedata
 from collections.abc import Collection
 from pathlib import Path
 
@@ -276,7 +277,13 @@ def _keep_again(conn: sqlite3.Connection, paths: Collection[str]) -> None:
     )
 
 
-def print_summary(rows: list[ManifestRow], skipped: int = 0) -> None:
+def _pad(text: str, width: int, fill: str = " ") -> str:
+    """``ljust`` by columns: a Chinese character takes two."""
+    wide = sum(unicodedata.east_asian_width(c) in ("W", "F") for c in text)
+    return text.ljust(width - wide, fill)
+
+
+def print_summary(rows: list[ManifestRow], skipped: int = 0, locale: str = "en") -> None:
     """Print an action-count summary table to stdout.
 
     Args:
@@ -286,6 +293,7 @@ def print_summary(rows: list[ManifestRow], skipped: int = 0) -> None:
             ``Skipped (unreadable)`` line is printed so the headline number
             reconciles with the ``Skipped N unreadable file(s):`` line that
             scan_worker / scan.py emit earlier in the log (#87).
+        locale: The language of the labels; English for one the app does not have.
 
     The headline label is ``Indexed in manifest`` — accurately describing
     ``len(rows)``, which is the manifest row count, not a "files scanned"
@@ -293,7 +301,8 @@ def print_summary(rows: list[ManifestRow], skipped: int = 0) -> None:
     every file was decode-skipped (#87).
     """
     from collections import Counter
-    from infrastructure.i18n import t
+    from infrastructure.i18n import Translator
+    t = Translator(locale).t
     counts: Counter = Counter(r.action for r in rows)
     total = len(rows)
 
@@ -306,25 +315,28 @@ def print_summary(rows: list[ManifestRow], skipped: int = 0) -> None:
         ("UNDATED", "manifest_summary.undated"),
     )
 
-    print("\n── Migration Manifest Summary ──────────────────────")
-    print(f"  Indexed in manifest : {total:>7,}")
+    def heading(key: str) -> str:
+        return "\n" + _pad(f"── {t(key)} ", 52, "─")
+
+    print(heading("manifest_summary.title"))
+    print(f"  {_pad(t('manifest_summary.indexed'), 20)}: {total:>7,}")
     if skipped:
-        print(f"  Skipped (unreadable): {skipped:>7,}")
+        print(f"  {_pad(t('manifest_summary.skipped'), 20)}: {skipped:>7,}")
     for action, key in action_label_keys:
         label = t(key)
         n = counts.get(action, 0)
         pct = 100 * n / total if total else 0
-        print(f"  {label:<26}: {n:>7,}  ({pct:.1f}%)")
+        print(f"  {_pad(label, 26)}: {n:>7,}  ({pct:.1f}%)")
     other = total - sum(counts[a] for a, _ in action_label_keys)
     if other:
         other_label = t("manifest_summary.other")
-        print(f"  {other_label:<26}: {other:>7,}")
+        print(f"  {_pad(other_label, 26)}: {other:>7,}")
     print("────────────────────────────────────────────────────")
 
     n_groups = len({r.group_id for r in rows if r.group_id})
     n_grouped = sum(1 for r in rows if r.group_id)
-    print(f"\n── Group Summary ───────────────────────────────────")
-    print(f"  Groups (≥2 similar files) : {n_groups:>7,}")
-    print(f"  Files in groups           : {n_grouped:>7,}")
-    print(f"  Isolated (no match)       : {total - n_grouped:>7,}")
+    print(heading("manifest_summary.groups_title"))
+    print(f"  {_pad(t('manifest_summary.groups'), 26)}: {n_groups:>7,}")
+    print(f"  {_pad(t('manifest_summary.in_groups'), 26)}: {n_grouped:>7,}")
+    print(f"  {_pad(t('manifest_summary.isolated'), 26)}: {total - n_grouped:>7,}")
     print("────────────────────────────────────────────────────\n")

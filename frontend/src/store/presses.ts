@@ -17,6 +17,7 @@ import type { Group } from "../api/types";
 import { filesNotSaved } from "../lib/apiErrorText";
 import { clipsLeftWith } from "../lib/clipsInList";
 import { accumulateConfirmed } from "../lib/confirmedLocks";
+import { isGroupToast } from "./decidedGroup";
 import { NOT_LOADED, textOf, type ListOnScreen, type ListWrite } from "./listOnScreen";
 import { areIn, foundIn, type Found } from "./pressInList";
 import { createPressMessages, type PressMessage } from "./pressMessages";
@@ -48,6 +49,8 @@ export interface Press<T> extends ListWrite<T> {
   isTail?: boolean;
   /** The message that will offer its Undo. */
   undoId?: number;
+  /** Reads what `send` has to know besides the list. When that fails nothing goes out. */
+  readsFirst?: (groups: Group[]) => Promise<void>;
   /** It is a decision for the whole group of `files`. */
   isDecision?: boolean;
   /** It takes a press back, so it is none itself for a later Undo (touches.ts). */
@@ -176,7 +179,7 @@ export function stillStands(question: LockConflict, state: AppStore): boolean {
  *  pressed again. */
 function toastOf({ toast, groupDecision }: AppStore, undoId?: number): UndoToast | null {
   if (toast === null || undoId === undefined || toast.kind === "undone") return null;
-  const isAboutGroup = toast.groupNumber !== null && groupDecision?.id === undoId;
+  const isAboutGroup = isGroupToast(toast) && groupDecision?.id === undoId;
   return toast.id === undoId || isAboutGroup ? toast : null;
 }
 
@@ -411,7 +414,8 @@ export function createPresses(set: ImmerSetFn, listOnScreen: ListOnScreen): Pres
     try {
       const answer = await listOnScreen.write({
         ...args,
-        send: (groups, ...undo) => {
+        send: async (groups, ...undo) => {
+          if (args.readsFirst) await args.readsFirst(groups);
           own.sentTo = groups;
           return args.send(groups, ...undo);
         },

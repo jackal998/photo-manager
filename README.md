@@ -668,7 +668,7 @@ photo-manager/
 │   ├── image_service.py          # Thumbnail loading; disk + memory LRU cache
 │   ├── transcode_service.py      # HEVC → H.264 via the bundled ffmpeg
 │   ├── device_key.py             # Per-device read budgeting for the scan pipeline
-│   ├── i18n.py                   # YAML translator catalog + t() lookup helper
+│   ├── i18n.py                   # YAML translator catalog + lookup
 │   ├── logging.py                # loguru configuration and file rotation
 │   ├── settings.py               # settings.json loader
 │   └── utils.py                  # Shared utilities
@@ -772,9 +772,9 @@ Switch with the toolbar's **EN** / **中** toggle or via
 `GET /api/i18n/{locale}`.
 
 To add another language, copy `translations/en.yml` to
-`translations/<code>.yml`, translate the values, and restart once —
-the new locale then appears automatically in the picker for the rest
-of the session and on every later launch. Full translator workflow in
+`translations/<code>.yml`, translate the values, and add the language to
+the controls in `MenuBar.tsx` and `Toolbar.tsx`, which name their languages
+in the code. Full translator workflow in
 [`docs/i18n.md`](docs/i18n.md).
 
 ---

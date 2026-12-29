@@ -8,8 +8,8 @@ the canonical answer to *"what is a group, and why is it shaped this way?"*
 **Status:** Decided 2026-06-03 (research under [#537](https://github.com/jackal998/photo-manager/issues/537);
 root-cause + safety work in [#536](https://github.com/jackal998/photo-manager/issues/536)).
 **Model:** a group is a *similarity connected component*; non-reference members
-are labelled by their similarity to the displayed Ref, with a star (`N*%`) and a
-nearest-member tooltip for transitive "passengers".
+are labelled by their similarity to the displayed Ref, with a star (`★ N%`) for
+transitive "passengers".
 
 ---
 
@@ -31,7 +31,9 @@ Grouping runs in `scanner/dedup.py::classify` as the last pass,
   stricter limits, for hashes further apart and for dark pictures (`_far_candidates`). GROUPING "23" changes no edge:
   it only turns an EXACT row into REVIEW when the camera's clock shows another shot. Such edges chained:
   each neighbour was right and the group was not. Since GROUPING "24" they only propose, and two groups
-  are joined when every part of the one fits every part of the other (`scanner/one_scene.py`).
+  are joined when every part of the one fits every part of the other (`scanner/one_scene.py`). Since
+  GROUPING "25" a near-duplicate edge between shots more than a minute apart also needs detail that agrees
+  (`only_a_frame`), because a frame around different pictures made their hashes alike.
 - **pair edges** (`_collect_pair_edges`) for a Live Photo still and its video.
   GROUPING "10": a filename never creates an edge. An edge exists only when a
   video and another file of the same capture carry the same Apple
@@ -157,15 +159,14 @@ without the determinism break.
   orphaned members → the [#486](https://github.com/jackal998/photo-manager/issues/486)
   calibration cache invalidates).
 - **[#536](https://github.com/jackal998/photo-manager/issues/536) Direction A —
-  relabel the passenger** (shipped as option D, render-time only,
-  `tree_model_builder`). A passenger shows its similarity to the **displayed
+  relabel the passenger** (shipped as option D, render-time only). A passenger shows its similarity to the **displayed
   Ref** — the same reference every other row uses, so the column is internally
-  consistent — with a **trailing star** (`N*%`) marking it as an
-  indirect/transitive member; a **tooltip** names the *nearest* group member
-  (the strongest actual link: `"N% similar to <file>"`). The bare "—" is reserved
+  consistent — with a **star** (`★ N%`) marking it as an
+  indirect/transitive member. The app does not say which member of the group is
+  its nearest. The bare "—" is reserved
   for a passenger with no comparable pHash (a Live Photo MOV). This is the
   keystone that makes the #538 recall fix *legible*: a reconnected near-dup reads
-  `75*%` with a "97% similar to \<neighbour\>" tooltip rather than a blank "—".
+  `★ 75%` rather than a blank "—".
 
 `group_id` semantics, the DB schema, the scoring layer, and the candidate search are all
 **unchanged** by both follow-ups.
@@ -178,7 +179,7 @@ without the determinism break.
    `group_id=None`; after edge-decoupling it joins the component.
 2. **Determinism preserved** — same input, shuffled order → identical
    `group_id`s (extend the parity tests with the lex-min invariant).
-3. **Relabel** — a passenger renders "N% similar to \<nearest\>" not "—" (unit on
+3. **Relabel** — a passenger renders "★ N%" not "—" (unit on
    `_file_similarity` + a `qa/web/scenarios/sNN` driver, since it touches
    the result tree).
 4. **Cache invalidation** — `GROUPING_STRATEGY_VERSION` bump confirmed to flow

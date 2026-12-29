@@ -154,6 +154,8 @@ export interface Agreed {
   forGood: number;
   /** The drives without a bin that were ticked. */
   goneDrives: string[];
+  /** The drives that did not answer: why their files stay. */
+  awayDrives: string[];
 }
 
 /** What goes when the user presses the red button. */
@@ -168,5 +170,6 @@ export function agreed(question: Question, ticked: ReadonlySet<string>): Agreed 
     paths: question.pairs.filter((pair) => !leaveDrives.includes(pair.drive)).map((pair) => pair.copy.path),
     forGood,
     goneDrives: ticks.flatMap((row) => row.drives),
+    awayDrives: question.away.flatMap((row) => row.drives),
   };
 }

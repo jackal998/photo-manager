@@ -25,8 +25,9 @@ import {
   withoutDeletes,
   type Change,
 } from "../lib/patchGroups";
+import { renumberDecision } from "./decidedGroup";
 import type { AppStore, ImmerSetFn, ManifestState } from "./types";
-import { inOrder, tasksStarted, writesOnTheirWay } from "./writeQueue";
+import { inOrder, saveInOrder, tasksStarted, writesOnTheirWay } from "./writeQueue";
 
 type StoreChange = (state: AppStore) => void;
 
@@ -51,7 +52,8 @@ export interface ListWrite<T> {
   send: (groups: Group[], undoTo: Group[], isKnown: boolean) => Promise<T>;
   /**
    * The list after the write: the whole list in the answer, or else what the write did to
-   * the list before it. Null when the answer does not fit the list shown.
+   * the list before it. Null when the answer does not fit the list shown, or the server
+   * could not read the list.
    */
   saved: (answer: T) => Group[] | Change | null;
   /** Store changes that belong to the answer; not called when another list is open. */
@@ -151,7 +153,11 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
     if (!isNew && also === undefined) return;
     frozenAsOne(groups);
     set((state) => {
-      if (isNew) Object.assign(state.manifest, { groups, ...totalsOf(groups) });
+      if (isNew) {
+        Object.assign(state.manifest, { groups, ...totalsOf(groups) });
+        // Every group after one that has left the list has another number now.
+        renumberDecision(state, groups);
+      }
       also?.(state);
     });
   }
@@ -235,7 +241,7 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
     confirmed = serverHas(list);
     waiting = [...waiting, entry];
     show(changedHere(shown, change, args.said), args.pressed);
-    return inOrder(list, async () => {
+    return saveInOrder(list, async () => {
       try {
         // Of a list that was closed meanwhile nobody has kept what the server said.
         const isRead = mustKnow && (inDoubt.has(list) || !isOpen(list));
@@ -325,17 +331,17 @@ export function createListOnScreen(set: ImmerSetFn, get: () => AppStore): ListOn
       // what it did itself goes to the screen: the list in it can be older than a mark
       // that was saved meanwhile, and would hide that until the next read.
       const isCrossed = wasBusy || isBusy() || tasksStarted() !== started;
+      const said = saved(answer);
       if (isOpen(list)) {
-        const said = saved(answer);
         const groups =
-          isCrossed || said === null ? changedHere(serverHas(list), own(answer), said ?? []) : said;
+          isCrossed || said === null
+            ? changedHere(serverHas(list), own(answer), said ?? undefined)
+            : said;
         learn(list, groups, (state) => done?.(state, answer));
-        if (said === null) inDoubt.add(list);
       }
-      if (isCrossed) {
-        inDoubt.add(list);
-        void reread(list);
-      }
+      if (said === null || isCrossed) inDoubt.add(list);
+      // Without a list in the answer the caller reads it again: it tells when that fails.
+      if (said !== null && isCrossed) void reread(list);
       return answer;
     } catch (error) {
       if (inDoubt.has(list) || !(error instanceof ApiConflictError)) void reread(list);

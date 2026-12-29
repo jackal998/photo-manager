@@ -8,377 +8,19 @@ _meta:
   display_name: 繁體中文
   locale: zh_TW
 
-menu:
-  file:
-    title: "檔案(&F)"
-    scan_sources: "掃描來源…"
-    open_manifest: "開啟清單檔…"
-    save_manifest: "儲存清單決策…"
-    exit: "結束"
-  action:
-    title: "動作(&A)"
-    by_regex: "依欄位設定動作…"
-    execute: "執行動作…"
-    execute_selected_only: "執行動作 (僅選取項目)…"
-  list:
-    title: "清單(&L)"
-    remove: "從清單移除"
-  log:
-    title: "紀錄(&G)"
-    open_latest: "開啟最新紀錄"
-    open_latest_delete: "開啟最新刪除紀錄"
-    open_directory: "開啟紀錄資料夾"
-    open_delete_directory: "開啟刪除紀錄資料夾"
-  view:
-    title: "檢視(&V)"
-    language:
-      title: "語言"
-
-main_window:
-  title: "Photo Manager"
-  status_ready: "就緒"
-  empty_state: "尚未載入清單檔。\n\n請從「檔案 → 掃描來源…」開始。"
-  empty_state_scan_button: "掃描來源…"
-  empty_state_open_button: "開啟清單檔…"
-  status_loaded: "已載入清單:{parts}"
-  load_error_title: "載入清單錯誤"
-  discard_pending_title: "捨棄未儲存的決策?"
-  discard_pending_body: |
-    目前載入的清單上有 {pending} 尚未儲存。
-
-    重新掃描會取代目前的清單。如果掃描輸出路徑與目前清單路徑相同,這些決策將永久從硬碟上消失;否則先前的清單仍會保留在硬碟上,但不再顯示於此視窗。
-
-    若要保留這些決策,請先選擇「檔案 → 儲存清單決策…」。
-
-    確定要重新掃描嗎?
-
-column:
-  similarity: "相似度"
-  action: "動作"
-  lock: "鎖定"
-  file_name: "檔名"
-  folder: "資料夾"
-  size_bytes: "大小 (位元組)"
-  group_count: "群組數量"
-  creation_date: "建立日期"
-  shot_date: "拍攝日期"
-  resolution: "解析度"
-  score: "分數"
-
-tree:
-  group_label: "群組 {n}"
-  similarity_ref: "參考"
-  similarity_near_dup: "~近似"
-  # #241 — em-dash is universal; no localisation needed.
-  similarity_passenger: "—"
-  # #536 Direction A — 乘客列星號 "N*%" 的 tooltip,標明最接近的群組成員。
-  similarity_passenger_tooltip: "與 {name} {pct}% 相似"
-
-decision:
-  delete: "刪除"
-  keep: "保留"
-  remove_from_list: "從清單移除"
-  lock: "鎖定"
-  unlock: "解除鎖定"
-
 manifest_summary:
+  title: "掃描結果摘要"
+  indexed: "列入清單的檔案"
+  skipped: "略過 (無法讀取)"
   keep: "已保留 (無動作)"
   exact: "完全重複"
   review_duplicate: "近似重複 (待檢閱)"
   undated: "無拍攝日期"
   other: "其他"
-
-scan_dialog:
-  title: "掃描來源"
-  # #425 — 原本是「不會搬移或刪除任何檔案」;改為描述硬碟狀態而非操作。
-  notice: "唯讀掃描 — 不會異動硬碟上的任何檔案。"
-  browse_group: "瀏覽來源資料夾:"
-  path_label: "路徑:"
-  path_placeholder: "貼上或輸入絕對資料夾路徑…"
-  path_not_found: "找不到資料夾:{path}"
-  add_button: "+ 新增"
-  add_selected_button: "+ 新增所選資料夾"
-  source_list_header: "來源資料夾:"
-  remove_all: "全部移除"
-  table_col_path: "路徑"
-  table_col_recursive: "包含子資料夾"
-  tooltip_remove: "從清單移除"
-  output_label: "清單檔儲存至:"
-  output_placeholder: "輸出清單路徑 (.sqlite)"
-  browse_button: "瀏覽…"
-  save_dialog_title: "儲存清單為"
-  advanced_settings_label: "進階設定"
-  phash_label: "<b>pHash 相似度閾值</b> (預設:10,範圍:2–20)"
-  phash_desc: "兩張 64 位元 pHash 可相差幾個位元仍算同組。越低 = 越嚴格;2 是最嚴格且仍然有效的設定。"
-  phash_tooltip: "兩張影像之間的感知雜湊 Hamming 距離。64 位元的 pHash 表示兩張影像最多可相差此位元數,即被視為近似重複。越低 = 越嚴格 (群組較少,雜訊較少);越高 = 越寬鬆 (可抓到更多輕微編輯過的影像對)。刻度從 2 而非 1 開始:照片的 pHash 一律剛好有 64 位元中的 32 位元為 1,因此任兩張之間的距離必為偶數 —— 奇數值通常和小它 1 的偶數值配對到完全相同的檔案,而 1 則什麼都配對不到,等於關掉近似重複偵測而不是收緊它。2 是最嚴格且仍然有效的設定。"
-  dhash_label: "<b>dHash 信心閾值</b> (預設:10,範圍:2–20)"
-  dhash_desc: "確認 pHash 配對的第二組雜湊。越低 = 確認越嚴格;2 是最嚴格且仍然有效的設定。"
-  dhash_tooltip: "第二種獨立的感知雜湊 (以梯度/亮度為基礎),用來確認 pHash 的近似配對。當兩張影像的 dHash 也相差不超過此位元數時,該配對標記為高信心;否則為低信心。分組行為不變,但低信心 (只靠 pHash) 的近似配對不會被積極自動選取標記為刪除。越低 = 確認越嚴格。與 pHash 刻度相同,這裡也從 2 而非 1 開始:奇數值通常確認到和小它 1 的偶數值完全相同的配對,而 1 則什麼都確認不到。2 是最嚴格且仍然有效的設定。"
-  color_label: "<b>平均色彩閘門</b> (預設:30,範圍:0–100)"
-  color_desc: "平均色彩 (L2) 差距超過此值時否決該 pHash 配對。0 = 停用。"
-  color_tooltip: "兩張影像之間平均 RGB 色彩的 L2 距離。只在 dHash 無法對 pHash 相符做出判斷時讀取:此時平均色彩差距超過此值的影像將被排除於分組之外。dHash 同意時,色彩不會拆開一對影像 (調色或曝光差異仍是同一張)。0 = 停用;越高 = 越寬鬆。"
-  auto_select_label: "掃描後自動選取"
-  auto_select_desc: "將每組分數最高的檔案標記為 KEEP 並鎖定,本身不會刪除。"
-  auto_select_tooltip: "啟用時,掃描結束後會立即將每個重複群組中分數最高的檔案標記為 KEEP 並鎖定該列 (樹狀清單會顯示鎖頭圖示),避免之後批次套用正規式時意外覆蓋保留者。自動選取只挑選保留者,不會挑選刪除者 — 除非您同時啟用下方的進階選項。"
-  auto_select_aggressive_label: "同時將其他檔案標記為刪除"
-  auto_select_aggressive_desc: "另把所有非保留者預先標記為刪除 — 實際刪除仍在執行動作時確認。"
-  auto_select_aggressive_tooltip: "偏向破壞性,需明確選用。與自動選取一同啟用時,每個有分數的群組中,所有非保留者皆會被標記為刪除。執行動作對話框會以完整的整理結果開啟 — 一鍵即可送出整批處理。實際刪除動作仍須透過標準的執行流程確認。"
-  autotune_read_knee_label: "自動調整讀取並行度(實驗性)"
-  autotune_read_knee_desc: "在掃描開始時量測每個裝置的最佳讀取並行度,而非使用固定猜測值。預設開啟,不會影響結果。"
-  autotune_read_knee_tooltip: "啟用時,掃描開始會針對每個裝置短暫地逐步增加讀取執行緒(1→2→4→8),量測讀取吞吐量,並停在加倍後不再有明顯效益的並行度 — 取代固定猜測值(NAS 8 / 機械硬碟 1 / 其餘依 CPU)。量測出的拐點會依實體裝置快取,後續掃描重複使用,因此每個裝置只會逐步測試一次。機械硬碟維持單一讀取者。預設開啟;關閉只影響讀取速度,不會改變找出哪些重複檔案。"
-  log_placeholder: "掃描進度將顯示於此…"
-  # #424 — 顯示於進度面板的階段名稱。
-  stage_walk: "正在掃描來源"
-  stage_hash: "正在計算雜湊"
-  stage_exiftool: "正在讀取 EXIF 與評分訊號"
-  stage_classify: "正在分類重複項"
-  stage_score: "正在評分候選"
-  stage_write: "正在寫入清單"
-  start_button: "開始掃描"
-  close_button: "關閉"
-  close_load_button: "關閉並載入"
-  log_starting: "正在開始掃描…"
-  log_error: "\n錯誤:{error}"
-  no_sources_title: "未指定來源"
-  no_sources_body: "請至少新增一個來源資料夾。"
-  no_output_title: "未指定輸出"
-  no_output_body: "請指定清單檔的輸出路徑。"
-  scan_failed_title: "掃描失敗"
-
-execute_dialog:
-  title: "執行動作 — 檢閱"
-  select_button: "依欄位/正規式選擇…"
-  set_action_menu: "設定動作"
-  execute_button: "執行"
-  execute_selected_button: "執行所選"
-  close_button: "關閉"
-  summary_decided: "<b>{count}</b> 個檔案已設定動作:刪除 {n_delete} 個。在檔案列上按右鍵可變更其決策。"
-  summary_none: "尚未設定任何決策 — 請使用「設定動作」標記要刪除的檔案。"
-  # #502 — 樹狀清單上方的動作類型篩選器。預設「全部」顯示所有已設動作的列;
-  # 切換到特定類型會把樹、摘要、警告條、「執行」範圍同步縮小到符合的列。
-  filter_label: "顯示:"
-  filter_all: "全部決策"
-  filter_delete_only: "僅刪除"
-  filter_remove_only: "僅從清單移除"
-  warning_complete_groups: "⚠ 群組 {groups} 將會刪除全部檔案。請在按下「執行」前再次確認下方的決策。"
-  # #502 — 當篩選器隱藏了未執行的刪除決策時顯示。沒這條,切到「僅從清單移除」
-  # 會讓警告狀態消失,使用者可能誤以為沒有破壞性動作待執行。
-  warning_hidden_destructive: "⚠ 目前的篩選器隱藏了 {count} 列未執行的刪除決策 — 切回「全部」或「僅刪除」可看到它們。"
-  confirm_all_title: "將刪除所有檔案"
-  confirm_all_body: "群組 {groups} 將會刪除其中的每一個檔案。\n\n檔案會被送進資源回收筒。確定要繼續嗎?"
-  no_match_title: "設定動作 — 無相符項目"
-  no_match_body: "沒有檔案符合此正規式。"
-  invalid_regex_title: "正規式錯誤"
-  set_action_by_regex_menu: "依欄位設定動作…"
-  files_not_found_title: "找不到檔案"
-  files_not_found_body: "下列檔案找不到,已略過:\n\n{missing}{suffix}"
-  files_not_found_more: "\n…以及其餘 {n} 個"
-  files_failed_title: "刪除失敗"
-  files_failed_body: "下列檔案無法刪除:\n\n{failed}{suffix}"
-  files_failed_more: "\n…以及其餘 {n} 個"
-
-# SingletonPruneConfirmDialog — photo-manager#426. 破壞性動作之後,
-# 提示是否清除只剩單一檔案的群組(它們不再具有重複審查價值)。
-singleton_prune_confirm:
-  title: "清除單一檔案群組?"
-  body: "上次操作之後,有 {count} 個群組只剩下一個檔案。這些群組已不再是重複審查的候選項。\n\n要從清單移除這 {count} 個單一檔案群組嗎?"
-  body_mixed: "上次操作之後,有 {count_plain} 個群組只剩下一個檔案。另有 {count_actioned} 個單一檔案仍帶有「尚未執行」的動作。\n\n要從清單移除這 {count_plain} 個「無待處理動作」的單一檔案嗎?"
-  body_actioned_only: "有 {count_actioned} 個單一檔案仍帶有「尚未執行」的動作(刪除 / 從清單移除)。\n\n仍要把這 {count_actioned} 個從清單移除嗎?"
-  checkbox_include_actioned: "一併移除 {count} 個帶有「尚未執行」動作的單一檔案"
-  checkbox_dont_ask: "記住我的選擇,不要再詢問"
-  btn_remove: "移除 {count} 個"
-  btn_keep: "全部保留"
-
-# LockedRowsConfirmDialog — photo-manager#182(取代 #175 的混合語意)。
-locked_confirm:
-  title: "受影響的鎖定列"
-  # 通用共用文案 — 作為未傳入情境專屬覆寫時的後備 (#417)。
-  body: "動作「{action}」會影響 {total} 列;其中 {locked} 列已鎖定:\n\n{list}\n\n要解除鎖定並套用至全部 {total} 列、只套用至未鎖定的 {unlocked} 列,還是取消?"
-  body_all_locked: "動作「{action}」會影響 {locked} 列,全部已鎖定:\n\n{list}\n\n要解除鎖定並全部套用,還是取消?"
-  # #417 — 立即情境(_on_execute_requested 的執行前掃描):「套用」會
-  # 立刻刪除檔案。文案明確標示此為立即且無法輕易復原的刪除。
-  body_immediate: "你即將立刻刪除 {total} 個檔案;其中 {locked} 個已鎖定:\n\n{list}\n\n要解除鎖定並刪除全部 {total} 個、只刪除未鎖定的 {unlocked} 個,還是取消?"
-  body_all_locked_immediate: "你即將立刻刪除 {locked} 個檔案,全部已鎖定:\n\n{list}\n\n要解除鎖定並全部刪除,還是取消?"
-  btn_unlock_apply_immediate: "解除鎖定並全部刪除"
-  # #417 — 延後情境(_set_decision / _set_decision_by_regex 的決策設定):
-  # 「套用」只會將決策寫入清單;在執行動作前不會刪除任何檔案。
-  body_deferred: "設定動作「{action}」會變更 {total} 列;其中 {locked} 列已鎖定:\n\n{list}\n\n尚未刪除任何檔案 — 此操作僅排入決策。要解除鎖定並設定全部 {total} 列、只設定未鎖定的 {unlocked} 列,還是取消?"
-  body_all_locked_deferred: "設定動作「{action}」會變更 {locked} 列,全部已鎖定:\n\n{list}\n\n尚未刪除任何檔案 — 此操作僅排入決策。要解除鎖定並全部設定,還是取消?"
-  btn_unlock_apply_deferred: "解除鎖定並設定動作"
-  list_truncated_suffix: "  …以及其餘 {n} 個"
-  btn_unlock_apply: "解除鎖定並全部套用"
-  btn_unlocked_only: "僅套用至未鎖定"
-  btn_cancel: "取消"
-
-# DeleteRegexConfirmDialog — D3 from #350 (Wave 10).
-delete_regex_confirm:
-  title: "確認批次刪除決策"
-  body: "將透過 {pattern_summary} 把 {matched} 個檔案標記為待刪除。\n\n執行「執行動作」時，檔案才會被送進資源回收筒，此操作難以輕易復原。"
-  confirm_button: "標記 {matched} 個檔案為待刪除"
-  cancel: "取消"
-
-action_dialog:
-  title: "依欄位設定動作"
-  field_label: "欄位:"
-  regex_label: "正規式:"
-  regex_placeholder: "例如:^IMG_\\d+\\.HEIC$"
-  set_action_label: "對每筆相符列設定動作:"
-  apply_button: "套用(&A)"
-  reset_window_size_button: "重設視窗大小(&W)"
-  reset_window_size_tooltip: "重設對話框大小與面板分割為預設值 (Ctrl+0)。不會影響模式、欄位或最近使用的規則。"
-  # D3 (Wave 10): 刪除確認對話框的條件摘要
-  pattern_summary_simple: "{field} {op}「{text}」"
-  pattern_summary_regex: "{field} 正規式「{pattern}」"
-  pattern_summary_numeric_threshold: "{field} {op} {value}"
-  pattern_summary_numeric_topn: "每組依 {field} 取 {order} {n} 名"
-  preview_label: "預覽"
-  match_counter: "{matched} / {total} 相符"
-  match_counter_topn: "相符 {matched} 筆 (每組最多 {n} × 共 {group_count} 組)"
-  match_counter_invalid: "—"
-  match_counter_applied: "已套用至 {matched} 列"
-  invalid_regex: "正規式錯誤:{error}"
-  invalid_threshold: "無法解析「{input}」為此欄位的數值"
-  preview_truncated: "…還有 {n} 筆"
-  preview_empty: "無相符項目"
-  # #396 移除 Simple/Regex 模式切換,因此 mode_label / mode_simple /
-  # mode_regex / simple_complex_notice / switch_to_regex 五個鍵已不再使用,
-  # 簡易和正規式區塊永遠同時顯示。
-  simple_prefix: "找出符合條件的列:"
-  simple_op_contains: "包含"
-  simple_op_starts_with: "開頭為"
-  simple_op_ends_with: "結尾為"
-  simple_op_exact: "完全等於"
-  simple_text_placeholder: "輸入要比對的文字…"
-  simple_text_empty_match_hint: "留空 + 「完全等於」可選取值為空白的列（例如尚未設定動作的列）。"
-  # #396 C1 占位提示:當 match_fn 為 None 時顯示於停用的簡易輸入框上方,
-  # 說明此入口無法即時預覽,簡易輸入為唯讀。
-  simple_disabled_no_match_fn: "即時預覽不可用 — 此入口的簡易輸入為唯讀。"
-  cheatsheet_label: "插入到規則:"
-  cheatsheet_any: ".* — 任意文字"
-  cheatsheet_digit: "\\d — 數字"
-  cheatsheet_word: "\\w — 字元"
-  cheatsheet_start: "^ — 開頭"
-  cheatsheet_end: "$ — 結尾"
-  cheatsheet_dot: "\\. — 句點"
-  cheatsheet_set: "[abc] — 任一字元"
-  recent_button: "最近使用(&R)"
-  recent_empty: "(無近期紀錄)"
-  recent_clear: "清除近期紀錄"
-  numeric_mode_threshold: "門檻值"
-  numeric_mode_topn: "每組前 N 名"
-  numeric_threshold_label: "當數值"
-  numeric_topn_label: "選取每組的"
-  numeric_topn_suffix: "名"
-  numeric_order_top: "前"
-  numeric_order_bottom: "後"
-  numeric_value_placeholder_number: "輸入數字…"
-  numeric_value_placeholder_date: "輸入日期 (YYYY-MM-DD)…"
-  cmp_op_gt: ">"
-  cmp_op_ge: ">="
-  cmp_op_lt: "<"
-  cmp_op_le: "<="
-  cmp_op_eq: "=="
-  cmp_op_ne: "!="
-
-context_menu:
-  set_action: "設定動作"
-  open_folder: "開啟資料夾"
-  set_action_by_regex: "依欄位設定動作…"
-  execute_selected_only: "執行動作（僅限所選）…"
-  remove_from_list: "從清單移除"
-  lock: "鎖定"
-  unlock: "解除鎖定"
-
-file_op:
-  open_manifest_title: "開啟清單檔"
-  opening_status: "正在開啟清單…"
-  open_error_title: "開啟清單錯誤"
-  open_failed_status: "開啟清單失敗"
-  save_no_manifest_title: "儲存清單"
-  save_no_manifest_body: "目前沒有開啟的清單。"
-  save_dialog_title: "儲存清單決策"
-  save_error_title: "儲存清單錯誤"
-  save_failed_status: "儲存清單失敗"
-  remove_title: "從清單移除"
-  remove_no_selection: "尚未選取任何項目。請先選擇要移除的列。"
-  remove_error_title: "移除錯誤"
-  remove_failed_body: "從清單移除失敗:{error}"
-  decision_set_status: "決策已設為「{decision}」"
-  decision_set_with_skipped_status: "決策已設為「{decision}」({set_count} 列);跳過 {skipped} 列已鎖定"
-  locked_verb: "已鎖定"
-  unlocked_verb: "已解除鎖定"
-  noun_row_singular: "列"
-  noun_row_plural: "列"
-  set_action_no_manifest_title: "設定動作 — 未載入清單"
-  set_action_no_manifest_body: "尚未載入清單。"
-  set_action_no_selection_title: "設定動作 — 未選取"
-  set_action_no_selection_body: "未選取任何啟用中的檔案。"
-  set_action_no_selection_toast: "未選取任何檔案，請先選取列。"
-  set_action_no_match_title: "設定動作 — 無相符項目"
-  set_action_no_match_body: "沒有檔案符合此正規式。"
-  invalid_regex_title: "正規式錯誤"
-  execute_no_manifest_title: "執行動作"
-  execute_no_manifest_body: "尚未載入清單。"
-  set_action_internal_error_title: "設定動作 — 內部錯誤"
-  set_action_internal_error_body: "動作對話框無法使用。"
-  remove_confirm_title: "從清單移除"
-  remove_confirm_body: "確定要從清單移除 {count} 個項目嗎?\n\n此操作只會更新清單檔,不會影響硬碟上的任何檔案。被移除的列在重新掃描之前不會再出現於檢閱清單中。"
-
-exit:
-  confirm_title: "尚未儲存的變更"
-  confirm_body: "您有尚未明確儲存的決策。\n\n所有決策都會自動寫入目前載入的清單檔,所以直接離開是安全的;但如果您打算把這份清單另存為其他檔案,建議先儲存。"
-  button_save_leave: "儲存並離開(&S)"
-  button_leave: "離開"
-  button_back: "返回"
-  # #468 — defense-in-depth guard when closing the main window while a scan worker is alive.
-  scan_running_title: "掃描進行中"
-  scan_running_body: "目前仍有掃描正在執行。\n\n如果現在離開,掃描會被取消,任何尚未完成的部分結果都會被丟棄。"
-
-language:
-  confirm_title: "要切換語言嗎?"
-  confirm_body: "切換語言為 {language}?\n\n視窗將會重新建立 — 已載入的清單與決策會保留,但任何開啟中的對話框將會關閉。"
-
-# 中文沒有單複數變化,因此單複數欄位皆使用相同字串。
-status:
-  verb_removed: "已移除"
-  verb_executed: "已執行"
-  verb_saved: "已儲存"
-  noun_pair_singular: "對"
-  noun_pair_plural: "對"
-  noun_file_singular: "個檔案"
-  noun_file_plural: "個檔案"
-  noun_group_singular: "個群組"
-  noun_group_plural: "個群組"
-  noun_isolated_file_singular: "個獨立檔案"
-  noun_isolated_file_plural: "個獨立檔案"
-  noun_pending_decision_singular: "項待儲存的決策"
-  noun_pending_decision_plural: "項待儲存的決策"
-  noun_decision_singular: "項決策"
-  noun_decision_plural: "項決策"
-  noun_action_singular: "項動作"
-  noun_action_plural: "項動作"
-  noun_item_from_list_singular: "個項目"
-  noun_item_from_list_plural: "個項目"
-  manifest_loaded_pairs: "已開啟清單:可檢閱 {pairs} ({files})"
-
-preview:
-  header: "預覽"
-  placeholder: "(預覽)"
-  loading: "載入中…"
-  failed: "(失敗)"
-  video_unavailable: "找不到視訊檔或無法播放"
-  info_name: "名稱"
-  info_folder: "資料夾"
-  info_size: "大小"
-  info_size_value: "{bytes} 位元組"
-  info_resolution: "解析度"
-  info_created: "建立"
-  info_shot: "拍攝"
-  info_duration: "時間長度"
-  info_duration_unknown: "--:--"
-  click_to_pause: "(點擊暫停)"
-  video_not_available: "(無法使用視訊)"
-  rebuilding_cache: "正在重建縮圖快取(版本 {version})— 這是一次性操作。"
+  groups_title: "群組摘要"
+  groups: "群組 (至少 2 個相似檔案)"
+  in_groups: "群組中的檔案"
+  isolated: "沒有相似檔案"
 
 # Web UI 字串 — 僅供瀏覽器版使用。
 # 鍵前綴:web.*
@@ -469,12 +111,21 @@ web:
     group_unmarked_singular: "群組 {g}：{m} 個{fileWord}全部保留，取消了 1 個標記。"
     group_unmarked_plural: "群組 {g}：{m} 個{fileWord}全部保留，取消了 {u} 個標記。"
     group_none_kept: "群組 {g}：沒有保留檔案，{d} 個已標記為刪除。"
+    # 改變分組方式之後，沒有一組剛好是這些檔案時，同一個決定的說法。
+    last_decision: "你上一個決定：{m} 個檔案中有 {d} 個已標記為刪除。"
+    last_decision_kept: "你上一個決定：{m} 個檔案全部保留。"
     regrouped: "已改依「{w}」分組。標記沒有改變。"
     regrouped_marked_singular: "已改依「{w}」分組。標記沒有改變：仍有 1 個檔案待刪除。"
     regrouped_marked_plural: "已改依「{w}」分組。標記沒有改變：仍有 {n} 個檔案待刪除。"
     regrouped_not_in_list_singular: "已改依「{w}」分組。標記沒有改變：仍有 1 個檔案待刪除，其中 {m} 個不在清單中。"
     regrouped_not_in_list_plural: "已改依「{w}」分組。標記沒有改變：仍有 {n} 個檔案待刪除，其中 {m} 個不在清單中。"
     regrouped_back: "已回到依「{w}」分組。標記沒有改變。"
+    # 改變分組後又復原了先前的決定：標記已有改變。
+    regrouped_undone: "目前依「{w}」分組。沒有檔案標記為刪除。"
+    regrouped_undone_singular: "目前依「{w}」分組。有 1 個檔案待刪除。"
+    regrouped_undone_plural: "目前依「{w}」分組。有 {n} 個檔案待刪除。"
+    regrouped_undone_not_in_list_singular: "目前依「{w}」分組。有 1 個檔案待刪除，其中 {m} 個不在清單中。"
+    regrouped_undone_not_in_list_plural: "目前依「{w}」分組。有 {n} 個檔案待刪除，其中 {m} 個不在清單中。"
     # slice TB 的工具列批次動作共用同一個插槽。選取範圍可能跨群組，所以句子改
     # 為說出「動作」；{verb} 由 web.decision.* 帶入，與列控制項、右鍵選單同一套
     # 用語。
@@ -495,10 +146,14 @@ web:
     # 復原時略過之後又動過的檔案。
     undone: "已復原 {count} 個{fileWord}"
     undone_group: "已復原：群組 {g} 重新開啟"
+    undone_last: "已復原：上一個決定已收回"
     undone_none: "已沒有可以復原的內容"
     changed_since_singular: "1 個之後動過的檔案維持現狀"
     changed_since_plural: "{count} 個之後動過的檔案維持現狀"
     undo: "復原"
+    # 給螢幕報讀器：畫面上可能同時有兩個「復原」按鈕。
+    undo_action: "復原上一個動作"
+    undo_grouping: "復原分組方式的改變"
   # 對應 en.yml 的 web.error.* — 後端拋出的原始開發訊息改由此處的完整句子呈現，
   # 原始文字仍以次要的技術細節行顯示。
   error:
@@ -643,7 +298,6 @@ web:
     match_counter: "{matched} / {total} 相符"
     match_counter_topn: "相符 {matched} 筆 (每組最多 {n} × 共 {group_count} 組)"
     match_counter_invalid: "—"
-    match_counter_applied: "已套用至 {matched} 列"
     invalid_regex: "正規式錯誤：{error}"
     invalid_threshold: "無法解析「{input}」為此欄位的數值"
     preview_label: "預覽"
@@ -960,7 +614,7 @@ web:
     # 設定檔的原始鍵名移到滑鼠停留說明，不再出現在可見標籤上（ST1）；
     # 自動調整那一列改用掃描對話框的同一個說法，兩處讀起來一致。
     prune_singletons_label: "清除單一群組"
-    prune_singletons_desc: "掃描後是否清除單一群組。設定鍵：ui.prune_singletons"
+    prune_singletons_desc: "「執行」或「立即略過」之後，一個群組可能只剩一個檔案。這裡設定是否也把它從清單中移除。檔案本身會留在磁碟上。設定鍵：ui.prune_singletons"
     prune_ask: "每次詢問"
     prune_always: "永遠清除"
     prune_never: "永不清除"
@@ -977,7 +631,7 @@ web:
     video_cannot_be_played: "影片無法播放"
     preparing_video: "正在準備影片…"
     too_large: "檔案過大，無法在瀏覽器中預覽原始解析度。"
-    open_in_default_app: "以預設應用程式開啟"
+    show_in_explorer: "在檔案總管中顯示"
     zoom_hint: "Ctrl+滾輪縮放 · 拖曳平移 · Esc 關閉"
   overlay:
     resize: "調整視窗大小"
@@ -1129,6 +783,11 @@ web:
       save_failed_handled: "群組 {g} 無法儲存，先前的決定維持不變。"
       save_failed_gone: "有一個群組無法儲存，它已不在清單中。"
       undo_failed: "群組 {g} 無法復原，你的決定維持不變。"
+      # 改變分組方式之後，沒有一組剛好是那個決定的檔案。
+      undone_files: "已復原。上一個決定的檔案都回到原本的狀態。"
+      undo_failed_files: "上一個決定無法復原，仍然有效。"
+      undo_failed_files_locked: "上一個決定無法復原：其中有鎖定的檔案。決定仍然有效。"
+      undo_not_known_files: "無法確定上一個決定是否已復原。"
       save_not_known: "還不知道群組 {g} 是否已儲存。"
       save_not_known_gone: "還不知道有一個群組是否已儲存，它已不在清單中。"
       undo_not_known: "還不知道群組 {g} 的復原是否已儲存。"
@@ -1310,6 +969,21 @@ web:
     start_go: "開始尋找"
     start_back: "回到上次的結果"
     start_stopped: "已停止，沒有刪除任何檔案。"
+    unread: "現在讀不到上次的結果，可能有其他程式正在使用。這一頁會自動再試。"
+    damaged: "上次的結果已經損壞，沒辦法顯示。你的照片和影片不受影響。"
+    disk_late: "有一個磁碟還沒有回應。資源回收筒放不下的檔案會留下來，所以數字可能還會變。"
+    old_h: "上次的結果是舊版程式找出來的"
+    old_p: "現在會更嚴格確認哪些檔案真的重複。為了不弄丟任何東西，要先重新找一次，才能清理。"
+    old_go: "在同樣的地方再找一次"
+    old_all: "一共 {size}。"
+    old_keep_h: "先不要清空資源回收筒"
+    old_less: "這些檔案是舊版程式清掉的，當時確認是不是重複，沒有現在這麼嚴格。"
+    old_keep_p: "清空之前，請先看過一遍。只要還在裡面，就可以放回原處。"
+    old_bin: "這台電腦的資源回收筒裡，可能還有最多 {size}。"
+    old_nas: "{name}：{size} 移到了 NAS 的資源回收筒。"
+    old_gone: "{name}：{size} 已經永久刪除，沒有辦法放回來。"
+    old_away: "磁碟或資料夾沒有回應"
+    old_no_room: "資源回收筒放不下"
     scan_h: "正在找重複的照片"
     scan_left: "大約還要 {t}"
     scan_left_no: "正在估計還要多久…"
@@ -1348,6 +1022,8 @@ web:
     stay_seem_d: "縮小、轉過檔或重新存過。無法證明清掉不會少了什麼，所以留下。"
     stay_not: "{n} 張不確定的照片"
     stay_not_d: "不一定是重複的，所以留下。"
+    stay_large: "{n} 個太大的重複檔案"
+    stay_large_d: "就算清空資源回收筒也放不下，Windows 會直接永久刪除，所以留下。"
     kind_h: "可以清掉哪些"
     k1: "一模一樣的檔案"
     k1_d: "同一個檔案，存了不只一份。"
@@ -1358,6 +1034,7 @@ web:
     found_other_marks: "完整功能裡另外有 {n} 個檔案標記了要刪除，這裡不會清理它們。"
     none_h: "沒有可以清掉的檔案"
     none_p: "找過的 {n} 個檔案裡，沒有確定重複的。"
+    none_large: "{n} 個重複檔案太大，資源回收筒放不下，所以留下。"
     kept_see: "看看你要留下的檔案"
     see_back: "返回"
     see_h: "會清掉的檔案"
@@ -1471,9 +1148,11 @@ web:
     stay_sim_one: "1 張很像的照片"
     stay_seem_one: "1 張看起來是副本的照片"
     stay_not_one: "1 張不確定的照片"
+    stay_large_one: "1 個太大的重複檔案"
     kind_n_one: "1 個 · {size}"
     found_other_marks_one: "完整功能裡另外有 1 個檔案標記了要刪除，這裡不會清理它。"
     none_p_one: "找過的 1 個檔案裡，沒有確定重複的。"
+    none_large_one: "1 個重複檔案太大，資源回收筒放不下，所以留下。"
     see_keep_p_one: "這 1 個檔案因為你的選擇而留下。"
     see_sum_one: "會清掉 1 個檔案 · {size}"
     conf_bin_h_one: "把 1 個檔案移到資源回收筒？"

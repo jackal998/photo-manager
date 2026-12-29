@@ -1,0 +1,1 @@
+On a slow network drive, a mark or an Execute now waits for the disk instead of failing with 'database is locked', and Skip now shows at once.

@@ -69,6 +69,14 @@ export interface DecideMany {
   showKeys(isOpen: boolean): void;
 }
 
+interface UndoneAs {
+  page?: ManyPage;
+  was: ManySession["last"];
+  said: PageMessage;
+  /** The number of groups, for the message; see undoneMessage. */
+  n: number | null;
+}
+
 type Remembered = Pick<ViewSession, "remembered" | "listPath">;
 
 let last: {
@@ -170,18 +178,18 @@ export const useDecideMany = create<DecideMany>()((set, get) => {
 
   function undone(
     listPath: string,
-    { page, was, said }: { page?: ManyPage; was: ManySession["last"]; said: PageMessage },
+    { page, was, said, n }: UndoneAs,
     result: GroupDecisionResult
   ): void {
     if (!isThisList(listPath)) return;
     if (result.ok) {
-      if (result.undo) say(undoneMessage(page?.groups.length ?? 0, result.undo), said);
+      if (result.undo) say(undoneMessage(n, result.undo), said);
       return;
     }
     if (result.reason === "nothing" || result.reason === "replaced") return;
     if (result.reason === "not_known") {
       say(failure("undo_not_known"));
-      void result.later?.then((later) => undone(listPath, { page, was, said }, later));
+      void result.later?.then((later) => undone(listPath, { page, was, said, n }, later));
       return;
     }
     // The page is decided as before. "locked": until the question is answered.
@@ -312,13 +320,14 @@ export const useDecideMany = create<DecideMany>()((set, get) => {
         open(undoneMessage(n, { restored: 0, left: 0, isReopened: true }));
         return;
       }
-      const does = undoNow(groupDecision, manifest.groups, opts?.excludePaths);
-      const n = page?.groups.length ?? groupDecision.groups?.length ?? 0;
+      const does = undoNow(groupDecision, manifest, opts?.excludePaths);
+      const isOtherWay = groupDecision.grouping !== manifest.grouping;
+      const n = isOtherWay ? null : (page?.groups.length ?? groupDecision.groups?.length ?? 0);
       const answer = undoGroupDecision(opts);
       const said = undoneMessage(n, does);
       open(said);
       const listPath = manifest.path;
-      void answer.then((result) => undone(listPath, { page, was, said }, result));
+      void answer.then((result) => undone(listPath, { page, was, said, n }, result));
     },
 
     go(to) {

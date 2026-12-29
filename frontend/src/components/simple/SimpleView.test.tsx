@@ -4,9 +4,10 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { file, overview, pair, PLACES } from "@/lib/simple/testFixtures";
-import type { Overview } from "@/lib/simple/types";
+import type { Cleared, Overview } from "@/lib/simple/types";
 import { useSimple } from "@/store/simple";
 import {
+  SIMPLE_AGAIN,
   SIMPLE_CLEAR,
   SIMPLE_GO_ON,
   SIMPLE_AWAY,
@@ -17,23 +18,36 @@ import {
   SIMPLE_NEXT,
   SIMPLE_NO_ROOM,
   SIMPLE_NOT_NOW,
+  SIMPLE_NOTE,
   SIMPLE_OPEN_BIN,
+  SIMPLE_OTHER,
   SIMPLE_PAIR,
   SIMPLE_SUM,
   SIMPLE_YES,
 } from "@/testids";
 import { SimpleView } from "./SimpleView";
 
-const api = vi.hoisted(() => ({ keepCopy: vi.fn(async () => undefined), getBinRoom: vi.fn() }));
+const api = vi.hoisted(() => ({
+  keepCopy: vi.fn(async () => undefined),
+  getBinRoom: vi.fn(),
+  getCleaning: vi.fn(),
+}));
 vi.mock("@/api/client", async (original) => ({ ...(await original<object>()), ...api }));
 
 const atFirst = useSimple.getState();
 const clear = vi.fn();
 
 function show(result: Overview, over: Partial<typeof atFirst>) {
+  api.getCleaning.mockResolvedValue({ found: result });
   useSimple.setState({ ...atFirst, places: PLACES, result, clear, ...over }, true);
   render(<SimpleView />);
 }
+
+/** The question waits until the list and the bins were looked at. */
+const press = async (testId: string) => {
+  await vi.waitFor(() => expect(screen.getByTestId(testId)).toBeEnabled());
+  fireEvent.click(screen.getByTestId(testId));
+};
 
 const kept = () => screen.getAllByTestId(SIMPLE_PAIR).map((card) => card.dataset.kept);
 
@@ -43,13 +57,13 @@ describe("the question", () => {
   const onStick = pair("x.jpg", { copy: file("X:\\x.jpg"), drive: "X:" });
   const drives = { "D:": { kind: "bin", size: null }, "X:": { kind: "gone", size: null } } as const;
 
-  it("deletes for good only what the user ticked", () => {
+  it("deletes for good only what the user ticked", async () => {
     show(overview([pair("a.jpg"), onStick], { drives }), { step: "found" });
     fireEvent.click(screen.getByTestId(SIMPLE_CLEAR));
     // Enter on a held key, or a hurried one, changes nothing.
     expect(screen.getByTestId(SIMPLE_NOT_NOW)).toHaveFocus();
-    fireEvent.click(screen.getByTestId(SIMPLE_YES));
-    expect(clear).toHaveBeenLastCalledWith({ files: 1, paths: ["D:\\sent\\a.jpg"], forGood: 0, goneDrives: [] });
+    await press(SIMPLE_YES);
+    expect(clear).toHaveBeenLastCalledWith({ files: 1, paths: ["D:\\sent\\a.jpg"], forGood: 0, goneDrives: [], awayDrives: [] });
 
     fireEvent.click(screen.getByTestId(SIMPLE_GONE_TICK));
     fireEvent.click(screen.getByTestId(SIMPLE_YES));
@@ -58,6 +72,7 @@ describe("the question", () => {
       paths: ["D:\\sent\\a.jpg", "X:\\x.jpg"],
       forGood: 1,
       goneDrives: ["X:"],
+      awayDrives: [],
     });
   });
 
@@ -90,12 +105,97 @@ describe("the question", () => {
     expect(screen.queryByTestId(SIMPLE_NO_ROOM)).toBeNull();
   });
 
-  it("forgets the ticks when it is closed", () => {
+  it("asks again when more files would be gone for good than at the tick", async () => {
+    const asleep = pair("y.jpg", { copy: file("C:\\nas\\y.jpg"), drive: "C:\\nas" });
+    const silent = { ...drives, "C:\\nas": { kind: "away", size: null } } as const;
+    show(overview([onStick, asleep], { drives: silent }), { step: "found", isAsking: true, rooms: {} });
+    fireEvent.click(screen.getByTestId(SIMPLE_GONE_TICK));
+    expect(screen.getByTestId(SIMPLE_YES)).toBeEnabled();
+    // The folder answers while the question is open: it leads to the same place.
+    act(() => useSimple.setState({ result: overview([onStick, { ...asleep, drive: "X:" }], { drives }) }));
+    expect(screen.getByTestId(SIMPLE_GONE_TICK)).not.toBeChecked();
+    expect(screen.getByTestId(SIMPLE_YES)).toBeDisabled();
+  });
+
+  it("forgets the ticks when it is closed", async () => {
     show(overview([onStick], { drives }), { step: "found", isAsking: true, rooms: {} });
     fireEvent.click(screen.getByTestId(SIMPLE_GONE_TICK));
     fireEvent.click(screen.getByTestId(SIMPLE_NOT_NOW));
     fireEvent.click(screen.getByTestId(SIMPLE_CLEAR));
-    expect(screen.getByTestId(SIMPLE_GONE_TICK)).not.toBeChecked();
+    expect(await screen.findByTestId(SIMPLE_GONE_TICK)).not.toBeChecked();
+  });
+});
+
+describe("the question, while it still reads the list", () => {
+  const D = { "D:": { kind: "bin", size: 5000 } } as const;
+  const old = overview([pair("a.jpg"), pair("b.jpg")], { drives: D });
+  const yes = () => screen.getByTestId(SIMPLE_YES);
+  const soon = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 30))));
+
+  it("does not go on with the older list when the user looks at another window meanwhile", async () => {
+    let answer: () => void = () => undefined;
+    const now = overview([pair("a.jpg")], { drives: D });
+    show(old, { step: "found" });
+    api.getBinRoom.mockResolvedValue({ "D:": 5000 });
+    api.getCleaning.mockReturnValue(new Promise((resolve) => (answer = () => resolve({ found: now }))));
+    fireEvent.click(screen.getByTestId(SIMPLE_CLEAR));
+    fireEvent.focus(window);
+    await soon();
+    expect(yes()).toBeDisabled();
+    answer();
+    await press(SIMPLE_YES);
+    expect(clear).toHaveBeenLastCalledWith(expect.objectContaining({ files: 1 }));
+  });
+
+  it("is not opened for an answer by what the question before it was still looking at", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      show(old, { step: "found" });
+      api.getBinRoom.mockResolvedValue({ "D:": 1000 });
+      fireEvent.click(screen.getByTestId(SIMPLE_CLEAR));
+      await vi.waitFor(() => expect(yes()).toBeEnabled());
+      await act(async () => void fireEvent.focus(window));
+      fireEvent.click(screen.getByTestId(SIMPLE_NOT_NOW));
+      api.getCleaning.mockReturnValue(new Promise(() => undefined));
+      fireEvent.click(screen.getByTestId(SIMPLE_CLEAR));
+      await act(async () => void (await vi.advanceTimersByTimeAsync(10_000)));
+      expect(yes()).toBeDisabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cannot be answered while a part of the list is missing", () => {
+    const rest = { videos: 0, kept: 0, kinds: { same_file: { files: 1, bytes: 1000 } } };
+    show(overview([pair("a.jpg")], { rest }), { step: "found", isAsking: true, rooms: {} });
+    expect(yes()).toBeDisabled();
+    act(() => useSimple.setState({ result: overview([pair("a.jpg")]) }));
+    expect(yes()).toBeEnabled();
+  });
+});
+
+describe("an answer that takes long", () => {
+  it.each([
+    ["when the app is opened", { step: "wait", open: async () => undefined }],
+    ["on the way back from All tools", { step: "found", isOld: true }],
+  ] as const)("does not leave the page empty %s", async (_, over) => {
+    show(overview([pair("a.jpg")]), over);
+    expect(screen.queryByText("One moment…")).toBeNull();
+    expect(await screen.findByText("One moment…")).toBeVisible();
+    act(() => useSimple.setState({ step: "found", isOld: false }));
+    expect(screen.queryByText("One moment…")).toBeNull();
+  });
+});
+
+describe("the question that closes by itself", () => {
+  it("does not bring its ticks into the next one", async () => {
+    const onStick = pair("x.jpg", { copy: file("X:\\x.jpg"), drive: "X:" });
+    show(overview([onStick], { drives: { "X:": { kind: "gone", size: null } } }), { step: "found" });
+    fireEvent.click(screen.getByTestId(SIMPLE_CLEAR));
+    fireEvent.click(await screen.findByTestId(SIMPLE_GONE_TICK));
+    act(() => useSimple.getState().ask(false));
+    fireEvent.click(screen.getByTestId(SIMPLE_CLEAR));
+    expect(await screen.findByTestId(SIMPLE_GONE_TICK)).not.toBeChecked();
   });
 });
 
@@ -137,6 +237,32 @@ describe("the page of pairs", () => {
     expect(screen.getByTestId(SIMPLE_CLEAR)).toHaveTextContent("Clear 7 files");
   });
 
+  it("begins with the first examples, and leaves them in their place when the others arrive", async () => {
+    const some = {
+      ...eight,
+      pairs: [eight.pairs[5], eight.pairs[2]],
+      examples: [0, 1],
+      rest: { videos: 0, kept: 0, kinds: { same_file: { files: 6, bytes: 6000 } } },
+    };
+    show(some, { step: "look", tab: "examples" });
+    const names = () => screen.queryAllByTestId(SIMPLE_PAIR).map((card) => card.dataset.path?.slice(-5));
+    expect(names()).toEqual(["5.jpg", "2.jpg"]);
+    expect(screen.getByTestId(SIMPLE_SUM)).toHaveTextContent("8 files would go");
+    act(() => useSimple.setState({ result: { ...eight, examples: [5, 2, 0, 1, 3, 4, 6, 7] } }));
+    expect(names()).toEqual(["5.jpg", "2.jpg", "0.jpg", "1.jpg", "3.jpg", "4.jpg"]);
+    expect(screen.getByTestId(SIMPLE_SUM)).toHaveTextContent("8 files would go");
+  });
+
+  it("does not show a part of the files of a kind as if it were all", () => {
+    const rest = { videos: 0, kept: 0, kinds: { same_file: { files: 7, bytes: 7000 } } };
+    show({ ...eight, pairs: [eight.pairs[5]], examples: [0], rest }, { step: "look", tab: "same_file" });
+    expect(screen.queryAllByTestId(SIMPLE_PAIR)).toEqual([]);
+    expect(screen.getByText("One moment…")).toBeInTheDocument();
+    expect(screen.queryByText(/of 1/)).toBeNull();
+    act(() => useSimple.setState({ result: eight }));
+    expect(screen.getAllByTestId(SIMPLE_PAIR)).toHaveLength(6);
+  });
+
   it("turns the page, and puts the focus on its first picture", () => {
     show(eight, { step: "look", tab: "same_file" });
     fireEvent.click(screen.getByTestId(SIMPLE_NEXT));
@@ -154,6 +280,117 @@ describe("the page of pairs", () => {
     expect(useSimple.getState().step).toBe("look");
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(useSimple.getState().step).toBe("found");
+  });
+});
+
+describe("another window changed the list", () => {
+  it("shows the new numbers when the user comes to this one", async () => {
+    show(overview([pair("a.jpg"), pair("b.jpg")]), { step: "found" });
+    api.getCleaning.mockResolvedValue({ found: overview([pair("b.jpg")]) });
+    await act(async () => void fireEvent.focus(window));
+    await vi.waitFor(() => expect(screen.getByTestId(SIMPLE_CLEAR)).toHaveTextContent("Clear 1 file"));
+  });
+});
+
+describe("copies that are too large for the bin", () => {
+  it("are named where the other files are that stay, and only when there are some", () => {
+    show(overview([pair("a.jpg")], { too_large: 3 }), { step: "found" });
+    expect(screen.getByText("3 copies that are too large")).toBeInTheDocument();
+    expect(screen.getByText(/Windows would delete them for good at once, so they stay/)).toBeInTheDocument();
+    act(() => useSimple.setState({ result: overview([pair("a.jpg")]) }));
+    expect(screen.queryByText(/too large/)).toBeNull();
+  });
+
+  it("are not denied when nothing else can go", () => {
+    show(overview([], { too_large: 1 }), { step: "nothing" });
+    expect(screen.queryByText(/None of the 100 files is a certain copy/)).toBeNull();
+    expect(screen.getByText("1 copy is too large for the Recycle Bin, so it stays.")).toBeInTheDocument();
+    expect(screen.getByText("1 copy that is too large")).toBeInTheDocument();
+  });
+});
+
+describe("numbers that may still change", () => {
+  it("are shown with the reason, on the page of pairs too", () => {
+    // Also when the disk has said something before: that may be old.
+    show(overview([pair("a.jpg")], { too_large: 0, is_disk_late: true }), { step: "found" });
+    expect(screen.getByTestId(SIMPLE_NOTE)).toHaveTextContent("A drive has not answered yet");
+    expect(screen.queryByText(/copies that are too large/)).toBeNull();
+    act(() => useSimple.setState({ step: "look" }));
+    expect(screen.getByTestId(SIMPLE_NOTE)).toHaveTextContent("A drive has not answered yet");
+    act(() => useSimple.setState({ result: overview([pair("a.jpg")]) }));
+    expect(screen.queryByTestId(SIMPLE_NOTE)).toBeNull();
+  });
+
+  it("are not kept back when the list cannot be read, and what went wrong before comes first", () => {
+    show(overview([pair("a.jpg")]), { step: "found", unread: "busy" });
+    expect(screen.getByTestId(SIMPLE_NOTE)).toHaveTextContent("The last result cannot be read right now");
+    act(() => useSimple.setState({ unread: "damaged" }));
+    expect(screen.getByTestId(SIMPLE_NOTE)).toHaveTextContent("is damaged");
+    act(() => useSimple.setState({ note: { key: "run_no_room" } }));
+    expect(screen.getByTestId(SIMPLE_NOTE)).not.toHaveTextContent("cannot be read");
+  });
+});
+
+describe("a result of an older version", () => {
+  const startSearch = vi.fn();
+  const scanned = { folders: ["D:\\", "H:\\"], at: "2026-11-01T10:00:00" };
+
+  it("starts one new search in the places of the last one", () => {
+    show(overview([], { is_older: true, scanned }), { step: "older", startSearch });
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("older version of the app");
+    expect(screen.getByText(/in Data \(D:\) and home \(H:\)/)).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId(SIMPLE_AGAIN));
+    expect(startSearch).toHaveBeenCalledWith(["D:\\", "H:\\"]);
+  });
+
+  it("still says what became of a clearing that was cut off, and offers none of it", () => {
+    const last = {
+      files: 2, bytes: 4 * 1024 ** 2, places: { "D:": { kind: "bin", size: null, bytes: 4 * 1024 ** 2 } },
+      left: { interrupted: 3 }, left_drives: {}, interrupted: true,
+    } as const;
+    show(overview([], { is_older: true, scanned, last }), { step: "older" });
+    expect(screen.getByRole("heading", { name: "The clearing was interrupted. 2 files cleared" })).toBeInTheDocument();
+    expect(screen.getByText("The clearing was interrupted before these were done")).toBeInTheDocument();
+    expect(screen.getByTestId(SIMPLE_OPEN_BIN)).toBeInTheDocument();
+    expect(screen.queryByTestId(SIMPLE_GO_ON)).toBeNull();
+    expect(screen.queryByText(/A copy of each one is still there/)).toBeNull();
+    expect(screen.queryByText(/then choose “Empty Recycle Bin”/)).toBeNull();
+  });
+
+  const cleared = (places: Cleared["places"], left: Cleared["left"] = {}): Cleared =>
+    ({ files: 2, bytes: 4096, places, left, left_drives: {} });
+
+  it("warns before a bin is emptied, and says what cannot be put back", () => {
+    const last = cleared({
+      "H:": { kind: "nas_bin", size: null, bytes: 2048 },
+      "X:": { kind: "gone", size: null, bytes: 1024 },
+    });
+    show(overview([], { is_older: true, scanned, last }), { step: "older" });
+    expect(screen.getByRole("heading", { name: "Do not empty the recycle bin yet" })).toBeInTheDocument();
+    expect(screen.getByText("home (H:): 2 KB went to the recycle bin on the NAS.")).toBeInTheDocument();
+    expect(screen.getByText("Drive (X:): 1 KB was deleted for good and cannot be put back.")).toBeInTheDocument();
+    // The one on the desktop holds none of them.
+    expect(screen.queryByTestId(SIMPLE_OPEN_BIN)).toBeNull();
+  });
+
+  it("promises no way back for files that were deleted for good", () => {
+    const last = cleared({ "X:": { kind: "gone", size: null, bytes: 4096 } });
+    show(overview([], { is_older: true, scanned, last }), { step: "older" });
+    expect(screen.getByText(/checked less strictly/)).toBeInTheDocument();
+    expect(screen.queryByText(/recycle bin/i)).toBeNull();
+  });
+
+  it("gives no advice that needs a button of another page", () => {
+    show(overview([], { is_older: true, scanned, last: cleared({}, { no_room: 1, away: 2 }) }), { step: "older" });
+    expect(screen.getByText("There was no room for them in the Recycle Bin")).toBeInTheDocument();
+    expect(screen.getByText("Its drive or folder did not answer")).toBeInTheDocument();
+  });
+
+  it("leads to the places when nobody knows where it looked", () => {
+    show(overview([], { is_older: true, scanned: { folders: [], at: null } }), { step: "older" });
+    expect(screen.queryByTestId(SIMPLE_AGAIN)).toBeNull();
+    expect(screen.queryByText(/Looked through/)).toBeNull();
+    expect(screen.getByTestId(SIMPLE_OTHER)).toHaveClass("pri");
   });
 });
 

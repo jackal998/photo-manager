@@ -70,8 +70,22 @@ export interface Cleared {
   past_bin?: string;
 }
 
+/** How much of the result an answer brings: what the page shows first, every pair, or every
+ *  pair once each drive has said whether it has a Recycle Bin. */
+export type Part = "first" | "all" | "question";
+
+/** The sums of the pairs that an answer leaves out. */
+export interface Rest {
+  videos: number;
+  /** Files the user keeps too. */
+  kept: number;
+  kinds: Partial<Record<Kind, { files: number; bytes: number }>>;
+}
+
 export interface Overview {
   list_path: string;
+  /** Found by an older version of the app. Then only `scanned`, `looked_at` and `last` say something. */
+  is_older?: boolean;
   scanned: { folders: string[]; at: string | null };
   looked_at: number;
   deleted: number;
@@ -79,8 +93,18 @@ export interface Overview {
   unsure: number;
   /** They seem to be copies, but the scan could not prove it. */
   not_proven: number;
+  /** Copies that Windows would delete for good: larger than the Recycle Bin of their drive.
+   *  Null while a disk has never said how much its bin holds. */
+  too_large: number | null;
+  /** A disk of this computer has not answered this time: the numbers may still change. */
+  is_disk_late?: boolean;
   other_marks: number;
   pairs: Pair[];
+  /** Places in `pairs`, in the order in which the page shows examples. */
+  examples: number[];
+  /** Null once every pair is here. Only then may anything be agreed to. */
+  rest: Rest | null;
+  /** Only the answer to the "question" knows all of them. */
   drives: Record<string, Drive>;
   last: Cleared | null;
 }

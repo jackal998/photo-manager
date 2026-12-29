@@ -1059,6 +1059,22 @@ describe("ExecuteDialog", () => {
     expect(mock).not.toHaveBeenCalled();
   });
 
+  it("asks again when more files would be gone for good than at the tick", async () => {
+    execute();
+    answers({ "D:": drive({ kind: "gone", files: 1, bytes: 20 }), "N:": drive({ kind: "away", files: 2, bytes: 20 }) });
+    openDialog([MIXED_GROUP]);
+    render(<ExecuteDialog />);
+    await press(EXECUTE_BTN_EXECUTE);
+    fireEvent.click(screen.getByTestId(SIMPLE_GONE_TICK));
+    expect(screen.getByTestId(EXECUTE_ALL_DELETE_CONFIRM_YES)).toBeEnabled();
+    answers({ "D:": drive({ kind: "gone", files: 3, bytes: 40 }) });
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(screen.getByTestId(SIMPLE_GONE_TICK)).not.toBeChecked();
+    expect(screen.getByTestId(EXECUTE_ALL_DELETE_CONFIRM_YES)).toBeDisabled();
+  });
+
   it("says what does not fit, and looks again when the user has emptied the bin", async () => {
     execute();
     answers({ "C:": drive({ files: 1, bytes: 10, waiting_files: 3, waiting_bytes: 30 }) });
