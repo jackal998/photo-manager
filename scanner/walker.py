@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterator, Optional
@@ -21,6 +22,10 @@ from scanner.media import (
 
 
 _PATH_SEPARATOR_RE = re.compile(r"[\\/]+")
+
+# Windows gives a junction and a volume mounted in a folder this tag. The module
+# ``stat`` names it on Windows only.
+_IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003
 
 
 def _path_segments(path: "Path | str") -> list[str]:
@@ -156,11 +161,12 @@ def scan_sources(
 
 
 def _traverses_symlink(path: Path, root: Path) -> bool:
-    """Return True if path or any directory between path and root is a symlink/junction.
+    """Return True if path or any directory between path and root is a symlink.
 
-    Without this guard, the scanner would pull files reached via symlinks or
-    Windows junction points into the manifest, and the recycle-bin step would
-    later route them out of the configured source root via send2trash.
+    Without this guard, the scanner would pull files reached via symlinks into
+    the manifest, and the recycle-bin step would later route them out of the
+    configured source root via send2trash. A junction is no symlink for Python:
+    ``_iter_tree`` enters it.
     """
     current = path
     while current != root and current != current.parent:
@@ -170,7 +176,75 @@ def _traverses_symlink(path: Path, root: Path) -> bool:
     return False
 
 
+def _is_junction(entry: os.DirEntry) -> bool:
+    """Whether the folder ``entry`` is a junction, or a volume mounted in a folder.
+
+    Only the tag tells: OneDrive folders are reparse points too, and hold their own
+    files. On Windows it comes with the directory listing and costs nothing.
+    """
+    tag = getattr(entry.stat(follow_symlinks=False), "st_reparse_tag", 0)
+    return tag == _IO_REPARSE_TAG_MOUNT_POINT
+
+
+def _holds(folder: str, inner: str) -> bool:
+    """Whether ``inner`` is ``folder`` or lies in it, by name."""
+    return os.path.join(inner, "").startswith(os.path.join(folder, ""))
+
+
+def _is_new_place(junction: Path, root: Path, entered: dict[object, Path]) -> bool:
+    """Whether the walk of ``root`` has to enter ``junction``; if so it is noted in ``entered``.
+
+    Not when it leads back up to a folder that holds it, in the source or above it, and not
+    when the walk was in the same folder by another junction. When in doubt it is entered.
+    """
+    if has_skip_directory_ancestor(junction / "file", root):
+        return False  # no file there is listed, and another junction may lead there too
+    place: object = None
+    try:
+        real, above, top = (os.path.realpath(p) for p in (junction, junction.parent, root))
+        is_way_back = _holds(real, above) and (_holds(real, top) or _holds(top, real))
+        known = real if is_way_back else entered.get(real)
+        if known is None and real != os.path.join(above, junction.name):
+            place = real
+        elif known is not None and os.path.samefile(junction, known):  # a server can give a wrong name
+            return False
+    except OSError:
+        pass
+    if place is None:
+        # Another PC does not say where a junction in its shared folder leads, and a mounted
+        # volume may have no other name. Then the number of the folder tells.
+        try:
+            info = os.stat(junction)
+            place = (info.st_dev, info.st_ino or (junction.name, info.st_ctime_ns, info.st_mtime_ns))
+        except OSError:
+            place = junction.name
+        if place in entered:
+            return False
+    try:
+        with os.scandir(junction):
+            entered[place] = junction
+    except OSError:
+        pass  # nobody may open it (Windows has such ones), so the walk was not there
+    return True
+
+
 def _iter_tree(root: Path, recursive: bool) -> Iterator[Path]:
+    """Yield every entry under ``root``, see :func:`_iter_folder`, also through junctions.
+
+    Junctions come after all ordinary folders, so of a file with two names the real one
+    is found first, and :mod:`scanner.repeats` keeps that one.
+    """
+    junctions: deque[Path] = deque()
+    yield from _iter_folder(root, recursive, junctions)
+    entered: dict[object, Path] = {}
+    while junctions:
+        junction = junctions.popleft()
+        yield junction  # once more, so that the caller can stop here
+        if _is_new_place(junction, root, entered):
+            yield from _iter_folder(junction, True, junctions)
+
+
+def _iter_folder(root: Path, recursive: bool, junctions: deque[Path]) -> Iterator[Path]:
     """Yield every entry under ``root`` (files and dirs), skip-on-error.
 
     #509 — replaces the bare ``root.rglob("*")`` / ``root.glob("*")``
@@ -197,6 +271,7 @@ def _iter_tree(root: Path, recursive: bool) -> Iterator[Path]:
         root: Directory to walk.
         recursive: When ``True`` descend into subdirectories; when
             ``False`` yield only the immediate entries of ``root``.
+        junctions: Gets the junctions found on the way; they are not entered here.
     """
     try:
         with os.scandir(root) as it:
@@ -217,6 +292,7 @@ def _iter_tree(root: Path, recursive: bool) -> Iterator[Path]:
             continue
         try:
             is_dir = entry.is_dir(follow_symlinks=False)
+            is_junction = is_dir and _is_junction(entry)
         except OSError as exc:
             # Inaccessible reparse point (broken junction/symlink) —
             # the exact WinError 1920 case from #509. Log once, skip.
@@ -225,10 +301,12 @@ def _iter_tree(root: Path, recursive: bool) -> Iterator[Path]:
                 f"{exc!r}"
             )
             continue
-        if is_dir:
+        if is_junction:
+            junctions.append(path)
+        elif is_dir:
             subdirs.append(path)
     for subdir in subdirs:
-        yield from _iter_tree(subdir, recursive=True)
+        yield from _iter_folder(subdir, True, junctions)
 
 
 def _scan_dir(
