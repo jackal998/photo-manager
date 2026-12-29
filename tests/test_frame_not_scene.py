@@ -118,6 +118,14 @@ def test_a_picture_with_a_copy_from_another_day_is_judged_by_what_it_shows():
     assert _groups([first, copy, _shot(2, SLIDES[1], 86400 + 30)]) == [[0, 1], [2]]
 
 
+def test_a_copy_that_a_tool_dated_later_does_not_split_a_series():
+    """Catches: three shots within a minute stay together, but not once one of them has an
+    edited or downloaded copy with the date of the next day."""
+    shots = [_shot(n, SLIDES[n], n * 20) for n in range(3)]
+    copy = replace(_shot(3, SLIDES[1], 86400), phash=shots[1].phash)
+    assert _groups([*shots, copy]) == [[0, 1, 2, 3]]
+
+
 @pytest.mark.parametrize("changes", [
     pytest.param({"exif_date": None}, id="no-date"), pytest.param({"camera": None}, id="no-camera"),
 ])

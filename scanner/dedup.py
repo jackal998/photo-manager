@@ -471,14 +471,15 @@ def classify(
     # union-find edges (#538 — a true transitive closure, decoupled from
     # classification so a genuine near-dup is never orphaned; #824 — plus the
     # complementary edges for exact buckets that get no dedup decision).
-    scene, when = _scenes(records), _dates(records)
+    scene = _scenes(records)
     phash_edges, phash_hints, second_look = _classify_phash(
         records, rows, threshold, source_priority, mean_color_threshold,
         min_phash_entropy_bits, dhash_threshold, min_phash_dimension,
         min_phash_quality,
         screenshot_demotion=screenshot_demotion,
-        only_framed=lambda links, given: only_a_frame(links, given, scene, when, cancelled),
+        only_framed=lambda links, given: only_a_frame(links, given, scene, _dates(records, rows), cancelled),
     )
+    when = _dates(records, rows)
 
     # Pass 3: remaining unclassified files — all sources treated equally
     for hr in records:
@@ -1620,8 +1621,20 @@ def _scenes(records: list[HashResult]) -> Callable[[str], Optional[Scene]]:
     return lru_cache(maxsize=1024)(scene)  # about 60 KB a picture
 
 
-def _dates(records: list[HashResult]) -> dict[str, datetime]:
-    return {str(hr.record.path): hr.exif_date for hr in records if hr.exif_date is not None}
+def _dates(records: list[HashResult], rows: dict[str, ManifestRow]) -> dict[str, datetime]:
+    """When each picture was shot, as far as known. Tools write their own date into a copy, so
+    proven copies count with the earliest date among them."""
+    dates = {str(hr.record.path): hr.exif_date for hr in records if hr.exif_date is not None}
+    first = dict(dates)
+    original_of = {}
+    for path, row in rows.items():
+        original = path
+        while rows.get(original) is not None and rows[original].action == "EXACT":
+            original = rows[original].duplicate_of
+        if original != path and path in dates:
+            original_of[path] = original
+            first[original] = min(first.get(original, dates[path]), dates[path])
+    return {path: first[original_of.get(path, path)] for path in dates}
 
 
 _LINKS_OF_A_GROUP = 8
