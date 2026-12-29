@@ -26,6 +26,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.web.main import create_app
+from infrastructure.read_files import ReadFiles
 from infrastructure.two_shots_facts import TwoShotsMemory
 
 
@@ -68,7 +69,7 @@ def client(monkeypatch, tmp_path):
 
 def _noop_pipeline_factory(delay: float = 0.01):
     """Return a run_pipeline substitute that calls bus.finished() after ``delay``."""
-    def _noop(config, cancel_token, bus, _keep_thumbnail=None, shot_answers=None):
+    def _noop(config, cancel_token, bus, _keep_thumbnail=None, shot_answers=None, known_files=None):
         time.sleep(delay)
         bus.finished("/fake/out.sqlite")
     return _noop
@@ -104,12 +105,13 @@ class TestPostScan:
 
     def test_the_scan_gets_the_picture_cache_and_the_answers_of_earlier_scans(self, client):
         """Without the first, the review decodes every grouped photo again; without
-        the second, each scan compares all open pairs again. Nothing shows an error."""
+        the second, each scan compares all open pairs again; without the third, it reads
+        every file again. Nothing shows an error."""
         received = []
         started = threading.Event()
 
-        def _capture(config, cancel_token, bus, keep_thumbnail=None, shot_answers=None):
-            received.append((keep_thumbnail, type(shot_answers)))
+        def _capture(config, cancel_token, bus, keep_thumbnail=None, shot_answers=None, known_files=None):
+            received.append((keep_thumbnail, type(shot_answers), type(known_files)))
             bus.finished("/fake/out.sqlite")
             started.set()
 
@@ -118,7 +120,7 @@ class TestPostScan:
         with patch("app.web.routes.scan.run_pipeline", _capture):
             assert client.post("/api/scan", json=_valid_scan_body()).status_code == 201
             assert started.wait(5)
-        assert received == [(service.keep_thumbnail, TwoShotsMemory)]
+        assert received == [(service.keep_thumbnail, TwoShotsMemory, ReadFiles)]
 
     @pytest.mark.parametrize(
         "body, locale",
@@ -130,7 +132,7 @@ class TestPostScan:
         got = []
         started = threading.Event()
 
-        def _capture(config, cancel_token, bus, keep_thumbnail=None, shot_answers=None):
+        def _capture(config, cancel_token, bus, keep_thumbnail=None, shot_answers=None, known_files=None):
             got.append(config.locale)
             bus.finished("/fake/out.sqlite")
             started.set()
@@ -144,7 +146,7 @@ class TestPostScan:
         """A second POST while first is still running must be rejected with 409."""
         barrier = threading.Barrier(2, timeout=5)
 
-        def _blocking_pipeline(config, cancel_token, bus, _keep_thumbnail=None, shot_answers=None):
+        def _blocking_pipeline(config, cancel_token, bus, _keep_thumbnail=None, shot_answers=None, known_files=None):
             # Wait until the test has sent the second POST, then finish.
             barrier.wait()
             bus.finished("/fake/out.sqlite")
@@ -223,7 +225,7 @@ class TestCancelScan:
     def test_cancel_running_scan_returns_200(self, client):
         barrier = threading.Barrier(2, timeout=5)
 
-        def _blocking(config, cancel_token, bus, _keep_thumbnail=None, shot_answers=None):
+        def _blocking(config, cancel_token, bus, _keep_thumbnail=None, shot_answers=None, known_files=None):
             barrier.wait()
             bus.finished("/fake/out.sqlite")
 
@@ -302,7 +304,7 @@ class TestLoadSettings:
 class TestCompletedEmpty:
     def test_completed_empty_sets_status_finished(self, client):
         """completed_empty() must set task.status='finished' and terminal_event."""
-        def _empty_pipeline(config, cancel_token, bus, _keep_thumbnail=None, shot_answers=None):
+        def _empty_pipeline(config, cancel_token, bus, _keep_thumbnail=None, shot_answers=None, known_files=None):
             bus.completed_empty()
 
         with patch("app.web.routes.scan.run_pipeline", _empty_pipeline):
@@ -330,7 +332,7 @@ class TestCompletedEmpty:
 class TestPipelineException:
     def test_pipeline_exception_calls_bus_failed(self, client):
         """If run_pipeline raises, the scan thread must call bus.failed()."""
-        def _crashing_pipeline(config, cancel_token, bus, _keep_thumbnail=None, shot_answers=None):
+        def _crashing_pipeline(config, cancel_token, bus, _keep_thumbnail=None, shot_answers=None, known_files=None):
             raise RuntimeError("disk full")
 
         with patch("app.web.routes.scan.run_pipeline", _crashing_pipeline):
@@ -485,7 +487,7 @@ class TestCalibrationReadback:
         genuine cache-miss shape, not the old hardcoded "thread"/2/None/{}."""
         captured = {}
 
-        def _capture(config, cancel_token, bus, _keep_thumbnail=None, shot_answers=None):
+        def _capture(config, cancel_token, bus, _keep_thumbnail=None, shot_answers=None, known_files=None):
             captured["config"] = config
             bus.finished("/fake/out.sqlite")
 
@@ -532,7 +534,7 @@ class TestCalibrationReadback:
 
         captured = {}
 
-        def _capture(config, cancel_token, bus, _keep_thumbnail=None, shot_answers=None):
+        def _capture(config, cancel_token, bus, _keep_thumbnail=None, shot_answers=None, known_files=None):
             captured["config"] = config
             bus.finished("/fake/out.sqlite")
 
@@ -593,7 +595,7 @@ class TestCalibrationReadback:
 
         captured = {}
 
-        def _capture(config, cancel_token, bus, _keep_thumbnail=None, shot_answers=None):
+        def _capture(config, cancel_token, bus, _keep_thumbnail=None, shot_answers=None, known_files=None):
             captured["config"] = config
             bus.finished("/fake/out.sqlite")
 

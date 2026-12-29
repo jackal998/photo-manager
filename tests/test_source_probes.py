@@ -1689,6 +1689,7 @@ def test_probe_decision_log_bypass_must_pass(name):
 _OPENS_NO_LIST = {
     "infrastructure/list_file.py": "it is the one way",
     "infrastructure/two_shots_facts.py": "a file of its own in the app data folder",
+    "infrastructure/read_files.py": "a file of its own in the app data folder",
 }
 
 
@@ -1712,14 +1713,14 @@ def test_probe_a_list_file_is_opened_in_one_place():
 
 def test_probe_page_has_words_for_every_reason_execute_leaves_a_file():
     """A code without words is shown to the user as it is: ``locked_meanwhile``."""
-    from core.app_service import bin_room, execute_service, live_clips
+    from core.app_service import bin_room, execute_service, live_clips, read_again
 
     codes = set(bin_room.REASONS) | {
         value
         for module in (execute_service, live_clips)
         for name, value in vars(module).items()
         if name.startswith(("ROW_", "CLIP_"))
-    }
+    } | {read_again.FILE_CHANGED, read_again.STAYING_FILE_GONE}
     assert len(codes) >= 14, f"The probe finds the codes by their names, and found only {codes}"
     page = (REPO / "frontend/src/components/execute/ExecuteResultSummary.tsx").read_text("utf-8")
     without_words = sorted(code for code in codes if f'case "{code}":' not in page)
