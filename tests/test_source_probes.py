@@ -421,13 +421,11 @@ def _yaml_values_with_path(node, path: tuple[str, ...] = ()):
 # that are not localized. Keep this tiny; a new entry needs its reason in the
 # PR description.
 _TRANSLATION_EXEMPT_KEYS: frozenset[str] = frozenset({
-    "main_window.title",  # "Photo Manager" — product name, untranslated by design
     # `{field} {op} {value}` is placeholders plus a mathematical operator, with
     # nothing language-specific to translate. The other three pattern_summary
     # keys ARE translated (Simple / Regex / TopN have natural-language structure
     # that differs by locale); this is the format-template degenerate case.
-    "action_dialog.pattern_summary_numeric_threshold",
-    "web.action_dialog.pattern_summary_numeric_threshold",  # web analog (#741)
+    "web.action_dialog.pattern_summary_numeric_threshold",
     # Language autonyms in the View → Language switcher: each language is shown
     # in its own name in every locale (standard i18n practice), so "English"
     # stays "English" in zh_TW. The zh entry "中文 (繁體)" passes via the CJK check.

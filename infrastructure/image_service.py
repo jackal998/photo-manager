@@ -622,7 +622,10 @@ class ImageService:
                     f.unlink()
                 except OSError:
                     pass
-            msg = self._build_rebuilding_cache_message()
+            msg = (
+                "Rebuilding thumbnail cache "
+                f"(version {PREVIEW_RECIPE_VERSION}) — this is a one-time operation."
+            )
             logger.info(msg)
             if self._status_reporter is not None:
                 try:
@@ -635,28 +638,6 @@ class ImageService:
                 self._pending_status_msg = msg
         except Exception as ex:
             logger.debug("Legacy disk cache migration failed: {}", ex)
-
-    def _build_rebuilding_cache_message(self) -> str:
-        """Return the legacy-cache-wipe status string, i18n if available.
-
-        Lazy-imports the translator so the disk-cache migration also runs
-        cleanly in unit tests that construct ImageService before
-        ``init_translator``. Falls back to the original English string when
-        the translator returns the bare key (catalog miss) or when the i18n
-        module itself can't be imported.
-        """
-        fallback = (
-            "Rebuilding thumbnail cache "
-            f"(version {PREVIEW_RECIPE_VERSION}) — this is a one-time operation."
-        )
-        try:
-            from infrastructure.i18n import t  # lazy import — see docstring
-            translated = t("preview.rebuilding_cache", version=PREVIEW_RECIPE_VERSION)
-            if not translated or translated == "preview.rebuilding_cache":
-                return fallback
-            return translated
-        except Exception:
-            return fallback
 
     def set_status_reporter(self, reporter: Any) -> None:
         """Attach a status reporter post-construction.
