@@ -153,7 +153,7 @@ def test_a_motion_photo_with_a_larger_still_beside_the_video_gives_the_video(tmp
     subprocess.run([
         FFMPEG, "-v", "error", "-f", "lavfi", "-i", "color=red:size=320x180:rate=30:duration=1.5",
         "-f", "lavfi", "-i", "color=blue:size=640x360:rate=30:duration=0.03", "-map", "0:v", "-map", "1:v",
-        "-c:v", "mpeg4", str(clip)], check=True, stdin=subprocess.DEVNULL)
+        "-disposition:v", "default", "-c:v", "mpeg4", str(clip)], check=True, stdin=subprocess.DEVNULL)
     moments = traces.small_pictures((1, str(clip)))
     assert len(moments) == len(traces._MOMENTS)
     for jpeg in moments:
