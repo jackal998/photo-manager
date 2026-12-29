@@ -125,6 +125,15 @@ def test_a_burst_stays_whole_when_one_of_its_shots_was_taken_again_later():
     assert _groups([*shots, _shot(6, SLIDES[0], 360)]) == [list(range(7))]
 
 
+def test_the_frames_of_a_burst_are_all_kept_also_in_two_groups():
+    """Catches: without a camera in the files nothing joins the burst again, and its frames, no
+    longer right after each other in their groups, become duplicates that can be marked."""
+    shots = [replace(_shot(n, SLIDES[n % 2], n * 2), camera=None) for n in range(6)]
+    records = [*shots, replace(_shot(6, SLIDES[0], 360), camera=None)]
+    assert _groups(records) == [[0, 2, 4, 6], [1, 3, 5]]
+    assert [row.action for row in classify(records) if not row.source_path.endswith("06.jpg")] == [""] * 6
+
+
 def test_a_copy_that_a_tool_dated_later_does_not_split_a_series():
     """Catches: three shots within a minute stay together, but not once one of them has an
     edited or downloaded copy with the date of the next day."""
