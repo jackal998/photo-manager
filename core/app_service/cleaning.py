@@ -776,24 +776,23 @@ class _Clearing:
     def _reason_to_leave(self, path: str) -> str | None:
         pair = self._going[path]
         ids = [self._ids[one.file_path] for one in (pair.copy, pair.stays)]
-        if self._is_same_list():
-            reason = self._said_since(pair, self._states(ids)) or self._look_at(pair)
-        else:
-            self._progress.stop.set()
-            reason = LIST_CHANGED
+        reason = self._look_now(pair, ids) or self._read_again.reason_to_stay(path, self.can_look_at)
+        if reason is None and self._read_again.is_read(path):
+            reason = self._look_now(pair, ids)  # that can have taken minutes
+        if reason == AWAY and self.can_look_at(pair.stays.file_path):
+            self._agreed.reason_not_there(self._all[pair.stays.file_path])  # is it over with that drive?
         self._note(path, reason)
         if reason in _FINAL:
             self._take_marks_away(self._with_clips(path))
         return reason
 
-    def _look_at(self, pair: Pair) -> str | None:
-        original = pair.stays.file_path
-        if not self.can_look_at(original):
-            return AWAY
-        reason = self._look(pair) or self._read_again.reason_to_stay(pair.copy.file_path, self.can_look_at)
-        if reason == AWAY:
-            self._agreed.reason_not_there(self._all[original])  # is it over with that drive?
-        return reason
+    def _look_now(self, pair: Pair, ids: Collection[int]) -> str | None:
+        if not self._is_same_list():
+            self._progress.stop.set()
+            return LIST_CHANGED
+        if reason := self._said_since(pair, self._states(ids)):
+            return reason
+        return self._look(pair) if self.can_look_at(pair.stays.file_path) else AWAY
 
     def can_look_at(self, path: str) -> bool:
         """As the next four in core/app_service/execute_places.py::Places."""

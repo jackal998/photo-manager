@@ -24,7 +24,7 @@ READS = (
 COMPARES = ("camera_moved", "similarity")
 
 # (recipe, the code it stands for)
-READ_BY = ("8", "c2a7017f82e38f3c")
+READ_BY = ("8", "4ebb5fe11e10bf49")
 COMPARED_BY = (1, "197d4bc6ae93c0d3")
 
 
@@ -47,6 +47,14 @@ def test_code_that_changes_an_answer_comes_with_a_new_recipe(constant, now, pinn
         f"This code has changed. If any file can give another answer now, count up {constant}: the next scan "
         f"then reads everything again. If none can, leave it. Then write {now} here."
     )
+
+
+def test_numbers_of_another_way_to_compare_are_not_used(tmp_path, monkeypatch):
+    monkeypatch.setenv("PHOTO_MANAGER_DATA_DIR", str(tmp_path))
+    memory = ReadFiles(read_recipe.read_recipe())
+    memory.keep_numbers({("a", "b"): 88}, SIMILARITY_RECIPE)
+    assert memory.numbers(SIMILARITY_RECIPE) == {("a", "b"): 88}
+    assert memory.numbers(SIMILARITY_RECIPE + 1) == {}
 
 
 @pytest.mark.parametrize("name, value", [

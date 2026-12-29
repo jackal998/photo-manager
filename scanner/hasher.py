@@ -50,6 +50,7 @@ import hashlib
 import io
 import os
 import threading
+import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, Optional, Union
@@ -215,14 +216,19 @@ def _sha256_of(handle: BinaryIO, movie: MovieDigest | None = None) -> str:
     return h.hexdigest()
 
 
+# A file that changed so shortly before it is read may change again right after, without
+# another time to show for it. So nobody relies on its stamp.
+_SETTLED_NS = 10 * 10**9
+
+
 def _stamped(record: "FileRecord", handle: BinaryIO) -> "FileRecord":
     """``record`` with what the system says about the file that is open."""
     seen = os.fstat(handle.fileno())
     created = getattr(seen, "st_birthtime_ns", seen.st_ctime_ns)
-    return replace(
-        record, mtime_ns=seen.st_mtime_ns, file_id=(seen.st_ino, created), size=seen.st_size,
-        stamp=stamp_of_open(handle.fileno()),
-    )
+    stamp = stamp_of_open(handle.fileno())
+    if stamp is not None and abs(time.time_ns() - stamp.changed_ns) < _SETTLED_NS:
+        stamp = None
+    return replace(record, mtime_ns=seen.st_mtime_ns, file_id=(seen.st_ino, created), size=seen.st_size, stamp=stamp)
 
 
 def _streamed(handle: BinaryIO, file_type: str) -> tuple[str, Fingerprint | None]:
@@ -801,6 +807,20 @@ def _raw_preview_from_jpeg_bytes(thumb_data: bytes) -> Optional[Image.Image]:
             return img
     except (OSError, ValueError):
         return None
+
+
+def is_no_raw(path: Path) -> bool:
+    """LibRaw does not know this kind of file, such as a TIFF that no camera made. Any other
+    failure can be one of the moment."""
+    if not _RAWPY_AVAILABLE:
+        return False
+    try:
+        with rawpy.imread(str(path)):
+            return False
+    except rawpy.LibRawFileUnsupportedError:
+        return True
+    except (OSError, ValueError, rawpy.LibRawError):
+        return False
 
 
 def _raw_preview_and_sizes(

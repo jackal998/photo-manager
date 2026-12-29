@@ -35,7 +35,7 @@ from qa.web._pw import PWContext
 from qa.web.testid_constants import SCAN_ADVANCED, SCAN_READ_EVERY_FILE
 
 _PHOTOS = Path(__file__).resolve().parents[3] / "qa" / "sandbox" / "near-duplicates"
-_SETTLED_MS = 11_000  # core/app_service/known_files.py::_SETTLED_NS
+_SETTLED_MS = 11_000  # scanner/hasher.py::_SETTLED_NS
 
 
 def _get(url: str) -> str:

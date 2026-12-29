@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from contextlib import closing
+import hashlib
 import shutil
 import sqlite3
 import time
@@ -26,7 +27,8 @@ _CREATE = (
         stamp     TEXT    NOT NULL,
         file_type TEXT    NOT NULL,
         facts     TEXT    NOT NULL,
-        extract   TEXT    NOT NULL
+        extract   TEXT    NOT NULL,
+        proof     BLOB    NOT NULL
     )""",
     # Apart from the table above, so that noting the day does not write these again.
     "CREATE TABLE IF NOT EXISTS pictures (id INTEGER PRIMARY KEY, rgb32 BLOB, grey128 BLOB)",
@@ -38,6 +40,7 @@ _CREATE = (
         recipe INTEGER NOT NULL,
         number INTEGER NOT NULL,
         day    INTEGER NOT NULL,
+        proof  BLOB    NOT NULL,
         PRIMARY KEY (ref, other)
     ) WITHOUT ROWID""",
 )
@@ -72,12 +75,12 @@ class ReadFiles:
                 day, asked = _today(), []
                 for path, stamp in wanted.items():
                     row = conn.execute(
-                        "SELECT id, path, stamp, file_type, facts, extract, rgb32, grey128"
+                        "SELECT id, proof, path, stamp, file_type, facts, extract, rgb32, grey128"
                         " FROM files JOIN pictures USING (id) WHERE path = ? AND stamp = ?", (path, stamp)
                     ).fetchone()
-                    if row is not None:
+                    if row is not None and row[1] == _proof(row[2:]):
                         asked.append((row[0], day))
-                        yield ReadFile._make(row[1:])
+                        yield ReadFile._make(row[2:])
                 with conn:
                     conn.executemany("INSERT OR REPLACE INTO used VALUES (?, ?)", asked)
         except (OSError, sqlite3.Error) as error:
@@ -94,9 +97,10 @@ class ReadFiles:
             with closing(self._open()) as conn, conn:
                 for one in files:
                     (number,) = conn.execute(
-                        "INSERT INTO files (path, stamp, file_type, facts, extract) VALUES (?, ?, ?, ?, ?)"
+                        "INSERT INTO files (path, stamp, file_type, facts, extract, proof) VALUES (?, ?, ?, ?, ?, ?)"
                         " ON CONFLICT (path) DO UPDATE SET stamp = excluded.stamp, file_type = excluded.file_type,"
-                        " facts = excluded.facts, extract = excluded.extract RETURNING id", one[:5]
+                        " facts = excluded.facts, extract = excluded.extract, proof = excluded.proof RETURNING id",
+                        (*one[:5], _proof(one)),
                     ).fetchone()
                     conn.execute("INSERT OR REPLACE INTO pictures VALUES (?, ?, ?)", (number, *one[5:]))
                     conn.execute("INSERT OR REPLACE INTO used VALUES (?, ?)", (number, day))
@@ -109,8 +113,11 @@ class ReadFiles:
         """How alike two pictures look (the SHA-256 of the Ref, of the other): 0 to 99."""
         try:
             with closing(self._open()) as conn:
-                rows = conn.execute("SELECT ref, other, number FROM similarity WHERE recipe = ?", (recipe,))
-                return {(ref, other): number for ref, other, number in rows}
+                rows = conn.execute("SELECT ref, other, number, proof FROM similarity WHERE recipe = ?", (recipe,))
+                return {
+                    (ref, other): number for ref, other, number, proof in rows
+                    if proof == _proof((ref, other, recipe, number))
+                }
         except (OSError, sqlite3.Error) as error:
             self._give_up("The numbers of earlier scans cannot be used", error)
             return {}
@@ -121,8 +128,8 @@ class ReadFiles:
         try:
             with closing(self._open()) as conn, conn:
                 conn.executemany(
-                    "INSERT OR REPLACE INTO similarity VALUES (?, ?, ?, ?, ?)",
-                    [(*pair, recipe, number, day) for pair, number in numbers.items()],
+                    "INSERT OR REPLACE INTO similarity VALUES (?, ?, ?, ?, ?, ?)",
+                    [(*pair, recipe, number, day, _proof((*pair, recipe, number))) for pair, number in numbers.items()],
                 )
                 conn.execute("DELETE FROM similarity WHERE recipe <> ? OR day < ?", (recipe, day - _UNUSED_DAYS))
         except (OSError, sqlite3.Error) as error:
@@ -185,6 +192,16 @@ def forget(path: str) -> None:
             conn.execute("UPDATE files SET stamp = '' WHERE path = ?", (path,))
     except (sqlite3.Error, UnicodeEncodeError) as error:
         logger.warning("The next scan will still trust what it knows of a changed file: {}", error)
+
+
+def _proof(values: Iterable[object]) -> bytes:
+    """A damaged disk can change a digit, and it is still a number. Nobody would notice."""
+    proof = hashlib.blake2b(digest_size=8)
+    for value in values:
+        data = value if isinstance(value, bytes) else repr(value).encode()
+        proof.update(b"%d:" % len(data))
+        proof.update(data)
+    return proof.digest()
 
 
 def _today() -> int:

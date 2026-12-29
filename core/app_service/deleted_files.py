@@ -222,11 +222,17 @@ def _is_same_time(listed: str | None, now: float) -> bool:
         return False
 
 
-def originals_of(list_path: str, paths: Collection[str]) -> set[str]:
-    """The files that stay in place of ``paths``, as the list has them. Looks at no file."""
+def staying_of(list_path: str, paths: Collection[str]) -> dict[str, str]:
+    """For each of ``paths`` the file that stays in its place, where the list names one.
+    Looks at no file."""
     with closing(open_to_read(list_path)) as conn:
         rows = {row[0]: row[1:] for row in conn.execute(_FACTS_SQL)}
-    return {kept for kept, _ in _staying(list_path, set(paths), rows).values()}
+    return {path: kept for path, (kept, _) in _staying(list_path, set(paths), rows).items()}
+
+
+def originals_of(list_path: str, paths: Collection[str]) -> set[str]:
+    """The files that stay in place of ``paths``."""
+    return set(staying_of(list_path, paths).values())
 
 
 def _facts_of(

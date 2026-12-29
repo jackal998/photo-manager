@@ -12,7 +12,6 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 import json
 from pathlib import Path
-import time
 from typing import NamedTuple, Protocol
 
 from loguru import logger
@@ -21,18 +20,17 @@ from infrastructure.read_files import ReadFile
 from scanner.dedup import HashResult
 from scanner.file_stamp import FileStamp, stamp_of
 from scanner.grey_store import GreySigStore, StoredGreySig
-from scanner.hasher import run_hash_for_record
+from scanner.hasher import is_no_raw, run_hash_for_record
 from scanner.media_extract import MediaExtract
 from scanner.read_recipe import CODEC
 from scanner.thumb_store import Thumb, ThumbStore
 from scanner.walker import FileRecord
 
 _LOOKERS = 8
-# A file that changed so shortly before it was read may have changed again right after,
-# without another time to show for it.
-_SETTLED_NS = 10 * 10**9
 # One write to the memory. What a scan read until it was stopped is there for the next one.
 _SAVE_EVERY = 500
+# Another program can hold the memory for a moment. Each try can take 5 s.
+_TRIES = 3
 
 
 class Memory(Protocol):
@@ -54,6 +52,7 @@ class PictureLater:
     def __init__(self, record: FileRecord, sha256: str, thumbs: ThumbStore) -> None:
         self._record, self._sha256, self._thumbs = record, sha256, thumbs
         self._stored: Thumb | None = None
+        self._is_lost = False
 
     @property
     def is_here(self) -> bool:
@@ -62,8 +61,9 @@ class PictureLater:
     def bytes(self) -> bytes:
         """Raises ``ValueError`` when the photo is not the known one any more."""
         if self._stored is None:
-            _, read = run_hash_for_record(0, self._record)
+            read = None if self._is_lost else run_hash_for_record(0, self._record)[1]
             if not isinstance(read, HashResult) or read.sha256 != self._sha256 or read.thumb is None:
+                self._is_lost = True
                 raise ValueError("the photo has changed during the scan")
             self._stored = self._thumbs.put(read.thumb.bytes())
         return self._stored.bytes()
@@ -111,7 +111,7 @@ def recall(
                 continue
             try:
                 result, extract = _taken_over(found, records[at], stamps[at], greys, thumbs)
-            except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
+            except Exception as error:  # noqa: BLE001 - whatever was stored, a scan goes on
                 logger.warning("Read again, as its facts cannot be used: {}", error)
                 continue
             known.results[at] = result
@@ -141,6 +141,7 @@ def _stamped(record: FileRecord, stamp: FileStamp) -> FileRecord:
     )
 
 
+_WITHOUT_PICTURE = frozenset({"mp4", "mov", "gif", "skip"})
 # Set by the walk, or kept beside the text.
 _NOT_IN_TEXT = frozenset({"record", "rgb32", "grey128", "thumb"})
 
@@ -152,10 +153,10 @@ class Saver:
     memory: Memory
     extracts: Mapping[Path, MediaExtract]
     waiting: list[HashResult] = field(default_factory=list)
-    is_full: bool = False
+    failed: int = 0
 
     def add(self, result: HashResult) -> None:
-        if self.is_full or not _can_be_known_again(result):
+        if self.failed == _TRIES or not _can_be_known_again(result):
             return
         self.waiting.append(result)
         if len(self.waiting) % _SAVE_EVERY == 0:
@@ -173,8 +174,8 @@ class Saver:
                     texts.append(self._as_text(result))
                 except (OSError, IndexError, RuntimeError) as error:
                     logger.warning("Not saved for the next scan: {}", error)
-        if texts and not self.is_full:
-            self.is_full = not self.memory.keep(texts)
+        if texts and self.failed < _TRIES:
+            self.failed = 0 if self.memory.keep(texts) else self.failed + 1
 
     def _as_text(self, result: HashResult) -> ReadFile:
         extract = self.extracts.get(result.record.path)
@@ -194,10 +195,11 @@ def _can_be_known_again(result: HashResult) -> bool:
     record = result.record
     if record.stamp is None or not _can_be_text(record.path):
         return False
-    if abs(time.time_ns() - record.stamp.changed_ns) < _SETTLED_NS:
-        return False
-    is_a_picture = result.phash is not None
-    return not is_a_picture or None not in (result.rgb32, result.grey128, result.thumb)
+    if record.file_type in _WITHOUT_PICTURE:
+        return True
+    if record.file_type == "raw" and result.phash is None:
+        return is_no_raw(record.path)
+    return None not in (result.phash, result.rgb32, result.grey128, result.thumb)
 
 
 def _can_be_text(path: Path) -> bool:

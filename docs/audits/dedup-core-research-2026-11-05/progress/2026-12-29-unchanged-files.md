@@ -30,6 +30,19 @@ That includes many local files that were written once; reading them costs little
 - What was read with another version of Pillow, libheif, LibRaw and so on. exiftool is left out on
   purpose: it updates itself every few weeks, and each time would cost a full scan.
 
+## What an independent review found, all fixed
+
+- Execute read the best photo of the group before a delete, not the one that the file is a copy
+  of. With the copy damaged and a better shot beside it, the last good one went.
+- One bad moment was kept for good: exiftool that opens a file and cannot read it, and a RAW
+  whose decoder fails. Both count as not read now.
+- A digit that a disk changes is still a digit. Each value has a checksum now.
+- During a read of minutes the file that stays could go. Both are looked at again after it.
+- Before each delete the rest of the list was walked: 22 s for 15,000 files, now nothing.
+
+Thirteen of its eighteen faults, put in on purpose, went unnoticed by the tests. Those that can
+cost a photo or change a list have a test now.
+
 ## Measured with made-up files
 
 40,000 files: 906 MB, 8 s to save, 6 s to take over. Not measured on the real library yet.

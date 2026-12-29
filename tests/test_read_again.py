@@ -6,14 +6,17 @@ still calls the photo a copy. This is the last place where it can be noticed.
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import shutil
 import sqlite3
+import threading
 import time
 
+from PIL import Image
 import pytest
 
-from core.app_service import cleaning, known_files, read_again
+from core.app_service import cleaning, read_again
 from core.app_service.cancel_token import _CancelToken
 from core.app_service.dtos import ScanConfig
 from core.app_service.execute_service import execute_decisions
@@ -21,10 +24,11 @@ from core.app_service.read_again import ReadAgain
 from core.app_service.review_service import set_decisions
 from core.app_service.scan_runner import run_pipeline
 from infrastructure.read_files import ReadFiles
-from scanner import file_stamp
+from scanner import file_stamp, hasher
+from scanner.exif import ExiftoolProcess
 from scanner.hasher import compute_sha256
-from tests.test_cleaning import bin_folder  # noqa: F401 - what goes is moved to a folder
-from tests.test_known_files import _one_byte, _photo, _with_its_old_date
+from tests.test_cleaning import CID, _clip, _live_photo, bin_folder  # noqa: F401 - what goes is moved to a folder
+from tests.test_known_files import _one_byte, _photo, _some_exiftool, _with_its_old_date  # noqa: F401 - used by itself
 from tests.test_scan_runner import _SpyBus
 
 
@@ -37,7 +41,7 @@ def nas(monkeypatch) -> None:
         return real(seen, fd)._replace(changed_ns=seen.st_mtime_ns, created_ns=0)
 
     monkeypatch.setattr(file_stamp, "_stamp", as_a_nas_says)
-    monkeypatch.setattr(known_files, "_SETTLED_NS", 0)
+    monkeypatch.setattr(hasher, "_SETTLED_NS", 0)
 
 
 def _scan(folder: Path) -> str:
@@ -122,6 +126,131 @@ def test_a_file_that_only_looks_alike_goes_only_while_the_better_one_is_good(lib
     assert worse.exists()
 
 
+def _zeros(path: Path) -> None:
+    path.write_bytes(b"\0" * path.stat().st_size)
+
+
+@pytest.mark.parametrize("delete, by_hand, has_a_comment", [
+    (_clear, False, False), (_execute, False, False), (_execute, False, True), (_execute, True, False),
+])
+def test_a_better_shot_in_the_group_does_not_stand_in_for_the_copy_that_stays(
+    library, delete, by_hand, has_a_comment
+):
+    """The scan marks one of two equal files. The other is damaged, and a third photo of the
+    group is better than both: with only that one read, the last good copy went."""
+    if has_a_comment:  # the same picture, with other bytes
+        data = (library / "one.jpg").read_bytes()
+        (library / "one copy.jpg").write_bytes(data[:2] + b"\xff\xfe\x00\x07hello" + data[2:])
+    with Image.open(library / "one.jpg") as opened:
+        larger = opened.resize((1600, 1200))
+        larger.paste((255, 0, 0), (700, 500, 860, 620))
+        larger.save(library / "better.jpg", quality=95, exif=opened.getexif())
+    _scan(library)
+    out = _scan(library)  # which has read none of them
+    copy, original = _copy_and_original(out)
+    if by_hand:  # then the list does not say which one is the copy
+        copy, original = original, copy
+        set_decisions(out, {str(copy): "delete", str(original): ""})
+    assert len({group for path, group in _groups(out) if Path(path) in (copy, original, library / "better.jpg")}) == 1
+    _with_its_old_date(original, _zeros)
+
+    assert delete(out, library, copy) == "staying_file_gone"
+    assert copy.exists()
+
+
+def test_of_three_that_look_alike_the_best_has_to_be_good(library):
+    _photo(library / "two once more.jpg", 2, second=40, quality=30)
+    out, worst = _scan(library), library / "two once more.jpg"
+    out = _scan(library)
+    set_decisions(out, {str(worst): "delete"})
+    _with_its_old_date(library / "two.jpg", _one_byte)
+    assert _execute(out, library, worst) == "staying_file_gone"
+
+
+@ways
+@pytest.mark.parametrize("which, reason", [(0, "file_changed"), (1, "staying_file_gone")])
+def test_a_copy_stays_when_one_of_the_two_cannot_be_read(library, monkeypatch, delete, which, reason):
+    out = _scan(library)
+    unreadable = _copy_and_original(out)[which]
+
+    def read(path):
+        if path == unreadable:
+            raise OSError(5, "Input/output error")
+        return compute_sha256(path)
+
+    monkeypatch.setattr(read_again, "compute_sha256", read)
+    copy, _ = _copy_and_original(out)
+    assert delete(out, library, copy) == reason
+    assert copy.exists()
+
+
+@pytest.mark.parametrize("delete, meanwhile, reason", [
+    (_clear, "removed", "staying_file_gone"), (_execute, "removed", "staying_file_gone"), (_clear, "marked", "decided"),
+])
+def test_what_happens_to_the_file_that_stays_during_a_long_read_counts(
+    library, monkeypatch, delete, meanwhile, reason
+):
+    out = _scan(library)
+    copy, original = _copy_and_original(out)
+    is_read = threading.Event()
+
+    def read(path):
+        found = compute_sha256(path)
+        if path == original:
+            is_read.set()
+        elif path == copy:
+            assert is_read.wait(10)
+            if meanwhile == "removed":
+                original.unlink()
+            else:
+                set_decisions(out, {str(original): "delete"})
+        return found
+
+    monkeypatch.setattr(read_again, "compute_sha256", read)
+    assert delete(out, library, copy) == reason
+    assert copy.exists()
+
+
+def test_a_clip_is_read_before_it_goes_with_its_photo(tmp_path, monkeypatch):
+    # The checks on Windows have no exiftool, which finds this in the clip.
+    monkeypatch.setattr(ExiftoolProcess, "execute", lambda _, args, **__: json.dumps(
+        [{"SourceFile": str(args[-1]), "QuickTime:ContentIdentifier": CID}]
+    ))
+    folder = tmp_path / "library"
+    folder.mkdir()
+    for name in ("trip", "trip copy"):
+        _live_photo(folder / name, _clip())
+    _scan(folder)
+    ((photo,), _) = cleaning.find(_scan(folder))
+    clip = Path(photo.clips[0].copy.file_path)
+    _with_its_old_date(clip, _one_byte)
+    out = _scan(folder)
+
+    cleaning.clear(out, [str(folder)], cleaning.Progress(out, 2), [photo.copy.file_path], ())
+
+    assert clip.exists()
+    assert cleaning.overview(out)["last"]["left"] == {"file_changed": 1}
+
+
+def test_a_new_file_with_the_old_name_size_and_date_is_noticed(library):
+    """Most programs write beside the photo and rename. There such a drive does tell."""
+    copy, _ = _copy_and_original(_scan(library))
+
+    def renamed_over(path: Path) -> None:
+        shutil.copyfile(path, library / "x")
+        _one_byte(library / "x")
+        (library / "x").replace(path)
+
+    _with_its_old_date(copy, renamed_over)
+    assert compute_sha256(copy) in _hashes(_scan(library))
+
+
+@pytest.mark.parametrize("later_ns, is_sure", [(0, False), (999_999_999, False), (-1_500_000_000, False), (10**10, True)])
+def test_a_time_that_a_server_has_rounded_is_still_a_copy_of_the_date(later_ns, is_sure):
+    stamp = file_stamp.FileStamp(1, 10**18, 1, 1, 10**18 + later_ns)
+    assert stamp.tells_every_change == is_sure
+
+
 def test_a_whole_group_that_the_user_marked_goes(library):
     """Nothing stays, so nothing that stays can be asked for."""
     out = _scan(library)
@@ -149,6 +278,11 @@ def test_a_file_on_a_drive_that_is_away_is_not_waited_for(library):
     copy, original = _copy_and_original(out)
     with ReadAgain(out, [str(copy)], {str(copy): (str(original), "same_file")}) as again:
         assert again.reason_to_stay(str(copy), lambda path: path != str(original)) == "away"
+
+
+def _groups(list_path: str) -> list[tuple[str, str]]:
+    with sqlite3.connect(list_path) as conn:
+        return conn.execute("SELECT source_path, group_id FROM migration_manifest").fetchall()
 
 
 def _hashes(list_path: str) -> set[str]:

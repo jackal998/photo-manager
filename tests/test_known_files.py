@@ -28,7 +28,9 @@ from infrastructure.image_service import ImageService
 from infrastructure.read_files import ReadFiles
 from scanner import hasher
 from scanner.exif import ExiftoolProcess
-from scanner.file_stamp import stamp_of
+from scanner.file_stamp import FileStamp, stamp_of
+from scanner.thumb_store import ThumbStore
+from scanner.walker import FileRecord
 from tests.test_scan_runner import _SpyBus
 
 SANDBOX = Path(__file__).parents[1] / "qa" / "sandbox"
@@ -37,7 +39,7 @@ SANDBOX = Path(__file__).parents[1] / "qa" / "sandbox"
 @pytest.fixture(autouse=True)
 def app_data(tmp_path, monkeypatch) -> Path:
     monkeypatch.setenv("PHOTO_MANAGER_DATA_DIR", str(tmp_path / "app"))
-    monkeypatch.setattr(known_files, "_SETTLED_NS", 0)  # the photos here were made just now
+    monkeypatch.setattr(hasher, "_SETTLED_NS", 0)  # the photos here were made just now
     return tmp_path / "app"
 
 
@@ -174,6 +176,7 @@ def test_what_changed_is_read_and_the_list_is_that_of_a_full_scan(library, read,
     full, _ = _scan(library, memory=False)
 
     assert known == full
+    assert _scan(library)[0] == full, "what was kept of the changed files is wrong"
     assert expected <= now_read
     # A changed file is compared with its group, whose pictures are wanted then. No others.
     assert not now_read & {"scene_a.heic", "scene_a.jpg", "fmt_heic.heic", "subsecond.jpg", "IMG_0001.MOV"}
@@ -190,7 +193,7 @@ def test_a_file_without_a_time_of_its_last_change_is_always_read(library, read, 
 
 
 def test_a_file_that_changed_right_before_it_was_read_is_read_again(library, read, monkeypatch):
-    monkeypatch.setattr(known_files, "_SETTLED_NS", 10**12)
+    monkeypatch.setattr(hasher, "_SETTLED_NS", 10**12)
     _scan(library)
     read.clear()
     _scan(library)
@@ -229,15 +232,91 @@ def test_a_stopped_scan_goes_on_where_it_was(library, read, monkeypatch):
     assert known == _scan(library, memory=False)[0]
 
 
-def test_what_exiftool_could_not_read_is_asked_again(library, read, monkeypatch):
+def _says_nothing(*_, **__):
+    raise OSError("gone")
+
+
+def _says_that_it_failed(_, args, **__):
+    """What exiftool 12 answers when a file opens and cannot be read."""
+    return json.dumps([{"SourceFile": str(args[-1]), "ExifTool:Error": "Input/output error"}])
+
+
+@pytest.mark.parametrize("answer", [_says_nothing, _says_that_it_failed])
+def test_what_exiftool_could_not_read_is_asked_again(library, read, monkeypatch, answer):
     """A date that is missing for one bad moment must not be missing for good."""
     with monkeypatch.context() as broken:
-        broken.setattr(ExiftoolProcess, "execute", lambda *_, **__: (_ for _ in ()).throw(OSError("gone")))
+        broken.setattr(ExiftoolProcess, "execute", answer)
         _scan(library)
     read.clear()
     known, _ = _scan(library)
     assert "scene_a.heic" in read and "subsecond.jpg" not in read
     assert known == _scan(library, memory=False)[0]
+
+
+def test_a_raw_whose_decoder_failed_once_is_read_again(library, monkeypatch):
+    """Without memory for one moment, it would have no picture for good and no copies either."""
+    (library / "shot.dng").write_bytes(b"what a camera wrote")
+    with Image.open(library / "one.jpg") as opened:
+        image = opened.convert("RGB")
+
+    def decoded(source):
+        if isinstance(source, str) or not source.getvalue().startswith(b"what a camera"):
+            return (None,) * 5
+        return image.copy(), 800, 600, hasher._grey_signature(image), hasher.thumbnail_from_image(image.copy())
+
+    monkeypatch.setattr(hasher, "_raw_preview_and_sizes", lambda _source: (None,) * 5)
+    monkeypatch.setattr(known_files, "is_no_raw", lambda path: path.suffix == ".tif")
+    _scan(library)
+    monkeypatch.setattr(hasher, "_raw_preview_and_sizes", decoded)
+    assert _scan(library)[0] == _scan(library, memory=False)[0]
+
+
+@pytest.mark.parametrize("what", FileStamp._fields)
+def test_each_part_of_the_stamp_counts(library, read, monkeypatch, what):
+    """On a NAS that gives the date as the time of the last change, the number is all that
+    tells of another file with the old name, size and date."""
+    _scan(library)
+    monkeypatch.setattr(known_files, "stamp_of", lambda path: stamp_of(path)._replace(**{what: 1}))
+    read.clear()
+    _scan(library)
+    assert "one.jpg" in read
+
+
+def test_a_memory_that_is_in_use_for_a_moment_is_used_again(library, read, monkeypatch):
+    monkeypatch.setattr(known_files, "_SAVE_EVERY", 4)
+    real, tries = ReadFiles.keep, []
+
+    def keep(self, files):
+        tries.append(None)
+        return len(tries) > 1 and real(self, files)
+
+    monkeypatch.setattr(ReadFiles, "keep", keep)
+    _scan(library)
+    first = set(read)
+    read.clear()
+    _scan(library)
+    assert len(first - set(read)) > 10
+
+
+def test_a_photo_that_changed_during_the_scan_gives_no_picture(library):
+    """Its number would be about another photo."""
+    record = FileRecord(path=library / "one.jpg", source_label="src", file_type="jpeg")
+    with pytest.raises(ValueError, match="changed"):
+        known_files.PictureLater(record, "0" * 64, ThumbStore()).bytes()
+
+
+@pytest.mark.parametrize("sql", [
+    "UPDATE files SET facts = replace(facts, '2024-05-05', '2014-05-05')",
+    "UPDATE files SET extract = '\"x\"'",
+    "UPDATE pictures SET grey128 = zeroblob(16384)",
+    "UPDATE similarity SET number = 7",
+], ids=["a date", "no extract", "a picture", "a number"])
+def test_a_value_that_the_disk_changed_is_not_believed(library, app_data, sql):
+    """It is a value like any other: nothing else in the app could notice."""
+    full, _ = _scan(library)
+    with closing(sqlite3.connect(app_data / "read_files.sqlite")) as conn, conn:
+        assert conn.execute(sql).rowcount > 0
+    assert _scan(library)[0] == full
 
 
 def _garbage(path: Path) -> None:
