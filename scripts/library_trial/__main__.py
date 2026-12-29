@@ -3,6 +3,7 @@
     python -m scripts.library_trial model [--full]    download the model, --full for better Chinese
     python -m scripts.library_trial read LIST|FOLDER  read photos, can be stopped and goes on
     python -m scripts.library_trial letters           read the letters in the small pictures
+    python -m scripts.library_trial letters --originals  and in the originals, needs the drive
     python -m scripts.library_trial page              open the page on this computer
     python -m scripts.library_trial judge             print how well it did, numbers only
     python -m scripts.library_trial places [LIST]     read where photos were taken, from the heads of the files
@@ -29,6 +30,7 @@ def main() -> int:
     parser.add_argument("source", nargs="?", type=Path)
     parser.add_argument("--folder", type=Path, default=app_data_root() / "library-trial")
     parser.add_argument("--full", action="store_true", help="with model: also the large text half, 1.1 GB")
+    parser.add_argument("--originals", action="store_true", help="with letters: also in the originals")
     asked = parser.parse_args()
     folder = asked.folder.resolve()
     model = models.Model(folder / "model")
@@ -40,7 +42,7 @@ def main() -> int:
         if asked.what == "read":
             return _read(db, model, asked.source)
         if asked.what == "letters":
-            return _letters(db, folder / "model")
+            return _letters(db, folder / "model", asked.originals)
         if asked.what == "places":
             try:
                 traces.read_spots(db, asked.source)
@@ -69,16 +71,25 @@ def main() -> int:
     return 0
 
 
-def _letters(db, folder: Path) -> int:
+def _letters(db, folder: Path, originals: bool) -> int:
     letters.fetch(folder)
     reader = letters.Letters(folder)
     try:
         traces.read_letters(db, reader)
+        if originals:
+            traces.read_originals(db, reader, letters.LONG_SIDE)
     except KeyboardInterrupt:
         print("Stopped. The same command goes on from here.")
         return 0
+    except traces.DriveGone:
+        print("The photos cannot be reached. Try again when the drive is back.")
+        return 1
     seen, some = db.execute("SELECT COUNT(*), COALESCE(SUM(text <> ''), 0) FROM written").fetchone()
     print(f"looked at {seen:,}, with letters {some:,}")
+    if originals:
+        done, length = db.execute("SELECT SUM(original), SUM(LENGTH(text)) FROM written").fetchone()
+        print(f"originals read {done:,}, letters in all {length:,}")
+        return 0
     print("letters read in the same photos: " + ", ".join(
         f"{name} {count:,}" for name, count in traces.letters_by_size(db, reader).items()))
     return 0

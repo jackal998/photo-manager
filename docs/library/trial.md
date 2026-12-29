@@ -42,7 +42,8 @@ python -m scripts.library_trial letters
 
 `letters` reads what is written in the small pictures, so the drive may be off. The first time it downloads the model
 (21 MB, PP-OCRv5 small, by PaddlePaddle, Apache 2.0). If the drive is there, it ends with a comparison on 200 photos: how
-many letters it finds in the small picture and in the original. `places` reads where photos and videos were taken, from the heads of the files that have it. It needs the drive, and
+many letters it finds in the small picture and in the original. With `--originals` it then reads the originals too, those with
+letters in the small picture first; that needs the drive, can be stopped with Ctrl+C, and goes on where it was. `places` reads where photos and videos were taken, from the heads of the files that have it. It needs the drive, and
 prints how often the place of a photo without one is told rightly by the photos around it. `read` takes the list of a scan (each content comes once, with its date) or a folder. It can be stopped with
 Ctrl+C at any time; the same command goes on where it was. The order is mixed, so an hour of reading is
 already a fair sample of the whole library, and the page can be tried with it. The page shows what was
@@ -163,6 +164,9 @@ three kinds of facts that were all left to the look of a picture. Each was teste
   - A name binds when it is a large place, spoken of as a place (日本的風景, 住日本, alone), and photos are from there.
     In 日本料理 it only puts photos from there first. 萬博 is also a region of Angola and stays a word.
     The page shows the place, and one click changes between the two.
+  - On the real library 11,180 of 31,065 photos and videos have a coordinate, and 1,300 more get a place from the photos around
+    them. Tried on photos whose place was hidden: 81% get a country, and of those the country is right for 100% and the
+    region for 93%. The rule stays as it is. For the other 60% nobody knows the place.
   - The list of names (`places.xz`, 3.5 MB: 52,000 areas, 238,000 towns, in Chinese, Japanese and English) is made by
     `build_places.py` from [GeoNames](https://www.geonames.org), CC BY 4.0. Which signs are the same (臺 台, 沖 冲) is learned
     from places that are written in both ways. It has no sights such as 富士山.
@@ -181,12 +185,17 @@ three kinds of facts that were all left to the look of a picture. Each was teste
   - The page says "written in it" on such a photo. Two ways of writing a sign (臺 台, 萬 万) count as one where the list of places
     knows them; other pairs of Traditional and Simplified do not yet.
   - The free photos have few Chinese signs. Chinese was tried on one drawn picture only: horizontal, slanted and from top to bottom, all right.
-  - Small pictures lose much: 447 letters in 200 photos, and 1,918 in the originals, which are only 640 pixels wide here.
-    Reading originals needs the drive and hours, so the comparison on the real library decides.
+  - Small pictures lose much. On the real library, the same 200 photos: 3,791 letters in the small pictures, 10,220 in the
+    originals at 960 pixels, 11,278 at 1920. That is more than the twice that was set as the limit before, so the originals are read, at 960.
+    On the free photos this brings the names from 70% to 73%, ordinary words stay. Videos are read from their small pictures only.
+  - A raw photo is read from the finished picture the camera keeps in it, not from the whole file.
 
 The page has no limit any more: it sends 120 photos at once and the next ones while the user scrolls, down to the last.
 
 ### Raw photos
+
+On the real library all 1,235 DNG of the list were read. 182 look the same as a file of another kind; the others stand
+on the page by themselves. So they are neither missing nor mostly hidden behind a JPG.
 
 They are read by the scan's own way. A raw photo that looks the same as its JPG or HEIC is shown once, and the
 other is behind "more that look the same"; the page now shows the kind of every file. `count` tells for each kind how many

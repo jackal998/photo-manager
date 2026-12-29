@@ -495,7 +495,7 @@ def _library_of_letters(world, texts):
                        (photo, f"/x/{photo}.jpg", np.ones(12, np.float32).tobytes()))
             db.execute("INSERT INTO trace VALUES (?, 0, 0, ?)", (photo, traces._packed(looks[photo % 2])))
             if text is not None:
-                db.execute("INSERT INTO written VALUES (?, ?)", (photo, text))
+                db.execute("INSERT INTO written (photo, text) VALUES (?, ?)", (photo, text))
         return Library(db, 4, world)
 
 
@@ -560,3 +560,43 @@ def test_the_signs_of_the_model_are_read_with_their_quotes(tmp_path):
     listed = ["A:", "  character_dict:", "  - 一", "  - ''''", "  - '-'", '  - "\\\\"', "  - '1'", "B: 1", ""]
     (tmp_path / "x.yml").write_text("\n".join(listed), encoding="utf-8")
     assert letters._signs(tmp_path / "x.yml") == ["一", "'", "-", "\\", "1"]
+
+
+def test_letters_of_the_originals_are_added_once_and_a_lost_drive_loses_nothing(tmp_path, photos, monkeypatch):
+    store, small = tmp_path / "store", _Lines()
+    _raw_photo(photos / "camera.DNG")
+    _read(store, photos, ColourModel())
+
+    class Large:
+        asked = 0
+
+        def read(self, image, _long_side):
+            Large.asked += 1
+            assert max(image.size) <= 300
+            return [("EXIT", 0.9), ("營業時間", 0.9)]
+
+    before = {path.name: path.read_bytes() for path in photos.iterdir()}
+    monkeypatch.setattr(traces, "_GONE", 2)
+    with closing(traces.open_store(store, "colours")) as db:
+        traces.read_letters(db, small)
+        away = photos.rename(tmp_path / "away")
+        with pytest.raises(traces.DriveGone):
+            traces.read_originals(db, Large(), 300)
+        assert db.execute("SELECT SUM(original) FROM written").fetchone() == (0,)
+        away.rename(photos)
+        for _ in range(2):
+            traces.read_originals(db, Large(), 300)
+        assert Large.asked == len(before)
+        assert {row for row in db.execute("SELECT text, original FROM written")} == {("出口\nEXIT\n營業時間", 1)}
+    assert {path.name: path.read_bytes() for path in photos.iterdir()} == before
+
+
+def test_an_original_is_read_upright(tmp_path):
+    exif = Image.Exif()
+    exif[274] = 6  # held upright, stored lying
+    Image.new("RGB", (800, 600), RED).save(tmp_path / "a.jpg", exif=exif)
+    assert traces.original_at(str(tmp_path / "a.jpg"), 400).size == (300, 400)
+    Image.new("RGB", (800, 600), RED).save(tmp_path / "scan.tif")
+    assert traces.original_at(str(tmp_path / "scan.tif"), 400).size == (400, 300)
+    (tmp_path / "broken.jpg").write_bytes(b"no picture")
+    assert traces.original_at(str(tmp_path / "broken.jpg"), 400) == "damaged"

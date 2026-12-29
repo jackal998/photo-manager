@@ -50,7 +50,8 @@ CREATE TABLE IF NOT EXISTS picture (photo INTEGER, at INTEGER, jpeg BLOB NOT NUL
 CREATE TABLE IF NOT EXISTS trace (
     photo INTEGER, at INTEGER, part INTEGER, vector BLOB NOT NULL, PRIMARY KEY (photo, at, part)) WITHOUT ROWID;
 -- The letters in the picture, one line each; no row when nobody looked.
-CREATE TABLE IF NOT EXISTS written (photo INTEGER PRIMARY KEY, text TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS written (
+    photo INTEGER PRIMARY KEY, text TEXT NOT NULL, original INTEGER NOT NULL DEFAULT 0);  -- 1 when the original was read too
 """
 
 
@@ -66,6 +67,8 @@ def open_store(folder: Path, model_name: str) -> sqlite3.Connection:
     if "spot" not in {row[1] for row in db.execute("PRAGMA table_info(photo)")}:
         # Made by an earlier version.
         db.execute("ALTER TABLE photo ADD COLUMN spot TEXT")
+    if "original" not in {row[1] for row in db.execute("PRAGMA table_info(written)")}:
+        db.execute("ALTER TABLE written ADD COLUMN original INTEGER NOT NULL DEFAULT 0")
     known = db.execute("SELECT model FROM about").fetchone()
     if known is None:
         with db:
@@ -240,9 +243,73 @@ def read_letters(db: sqlite3.Connection, letters) -> None:
             pictures = [[row[0] for row in db.execute("SELECT jpeg FROM picture WHERE photo = ? ORDER BY at", (photo,))]
                         for photo in group]
             with db:
-                db.executemany("INSERT OR REPLACE INTO written VALUES (?, ?)", zip(group, readers.map(written, pictures)))
+                db.executemany("INSERT OR REPLACE INTO written (photo, text) VALUES (?, ?)", zip(group, readers.map(written, pictures)))
             progress.add(len(group), sum(map(len, pictures)))
     progress.end()
+
+
+def read_originals(db: sqlite3.Connection, letters, side: int) -> None:
+    """The letters in the originals of photos, which small pictures lose. Needs the drive, can be stopped.
+
+    Photos with letters in the small picture come first: they are the likeliest to have more.
+    """
+    waiting = [row for row in db.execute(
+        "SELECT id, path FROM photo JOIN written ON photo = id WHERE original = 0 ORDER BY text = '', id") if not is_video(row[1])]
+    progress = _Progress("letters in originals", len(waiting))
+    missing = 0
+
+    def written(image: Image.Image | str) -> list[str]:
+        return [] if isinstance(image, str) else [line for line, _ in letters.read(image, side)]
+
+    with ThreadPoolExecutor(_READERS) as readers, ThreadPoolExecutor(os.cpu_count() or 1) as workers:
+        for group in _groups(_in_order(readers, lambda job: original_at(job[1], side), waiting), _BATCH):
+            found = list(workers.map(written, [image for _, image in group]))
+            with db:
+                for ((photo, _), image), lines in zip(group, found):
+                    missing = missing + 1 if image == "missing" else 0
+                    if image != "missing":
+                        known = db.execute("SELECT text FROM written WHERE photo = ?", (photo,)).fetchone()[0]
+                        text = "\n".join(dict.fromkeys([line for line in known.split("\n") if line] + lines))
+                        db.execute("UPDATE written SET text = ?, original = 1 WHERE photo = ?", (text, photo))
+            progress.add(len(group), len(group))
+            if missing >= _GONE:
+                raise DriveGone
+    progress.end()
+
+
+def original_at(path: str, side: int) -> Image.Image | str:
+    """A photo upright, made smaller to ``side``; else why there is none. A raw one by the picture the camera put in it."""
+    if not Path(path).is_file():
+        return "missing"
+    try:
+        with (_raw_picture(path) if get_file_type(Path(path))[0] == "raw" else None) or Image.open(path) as image:
+            image.draft("RGB", (side, side))  # a JPG is decoded no larger than needed
+            turn_upright(image)
+            small = with_transparency(image).convert("RGB")
+        small.thumbnail((side, side))
+        return small
+    except Exception:  # pylint: disable=broad-exception-caught  # a damaged file raises anything
+        return "damaged"
+
+
+def _raw_picture(path: str) -> Image.Image | None:
+    """The finished picture that a camera keeps in a raw file, turned by its own note; else one made from the raw one.
+
+    LibRaw reads only that part of the file. None for a TIFF that no camera made.
+    """
+    import rawpy  # pylint: disable=import-outside-toplevel
+
+    try:
+        with rawpy.imread(path) as raw:
+            try:
+                inside = raw.extract_thumb()
+                if inside.format == rawpy.ThumbFormat.JPEG:
+                    return Image.open(io.BytesIO(inside.data))
+            except (rawpy.LibRawNoThumbnailError, rawpy.LibRawUnsupportedThumbnailError):
+                pass
+            return Image.fromarray(raw.postprocess(use_auto_wb=True, output_bps=8, half_size=True))
+    except rawpy.LibRawError:
+        return None
 
 
 def letters_by_size(db: sqlite3.Connection, letters, most: int = 200) -> dict[str, int]:
@@ -255,11 +322,8 @@ def letters_by_size(db: sqlite3.Connection, letters, most: int = 200) -> dict[st
     found = Counter()
 
     def count(job: tuple[int, str], jpeg: bytes) -> Counter | None:
-        try:
-            with Image.open(job[1]) as image:
-                turn_upright(image)
-                original = with_transparency(image).convert("RGB")
-        except Exception:  # pylint: disable=broad-exception-caught  # gone, damaged or raw
+        original = original_at(job[1], 1920)
+        if isinstance(original, str):
             return None
         sizes = {"small picture": (_opened(jpeg), 960), "original at 960": (original, 960), "original at 1920": (original, 1920)}
         return Counter({"photos": 1} | {name: sum(len(line) for line, _ in letters.read(*size)) for name, size in sizes.items()})
