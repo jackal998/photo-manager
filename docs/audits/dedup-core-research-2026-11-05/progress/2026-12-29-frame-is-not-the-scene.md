@@ -32,7 +32,7 @@ finding the limit.
 |---|---|---|
 | Groups | 7,606 | 7,618 |
 | Groups with 5 or more different pictures | 146 | 140 |
-| Groups split | | 36 |
+| Groups split | | 34 |
 | Files that leave their group for none | | 35 |
 | The two groups of screen pages | 146, 62 | 112 + 30 + 4 single or pairs, 34 + 28 |
 | Delete marks | 12,588 | 12,588, the same files |
@@ -43,7 +43,7 @@ Worst case, made up: 600 pictures of one smooth view with other fine detail, one
 (before: 6 s, in one group). It grows with the number of pictures, not with its square, and can be
 stopped.
 
-All 36 were looked at. In 28 of them different pictures are apart now. Eight could as well have
+All were looked at. In 26 of them different pictures are apart now. Eight could as well have
 stayed together: a monument with and without a person in front of it, fields shot a quarter of
 an hour apart, one room on two days, the wing of a plane half an hour later, one small object
 turned a little, two small groups of one page of the screen, and four screens of one app that
