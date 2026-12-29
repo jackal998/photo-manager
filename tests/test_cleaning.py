@@ -999,6 +999,7 @@ def test_the_page_opens_without_a_look_at_any_folder_and_keeps_what_the_question
     """Catches: a folder that leads to a NAS that sleeps holds up the first numbers; or a file that is
     too large for the bin where it really lies comes and goes on the page."""
     monkeypatch.setattr(deleted_places, "_led_to", {})
+    monkeypatch.setattr(deleted_places, "is_fixed", lambda drive: True)
     bins = {"S:": DriveBin(BIN, 40), "C:": DriveBin(BIN, 10_000)}
     monkeypatch.setattr(deleted_places, "drive_bin", bins.__getitem__)
     looked = []
