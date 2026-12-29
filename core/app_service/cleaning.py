@@ -194,13 +194,14 @@ def overview(list_path: str) -> dict[str, Any] | None:
     found = find(list_path)
     if found is None:
         return None
-    pairs, records = found
-    pairs, bins = _for_the_bins(pairs)
+    all_pairs, records = found
+    pairs, bins = _for_the_bins(all_pairs)
     unit_of = {pair.copy.file_path: at for at, unit in enumerate(_units(pairs)) if len(unit) > 1 for pair in unit}
-    copies = {one.copy.file_path for pair in pairs for one in pair.with_clips}
+    copies = _files_of(pairs)
+    too_large = _files_of(all_pairs) - copies
     suggested = {path for path, copy in (read_copies(list_path) or {}).items() if not copy.is_marked}
     not_proven = {r.file_path for r in records if r.file_path in suggested and not _is_leaving(r)}
-    counted = copies | not_proven
+    counted = copies | too_large | not_proven
     groups: dict[int, list[PhotoRecord]] = defaultdict(list)
     for record in records:
         if record.file_path not in counted and not _is_leaving(record) and not is_video(record.file_path):
@@ -214,9 +215,34 @@ def overview(list_path: str) -> dict[str, Any] | None:
         "alike": len(alike) - unsure,
         "unsure": unsure,
         "not_proven": len(not_proven),
-        "other_marks": sum(_is_leaving(r) and r.file_path not in copies for r in records),
+        "too_large": len(too_large),
+        "other_marks": sum(_is_leaving(r) and r.file_path not in counted for r in records),
         "pairs": [_shown(pair, unit_of.get(pair.copy.file_path)) for pair in pairs],
         "drives": {drive: {"kind": found.kind, "size": found.holds} for drive, found in bins.items()},
+        "last": last_cleared(list_path),
+    }
+
+
+def _files_of(pairs: list[Pair]) -> set[str]:
+    return {one.copy.file_path for pair in pairs for one in pair.with_clips}
+
+
+def older_list(list_path: str) -> dict[str, Any] | None:
+    """In place of :func:`overview`, for a list whose copies were proven by an older version: where
+    that looked, and what became of its last clearing. Nothing in it can go. None when its scan
+    did not look for copies, and for a list of a newer version."""
+    scanned = read_scanned(list_path)
+    if read_copies(list_path) is None or (scanned.get("proof") or 0) >= PROOF:
+        return None
+    nothing = dict.fromkeys(("alike", "unsure", "not_proven", "too_large", "other_marks"), 0)
+    return {
+        "list_path": list_path,
+        "is_older": True,
+        "scanned": scanned,
+        **_counts(list_path),
+        **nothing,
+        "pairs": [],
+        "drives": {},
         "last": last_cleared(list_path),
     }
 

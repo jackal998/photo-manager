@@ -11,6 +11,7 @@ import { FoundStep, NothingStep } from "./FoundStep";
 import { LookingStep } from "./LookingStep";
 import { LookStep } from "./LookStep";
 import "./simple.css";
+import { OlderStep } from "./OlderStep";
 import { StartStep } from "./StartStep";
 
 /** A held key must not press the next button as well. */
@@ -26,6 +27,7 @@ function CurrentStep({ isTextReady }: { isTextReady: boolean }) {
   if (step === "clearing") return <ClearingStep />;
   if (step === "wait" || !isTextReady) return <header className="top" />;
   if (step === "start" || result === null) return <StartStep />;
+  if (step === "older") return <OlderStep result={result} />;
   if (step === "look") return <LookStep result={result} />;
   if (step === "nothing") return <NothingStep result={result} />;
   if (step === "done" && result.last !== null) return <DoneStep result={result} last={result.last} />;
