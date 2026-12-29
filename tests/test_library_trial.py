@@ -330,6 +330,20 @@ def test_picks_are_heard_although_all_photos_share_much_more_than_what_tells_the
     assert sum(photo <= 50 for photo in found) >= 30
 
 
+def test_days_of_picks_count_when_the_picks_are_of_one_visit_and_hardly_when_they_are_spread():
+    library = _library_of(np.random.default_rng(3).normal(size=(400, 16)))
+    days = np.arange(400) // 10 + 20200101  # ten photos a day; the ids 1 to 10 are of the first
+    library.pretend(days=days)
+
+    def of_the_same_day(picks):
+        told = library._together(picks, 0.2)
+        return told.max() - told.min(), set(library.ids[told == told.max()].tolist())
+    visit, spread = of_the_same_day([1, 2, 3, 4, 5, 6]), of_the_same_day([1, 11, 21, 31, 41, 51])
+    assert visit[1] == set(range(1, 11)) and len(spread[1]) == 60
+    assert visit[0] > spread[0] + 2
+    assert not library._together([], 0.2).any()
+
+
 def test_a_word_added_after_many_picks_still_changes_what_comes_first():
     library = _library_of_kinds()
     picks = [Answer(photo, "right") for photo in range(41, 81, 2)]

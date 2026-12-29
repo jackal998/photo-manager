@@ -245,7 +245,9 @@ def _topics(picked: dict[str, list[int]], asked: dict[str, list[dict]], ended: d
 def _replay(picked: dict[str, list[int]], library: Library, model) -> None:
     """Hide the later half of the picked photos and see how far in front they come, without and with the earlier half."""
     known = set(library.ids.tolist())
-    for title, use in (("the words alone", False), ("the words and the earlier picks", True)):
+    ways = [("the words alone", False, 0.0), ("the words and the earlier picks", True, 0.0)]
+    ways += [(f"the words, the earlier picks and their days ({usual:.0%} usual)", True, usual) for usual in (0.05, 0.2, 0.35)]
+    for title, use, same_days in ways:
         places = []
         for text, photos in picked.items():
             photos = [photo for photo in photos if photo in known]
@@ -253,7 +255,7 @@ def _replay(picked: dict[str, list[int]], library: Library, model) -> None:
             if not half:
                 continue
             clue = Clue([model.sentence(words)], [words], answers=[Answer(photo, "right") for photo in photos[:half]] if use else ())
-            place = {photo: at for at, photo in enumerate(library.rank(clue))}
+            place = {photo: at for at, photo in enumerate(library.rank(clue, same_days=same_days))}
             places += [place[photo] - sum(place[one] < place[photo] for one in photos[:half]) for photo in photos[half:]]
         if places:
             places.sort()

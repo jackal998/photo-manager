@@ -93,6 +93,24 @@ It prints numbers only, no clue and no name, so its output can be shared.
 `judge` also prints one line for each topic with picked photos, by number only: searches, words added, photos and days picked. And how
 often a later pick is of a day of an earlier one, against chance. If that is far more, the days can count by themselves.
 
+**The owner's first 13 topics (2026-12-29)**, by `judge`:
+
+| | |
+|---|---|
+| Topics ended | 13, of 56 clues typed |
+| Found | 12 of 13. The goal is 8 of 10, over about 20 topics |
+| Steps to get there | middle 0, most 3 |
+| Photos picked later that come in the first 24 | by the words alone 21%, with the earlier picks 62% (24 photos) |
+| Middle place of these | 44, then 11 |
+| Later picks of a day of an earlier one | 35%, by chance 0.6% (31 photos) |
+
+Read with care: only what the page showed could be picked, and the page used the picks, so the second row of places flatters them. Most topics were left
+open, which says nothing for or against. The share picked in round 1 and 2 (6% and 7%) shows no rise yet; round 2 has three clues.
+
+**The days of the picks, on trial.** `judge` also replays the picks with their days counted (three settings). Set before looking: it goes into the page only
+if more photos come in the first 24 with every one of the three, by at least 10 points, and the middle place is no worse. The simulation cannot tell, for
+the free photos have no dates.
+
 ### Wishes noted, not begun
 
 - **A day added to a topic** (stars, then "same day") shows the whole day with the stars first. Wanted: only the stars of that day. The
