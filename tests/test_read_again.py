@@ -1,4 +1,4 @@
-"""A file that the scan did not read is read before it is deleted (R-SCAN-26).
+"""A file that the scan did not read is read before it is deleted (R-DELETE-3).
 
 On a NAS the time of the last change can be a copy of the modification date. A program that
 writes into a photo and puts the old date back is then not noticed by a scan, and the list

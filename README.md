@@ -554,6 +554,11 @@ SQL update — ~1–3 seconds for 100k rows, zero file I/O.
   that no date tells apart. When something moved between them, both stay and the review
   does not ask (`R-REVIEW-14`). The list holds these pairs in its `two_shots` table; all
   answers are kept in `two_shots.sqlite` in the app-data folder for the next scan
+- **Unchanged files are not read again** — what a scan reads of each file is kept in
+  `read_files.sqlite` in the app-data folder, about 0.9 GB for 40,000 photos, and the next
+  scan reads only new and changed files (`R-SCAN-26`). It never leaves the computer and can
+  be deleted at any time. The list names the files in its `unread_files` table that have to be
+  read before one is deleted (`R-DELETE-3`)
 - **Persisted match confidence** — `match_confidence` (`"high"` / `"low"` /
   NULL) is written to the manifest so the review-time "Apply best-copy" action
   applies the same rule as the scan-time aggressive auto-select: a pHash-only
