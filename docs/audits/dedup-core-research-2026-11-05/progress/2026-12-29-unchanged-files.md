@@ -45,12 +45,11 @@ cost a photo or change a list have a test now.
 
 ## Measured with made-up files
 
-40,000 files: 906 MB, 8 s to save, 6 s to take over. Not measured on the real library yet.
+40,000 files: 906 MB, 10 s to save, 10 s to take over. Not measured on the real library yet.
+136 rounds of random changes (copies, new names, edits, swaps, other settings, overlapping
+sources), each scanned with and without what was kept: every list was the same.
 
 ## Left
 
-- With the reading gone, finding the files is the longest part: 214 s for 13,556 files on a local
-  disk and 311 and 334 s for 19,933 and 6,882 on the NAS (a busy computer, so at most that). The
-  walk asks for every folder above each file, and opens each file to look at its first bytes.
 - The comparison of small copies takes 113 s in every scan, the similarity of new pairs up to 294 s
   the first time.
