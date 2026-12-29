@@ -31,7 +31,9 @@ Grouping runs in `scanner/dedup.py::classify` as the last pass,
   stricter limits, for hashes further apart and for dark pictures (`_far_candidates`). GROUPING "23" changes no edge:
   it only turns an EXACT row into REVIEW when the camera's clock shows another shot. Such edges chained:
   each neighbour was right and the group was not. Since GROUPING "24" they only propose, and two groups
-  are joined when every part of the one fits every part of the other (`scanner/one_scene.py`).
+  are joined when every part of the one fits every part of the other (`scanner/one_scene.py`). Since
+  GROUPING "25" a near-duplicate edge between shots more than a minute apart also needs detail that agrees
+  (`only_a_frame`), because a frame around different pictures made their hashes alike.
 - **pair edges** (`_collect_pair_edges`) for a Live Photo still and its video.
   GROUPING "10": a filename never creates an edge. An edge exists only when a
   video and another file of the same capture carry the same Apple
