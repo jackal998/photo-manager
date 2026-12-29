@@ -114,7 +114,8 @@ def _magic_type(path: Path) -> Optional[str]:
 
 def is_video(path: str) -> bool:
     """True if the path's extension is a walked video format."""
-    return os.path.splitext(path)[1].lower() in VIDEO_EXTENSIONS
+    # For a list of 40,000 files: only a name that ends like a video is taken apart.
+    return path[path.rfind(".") :].lower() in VIDEO_EXTENSIONS and os.path.splitext(path)[1] != ""
 
 
 def get_file_type(path: Path) -> tuple[str, bool]:

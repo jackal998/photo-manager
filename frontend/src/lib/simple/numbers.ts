@@ -1,5 +1,5 @@
 // Every number of the simple way comes from the pairs, so that "keep this one too"
-// changes all of them at once.
+// changes all of them at once. What the pairs that are not here yet add, the server has summed up.
 
 import { KINDS, type Cleared, type Kind, type Overview, type Pair } from "./types";
 
@@ -28,13 +28,18 @@ export const addPair = (sum: Sum | undefined, pair: Pair): Sum => ({
   bytes: (sum?.bytes ?? 0) + bytesOf(pair),
 });
 
-export function totalsOf(result: Pick<Overview, "pairs" | "looked_at" | "deleted">): Totals {
+export function totalsOf(result: Pick<Overview, "pairs" | "rest" | "looked_at" | "deleted">): Totals {
+  const { rest } = result;
   const kinds = Object.fromEntries(
-    KINDS.map((kind) => [kind, { files: 0, bytes: 0 }])
+    KINDS.map((kind) => [kind, rest?.kinds[kind] ?? { files: 0, bytes: 0 }])
   ) as Record<Kind, Sum>;
-  let all: Sum = { files: 0, bytes: 0 };
-  let videos = 0;
-  let kept = 0;
+  const sums = Object.values(rest?.kinds ?? {});
+  let all: Sum = {
+    files: sums.reduce((sum, { files }) => sum + files, 0),
+    bytes: sums.reduce((sum, { bytes }) => sum + bytes, 0),
+  };
+  let videos = rest?.videos ?? 0;
+  let kept = rest?.kept ?? 0;
   for (const pair of result.pairs) {
     if (pair.kept) {
       kept += filesOf(pair);
@@ -58,6 +63,6 @@ export const bytesInBins = (last: Cleared): number =>
 export function homeOf(result: Overview | null): "start" | "older" | "found" | "nothing" | "done" {
   if (result === null) return "start";
   if (result.is_older) return "older";
-  if (result.pairs.some((pair) => !pair.kept)) return "found";
+  if (totalsOf(result).files > 0) return "found";
   return result.last === null ? "nothing" : "done";
 }

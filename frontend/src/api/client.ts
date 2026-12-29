@@ -32,7 +32,7 @@ import type {
   SettingsMap,
   WebScanRequest,
 } from "./types";
-import type { Clearing, Overview, Places } from "@/lib/simple/types";
+import type { Clearing, Overview, Part, Places } from "@/lib/simple/types";
 
 const BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? "";
 
@@ -407,9 +407,9 @@ export async function getPlaces(): Promise<Places> {
 }
 
 /** Without a path: the list that the simple way itself makes. */
-export async function getCleaning(listPath?: string): Promise<{ found: Overview | null }> {
-  const query = listPath === undefined ? "" : `?list_path=${encodeURIComponent(listPath)}`;
-  return getJson<{ found: Overview | null }>(`/api/cleaning${query}`);
+export async function getCleaning(listPath?: string, part: Part = "first"): Promise<{ found: Overview | null }> {
+  const query = listPath === undefined ? "" : `&list_path=${encodeURIComponent(listPath)}`;
+  return getJson<{ found: Overview | null }>(`/api/cleaning?part=${part}${query}`);
 }
 
 /** The bytes that still fit in the Recycle Bins of these drives. A drive without a bin is missing. */
@@ -428,13 +428,15 @@ export async function startClearing(
   listPath: string,
   paths: string[],
   files: number,
-  goneDrives: string[]
+  goneDrives: string[],
+  awayDrives: string[]
 ): Promise<void> {
   await postJson("/api/cleaning/clear", {
     list_path: listPath,
     paths,
     files,
     for_good: goneDrives,
+    away: awayDrives,
   });
 }
 

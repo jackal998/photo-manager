@@ -21,6 +21,7 @@ from typing import TypeVar
 BIN = "bin"
 NAS_BIN = "nas_bin"
 GONE = "gone"
+AWAY = "away"  # nobody could look: it does not answer
 
 # The recycle folder of a share on a Synology NAS.
 _NAS_BIN_FOLDER = "#recycle"
@@ -33,6 +34,8 @@ _VOLUMES_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Vo
 
 # A network drive that is switched off keeps a question waiting for half a minute.
 _PATIENCE_S = 3.0
+# The disks of this computer answer in a few thousandths of a second.
+_AT_ONCE_S = 0.2
 # How much is in a bin takes Windows longer to say, the more files are in it.
 _BIN_PATIENCE_S = 20.0
 
@@ -73,7 +76,8 @@ class DriveBin:
 
 def drive_of(path: str) -> str:
     """ "D:" or "\\\\SERVER\\SHARE": in upper case, as "d:" and "D:" are one drive."""
-    return os.path.splitdrive(path)[0].upper()
+    # Asked for each file of a list: taking a path apart takes ten times as long.
+    return path[:2].upper() if path[1:2] == ":" else os.path.splitdrive(path)[0].upper()
 
 
 def drive_bin(drive: str) -> DriveBin:
@@ -88,20 +92,54 @@ def drive_bin(drive: str) -> DriveBin:
     return DriveBin(NAS_BIN if has_nas_bin else GONE)
 
 
+# What each drive said last. Only to count with while one is slow.
+_last_said: dict[str, DriveBin] = {}
+
+
+def last_said(drive: str) -> DriveBin | None:
+    return _last_said.get(drive)
+
+
 def drive_bins(drives: list[str]) -> dict[str, DriveBin]:
-    """The bin of each drive. One that does not answer is taken for one without a bin: then
-    the user has to agree before anything there goes."""
-    return dict(zip(drives, ask_all(drive_bin, drives, lambda drive: DriveBin(GONE)), strict=True))
+    """The bin of each drive. AWAY for one that does not answer: nothing there may go, also
+    when the user would agree to it, because nobody can tell him what becomes of it."""
+    return dict(zip(drives, ask_all(_ask, drives, lambda drive: DriveBin(AWAY)), strict=True))
+
+
+def disk_bins(drives: list[str]) -> dict[str, DriveBin]:
+    """The same for the disks of this computer only, at once: a NAS that sleeps takes seconds.
+    Without the others: only a disk has a bin with a size, so no number waits for them."""
+    found = ask_all(
+        lambda drive: [_ask(drive)] if _is_disk(drive) else [], drives, lambda drive: [DriveBin(AWAY)], _AT_ONCE_S
+    )
+    return {drive: one for drive, some in zip(drives, found, strict=True) for one in some}
+
+
+def late_disks(bins: dict[str, DriveBin]) -> list[str]:
+    """The disks of this computer among those that are AWAY."""
+    away = [drive for drive, found in bins.items() if found.kind == AWAY]
+    are_disks = ask_all(_is_disk, away, lambda drive: True, _AT_ONCE_S)
+    return [drive for drive, is_one in zip(away, are_disks, strict=True) if is_one]
+
+
+def _ask(drive: str) -> DriveBin:
+    """In a thread of its own, so an answer that comes too late is still there the next time."""
+    _last_said[drive] = found = drive_bin(drive)
+    return found
+
+
+def _is_disk(drive: str) -> bool:
+    return sys.platform != "win32" or (not drive.startswith("\\\\") and is_fixed(drive))
 
 
 def bin_rooms(drives: list[str]) -> dict[str, int | None]:
     """How many bytes still fit in the bin of each of these disks, or None when nobody can say
     now. Without a disk that has no bin (any more) or one of unknown size."""
-    bins = dict(zip(drives, ask_all(drive_bin, drives, lambda drive: None), strict=True))
-    sizes = {drive: found.holds for drive, found in bins.items() if found and found.kind == BIN and found.holds}
+    bins = drive_bins(drives)
+    sizes = {drive: found.holds for drive, found in bins.items() if found.kind == BIN and found.holds}
     used = bins_used(list(sizes), _BIN_PATIENCE_S)
     rooms = {drive: None if (taken := used[drive]) is None else max(0, size - taken) for drive, size in sizes.items()}
-    return rooms | {drive: None for drive, found in bins.items() if found is None}
+    return rooms | {drive: None for drive, found in bins.items() if found.kind == AWAY}
 
 
 def bins_used(drives: list[str], patience: float | None = None) -> dict[str, int | None]:
