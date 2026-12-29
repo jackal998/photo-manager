@@ -5,8 +5,11 @@
 
 const tails = new Map<string, Promise<void>>();
 let started = 0;
+let saving = 0;
+let notSaved = 0;
 
-/** Run `task` after every write to this list that was asked for before it. */
+/** Run `task` after every write to this list that was asked for before it. A task that saves
+ *  something goes through `saveInOrder`. */
 export function inOrder<T>(manifestPath: string, task: () => Promise<T>): Promise<T> {
   started += 1;
   const before = tails.get(manifestPath);
@@ -22,6 +25,27 @@ export function inOrder<T>(manifestPath: string, task: () => Promise<T>): Promis
   });
   return run;
 }
+
+/** `inOrder` for a task that saves something. */
+export function saveInOrder<T>(manifestPath: string, task: () => Promise<T>): Promise<T> {
+  saving += 1;
+  return inOrder(manifestPath, async () => {
+    try {
+      return await task();
+    } catch (error) {
+      notSaved += 1;
+      throw error;
+    } finally {
+      saving -= 1;
+    }
+  });
+}
+
+/** Whether anything is not saved yet, in any list. */
+export const isSaving = (): boolean => saving > 0;
+
+/** Two equal numbers: no write has failed in between. */
+export const failedSaves = (): number => notSaved;
 
 /** Resolves when every write asked for so far has an answer; null when there is none. */
 export function writesOnTheirWay(manifestPath: string): Promise<void> | null {

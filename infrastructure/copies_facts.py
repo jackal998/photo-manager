@@ -14,6 +14,7 @@ from pathlib import Path
 import sqlite3
 from typing import Any, NamedTuple
 
+from infrastructure.list_file import connect
 from infrastructure.list_settings import write_value
 
 SAME_FILE = "same_file"  # every byte is equal
@@ -120,7 +121,7 @@ def kept_in(conn: sqlite3.Connection) -> set[str]:
 
 def write_kept(list_path: str, paths: Collection[str], keep: bool) -> None:
     sql = "INSERT OR IGNORE INTO kept_copies VALUES (?)" if keep else "DELETE FROM kept_copies WHERE path = ?"
-    with closing(sqlite3.connect(list_path)) as conn, conn:
+    with closing(connect(list_path)) as conn, conn:
         conn.execute(_CREATE_KEPT)
         conn.executemany(sql, [(path,) for path in paths])
 
@@ -146,7 +147,7 @@ def cleared_in(conn: sqlite3.Connection) -> dict[str, Any] | None:
 
 
 def write_cleared(list_path: str, value: dict[str, Any]) -> None:
-    with closing(sqlite3.connect(list_path)) as conn, conn:
+    with closing(connect(list_path)) as conn, conn:
         write_value(conn, _CLEARED, json.dumps(value))
 
 
@@ -161,7 +162,7 @@ def open_to_read(list_path: str) -> sqlite3.Connection:
     """By its plain path: SQLite takes no address of a network folder (``file://nas/...``)."""
     if not Path(list_path).is_file():  # SQLite would make an empty one
         raise FileNotFoundError(list_path)
-    conn = sqlite3.connect(list_path)
+    conn = connect(list_path)
     conn.execute("PRAGMA query_only = 1")
     return conn
 

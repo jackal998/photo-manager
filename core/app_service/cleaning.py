@@ -49,6 +49,7 @@ from infrastructure.deleted_places import (
     last_said,
     late_disks,
 )
+from infrastructure.list_file import after
 from infrastructure.manifest_repository import (
     DecisionWrite,
     Details,
@@ -613,7 +614,7 @@ class _Clearing:
         self._clips: dict[tuple, list[str]] = defaultdict(list)
         self._room: BinRoom
         self._has_room: set[str] = set()
-        self._is_cut = False  # by an error, before all had their turn
+        self._cut_by: Exception | None = None  # the error, when not all had their turn
 
     def run(self, paths: set[str], for_good: set[str]) -> None:
         self._plan(paths, for_good)
@@ -631,15 +632,16 @@ class _Clearing:
             for batch in batches:
                 if batch and not self._progress.stop.is_set():
                     self._clear(batch)
-        except Exception:
-            self._is_cut = True
+        except Exception as error:
+            self._cut_by = error
             raise
         finally:
-            if self._is_same_list():
-                happened = self._what_happened()
-                write_cleared(self._list_path, happened)
-                if _without_what_was_emptied(happened["places"]) and self._is_same_list():
+            with after(self._cut_by):
+                if self._is_same_list():
+                    happened = self._what_happened()
                     write_cleared(self._list_path, happened)
+                    if _without_what_was_emptied(happened["places"]) and self._is_same_list():
+                        write_cleared(self._list_path, happened)
         if not self._is_same_list():
             raise ValueError(LIST_CHANGED)
 
@@ -798,7 +800,7 @@ class _Clearing:
         it. The rest is about this time only."""
         known = _FINAL | {DECIDED, NO_RECORD, AWAY, NO_ROOM}
         left = Counter(reason if reason in known else NOT_ALLOWED for reason in self._reasons.values())
-        left[INTERRUPTED if self._is_cut else STOPPED] = len(self._going) - len(self._gone) - len(self._reasons)
+        left[INTERRUPTED if self._cut_by else STOPPED] = len(self._going) - len(self._gone) - len(self._reasons)
         # The user leaves out only drives without a bin. The rest waits for its drive, which may
         # have answered since the question, or for room in a bin.
         left_drives = self._left_drives()
@@ -823,4 +825,4 @@ class _Clearing:
                 *self._before.get("refused", ()),
                 *(path for path, reason in self._reasons.items() if reason in _FINAL),
             ],
-        } | ({"interrupted": True} if self._is_cut else {})
+        } | ({"interrupted": True} if self._cut_by else {})
