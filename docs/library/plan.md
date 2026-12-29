@@ -1,6 +1,7 @@
-# Browse, search and labels: the plan (2026-12-28, second version)
+# Browse, search and labels: the plan (second version of 2026-12-28, decisions of 2026-12-29)
 
-Status: proposed, not agreed. Nothing here is built. The de-dup part does not change.
+Status: only the [search trial](trial.md) is built. The browsing screen is being drawn; its program is written
+when the trial has passed. The de-dup part does not change.
 
 The first version put folder names, labels and time first and the content of the pictures sixth. The
 owner turned that around: nobody can list beforehand what they will look for (a scene, a waterfall, a
@@ -9,6 +10,16 @@ of categories, and a vague clue must be enough to start.
 
 The goal: from a vague clue to all the photos and videos that belong to it, at once, for a person who
 knows no technical setting. Every photo stays where it is.
+
+## Decided by the owner (2026-12-29)
+
+- **Everything runs on the user's own computer, with small models that an ordinary computer can carry.** No photo,
+  small picture, file name or folder name goes to an AI service on the internet. This is a reason to buy the program, not only
+  a limit: sending a library to a large model is easy, and is a risk for safety and privacy. So a model that
+  needs a graphics card or a service is not chosen, also when it is better. When a small model does not know a word, the user narrows by
+  looking, or teaches a name.
+- The browsing screen is drawn and shown now. Its program waits for the bars in "When it is good enough".
+- Labels are not written into the originals. An export may come later.
 
 ## What the code has today
 
@@ -109,9 +120,9 @@ quoting it was read, on 2026-12-28. Check those again before a licence matters.
 | Store | SQLite | Python has it. Its makers intend to support it [through 2050](https://sqlite.org/lts.html), and the [Library of Congress](https://www.loc.gov/preservation/digital/formats/fdd/fdd000461.shtml) lists it as a preferred format for datasets. It must be on a local disk: its [WAL mode](https://sqlite.org/wal.html) does not work over a network | excerpt |
 | Text and pictures, first to try | SigLIP 2, base, 224 px | Apache 2.0, many languages. A community copy is [58 MB for pictures and 296 MB for text](https://huggingface.co/alexwang24/siglip2-b16-web) | excerpt |
 | Second to try | [Mistral Multimodal Embed 1B](https://huggingface.co/mistralai/Mistral-Multimodal-Embed-1B) | Apache 2.0, of 2026-11-30. Its makers report 59.7% first hits in 36 languages, and say it is not made for text in pictures. About [0.84 GB in its smallest form, and no official ONNX file yet](https://github.com/huggingface/transformers.js/issues/2009) | model card: excerpt; issue: opened |
-| Third to try, only with a graphics card | [Qwen3-VL-Embedding 2B](https://huggingface.co/Qwen/Qwen3-VL-Embedding-2B) | Apache 2.0, more than 30 languages, 4.3 GB | excerpt |
+| Left out on 2026-12-29: too large for an ordinary computer | [Qwen3-VL-Embedding 2B](https://huggingface.co/Qwen/Qwen3-VL-Embedding-2B) | Apache 2.0, more than 30 languages, 4.3 GB | excerpt |
 | Run the model | [ONNX Runtime](https://pypi.org/project/onnxruntime/) 1.32.0 | MIT, about 17 MB on Windows, no graphics card needed | opened |
-| Letters in pictures | PP-OCRv5, small form | One model for Traditional and Simplified Chinese, English and Japanese, [about 16 MB; its makers measure 84% right for Traditional Chinese](http://www.paddleocr.ai/latest/en/version3.x/module_usage/text_recognition.html). Apache 2.0 according to a copy, to be checked | excerpt |
+| Letters in pictures | PP-OCRv5, small form | One model for Traditional and Simplified Chinese, English and Japanese, [about 16 MB; its makers measure 84% right for Traditional Chinese](http://www.paddleocr.ai/latest/en/version3.x/module_usage/text_recognition.html). [Apache 2.0](https://github.com/PaddlePaddle/PaddleOCR), and the makers publish the ONNX files themselves. In the trial since 2026-12-29 | opened |
 | Split the text | [tokenizers](https://pypi.org/project/tokenizers/) 1.0.1 | Apache 2.0, 1.8 MB | opened |
 | Places | [GeoNames](https://www.geonames.org/export) | CC BY 4.0, works without a network | excerpt |
 | Faces, later | [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) and [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) | MIT and Apache 2.0 | opened |

@@ -173,8 +173,11 @@ def counts(db: sqlite3.Connection, source: Path | None = None) -> list[str]:
 
 
 def read_wholes(db: sqlite3.Connection, model) -> None:
-    """First pass: the small picture, its colours, and the vector of the whole."""
-    waiting = db.execute("SELECT id, path FROM photo WHERE state = 'new' ORDER BY id").fetchall()
+    """First pass: the small picture, its colours, and the vector of the whole.
+
+    Files that could not be read are tried again: there are few, and the fault may have been in this program.
+    """
+    waiting = db.execute("SELECT id, path FROM photo WHERE state IN ('new', 'damaged') ORDER BY state = 'damaged', id").fetchall()
     progress = _Progress("whole pictures", len(waiting))
     missing = 0
     with ThreadPoolExecutor(_READERS) as readers:
@@ -369,8 +372,9 @@ def _moments_of(path: Path) -> list[bytes] | str:
         except ValueError:
             pass
     side = f"scale={THUMBNAIL_SIDE}:{THUMBNAIL_SIDE}:force_original_aspect_ratio=decrease"
+    # The first picture stream is the video. Left alone, ffmpeg takes the largest, which in a motion photo is one still.
     frames = [
-        _run([ffmpeg, "-v", "error", "-ss", f"{length * moment:.2f}", "-i", str(path), "-frames:v", "1",
+        _run([ffmpeg, "-v", "error", "-ss", f"{length * moment:.2f}", "-i", str(path), "-map", "0:v:0", "-frames:v", "1",
               "-vf", side, "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "4", "-"])
         for moment in (_MOMENTS if length else (0,))
     ]

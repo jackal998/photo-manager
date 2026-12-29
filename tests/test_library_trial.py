@@ -3,15 +3,18 @@ from __future__ import annotations
 
 from contextlib import closing
 from datetime import date
+import io
 import json
 import sqlite3
 import struct
+import subprocess
 
 from fastapi.testclient import TestClient
 import numpy as np
 from PIL import Image
 import pytest
 
+from infrastructure.transcode_service import _resolve_media_tool
 from scripts.library_trial import letters, page, simulate, traces
 from scripts.library_trial.places import Places
 from scripts.library_trial.search import Answer, Clue, Library
@@ -19,6 +22,7 @@ from scripts.library_trial.when import When, split_time
 
 RED, GREEN, BLUE = (200, 30, 30), (30, 160, 40), (30, 60, 200)
 WIDTH = 4
+FFMPEG = _resolve_media_tool("ffmpeg")
 
 
 class ColourModel:
@@ -130,6 +134,32 @@ def test_a_damaged_photo_does_not_stop_the_others(tmp_path, photos):
     library, names = _read(tmp_path / "store", photos, ColourModel())
     assert "broken.jpg" not in {names[photo] for photo in library.ids.tolist()}
     assert len(library.ids) == 4
+
+
+def test_a_file_that_could_not_be_read_is_tried_again(tmp_path, photos):
+    whole = (photos / "a.jpg").read_bytes()
+    (photos / "a.jpg").write_bytes(whole[:300])
+    store = tmp_path / "store"
+    assert len(_read(store, photos, ColourModel())[0].ids) == 3
+    (photos / "a.jpg").write_bytes(whole)
+    again = ColourModel()
+    assert len(_read(store, photos, again)[0].ids) == 4
+    assert again.pictures_seen == 1 + len(traces.PARTS)
+
+
+@pytest.mark.skipif(not FFMPEG, reason="needs ffmpeg; without it nothing checks which stream of a video is read")
+def test_a_motion_photo_with_a_larger_still_beside_the_video_gives_the_video(tmp_path):
+    clip = tmp_path / "motion.mp4"
+    subprocess.run([
+        FFMPEG, "-v", "error", "-f", "lavfi", "-i", "color=red:size=320x180:rate=30:duration=1.5",
+        "-f", "lavfi", "-i", "color=blue:size=640x360:rate=30:duration=0.03", "-map", "0:v", "-map", "1:v",
+        "-c:v", "mpeg4", str(clip)], check=True, stdin=subprocess.DEVNULL)
+    moments = traces.small_pictures((1, str(clip)))
+    assert len(moments) == len(traces._MOMENTS)
+    for jpeg in moments:
+        with Image.open(io.BytesIO(jpeg)) as image:
+            red, _, blue = image.convert("RGB").getpixel((50, 50))
+            assert red > 200 and blue < 60
 
 
 def test_a_list_gives_each_content_once_and_no_deleted_file(tmp_path):
