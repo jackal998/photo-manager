@@ -2,9 +2,8 @@
 
 Extracted so the tree renderer can recompute distances at render time
 (#253) without importing scanner internals like ``scanner.dedup``.
-Scanner-side near-duplicate classification still uses its own inline
-``imagehash.hex_to_hash`` calls — sharing this helper would force
-``dedup`` to import a sibling for one call.
+``scanner.dedup`` uses it for a single pair; for all pairs of a library see
+``scanner.hash_search``.
 """
 from __future__ import annotations
 
