@@ -8,7 +8,7 @@ Light alone also fits for two dogs on the same floor.
 """
 from __future__ import annotations
 
-from functools import cached_property
+from functools import cached_property, lru_cache
 
 import numpy as np
 
@@ -56,7 +56,8 @@ class Scene:
     @cached_property
     def _picture(self) -> np.ndarray:
         step = GREY_SIDE // _SIDE
-        return np.frombuffer(self._grey, np.uint8).reshape(_SIDE, step, _SIDE, step).mean((1, 3))
+        grey = np.frombuffer(self._grey, np.uint8).reshape(GREY_SIDE, GREY_SIDE).astype(np.uint16)
+        return sum(grey[y::step, x::step] for y in range(step) for x in range(step)) / step ** 2
 
     @cached_property
     def light(self) -> _Prepared:
@@ -84,7 +85,12 @@ def same_scene(a: Scene, b: Scene) -> bool:
 def fit(a: Scene, b: Scene) -> float:
     """How well two pictures fit; from 1 on they are the :func:`same_scene`."""
     light = _best(a.light, b.light)[0] / _LIGHT_MIN
-    return min(light, _best(a.edges, b.edges)[0] / _EDGES_MIN) if light > 0 else 0.0
+    return min(light, _best_edges(a, b)[0] / _EDGES_MIN) if light > 0 else 0.0
+
+
+@lru_cache(maxsize=1)  # ``shared_detail`` is asked right after ``fit``, of the same two
+def _best_edges(a: Scene, b: Scene) -> tuple[float, int, int]:
+    return _best(a.edges, b.edges)
 
 
 def surely_same_scene(a: Scene, b: Scene, *, dark: bool) -> bool:
@@ -102,24 +108,25 @@ def shared_detail(a: Scene, b: Scene) -> float:
 
     :func:`fit` weighs strong edges more. The dark frame of a screen, or the bench below it,
     then says "one scene" whatever the screen shows. Here every cell counts the same."""
-    _, down, right = _best(a.edges, b.edges)
+    _, down, right = _best_edges(a, b)
     (top, rows), (left, columns) = _cells_shared(down), _cells_shared(right)
 
-    def cells(picture: np.ndarray, y: int, x: int) -> tuple[np.ndarray, np.ndarray]:
-        part = picture[y:y + rows * _CELL, x:x + columns * _CELL]
-        part = part.reshape(rows, _CELL, columns, _CELL).swapaxes(1, 2).reshape(rows * columns, -1)
-        part = part - part.mean(1, keepdims=True)
-        return part, (part * part).mean(1)
+    def cells(picture: np.ndarray, y: int, x: int, around: int) -> tuple[np.ndarray, np.ndarray]:
+        """For each step of up to ``around`` pixels up, down and aside: the cells, and how much is in each."""
+        steps = np.arange(-around, around + 1)[:, None]
+        part = picture[
+            (y + steps + np.arange(rows * _CELL))[:, None, :, None], (x + steps + np.arange(columns * _CELL))[None, :, None, :]
+        ]
+        part = part.reshape(len(steps) ** 2, rows, _CELL, columns, _CELL).swapaxes(2, 3)
+        part = part.reshape(len(steps) ** 2, rows * columns, _CELL * _CELL)
+        part = part - part.mean(2, keepdims=True)
+        return part, (part * part).mean(2)
 
-    here, power = cells(a.fine, top, left)
-    richest, best = power, np.zeros(len(power))
-    for dy in (-1, 0, 1):  # perspective, or a thing that moved a little
-        for dx in (-1, 0, 1):
-            there, other = cells(b.fine, top - down + dy, left - right + dx)
-            best = np.maximum(best, (here * there).mean(1) / np.sqrt(np.maximum(power * other, 1e-3)))
-            if dy == dx == 0:
-                richest = np.maximum(power, other)
-    detail = richest >= _DETAIL_LEVELS ** 2
+    here, power = cells(a.fine, top, left, 0)
+    there, others = cells(b.fine, top - down, left - right, 1)  # perspective, or a thing that moved a little
+    best = ((here * there).mean(2) / np.sqrt(np.maximum(power * others, 1e-3))).max(0)
+    power, unmoved = power[0], others[len(others) // 2]
+    detail = np.maximum(power, unmoved) >= _DETAIL_LEVELS ** 2
     return float((best[detail] >= _CELL_FIT).mean()) if detail.any() else 1.0
 
 
@@ -131,10 +138,14 @@ def _cells_shared(shift: int) -> tuple[int, int]:
     return first + (last - first - count * _CELL) // 2, count
 
 
+# The picture and a rim of _BLUR + 1 pixels around it, each like the nearest one inside.
+_WITH_RIM = np.clip(np.arange(-_BLUR - 1, _SIDE + _BLUR + 1), 0, _SIDE - 1)
+
+
 def _edges(picture: np.ndarray) -> np.ndarray:
     """The picture without its slow changes of light."""
     width = 2 * _BLUR + 1
-    total = np.pad(picture, _BLUR + 1, mode="edge").cumsum(0).cumsum(1)
+    total = picture[_WITH_RIM][:, _WITH_RIM].cumsum(0).cumsum(1)
     window = total[width:, width:] - total[:-width, width:] - total[width:, :-width] + total[:-width, :-width]
     return picture - window[:_SIDE, :_SIDE] / (width * width)
 
@@ -146,42 +157,60 @@ def best_shift(a: np.ndarray, b: np.ndarray) -> tuple[float, int, int]:
     return _best(_Prepared(a), _Prepared(b))
 
 
+class _Shifts:
+    """All that depends only on the size of the pictures."""
+
+    def __init__(self, shape: tuple[int, int]) -> None:
+        # Room for the largest shift: nothing wraps around.
+        self.size = tuple(side + (side + 3) // 4 for side in shape)
+        self.down, self.right = (_shifts(side) for side in shape)
+        self.shared = np.outer(*(side - abs(s) for side, s in zip(shape, (self.down, self.right), strict=True)))
+        # The shared part is always a rectangle: its first and last row and column.
+        (self.top, self.bottom), (self.left, self.end) = (
+            (np.maximum(shift, 0), side + np.minimum(shift, 0)) for side, shift in zip(shape, (self.down, self.right), strict=True)
+        )
+
+
+_shifts_of = lru_cache(maxsize=8)(_Shifts)
+
+
 class _Prepared:
     """The half of a comparison that does not depend on the other picture. ``total`` and
     ``spread`` hold one value for each shift, over the part shared at that shift."""
 
     def __init__(self, picture: np.ndarray) -> None:
-        self.shape = picture.shape
-        # Room for the largest shift: nothing wraps around.
-        self.size = tuple(side + (side + 3) // 4 for side in self.shape)
-        self.down, self.right = (_shifts(side) for side in self.shape)
-        self.shared = np.outer(*(side - abs(s) for side, s in zip(self.shape, (self.down, self.right))))
+        self.at = _shifts_of(picture.shape)
         picture = picture - picture.mean()
         self.total = self.over_shared(picture)
         # The floor of 1 keeps a flat part from dividing by zero; it then fits nothing.
-        self.spread = np.maximum(self.over_shared(picture * picture) - self.total ** 2 / self.shared, 1)
-        self.spectrum = np.fft.rfft2(picture, self.size).astype(np.complex64)
+        self.spread = np.maximum(self.over_shared(picture * picture) - self.total ** 2 / self.at.shared, 1)
+        self.spectrum = np.fft.rfft2(picture, self.at.size).astype(np.complex64)
+
+    @cached_property
+    def as_other(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """``total``, ``spread`` and ``spectrum`` for the second one of a pair: it moves the other way."""
+        rows, columns = (-np.arange(len(shifts)) for shifts in (self.at.down, self.at.right))
+        return self.total[rows][:, columns], self.spread[rows][:, columns], self.spectrum.conj()
 
     def over_shared(self, values: np.ndarray) -> np.ndarray:
-        """The sum over the shared part, for each shift: the part is always a rectangle."""
-        sums = np.pad(values, ((1, 0), (1, 0))).cumsum(0).cumsum(1)
-        (top, bottom), (left, right) = (
-            (np.maximum(shift, 0), side + np.minimum(shift, 0))
-            for side, shift in zip(self.shape, (self.down, self.right))
-        )
-        rows = sums[bottom] - sums[top]
-        return rows[:, right] - rows[:, left]
+        """The sum over the shared part, for each shift."""
+        sums = np.zeros((values.shape[0] + 1, values.shape[1] + 1))
+        sums[1:, 1:] = values.cumsum(0).cumsum(1)
+        rows = sums[self.at.bottom] - sums[self.at.top]
+        return rows[:, self.at.end] - rows[:, self.at.left]
 
     def at_shifts(self, product: np.ndarray) -> np.ndarray:
-        return np.fft.irfft2(product, self.size)[self.down][:, self.right]
+        """The inverse of ``rfft2``, of which only the rows that are looked at are worked out."""
+        rows, columns = self.at.size
+        return np.fft.irfft(np.fft.ifft(product, rows, 0)[self.at.down], columns, 1)[:, self.at.right]
 
 
 def _best(a: _Prepared, b: _Prepared) -> tuple[float, int, int]:
-    total_b, spread_b = (np.roll(t[::-1, ::-1], 1, (0, 1)) for t in (b.total, b.spread))  # b moves the other way
-    products = a.at_shifts(a.spectrum * b.spectrum.conj())
-    fit = (products - a.total * total_b / a.shared) / np.sqrt(a.spread * spread_b)
+    total_b, spread_b, spectrum_b = b.as_other
+    products = a.at_shifts(a.spectrum * spectrum_b)
+    fit = (products - a.total * total_b / a.at.shared) / np.sqrt(a.spread * spread_b)
     row, column = np.unravel_index(np.argmax(fit), fit.shape)
-    return float(fit[row, column]), int(a.down[row]), int(a.right[column])
+    return float(fit[row, column]), int(a.at.down[row]), int(a.at.right[column])
 
 
 def _shifts(side: int) -> np.ndarray:
