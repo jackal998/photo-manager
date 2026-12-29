@@ -307,6 +307,13 @@ code decides it, and which test or scenario pins it.
 - **Pins:** `tests/test_auto_select.py::TestReducedCopyCandidates::test_not_worth_a_look`, `tests/test_small_copy.py::TestAnotherPictureStays::test_one_changed_digit`, `tests/test_small_copy.py::TestCannotTell::test_a_screenshot_or_a_scan_is_not_judged`, `tests/test_scan_runner.py::TestAutoSelectPipeline::test_a_smaller_undated_copy_is_named_and_stays`, `qa/web/scenarios/s57_scan_auto_select_aggressive.py`
 - **Status:** pinned
 
+### R-SCAN-25 — The scan enters junctions and mounted volumes, and never goes round
+
+- **Rule:** A junction or a mounted volume below a source is entered, so no photo that only it leads to is missing. It is not entered when it leads to a folder that holds it, in the source or above it (where Windows tells the real folder, a junction above the source does not widen the scan), or when the walk of this source was in that folder through another one; a way below a recycle bin or system folder, or one that nobody may open, does not count. When Windows cannot tell where it leads, the folder itself is recognised and entered once. Ordinary folders come first, so within a source the row of a file carries its real name.
+- **Owning code:** `scanner/walker.py::_iter_tree`, `scanner/walker.py::_is_new_place`, `scanner/walker.py::_is_junction`
+- **Pins:** `tests/test_walker.py::TestJunctions::test_what_is_listed`, `tests/test_walker.py::TestJunctions::test_the_walk_ends_when_nobody_tells_where_a_junction_leads`, `tests/test_walker.py::TestJunctions::test_a_wrong_answer_leaves_no_folder_out`, `tests/test_walker.py::TestJunctions::test_the_way_through_a_recycle_bin_does_not_count`, `tests/test_walker.py::TestJunctionsOnWindows::test_a_junction_beside_its_target`, `tests/test_walker.py::TestJunctionsOnWindows::test_a_junction_to_a_folder_outside`, `tests/test_walker.py::TestJunctionsOnWindows::test_a_junction_to_a_parent`, `tests/test_walker.py::TestJunctionsOnWindows::test_a_chosen_source_that_is_a_junction`
+- **Status:** pinned
+
 ## SORT
 
 ### R-SORT-1 — Header clicks sort the result tree by File Name, Size and Action

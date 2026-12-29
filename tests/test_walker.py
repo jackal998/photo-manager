@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
+import itertools
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
@@ -280,6 +283,228 @@ class TestScanAbortResilience:
         assert any("locked_sub" in r.message for r in caplog.records), (
             "expected a warning naming the skipped unreadable directory"
         )
+
+
+_JUNCTION = 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT: a junction, and a volume mounted in a folder
+
+
+class _Entry:
+    """What ``os.scandir`` gives on Windows for a folder or file with this tag."""
+
+    def __init__(self, inner, path: str, tag: int):
+        self.name, self.path, self.is_dir, self._tag = inner.name, path, inner.is_dir, tag
+
+    def stat(self, *, follow_symlinks=True):
+        assert self.is_dir(follow_symlinks=False), "a file must not cost another question"
+        assert not follow_symlinks, "this would ask the disk"
+        return SimpleNamespace(st_reparse_tag=self._tag)
+
+
+class _Windows:
+    """Real folders, of which some are junctions: what Windows would say of them is made up.
+
+    ``realpath`` is "tells", or what it does where Windows cannot tell: "gives it back"
+    (a junction in a folder that another PC shares) or "fails".
+    """
+
+    def __init__(self, monkeypatch, top: Path, links: dict[str, str], realpath: str = "tells", tag=_JUNCTION):
+        self._links = {top / link: top / target for link, target in links.items()}
+        self._tag, self._realpath = tag, realpath
+        self._scandir, self._stat, isfile = os.scandir, os.stat, os.path.isfile
+        monkeypatch.setattr("scanner.walker.os.scandir", self._list)
+        monkeypatch.setattr("scanner.walker.os.path.realpath", self._real_name)
+        monkeypatch.setattr("scanner.walker.os.stat", lambda path, **kw: self._stat(self._where(path), **kw))
+        monkeypatch.setattr(Path, "is_file", lambda path: isfile(self._where(path)))
+
+    def _where(self, path) -> Path:
+        here = Path(Path(path).anchor)
+        for name in Path(path).parts[1:]:
+            here = self._links.get(here / name, here / name)
+        return here
+
+    def _list(self, path):
+        assert len(str(path)) < 1000, "the walk goes round"
+        if Path(path).name == "My Pictures":
+            raise PermissionError(13, "Access is denied")
+        real = self._where(path)
+        with self._scandir(real) as found:
+            entries = [
+                _Entry(e, os.path.join(path, e.name), self._tag if real / e.name in self._links else 0)
+                for e in sorted(found, key=lambda e: e.name)
+            ]
+        return contextlib.nullcontext(entries)
+
+    def _real_name(self, path, **_):
+        if self._realpath == "fails":
+            raise OSError(1005, "The volume does not contain a recognized file system")
+        return str(self._where(path) if self._realpath == "tells" else path)
+
+
+@pytest.fixture
+def photos(tmp_path) -> Path:
+    """``P`` with two years, and two folders beside it."""
+    for folder, name in (("P/2020", "a.jpg"), ("P/2021", "b.jpg"), ("far/deep", "c.jpg"), ("other", "d.jpg")):
+        (tmp_path / folder).mkdir(parents=True)
+        _write_jpeg(tmp_path / folder / name)
+    return tmp_path
+
+
+def _listed(top: Path, source: str = "P") -> list[str]:
+    from scanner.walker import scan_sources
+
+    return [r.path.relative_to(top).as_posix() for r in scan_sources({"s": top / source})]
+
+
+class TestJunctions:
+    """Runs everywhere, with real folders; which of them are junctions is made up here.
+    That Windows says so is checked by ``TestJunctionsOnWindows``."""
+
+    @pytest.mark.parametrize(("source", "links", "through_links"), [
+        ("P", {"P/2020/far": "far"}, ["P/2020/far/deep/c.jpg"]),
+        ("P", {"P/1 again": "P/2020"}, ["P/1 again/a.jpg"]),
+        ("P", {"P/2020/back": "P"}, []),
+        ("P", {"P/disk": "P/disk", "P/disk/in itself": "P/disk"}, ["P/disk/v.jpg"]),
+        ("P", {"P/2020/to": "P/2021", "P/2021/to": "P/2020"}, ["P/2020/to/b.jpg", "P/2021/to/a.jpg"]),
+        ("P", {"P/one": "far", "P/two": "far"}, ["P/one/deep/c.jpg"]),
+        ("P", {"P/far": "far", "far/deep/on": "other"}, ["P/far/deep/c.jpg", "P/far/deep/on/d.jpg"]),
+        ("P", {"P/cam": "far/deep", "far/deep/all": "far"}, ["P/cam/c.jpg", "P/cam/all/e.jpg", "P/cam/all/deep/c.jpg"]),
+        ("P/2020", {"P/2020/up": "P"}, []),
+    ], ids=["to a folder outside", "to a folder that is listed too", "to a parent", "a mounted volume, also in itself",
+            "two that lead to each other", "two to one folder", "a chain", "a chain that leads up outside the source", "to a folder above the source"])
+    def test_what_is_listed(self, photos, monkeypatch, source, links, through_links):
+        """Nothing that a link leads to goes missing, and the walk ends."""
+        for folder in links:
+            (photos / folder).mkdir()
+        if "P/disk" in links:
+            _write_jpeg(photos / "P" / "disk" / "v.jpg")
+        if "P/cam" in links:
+            _write_jpeg(photos / "far" / "e.jpg")
+        _Windows(monkeypatch, photos, links)
+        plain = ["P/2020/a.jpg"] if source == "P/2020" else ["P/2020/a.jpg", "P/2021/b.jpg"]
+        listed = _listed(photos, source)
+        assert sorted(listed[:len(plain)]) == plain, "the real names come first"
+        assert sorted(listed[len(plain):]) == sorted(through_links)
+
+    @pytest.mark.parametrize("realpath", ["gives it back", "fails"])
+    def test_the_walk_ends_when_nobody_tells_where_a_junction_leads(self, photos, monkeypatch, realpath):
+        """Catches: a junction to a parent in a folder that another PC shares goes round."""
+        links = {"P/2020/back": "P", "P/2021/far": "far", "far/again": "far"}
+        for folder in links:
+            (photos / folder).mkdir()
+        _Windows(monkeypatch, photos, links, realpath)
+        listed = _listed(photos)
+        assert {Path(path).name for path in listed} == {"a.jpg", "b.jpg", "c.jpg"}
+        assert len(listed) <= 6, "once by its own name, and once more at most for each junction"
+
+    def test_the_walk_ends_while_another_program_writes_into_the_folder(self, photos, monkeypatch):
+        """Each new file changes the date of its folder, and that made it look like a new one."""
+        (photos / "P" / "2020" / "back").mkdir()
+        _Windows(monkeypatch, photos, {"P/2020/back": "P"}, "gives it back")
+        stat, now = os.stat, itertools.count()
+
+        def stat_of_a_busy_folder(path, **kwargs):
+            seen = stat(path, **kwargs)
+            if not str(path).startswith(str(photos)):
+                return seen  # pytest asks too
+            return SimpleNamespace(
+                st_mode=seen.st_mode, st_dev=seen.st_dev, st_ino=seen.st_ino,
+                st_ctime_ns=seen.st_ctime_ns, st_mtime_ns=next(now),
+            )
+
+        monkeypatch.setattr("scanner.walker.os.stat", stat_of_a_busy_folder)
+        assert len(_listed(photos)) == 4
+
+    @pytest.mark.parametrize("told", ["P", "far"], ids=["the folder that holds it", "the folder of another one"])
+    def test_a_wrong_answer_leaves_no_folder_out(self, photos, monkeypatch, told):
+        """A server may name a folder that this junction does not lead to."""
+        links = {"P/a": "far", "P/wrong": "other"}
+        for folder in links:
+            (photos / folder).mkdir()
+        _Windows(monkeypatch, photos, links)
+        realpath = os.path.realpath
+        monkeypatch.setattr(
+            "scanner.walker.os.path.realpath",
+            lambda path: str(photos / told) if Path(path).name == "wrong" else realpath(path),
+        )
+        assert "P/wrong/d.jpg" in _listed(photos)
+
+    def test_a_cancel_ends_it_between_junctions_that_are_not_entered(self, photos, monkeypatch):
+        """On a network drive each of them takes a moment, and there can be thousands."""
+        from scanner.walker import scan_sources
+
+        links = {f"P/back{n}": "P" for n in range(20)}
+        for folder in links:
+            (photos / folder).mkdir()
+        windows = _Windows(monkeypatch, photos, links)
+        asked: list[str] = []
+
+        def realpath(path):
+            asked.append(path)
+            return windows._real_name(path)
+
+        monkeypatch.setattr("scanner.walker.os.path.realpath", realpath)
+        scan_sources({"s": photos / "P"}, cancel_check=lambda: bool(asked))
+        assert {Path(path).name for path in asked} == {"back0", "P"}
+
+    def test_the_way_through_a_recycle_bin_does_not_count(self, photos, monkeypatch):
+        """Files below ``#recycle`` are not listed, so the other way in must stay open."""
+        for folder in ("P/#recycle/gone", "P/zz"):
+            (photos / folder).mkdir(parents=True)
+        _Windows(monkeypatch, photos, {"P/#recycle/gone": "far", "P/zz": "far"})
+        assert "P/zz/deep/c.jpg" in _listed(photos)
+
+    def test_a_junction_that_nobody_may_open_does_not_count(self, photos, monkeypatch):
+        """Windows puts such a ``My Pictures`` in every Documents folder. The user's own
+        junction to the same pictures must stay open."""
+        for folder in ("P/2020/My Pictures", "P/2021/mine"):
+            (photos / folder).mkdir()
+        _Windows(monkeypatch, photos, {"P/2020/My Pictures": "far", "P/2021/mine": "far"})
+        assert "P/2021/mine/deep/c.jpg" in _listed(photos)
+
+    def test_a_onedrive_folder_is_an_ordinary_folder(self, photos, monkeypatch):
+        """It is a reparse point too, with another tag. Nobody may ask where it leads."""
+        _Windows(monkeypatch, photos, {"P/2020": "P/2020"}, "fails", tag=0x9000601A)
+        assert sorted(_listed(photos)) == ["P/2020/a.jpg", "P/2021/b.jpg"]
+
+
+@pytest.mark.skipif(
+    os.name != "nt",
+    reason="only Windows has junctions; not checked elsewhere: that a real one has the tag, and where it leads",
+)
+class TestJunctionsOnWindows:
+    @staticmethod
+    def _join(link: Path, target: Path) -> None:
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))  # needs no special right
+
+    def test_a_junction_beside_its_target(self, photos):
+        """Its real name comes first, so that is the one row the list keeps."""
+        self._join(photos / "P" / "1 again", photos / "P" / "2020")
+        assert _listed(photos) == ["P/2020/a.jpg", "P/2021/b.jpg", "P/1 again/a.jpg"]
+
+    def test_a_junction_to_a_folder_outside(self, photos):
+        """Catches: photos that only a junction leads to drop out of the list."""
+        self._join(photos / "P" / "far", photos / "far")
+        self._join(photos / "P" / "far too", photos / "far")
+        assert _listed(photos) == ["P/2020/a.jpg", "P/2021/b.jpg", "P/far/deep/c.jpg"]
+
+    def test_a_junction_to_a_parent(self, photos):
+        """Catches: the walk goes round until the path is too long for the system."""
+        self._join(photos / "P" / "2020" / "back", photos / "P")
+        assert _listed(photos) == ["P/2020/a.jpg", "P/2021/b.jpg"]
+        assert _listed(photos, "P/2020") == ["P/2020/a.jpg"]
+
+    def test_two_junctions_that_lead_to_each_other(self, photos):
+        self._join(photos / "P" / "2020" / "to", photos / "P" / "2021")
+        self._join(photos / "P" / "2021" / "to", photos / "P" / "2020")
+        assert _listed(photos) == ["P/2020/a.jpg", "P/2021/b.jpg", "P/2020/to/b.jpg", "P/2021/to/a.jpg"]
+
+    def test_a_chosen_source_that_is_a_junction(self, photos):
+        self._join(photos / "chosen", photos / "P")
+        self._join(photos / "P" / "2020" / "back", photos / "P")
+        assert _listed(photos, "chosen") == ["chosen/2020/a.jpg", "chosen/2021/b.jpg"]
+        assert _listed(photos, "chosen/2020") == ["chosen/2020/a.jpg"]
 
 
 class TestLivePhotoPairing:
