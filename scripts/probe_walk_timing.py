@@ -50,11 +50,11 @@ def timed_pass(root: Path) -> dict:
     t0 = time.perf_counter()
     n_dirs = 0
     n_files = 0
-    for entry in _iter_tree(root, recursive=True):
-        if entry.is_dir():
-            n_dirs += 1
-        else:
+    for _path, is_file in _iter_tree(root, recursive=True):
+        if is_file:
             n_files += 1
+        else:
+            n_dirs += 1
     wall = time.perf_counter() - t0
     total = n_dirs + n_files
     return {

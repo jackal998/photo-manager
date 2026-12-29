@@ -114,20 +114,45 @@ class TestScanSources:
         fake_link = source / "fakelink.jpg"
         _write_jpeg(fake_link)
 
-        original_is_symlink = Path.is_symlink
+        class _Link(_Entry):
+            """As the listing has a link: a file only for who follows it."""
 
-        def mocked_is_symlink(self):
-            if self == fake_link:
-                return True
-            return original_is_symlink(self)
+            def __init__(self, inner):
+                super().__init__(inner, inner.path, 0)
+                self.is_dir = lambda *, follow_symlinks=True: False
+                self.is_file = lambda *, follow_symlinks=True: follow_symlinks
 
-        monkeypatch.setattr(Path, "is_symlink", mocked_is_symlink)
+        real = os.scandir
+
+        def listing(folder):
+            with real(folder) as found:
+                return contextlib.nullcontext([_Link(e) if e.name == fake_link.name else e for e in found])
+
+        monkeypatch.setattr("scanner.walker.os.scandir", listing)
 
         records = scan_sources({"test": source})
         names = [r.path.name for r in records]
 
         assert "kept.jpg" in names
         assert "fakelink.jpg" not in names
+
+    def test_a_file_costs_no_question_to_the_disk(self, tmp_path, monkeypatch):
+        """On a NAS each one is a trip there and back. The walk asked for the file and for
+        every folder above it, minutes for 7,000 files."""
+        from scanner.walker import scan_sources
+
+        deep = tmp_path / "a" / "b" / "c" / "d"
+        deep.mkdir(parents=True)
+        for number in range(20):
+            _write_jpeg(deep / f"{number}.jpg")
+        asked = []
+        for name in ("stat", "lstat"):
+            real = getattr(os, name)
+            monkeypatch.setattr(os, name, lambda path, *a, _real=real, **k: (asked.append(path), _real(path, *a, **k))[1])
+
+        assert len(scan_sources({"test": tmp_path})) == 20
+        assert not [path for path in asked if str(path).endswith(".jpg")]
+        assert len(asked) < 10
 
     def test_source_label_assigned(self, tmp_path):
         from scanner.walker import scan_sources
@@ -292,7 +317,8 @@ class _Entry:
     """What ``os.scandir`` gives on Windows for a folder or file with this tag."""
 
     def __init__(self, inner, path: str, tag: int):
-        self.name, self.path, self.is_dir, self._tag = inner.name, path, inner.is_dir, tag
+        self.name, self.path, self._tag = inner.name, path, tag
+        self.is_dir, self.is_file = inner.is_dir, inner.is_file
 
     def stat(self, *, follow_symlinks=True):
         assert self.is_dir(follow_symlinks=False), "a file must not cost another question"
@@ -310,11 +336,10 @@ class _Windows:
     def __init__(self, monkeypatch, top: Path, links: dict[str, str], realpath: str = "tells", tag=_JUNCTION):
         self._links = {top / link: top / target for link, target in links.items()}
         self._tag, self._realpath = tag, realpath
-        self._scandir, self._stat, isfile = os.scandir, os.stat, os.path.isfile
+        self._scandir, self._stat = os.scandir, os.stat
         monkeypatch.setattr("scanner.walker.os.scandir", self._list)
         monkeypatch.setattr("scanner.walker.os.path.realpath", self._real_name)
         monkeypatch.setattr("scanner.walker.os.stat", lambda path, **kw: self._stat(self._where(path), **kw))
-        monkeypatch.setattr(Path, "is_file", lambda path: isfile(self._where(path)))
 
     def _where(self, path) -> Path:
         here = Path(Path(path).anchor)
@@ -1168,7 +1193,7 @@ class TestWalkerWin32UnsafeWarning:
         handler_id = logger.add(caplog.handler, format="{message}", level="WARNING")
         try:
             with patch("scanner.walker._iter_tree",
-                       return_value=iter([fake_unsafe])):
+                       return_value=iter([(fake_unsafe, False)])):
                 with caplog.at_level(logging.WARNING):
                     scan_sources({"label": tmp_path})
         finally:
@@ -1199,7 +1224,7 @@ class TestWalkerWin32UnsafeWarning:
         handler_id = logger.add(caplog.handler, format="{message}", level="WARNING")
         try:
             with patch("scanner.walker._iter_tree",
-                       return_value=iter([fake_unsafe, fake_unsafe, fake_unsafe])):
+                       return_value=iter([(fake_unsafe, False)] * 3)):
                 with caplog.at_level(logging.WARNING):
                     scan_sources({"label": tmp_path})
         finally:

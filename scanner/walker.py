@@ -5,9 +5,10 @@ from __future__ import annotations
 import os
 import re
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Iterator, Optional
+from typing import Callable, Iterable, Iterator, Optional
 
 from loguru import logger
 
@@ -160,20 +161,7 @@ def scan_sources(
     return records
 
 
-def _traverses_symlink(path: Path, root: Path) -> bool:
-    """Return True if path or any directory between path and root is a symlink.
-
-    Without this guard, the scanner would pull files reached via symlinks into
-    the manifest, and the recycle-bin step would later route them out of the
-    configured source root via send2trash. A junction is no symlink for Python:
-    ``_iter_tree`` enters it.
-    """
-    current = path
-    while current != root and current != current.parent:
-        if current.is_symlink():
-            return True
-        current = current.parent
-    return False
+_TYPE_LOOKERS = 8
 
 
 def _is_junction(entry: os.DirEntry) -> bool:
@@ -228,8 +216,9 @@ def _is_new_place(junction: Path, root: Path, entered: dict[object, Path]) -> bo
     return True
 
 
-def _iter_tree(root: Path, recursive: bool) -> Iterator[Path]:
-    """Yield every entry under ``root``, see :func:`_iter_folder`, also through junctions.
+def _iter_tree(root: Path, recursive: bool) -> Iterator[tuple[Path, bool]]:
+    """Yield every entry under ``root`` and whether it is a file, see :func:`_iter_folder`,
+    also through junctions.
 
     Junctions come after all ordinary folders, so of a file with two names the real one
     is found first, and :mod:`scanner.repeats` keeps that one.
@@ -239,13 +228,16 @@ def _iter_tree(root: Path, recursive: bool) -> Iterator[Path]:
     entered: dict[object, Path] = {}
     while junctions:
         junction = junctions.popleft()
-        yield junction  # once more, so that the caller can stop here
+        yield junction, False  # once more, so that the caller can stop here
         if _is_new_place(junction, root, entered):
             yield from _iter_folder(junction, True, junctions)
 
 
-def _iter_folder(root: Path, recursive: bool, junctions: deque[Path]) -> Iterator[Path]:
-    """Yield every entry under ``root`` (files and dirs), skip-on-error.
+def _iter_folder(root: Path, recursive: bool, junctions: deque[Path]) -> Iterator[tuple[Path, bool]]:
+    """Yield every entry under ``root`` (files and dirs), skip-on-error, and whether it is a
+    file. A link is none: what it leads to would be deleted outside of the source later.
+    Links to folders are not entered. The listing of a folder tells all this, so no file
+    costs a question to the disk, which on a NAS takes a millisecond each.
 
     #509 — replaces the bare ``root.rglob("*")`` / ``root.glob("*")``
     traversal. ``rglob`` is a *generator*: when recursive descent
@@ -287,7 +279,10 @@ def _iter_folder(root: Path, recursive: bool, junctions: deque[Path]) -> Iterato
     subdirs: list[Path] = []
     for entry in entries:
         path = Path(entry.path)
-        yield path
+        try:
+            yield path, entry.is_file(follow_symlinks=False)
+        except OSError:
+            yield path, False
         if not recursive:
             continue
         try:
@@ -336,7 +331,7 @@ def _scan_dir(
     by_dir: dict[str, list[Path]] = {}
     total = 0
     warned_unsafe: set[str] = set()
-    for path in _iter_tree(root, recursive=recursive):
+    for path, is_file in _iter_tree(root, recursive=recursive):
         # #491 — cooperative cancel. Polled here (before any per-path
         # work) so the next ``rglob`` tick after a UI-side
         # ``requestInterruption`` breaks out with the partial result
@@ -358,9 +353,7 @@ def _scan_dir(
                     f"and pathlib cannot recurse into trailing-dot folders. "
                     f"Any files INSIDE may be silently missed. Rename to fix."
                 )
-        if not path.is_file():
-            continue
-        if _traverses_symlink(path, root):
+        if not is_file:
             continue
         if has_skip_directory_ancestor(path, root):
             continue
@@ -378,13 +371,21 @@ def _scan_dir(
         if limit and total >= limit:
             break
 
-    records: list[FileRecord] = []
-    for _directory, files in by_dir.items():
-        records.extend(_process_directory(files, label))
+    # Most types but JPEG are opened for their first bytes. On a NAS that is some
+    # milliseconds of waiting for each, and it answers several at once.
+    with ThreadPoolExecutor(_TYPE_LOOKERS) as pool:
+        types = {
+            directory: pool.map(get_file_type, files) for directory, files in by_dir.items()
+        }
+        records: list[FileRecord] = []
+        for directory, files in by_dir.items():
+            records.extend(_process_directory(files, label, types[directory]))
     return records
 
 
-def _process_directory(files: list[Path], label: str) -> list[FileRecord]:
+def _process_directory(
+    files: list[Path], label: str, types: Iterable[tuple[str, bool]]
+) -> list[FileRecord]:
     """Build FileRecords for one directory, computing Live Photo clusters.
 
     Every media file gets its own FileRecord. Live Photo grouping is
@@ -426,8 +427,7 @@ def _process_directory(files: list[Path], label: str) -> list[FileRecord]:
         cluster_map.setdefault((mf.clean_stem, mf.number), []).append(path)
 
     records: list[FileRecord] = []
-    for path in files:
-        file_type, misnamed = get_file_type(path)
+    for path, (file_type, misnamed) in zip(files, types, strict=True):
         if file_type == "skip":
             continue
         mf = parse_media_filename(path)
