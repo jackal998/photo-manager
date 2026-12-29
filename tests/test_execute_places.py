@@ -28,6 +28,7 @@ from core.app_service.review_service import saved_list_state, set_decisions, set
 from infrastructure import delete_service, deleted_places
 from infrastructure.copies_facts import SAME_FILE, Copy
 from infrastructure.deleted_places import AWAY, BIN, GONE, NAS_BIN, DriveBin
+from infrastructure.to_bin import GoneForGood, NoBinForIt
 from scanner.dedup import ManifestRow
 from scanner.manifest import write_manifest
 
@@ -54,7 +55,7 @@ class Drives:
         monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: self.bins[drive])
         monkeypatch.setattr(deleted_places, "drive_type", lambda drive: 4 if drive == "NAS" else 3)
         monkeypatch.setattr(deleted_places, "bin_used", lambda drive: sum(f.stat().st_size for f in self.bin.iterdir()))
-        monkeypatch.setattr(delete_service, "send2trash", lambda path: shutil.move(path, self.bin))
+        monkeypatch.setattr(delete_service, "send2trash", lambda path, *agreed: shutil.move(path, self.bin))
         monkeypatch.setattr(bin_room, "_LOOK_EVERY_S", 0)
         monkeypatch.setattr(bin_room, "_PAUSE_PER_LOOK", 0)
         monkeypatch.setattr(bin_room, "_AGAIN_AFTER_S", 0, raising=False)
@@ -104,7 +105,7 @@ class Drives:
 
     def when_gone(self, name: str, change) -> None:
         """``change`` happens right after this file went."""
-        def move(path: str) -> None:
+        def move(path: str, *agreed: bool) -> None:
             shutil.move(path, self.bin)
             if Path(path).name == name:
                 change()
@@ -721,3 +722,99 @@ def test_an_error_in_the_look_at_the_drives_stops_execute(drives, monkeypatch):
     drives.when_gone("1.jpg", lambda: monkeypatch.setattr(bin_room, "drive_bins", broken))
     assert drives.execute() == {"D/2.jpg": "stopped_in_doubt"}
     assert drives.on_disk() == {"D/kept.jpg", "D/2.jpg", "D/3.jpg"}
+
+
+def test_windows_has_the_last_word(drives, monkeypatch):
+    """Catches: the drive has a bin, but Windows has none for this file, for example because its
+    path is too long, and deletes it for good without a word."""
+    drives.write("D/1.jpg", "D/2.jpg", "D/3.jpg")
+
+    def move(path, may_be_for_good=False):
+        if path.endswith("2.jpg") and not may_be_for_good:
+            raise NoBinForIt(None, "no bin", path)
+        shutil.move(path, drives.bin)
+
+    monkeypatch.setattr(delete_service, "send2trash", move)
+    assert drives.execute() == {"D/2.jpg": "no_bin_here"}
+    assert drives.on_disk() == {"D/kept.jpg", "D/2.jpg"}
+
+
+def test_only_where_the_user_agreed_or_a_nas_has_its_own_bin_windows_may_delete_for_good(drives, monkeypatch):
+    """Windows knows nothing of the recycle folder of a NAS."""
+    drives.write("D/1.jpg", "NAS/2.jpg", "STICK/3.jpg")
+    allowed = {}
+
+    def move(path, may_be_for_good=False):
+        allowed[Path(path).name] = may_be_for_good
+        shutil.move(path, drives.bin)
+
+    monkeypatch.setattr(delete_service, "send2trash", move)
+    assert drives.execute(for_good=["STICK"]) == {}
+    assert allowed == {"1.jpg": False, "2.jpg": True, "3.jpg": True}
+
+
+def test_the_first_file_that_misses_the_bin_is_the_last_that_goes(drives, monkeypatch):
+    """Catches: what the app knows of the size of a bin is wrong, and one file after the other
+    is gone for good."""
+    drives.write("D/1.jpg", "D/2.jpg", "D/3.jpg")
+
+    def miss(path):
+        Path(path).unlink()
+        raise GoneForGood(None, "not in the bin", path)
+
+    monkeypatch.setattr(delete_service, "send2trash", miss)
+    monkeypatch.setattr(deleted_places, "_have_missed", set())
+    answer = execute_decisions(drives.path, allowed_roots=[str(drives.folder)])
+    assert [Path(path).name for path in answer["gone_with_error"]] == ["1.jpg"]
+    assert (answer["success_paths"], answer["stopped"]) == (answer["gone_with_error"], True)
+    assert drives.on_disk() == {"D/kept.jpg", "D/2.jpg", "D/3.jpg"}
+    assert Path(answer["past_bin"]).name == "1.jpg"
+    asked = drives.asked()["D"]
+    assert (asked["files"], asked["kind"]) == (2, "missed")
+    assert drives.execute(for_good=["D"]) == {"D/2.jpg": "missed", "D/3.jpg": "missed"}
+
+
+def test_a_file_that_missed_the_bin_ends_it_also_when_its_folder_is_gone_with_it(drives, monkeypatch):
+    """Catches: nobody can look for the file, so it is called a failed delete and the next one goes."""
+    drives.write("D/a/1.jpg", "D/b/2.jpg")
+
+    def miss(path):
+        shutil.rmtree(Path(path).parent)
+        raise GoneForGood(None, "not in the bin", path)
+
+    monkeypatch.setattr(delete_service, "send2trash", miss)
+    monkeypatch.setattr(deleted_places, "_have_missed", set())
+    answer = execute_decisions(drives.path, allowed_roots=[str(drives.folder)])
+    assert Path(answer["past_bin"]).name == "1.jpg" and answer["stopped"]
+    assert drives.on_disk() == {"D/kept.jpg", "b/2.jpg"}
+
+
+def test_files_that_are_only_online_leave_the_room_in_the_bin_to_the_others(drives, monkeypatch):
+    """Catches: files that stay anyway fill the count, so others stay as if the bin were full."""
+    drives.bins["D"] = DriveBin(BIN, 1000)
+    drives.write("D/cloud1.jpg", "D/cloud2.jpg", "D/x.jpg", "D/y.jpg", cloud1=600, cloud2=950)
+    monkeypatch.setattr(bin_room, "is_only_online", lambda path: "cloud" in path)
+    assert drives.execute() == {"D/cloud1.jpg": "no_bin_here", "D/cloud2.jpg": "no_bin_here"}
+
+
+def test_a_photo_stays_when_its_clip_is_only_online(drives, monkeypatch):
+    """Catches: the photo goes, and then Windows is not asked to delete the clip, so it stays alone."""
+    drives.write("D/live.jpg", "D/live.mov", "D/other.jpg")
+    monkeypatch.setattr(bin_room, "is_only_online", lambda path: path.endswith(".mov"))
+    assert drives.execute() == {"D/live.jpg": "no_bin_here", "D/live.mov": "clip_photo_not_deleted"}
+    assert drives.on_disk() == {"D/kept.jpg", "D/live.jpg", "D/live.mov"}
+
+
+def test_a_yes_for_a_drive_that_has_a_bin_does_not_count(drives, monkeypatch):
+    """Catches: a request that names the drive makes Windows delete for good what it would not
+    take, although the window said that it goes to the bin."""
+    drives.write("D/1.jpg")
+    allowed = []
+
+    def note(path, may_be_for_good=False):
+        allowed.append(may_be_for_good)
+        Path(path).unlink()
+
+    monkeypatch.setattr(delete_service, "send2trash", note)
+    assert drives.execute(for_good=["D"]) == {}
+    assert allowed == [False]

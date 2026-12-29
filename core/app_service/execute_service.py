@@ -28,7 +28,7 @@ from loguru import logger
 
 from core.app_service.deleted_files import DeletedFiles, originals_of
 from core.app_service.bin_room import NO_BIN, NO_ROOM, PLACE_CHANGED, ROOM_UNKNOWN, TOO_LARGE
-from core.app_service.execute_places import Places, PlacesOfExecute, size_on_disk
+from core.app_service.execute_places import Places, PlacesOfExecute, size_for_bin, size_on_disk
 from core.app_service.live_clips import ClipsOfExecute, is_gone
 from core.app_service.lock_gate import (
     LockedRowsError,
@@ -38,8 +38,8 @@ from core.app_service.lock_gate import (
     verdict_from_named,
 )
 from core.app_service.path_safety import below_by_name, is_foreign_share, is_under_roots, split_by_roots, without_foreign_shares
-from infrastructure.delete_service import DeleteService
-from infrastructure.deleted_places import AWAY, RealDrives
+from infrastructure.delete_service import GONE_FOR_GOOD, NO_BIN_HERE, DeleteService
+from infrastructure.deleted_places import AWAY, BIN, MISSED, RealDrives
 from infrastructure.list_file import after, connect, copy_list, open_list
 from infrastructure.logging import write_delete_log
 from infrastructure.manifest_repository import DecisionWrite, DeleteSession, ManifestRepository
@@ -65,8 +65,10 @@ _IN_THE_LOG = {
     ROOM_UNKNOWN: "Windows does not say how much room is in the Recycle Bin: not deleted",
     TOO_LARGE: "larger than the Recycle Bin of its drive, a Live Photo with its clip: not deleted",
     NO_BIN: "no recycle bin on its drive: not deleted",
+    NO_BIN_HERE: "Windows has no Recycle Bin for this file: not deleted",
     PLACE_CHANGED: "its folder leads to another drive by now: not deleted",
     AWAY: "its drive did not answer: not deleted",
+    MISSED: "a file before it did not land in the Recycle Bin of its drive: not deleted",
 }
 
 
@@ -287,10 +289,11 @@ def _gate_execute(
         return frozenset(named or ()) & tx.locked_paths(outcome="")
 
 
-def _delete(service: DeleteService, path: str, recycle: bool) -> str | None:
+def _delete(service: DeleteService, path: str, recycle: bool, needs_a_bin: bool) -> str | None:
     """Delete one file. None when it went, or the error that the system gave for it."""
     if recycle:
-        result = service.delete_to_recycle([path])
+        # Windows says at the last moment whether it has a bin for this file, and then it stays.
+        result = service.delete_to_recycle([path], **({} if needs_a_bin else {"may_be_for_good": True}))
         if result.success_paths:
             return None
         return result.failed[0][1] if result.failed else "unknown"
@@ -354,10 +357,11 @@ def execute_decisions(
 
     Returns:
         Dict with keys: success_paths, failed, ignored, missing, log_path,
-        groups, db_write_failed, gone_with_error, error. The last two lists are files of
+        groups, db_write_failed, gone_with_error, past_bin, error. The last two lists are files of
         success_paths: gone but still marked in the list, for that could not be written, and
-        gone although their delete reported an error. ``groups`` is None when the list could
-        not be read again. ``error`` is the exception that ended the deletes early, or None.
+        gone although their delete reported an error. ``past_bin`` is the one of them that was
+        to go to the Recycle Bin and is gone for good: it ends the deletes. ``groups`` is
+        None when the list could not be read again. ``error`` is the exception that ended the deletes early, or None.
         A file that nobody knows the end of has ``ROW_STOPPED_HERE`` in ``failed`` then, and
         those after it are in no list.
 
@@ -429,7 +433,7 @@ def execute_decisions(
     )
     order = clips.after_their_photos(safe_delete_paths)
     if looks_at_drives:
-        places = PlacesOfExecute(order, real, clips, size_on_disk, for_good, originals)
+        places = PlacesOfExecute(order, real, clips, size_for_bin, for_good, originals)
 
     def is_staying(path: str) -> bool:
         return places is not None and places.reason_known(path) is not None
@@ -458,6 +462,7 @@ def execute_decisions(
     log_reason: dict[str, str] = {}  # path -> what the log says, when that is no code
     has_begun = False
     stopped_by: Exception | None = None
+    past_bin: str | None = None
 
     def told(paths: Iterable[str]) -> Iterable[str]:
         """``paths``; the record and ``after_each`` hear of each when the loop is done with it."""
@@ -532,12 +537,13 @@ def execute_decisions(
                 continue
 
             try:
-                error = _delete(svc, path, recycle)
+                error = _delete(svc, path, recycle, places is None or places.kind_of(path) == BIN)
             except Exception as exc:
                 if not is_gone(path):
                     raise
                 error, stopped_by = str(exc) or type(exc).__name__, exc
-            if error is not None and not is_gone(path):
+            # What Windows says of the bin counts also when nobody can look for the file any more.
+            if error is not None and error != GONE_FOR_GOOD and not is_gone(path):
                 failed[path] = error
                 continue
             success_paths.append(path)
@@ -545,6 +551,10 @@ def execute_decisions(
                 logger.warning("{} is gone, although its delete failed: {}", path, error)
                 gone_with_error.append(path)
                 log_reason[path] = f"gone, although the delete failed: {error}"
+            if error == GONE_FOR_GOOD:  # what the app knows of the bin is wrong, so nothing more goes
+                stopped_by, past_bin = OSError(f"{GONE_FOR_GOOD}:{path}"), path
+                if places is not None:
+                    places.has_missed_the_bin(path)
             # D7: write outcome PER FILE immediately after success.
             try:
                 session.record_deleted(path)
@@ -600,6 +610,7 @@ def execute_decisions(
         "groups": groups,
         "db_write_failed": db_write_failed,
         "gone_with_error": gone_with_error,
+        "past_bin": past_bin,
         "stopped": stopped_by is not None,
         "error": stopped_by,
     }

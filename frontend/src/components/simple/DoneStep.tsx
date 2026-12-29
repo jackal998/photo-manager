@@ -25,6 +25,7 @@ const REASONS: Record<Reason, TextKey> = {
   no_room: "not_10",
   interrupted: "not_11",
   no_bin: "not_12",
+  no_bin_here: "not_16",
   room_unknown: "not_13",
   too_large: "not_14",
   place_changed: "not_15",
@@ -45,6 +46,10 @@ export function LeftBox({ result, last }: { result: Overview; last: Cleared }) {
     ...Object.entries(last.left_drives).map(([name, files]) => ({
       files,
       text: say("not_6", { name: drive(name) }),
+    })),
+    ...Object.entries(last.missed_drives ?? {}).map(([name, files]) => ({
+      files,
+      text: say("not_17", { name: drive(name) }),
     })),
   ].sort((a, b) => b.files - a.files);
   if (rows.length === 0) return null;
@@ -120,7 +125,7 @@ export function DoneStep({ result, last }: { result: Overview; last: Cleared }) 
   const otherPlaces = useSimple((s) => s.otherPlaces);
   const lookAt = useSimple((s) => s.lookAt);
   const kept = useMemo(() => totalsOf(result).kept, [result]);
-  const isShort = Object.keys(last.left).length + Object.keys(last.left_drives).length > 0;
+  const isShort = [last.left, last.left_drives, last.missed_drives ?? {}].some((files) => Object.keys(files).length > 0);
   return (
     <>
       <main className="main">
@@ -135,6 +140,11 @@ export function DoneStep({ result, last }: { result: Overview; last: Cleared }) 
               {last.files > 0 && <p className="lead">{say("done_p", { size: size(last.bytes) })}</p>}
             </div>
           </div>
+          {last.past_bin && (
+            <p role="alert" className="bx light [overflow-wrap:anywhere]" style={{ padding: "18px 24px" }}>
+              {say("run_past_bin", { path: last.past_bin })}
+            </p>
+          )}
           <LeftBox result={result} last={last} />
           <SpaceBox last={last} />
           <section className="flex flex-col gap-2">

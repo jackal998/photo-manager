@@ -1,7 +1,7 @@
 // What the question before a clearing says: which files go now, and where, drive by drive.
 
 import { addPair, bytesOf, type Sum } from "./numbers";
-import type { BinKind, Overview, Pair } from "./types";
+import type { BinKind, Overview, Pair, StuckKind } from "./types";
 
 export interface Row extends Sum {
   drives: string[];
@@ -28,7 +28,11 @@ export interface Question extends Sum {
   large: Row[];
   /** Their drive does not answer: these stay too, and there is nothing to tick. */
   away: Row[];
+  /** The Recycle Bin of their drive did not take a file before: the same. */
+  missed: Row[];
 }
+
+const isStuck = (kind: BinKind): kind is StuckKind => kind === "away" || kind === "missed";
 
 const together = (rows: Row[]): Row => ({
   drives: rows.flatMap((row) => row.drives),
@@ -69,7 +73,7 @@ export function questionOf({ pairs, drives }: Pick<Overview, "pairs" | "drives">
   const hasLimit = (drive: string) => drives[drive]?.kind === "bin" && drives[drive].size !== null;
   const kindOf = (drive: string) => drives[drive]?.kind ?? "away";
   const open = pairs.filter((pair) => !pair.kept);
-  const [now, later] = whatFits(open.filter((pair) => kindOf(pair.drive) !== "away"), hasLimit, rooms);
+  const [now, later] = whatFits(open.filter((pair) => !isStuck(kindOf(pair.drive))), hasLimit, rooms);
   const isKnown = (row: Row) => typeof rooms[row.drives[0]] === "number";
   return {
     ...inKinds(rowsOf(now), kindOf),
@@ -78,6 +82,7 @@ export function questionOf({ pairs, drives }: Pick<Overview, "pairs" | "drives">
     unknown: rowsOf(later).filter((row) => !isKnown(row)),
     large: [],
     away: rowsOf(open.filter((pair) => kindOf(pair.drive) === "away")),
+    missed: rowsOf(open.filter((pair) => kindOf(pair.drive) === "missed")),
   };
 }
 
@@ -106,17 +111,19 @@ export function questionOfExecute(found: Readonly<Record<string, ExecuteDrive>>)
     files: found[drive].large_files,
     bytes: found[drive].large_bytes,
   }));
-  const isAway = (row: Row) => found[row.drives[0]].kind === "away";
+  const kindOf = (drive: string) => found[drive].kind;
+  const stuck = (kind: StuckKind) => now.filter((row) => kindOf(row.drives[0]) === kind);
   const now = names
     .map((drive) => ({ drives: [drive], files: found[drive].files, bytes: found[drive].bytes }))
     .filter(isThere);
   return {
-    ...inKinds(now.filter((row) => !isAway(row)), (drive) => found[drive].kind),
+    ...inKinds(now.filter((row) => !isStuck(kindOf(row.drives[0]))), kindOf),
     pairs: [],
     waiting: waiting(true),
     unknown: waiting(false),
     large: large.filter(isThere),
-    away: now.filter(isAway),
+    away: stuck("away"),
+    missed: stuck("missed"),
   };
 }
 
@@ -124,8 +131,8 @@ export function questionOfExecute(found: Readonly<Record<string, ExecuteDrive>>)
 export const isOnlyBin = (question: Question): boolean => question.mode === "bin" && !isShort(question);
 
 /** Some files stay for now. Later there may be room, or a larger bin, or their drive answers. */
-export const isShort = ({ waiting, unknown, large, away }: Question): boolean =>
-  waiting.length + unknown.length + large.length + away.length > 0;
+export const isShort = ({ waiting, unknown, large, away, missed }: Question): boolean =>
+  waiting.length + unknown.length + large.length + away.length + missed.length > 0;
 
 function inKinds(rows: Row[], kindOf: (drive: string) => BinKind) {
   const each = rows.filter((row) => kindOf(row.drives[0]) === "bin");

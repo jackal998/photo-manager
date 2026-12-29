@@ -7,9 +7,9 @@ from collections.abc import Callable, Collection, Mapping
 import os
 from typing import Any, Protocol
 
-from core.app_service.bin_room import NO_BIN, NO_ROOM, PLACE_CHANGED, ROOM_UNKNOWN, TOO_LARGE, AgreedBins
+from core.app_service.bin_room import NO_BIN, NO_ROOM, PLACE_CHANGED, ROOM_UNKNOWN, TOO_LARGE, AgreedBins, stays_online
 from core.app_service.live_clips import ClipsOfExecute
-from infrastructure.deleted_places import AWAY, GONE, RealDrives
+from infrastructure.deleted_places import AWAY, GONE, MISSED, RealDrives, bin_has_missed
 
 
 class Places(Protocol):
@@ -31,6 +31,9 @@ class Places(Protocol):
 
     def kind_of(self, path: str) -> str:
         """Of a file that may go, where: as :meth:`AgreedBins.kind_of`."""
+
+    def has_missed_the_bin(self, path: str) -> None:
+        """``path`` was to go to the bin, and is gone for good."""
 
 
 class PlacesOfExecute:
@@ -57,8 +60,8 @@ class PlacesOfExecute:
         # What stays from the start. The rest goes, unless something changes meanwhile.
         self.staying = self._without_room(size_of)
         for path, drive in self._drives.items():
-            if self._bins[drive].kind == AWAY:
-                self.staying[path] = AWAY
+            if self._bins[drive].kind in (AWAY, MISSED):
+                self.staying[path] = self._bins[drive].kind
             elif self._bins[drive].kind == GONE and drive not in for_good:
                 self.staying[path] = NO_BIN
 
@@ -87,6 +90,9 @@ class PlacesOfExecute:
 
     def kind_of(self, path: str) -> str:
         return self._agreed.kind_of(self._drives[path])
+
+    def has_missed_the_bin(self, path: str) -> None:
+        bin_has_missed(self._drives[path])
 
     def last_look(self, path: str) -> str | None:
         together = {one: size_on_disk(one) for one in self._clips.together(path)}
@@ -121,3 +127,8 @@ def size_on_disk(path: str) -> int:
         return os.path.getsize(path)
     except OSError:  # it is not there: it takes no room
         return 0
+
+
+def size_for_bin(path: str) -> int:
+    """What ``path`` will take of the room in the bin."""
+    return 0 if stays_online(path) else size_on_disk(path)

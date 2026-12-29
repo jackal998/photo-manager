@@ -30,6 +30,7 @@ from infrastructure import copies_facts, delete_service, deleted_places, list_fi
 from infrastructure.copies_facts import SAME_FILE, SAME_PHOTO, SMALLER, Copy
 from infrastructure.deleted_places import AWAY, BIN, GONE, NAS_BIN, DriveBin, bin_used, drive_bin
 from infrastructure.manifest_repository import DeleteSession, ManifestRepository
+from infrastructure.to_bin import GoneForGood, NoBinForIt
 from scanner.dedup import ManifestRow
 from scanner.manifest import write_manifest
 from tests.test_execute_places import link, looks_at, when
@@ -120,7 +121,7 @@ class Shelf:
 def bin_folder(tmp_path_factory, monkeypatch) -> Path:
     """Files that go are moved here, never to the Recycle Bin of this computer."""
     folder = tmp_path_factory.mktemp("bin")
-    monkeypatch.setattr(delete_service, "send2trash", lambda path: shutil.move(path, folder))
+    monkeypatch.setattr(delete_service, "send2trash", lambda path, *agreed: shutil.move(path, folder))
     monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(BIN))
     monkeypatch.setattr(deleted_places, "bin_used", lambda drive: sum(p.stat().st_size for p in folder.iterdir()))
     monkeypatch.setenv("PHOTO_MANAGER_DATA_DIR", str(tmp_path_factory.mktemp("data")))
@@ -517,13 +518,15 @@ def test_what_is_too_large_for_the_bin_is_counted_once_and_with_its_clips(make, 
 # ------------------------------------------------------------------------ clearing
 
 
+@pytest.mark.parametrize("missed", [set(), {"S:"}], ids=["", "its bin missed a file"])
 @pytest.mark.parametrize("now", [DriveBin(BIN, 10_000), DriveBin(BIN), DriveBin(GONE), DriveBin(AWAY)], ids=str)
-def test_what_stays_on_a_drive_that_did_not_answer_says_so(make, monkeypatch, now):
+def test_what_stays_on_a_drive_that_did_not_answer_says_so(make, monkeypatch, now, missed):
     """Catches: a disk is slow while the user is asked and answers a moment later, and the last
     page sends the user to empty its Recycle Bin, or says nothing of the files."""
     shelf = make({"b.jpg": ("a.jpg", SAME_FILE), "slow/b.jpg": ("slow/a.jpg", SAME_FILE)})
     monkeypatch.setattr(deleted_places, "drive_of", lambda path: "S:" if "slow" in Path(path).parts else "D:")
     monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: now if drive == "S:" else DriveBin(BIN, 10_000))
+    monkeypatch.setattr(deleted_places, "_have_missed", missed)
     last = shelf.clear("b.jpg", away=["S:"])
     assert (last["files"], last["left"], last["left_drives"]) == (1, {"away": 1}, {})
 
@@ -862,6 +865,63 @@ def test_after_an_error_each_file_that_stays_has_its_own_reason(make, monkeypatc
     assert last["interrupted"]
 
 
+def test_the_clearing_stops_at_a_file_that_misses_the_bin_and_leaves_one_that_would(make, monkeypatch, bin_folder):
+    """Catches: Windows deletes for good what the page said goes to the Recycle Bin."""
+    shelf = make(dict.fromkeys(("b.jpg", "c.jpg", "d.jpg", "e.jpg"), ("a.jpg", SAME_FILE)))
+
+    def trash(path):
+        if path.endswith("b.jpg"):
+            raise NoBinForIt(None, "no bin", path)
+        if path.endswith("d.jpg"):
+            Path(path).unlink()
+            raise GoneForGood(None, "not in the bin", path)
+        shutil.move(path, bin_folder)
+
+    monkeypatch.setattr(delete_service, "send2trash", trash)
+    monkeypatch.setattr(deleted_places, "_have_missed", set())
+    with pytest.raises(OSError, match=r"^gone_for_good:.*d\.jpg$"):
+        shelf.clear()
+    assert shelf.on_disk() == {"a.jpg", "b.jpg", "e.jpg"}
+    last = cleaning.overview(shelf.list)["last"]
+    assert (last["files"], last["left"]) == (2, {"no_bin_here": 1, "interrupted": 1})
+    assert Path(last["past_bin"]).name == "d.jpg"
+    [place] = last["places"].values()
+    assert place["bytes"] * 2 == last["bytes"], "only c.jpg is in the bin"
+    # The next one needs no better luck: the bin of this drive is not used again.
+    with pytest.raises(ValueError, match="list_changed"):
+        shelf.clear()
+    assert shelf.on_disk() == {"a.jpg", "b.jpg", "e.jpg"}
+
+
+def test_what_stays_on_a_drive_that_missed_a_file_is_said_with_the_name_of_the_drive(make, monkeypatch):
+    """Catches: "this drive" on the last page, when nobody can see which one is meant."""
+    shelf = make(dict.fromkeys(("X.jpg", "Y.jpg"), ("a.jpg", SAME_FILE)))
+    monkeypatch.setattr(deleted_places, "drive_of", lambda path: Path(path).name[0])
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: DriveBin(BIN))
+    monkeypatch.setattr(deleted_places, "_have_missed", {"X"})
+    shelf.clear("Y.jpg")
+    last = cleaning.overview(shelf.list)["last"]
+    assert (last["files"], last["left"], last["left_drives"], last["missed_drives"]) == (1, {}, {}, {"X": 1})
+
+
+def test_only_where_the_user_said_yes_or_the_nas_keeps_it_may_windows_go_past_its_bin(make, monkeypatch):
+    """Catches: nothing on a NAS is ever cleared, for Windows has no bin there; or a file with a
+    path that is too long is gone for good, for it was taken for one on the NAS."""
+    shelf = make(dict.fromkeys(("X.jpg", "Y.jpg", "Z.jpg"), ("a.jpg", SAME_FILE)))
+    bins = {"X": DriveBin(NAS_BIN), "Y": DriveBin(BIN), "Z": DriveBin(GONE)}
+    monkeypatch.setattr(deleted_places, "drive_of", lambda path: Path(path).name[0])
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: bins.get(drive, DriveBin(BIN)))
+    allowed = {}
+
+    def note(path, may_be_for_good=False):
+        allowed[Path(path).name] = may_be_for_good
+        Path(path).unlink()
+
+    monkeypatch.setattr(delete_service, "send2trash", note)
+    shelf.clear(for_good={"Z"})
+    assert allowed == {"X.jpg": True, "Y.jpg": False, "Z.jpg": True}
+
+
 def test_every_file_is_in_one_number_after_an_error_with_a_drive_that_is_over(make, monkeypatch):
     """Catches: the page says that 2 files went and 3 stay, when there were 7."""
     names = ("X0.jpg", "X1.jpg", "X2.jpg", "Y0.jpg", "Y1.jpg", "Y2.jpg", "Z0.jpg")
@@ -960,11 +1020,13 @@ def test_the_page_opens_without_a_look_at_any_folder_and_keeps_what_the_question
     assert looked == []
 
 
+@pytest.mark.parametrize("missed", [set(), {"S:"}], ids=["", "its bin missed a file"])
 @pytest.mark.parametrize("now", [DriveBin(BIN, 10_000), DriveBin(NAS_BIN), DriveBin(GONE)], ids=str)
-def test_what_stays_in_a_folder_that_did_not_answer_says_so(two_drives, monkeypatch, now):
+def test_what_stays_in_a_folder_that_did_not_answer_says_so(two_drives, monkeypatch, now, missed):
     """Catches: the NAS behind a folder sleeps while the user is asked and wakes up a moment later,
     and the last page says that the user left its files out, or that a bin is full."""
     monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: now if drive == "S:" else DriveBin(BIN, 10_000))
+    monkeypatch.setattr(deleted_places, "_have_missed", missed)
     last = two_drives.clear("b.jpg", away=[two_drives.full("more")])
     assert (last["files"], last["left"], last["left_drives"]) == (1, {"away": 1}, {})
 

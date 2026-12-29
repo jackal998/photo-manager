@@ -137,6 +137,8 @@ class ExecuteResult(BaseModel):
     db_write_failed: list[str] = []
     # Of success_paths too: gone, although the delete reported an error.
     gone_with_error: list[str] = []
+    # The one of them that was to go to the Recycle Bin, and is gone for good.
+    past_bin: str | None = None
     # The deletes ended early because of an error.
     stopped: bool = False
 

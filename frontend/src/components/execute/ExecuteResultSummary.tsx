@@ -31,6 +31,8 @@ export interface ExecuteResultSummaryProps {
   unwritten?: string[];
   /** Files that are gone, although their delete reported an error. */
   goneWithError?: string[];
+  /** The one of them that was to go to the Recycle Bin, and is gone for good. */
+  pastBin?: string | null;
   /** An error ended the deletes early. */
   isStopped?: boolean;
 }
@@ -42,7 +44,9 @@ const KEPT: readonly string[] = [
   "room_unknown",
   "too_large",
   "no_bin",
+  "no_bin_here",
   "away",
+  "missed",
   "place_changed",
   "locked_meanwhile",
   "handled_meanwhile",
@@ -96,6 +100,16 @@ function reasonText(reason: string, t: ReturnType<typeof useT>): string {
         "web.execute_dialog.reason.no_bin",
         "The drive has no recycle bin, or it is turned off by now. There they would have been gone for good, and you did not agree to that."
       );
+    case "no_bin_here":
+      return t(
+        "web.execute_dialog.reason.no_bin_here",
+        "Windows cannot put this file into the Recycle Bin and would have deleted it for good. Its path may be too long, or it may only be online (OneDrive): move it to a folder with a shorter path, or download it first."
+      );
+    case "missed":
+      return t(
+        "web.execute_dialog.reason.missed",
+        "A file before it did not land in the Recycle Bin of this drive. Look whether that Recycle Bin is large enough, then close the app and open it again."
+      );
     case "away":
       return t(
         "web.execute_dialog.reason.away",
@@ -141,6 +155,7 @@ export function ExecuteResultSummary({
   failed,
   unwritten = [],
   goneWithError = [],
+  pastBin = null,
   isStopped = false,
 }: ExecuteResultSummaryProps) {
   const t = useT();
@@ -166,7 +181,13 @@ export function ExecuteResultSummary({
             {gone.map((path) => (
               <li key={path} className="[overflow-wrap:anywhere]">
                 {path} —
+                {path === pastBin &&
+                  ` ${t(
+                    "web.execute_dialog.gone_past_bin",
+                    "It did not land in the Recycle Bin and is gone for good."
+                  )}`}
                 {goneWithError.includes(path) &&
+                  path !== pastBin &&
                   ` ${t(
                     "web.execute_dialog.gone_with_error",
                     "It is gone, although an error was reported. It may not be in the Recycle Bin."
@@ -181,10 +202,15 @@ export function ExecuteResultSummary({
           </ul>
           {isStopped && !failed.some(([, reason]) => reason === "stopped_in_doubt") && (
             <p className="mt-1 text-[13px] leading-[1.5]">
-              {t(
-                "web.execute_dialog.gone_stopped",
-                "The app stopped there and deleted nothing more. Press Execute again for the files that are still marked."
-              )}
+              {pastBin === null
+                ? t(
+                    "web.execute_dialog.gone_stopped",
+                    "The app stopped there and deleted nothing more. Press Execute again for the files that are still marked."
+                  )
+                : t(
+                    "web.execute_dialog.gone_past_bin_stopped",
+                    "The app stopped there and deletes nothing more on this drive. Look whether its Recycle Bin is large enough, then close the app and open it again."
+                  )}
             </p>
           )}
         </div>

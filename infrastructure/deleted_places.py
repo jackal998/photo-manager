@@ -25,6 +25,7 @@ BIN = "bin"
 NAS_BIN = "nas_bin"
 GONE = "gone"
 AWAY = "away"  # nobody could look: it does not answer
+MISSED = "missed"  # has a bin, but a file did not land in it: see bin_has_missed
 
 # The recycle folder of a share on a Synology NAS.
 _NAS_BIN_FOLDER = "#recycle"
@@ -161,7 +162,7 @@ class RealDrives:
         """Not on a network drive: each look costs time there, and Windows does not follow a link
         that lies on a share."""
         kind = self.bins[drive].kind
-        return kind == BIN or (kind == GONE and (sys.platform != "win32" or drive_type(drive) in _DRIVES_HERE))
+        return kind in (BIN, MISSED) or (kind == GONE and (sys.platform != "win32" or drive_type(drive) in _DRIVES_HERE))
 
 
 # Where a folder that leads elsewhere led to last. Only to count with, as _last_said.
@@ -262,6 +263,16 @@ def drive_bins(drives: list[str]) -> dict[str, DriveBin]:
     return dict(zip(drives, ask_all(_ask, drives, lambda drive: DriveBin(AWAY)), strict=True))
 
 
+# Drives with a bin that a file did not land in, although it should have.
+_have_missed: set[str] = set()
+
+
+def bin_has_missed(drive: str) -> None:
+    """From now on nothing goes there, also not with a yes of the user: what the app knows of this
+    bin is wrong, so it cannot tell him what becomes of his files. Forgotten with the app."""
+    _have_missed.add(drive)
+
+
 def disk_bins(drives: list[str]) -> dict[str, DriveBin]:
     """The same for the disks of this computer only, at once: a NAS that sleeps takes seconds.
     Without the others: only a disk has a bin with a size, so no number waits for them."""
@@ -280,7 +291,8 @@ def late_disks(bins: dict[str, DriveBin]) -> list[str]:
 
 def _ask(drive: str) -> DriveBin:
     """In a thread of its own, so an answer that comes too late is still there the next time."""
-    _last_said[drive] = found = drive_bin(drive)
+    found = drive_bin(drive)
+    _last_said[drive] = found = DriveBin(MISSED) if found.kind == BIN and drive in _have_missed else found
     return found
 
 

@@ -209,6 +209,7 @@ describe("caution role on the execute banners", () => {
           ["C:/link/a.jpg", "place_changed"],
           ["D:/c.jpg", "room_unknown"],
           ["E:/a.jpg", "no_bin"],
+          ["C:/long path.jpg", "no_bin_here"],
           ["N:/b.jpg", "away"],
           ["C:/large.jpg", "no_room"],
           ["C:/locked.jpg", "locked_meanwhile"],
@@ -224,6 +225,7 @@ describe("caution role on the execute banners", () => {
       ["Windows does not say how much room", "D:/c.jpg"],
       ["Larger than the Recycle Bin of this drive. A Live Photo counts together with its clip.", "C:/huge.mov"],
       ["The drive has no recycle bin,", "E:/a.jpg"],
+      ["Windows cannot put this file into the Recycle Bin", "C:/long path.jpg"],
       ["The drive did not answer.", "N:/b.jpg"],
       ["The folder leads to another drive", "C:/link/a.jpg"],
       ["Locked while Execute was running,", "C:/locked.jpg"],
@@ -270,6 +272,15 @@ describe("caution role on the execute banners", () => {
     ]);
     expect(screen.getByTestId(EXECUTE_RESULT_GONE)).toHaveTextContent("deleted nothing more");
     expect(screen.queryByTestId(EXECUTE_RESULT_FAILED)).not.toBeInTheDocument();
+  });
+
+  it("does not send the user on after a file that the Recycle Bin did not take", () => {
+    render(
+      <ExecuteResultSummary missing={[]} failed={[]} goneWithError={["C:/a.jpg"]} pastBin="C:/a.jpg" isStopped />
+    );
+    expect(linesOf(EXECUTE_RESULT_GONE)).toEqual([expect.stringMatching(/^C:\/a.jpg — .*gone for good\.$/)]);
+    expect(screen.getByTestId(EXECUTE_RESULT_GONE)).not.toHaveTextContent("Press Execute again");
+    expect(screen.getByTestId(EXECUTE_RESULT_GONE)).toHaveTextContent("open it again");
   });
 
   it("names only the last file as the one where it stopped", () => {

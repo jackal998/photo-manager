@@ -1027,13 +1027,19 @@ describe("ExecuteDialog", () => {
     expect(mock.mock.calls).toEqual([[{ agreed: agreed(), forGood: ["D:"] }]]);
   });
 
-  it("offers no tick for a drive that does not answer, and never names it", async () => {
+  it("offers no tick for a drive where nothing can go, and never names it", async () => {
     const mock = execute();
-    answers({ "D:": drive({ files: 1, bytes: 10 }), "N:": drive({ kind: "away", files: 2, bytes: 20 }) });
+    answers({
+      "D:": drive({ files: 1, bytes: 10 }),
+      "E:": drive({ kind: "missed", files: 3, bytes: 30 }),
+      "N:": drive({ kind: "away", files: 2, bytes: 20 }),
+    });
     openDialog([MIXED_GROUP]);
     render(<ExecuteDialog />);
     await press(EXECUTE_BTN_EXECUTE);
-    expect(screen.getByTestId(SIMPLE_AWAY)).toHaveTextContent("2 files are on a drive that does not answer");
+    const [away, missed] = screen.getAllByTestId(SIMPLE_AWAY);
+    expect(away).toHaveTextContent("2 files are on a drive that does not answer");
+    expect(missed).toHaveTextContent("3 files are on a drive whose Recycle Bin did not take a file");
     expect(screen.queryByTestId(SIMPLE_GONE_TICK)).not.toBeInTheDocument();
     await press(EXECUTE_ALL_DELETE_CONFIRM_YES);
     expect(mock.mock.calls).toEqual([[{ agreed: agreed() }]]);

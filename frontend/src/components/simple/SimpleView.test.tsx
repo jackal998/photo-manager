@@ -81,9 +81,12 @@ describe("the question", () => {
     expect(screen.getByTestId(SIMPLE_YES)).toBeDisabled();
   });
 
-  it("names the files on a drive that does not answer, with nothing to tick", () => {
-    show(overview([onStick], { drives: { "X:": { kind: "away", size: null } } }), { step: "found", isAsking: true, rooms: {} });
-    expect(screen.getByTestId(SIMPLE_AWAY)).toHaveTextContent("1 file is on a drive that does not answer");
+  it("names the files on a drive where nothing can go, with nothing to tick", () => {
+    const stuck = { "X:": { kind: "away", size: null }, "D:": { kind: "missed", size: 9000 } } as const;
+    show(overview([onStick, pair("a.jpg")], { drives: stuck }), { step: "found", isAsking: true, rooms: {} });
+    const [away, missed] = screen.getAllByTestId(SIMPLE_AWAY);
+    expect(away).toHaveTextContent("1 file is on a drive that does not answer");
+    expect(missed).toHaveTextContent("1 file is on a drive whose Recycle Bin did not take a file");
     expect(screen.queryByTestId(SIMPLE_GONE_TICK)).toBeNull();
     expect(screen.getByTestId(SIMPLE_YES)).toBeDisabled();
   });
@@ -401,6 +404,11 @@ describe("the end", () => {
     expect(screen.queryByTestId(SIMPLE_OPEN_BIN)).toBeNull();
   });
 
+  it("names the drive whose Recycle Bin the user has to look at", () => {
+    show(overview([], { last: { ...cleared, missed_drives: { "D:": 3 } } }), { step: "done" });
+    expect(screen.getByText(/did not land in the Recycle Bin of .*D/)).toBeInTheDocument();
+  });
+
   it("counts in the bin only what the bin holds", () => {
     const last = { ...cleared, places: { "D:": { kind: "bin", size: 600 * 1024, bytes: 1700 * 1024 } } } as const;
     show(overview([], { last }), { step: "done" });
@@ -416,6 +424,7 @@ describe("the end", () => {
   it.each([
     ["room_unknown", /did not say how much room/, "Go on with 1 file"],
     ["too_large", /Larger than the Recycle Bin/, "again"],
+    ["no_bin_here", /cannot put it into the Recycle Bin/, "again"],
   ])("does not tell the user to empty the bin when that does not help: %s", (reason, words, button) => {
     show(overview([pair("a.jpg")], { last: { ...cleared, left: { [reason]: 1 } } }), { step: "done" });
     expect(screen.getByText(words)).toBeInTheDocument();

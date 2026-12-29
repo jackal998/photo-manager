@@ -27,8 +27,10 @@ export interface Pair {
   unit: number | null;
 }
 
-/** "away": the drive does not answer. Nothing there can go, and nothing went. */
-export type BinKind = "bin" | "nas_bin" | "gone" | "away";
+/** Nothing can go there: "away", the drive does not answer; "missed", a file did not land in its
+ *  Recycle Bin, and that is so until the app is closed. */
+export type StuckKind = "away" | "missed";
+export type BinKind = "bin" | "nas_bin" | "gone" | StuckKind;
 
 export interface Drive {
   kind: BinKind;
@@ -49,6 +51,7 @@ export type Reason =
   | "too_large"
   | "place_changed"
   | "no_bin"
+  | "no_bin_here"
   | "interrupted"
   | "stopped";
 
@@ -59,8 +62,12 @@ export interface Cleared {
   places: Record<string, Drive & { bytes: number }>;
   left: Partial<Record<Reason, number>>;
   left_drives: Record<string, number>;
+  /** Files that stay because the Recycle Bin of their drive did not take another one. */
+  missed_drives?: Record<string, number>;
   /** The app was closed in the middle. */
   interrupted?: boolean;
+  /** The file that was to go to the Recycle Bin, and is gone for good. It ended the clearing. */
+  past_bin?: string;
 }
 
 /** How much of the result an answer brings: what the page shows first, every pair, or every

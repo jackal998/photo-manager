@@ -800,6 +800,17 @@ describe("clearing", () => {
     expect(state()).toMatchObject({ step: "found", note: { key: `run_${error}` } });
   });
 
+  it("names the file that did not land in the Recycle Bin", async () => {
+    api.getClearing.mockResolvedValue(ended({ error: "gone_for_good:C:/Pictures/a.jpg" }));
+    found = overview([pair("a.jpg")], { last: { ...LAST, interrupted: true } });
+    await state().clear(yes(2));
+    expect(state()).toMatchObject({ step: "done", note: { key: "run_past_bin", params: { path: "C:/Pictures/a.jpg" } } });
+
+    found = overview([pair("a.jpg")], { last: { ...LAST, interrupted: true, past_bin: "C:/Pictures/a.jpg" } });
+    await state().clear(yes(2));
+    expect(state()).toMatchObject({ step: "done", note: null });
+  });
+
   it("shows what went when an error stopped it, and the error", async () => {
     api.getClearing.mockResolvedValue(ended({ error: "disk I/O error" }));
     found = overview([pair("a.jpg")], { last: { ...LAST, interrupted: true } });
