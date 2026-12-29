@@ -224,7 +224,7 @@ def test_the_first_answer_adds_up_to_the_whole_one(large, monkeypatch):
     assert _without_pairs(first) == _without_pairs(whole)
     for answer in (first, whole):
         files = [pair[side]["path"] for pair in answer["pairs"] for side in ("copy", "stays")]
-        assert answer["folders"] == sorted({file[:file.rindex("/") + 1] for file in files}), "the page may show just these"
+        assert [str(Path(folder)) for folder in answer["folders"]] == sorted({str(Path(file).parent) for file in files}), "the page may show just these"
     assert whole == cleaning.overview(large, "question")
 
 
