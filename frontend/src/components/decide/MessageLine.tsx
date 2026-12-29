@@ -122,7 +122,7 @@ export function MessageLine({ message, isSimilar, withPictures }: MessageLinePro
   const isAboutLast =
     message?.kind === "decided" ||
     message?.kind === "regrouped" ||
-    message?.texts.some((value) => isNotKnown(value) && value.params.g === lastGroup);
+    message?.texts.some((value) => isNotKnown(value) && (value.params.g ?? null) === lastGroup);
   const count = message?.pictures.length ?? 0;
   return (
     <MessageBox

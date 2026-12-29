@@ -91,6 +91,11 @@ MAIN_TOAST_UNDO = "main-toast-undo"
 """The toast's Undo button.  Restores the decision AND lock state of every row
 the keep-best write touched, then dismisses the toast."""
 
+MAIN_TOAST_GROUPING_UNDO = "main-toast-grouping-undo"
+"""The Undo of the change of the way of grouping, when the toast also has the
+Undo of the action before it (MAIN_TOAST_UNDO).  A toast about the change alone
+has MAIN_TOAST_UNDO only."""
+
 MAIN_SCAN_BUTTON = "main-scan-button"
 """'Scan' / 'Re-scan' button that opens the scan dialog."""
 
@@ -656,6 +661,14 @@ EXECUTE_RESULT_FAILED = "execute-result-failed"
 whose result carries a non-empty `failed` list (#742), each row showing the
 decoded winerror reason (infrastructure/winerror_reasons.py) when available —
 web parity with the desktop's execute_dialog.files_failed_* QMessageBox."""
+
+EXECUTE_RESULT_KEPT = "execute-result-kept"
+"""Files-Kept section after an Execute (#1025): the files of `failed` that stay on
+purpose (locked or decided otherwise while it ran, the clip of a photo that stays)."""
+
+EXECUTE_RESULT_GONE = "execute-result-gone"
+"""Files that an Execute deleted, but not as it should be: the list could not be updated,
+or the delete reported an error although the file is gone."""
 
 # ---------------------------------------------------------------------------
 # Lock-conflict confirmation dialog

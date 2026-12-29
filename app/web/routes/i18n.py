@@ -15,11 +15,8 @@ router = APIRouter()
 #   app/web/routes/i18n.py -> app/web/routes/ -> app/web/ -> app/ -> repo root
 _TRANSLATIONS_DIR = Path(__file__).resolve().parents[3] / "translations"
 
-# Only the ``web.*`` namespace is served to the browser. The desktop catalog
-# carries ~300 Qt-only strings (menu mnemonics, tooltip HTML) the web UI never
-# uses; serving them would be ~22 KB of dead payload per request and would leak
-# internal desktop copy over HTTP. Every browser string in the web port lives
-# under ``web.*``, so this prefix filter is the whole contract.
+# Every text of the browser is under ``web.*``; the few others are for the server
+# itself and stay here.
 _WEB_PREFIX = "web."
 
 

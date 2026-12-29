@@ -192,14 +192,16 @@ export const useSimple = create<SimpleState>()((set, get) => {
       set({ result, isNewForAll: true, step: homeOf(result), note: { key: "run_interrupted" } });
       return;
     }
+    // An error after the first files: `last` is about this clearing and not the one before.
+    const hasStopped = failure !== null && read?.last?.interrupted === true && (get().clearing?.done ?? 0) > 0;
     const noteOfEnd = (): Note | null => {
       if (failure === "list_changed") return { key: "run_changed" };
       if (failure === "no_room") return { key: "run_no_room" };
-      if (failure !== null) return { key: "run_failed", params: { error: failure } };
+      if (failure !== null) return { key: hasStopped ? "start_failed" : "run_failed", params: { error: failure } };
       // The files went. Only the numbers cannot be shown.
       return read === null ? { key: "run_unread" } : null;
     };
-    const isDone = failure === null && read?.last != null;
+    const isDone = hasStopped || (failure === null && read?.last != null);
     set({ result: read, isNewForAll: true, step: isDone ? "done" : homeOf(read), note: noteOfEnd() });
   }
 

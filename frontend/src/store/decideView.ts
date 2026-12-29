@@ -8,6 +8,7 @@
 
 import { create } from "zustand";
 
+import type { RowState } from "@/api/types";
 import { isUnchanged, keepAll, needsSecondEnter, orderFiles } from "@/lib/decide/choice";
 import type { Point } from "@/lib/decide/closeUp";
 import { decidedMessage } from "@/lib/decide/counts";
@@ -26,6 +27,7 @@ import {
   forget,
   GONE,
   lacksSuggestion,
+  lastDecisionText,
   lastShown,
   messageOf,
   noteOf,
@@ -36,7 +38,9 @@ import {
   openSummary,
   remember,
   saysNotKnown,
+  undoFailedText,
   undoneText,
+  undoNotKnownText,
   withFailure,
   withoutNotKnown,
   type Message,
@@ -45,10 +49,11 @@ import {
 import { markOf, type Choice, type DecideGroup } from "@/lib/decide/types";
 import type { GroupingWay } from "@/lib/regroup";
 import { isKeysPanelClosed } from "./decideKeysPanel";
+import { sameFiles } from "./decidedGroup";
 import { createGoOn, type From } from "./decideGoOn";
 import { createLooked, type Seen } from "./decideLooked";
 import { decidedAgain, undoNow } from "./groupDecision";
-import type { GroupDecisionResult, UndoOpts } from "./types";
+import type { GroupDecision, GroupDecisionResult, UndoOpts } from "./types";
 import { useAppStore } from "./useAppStore";
 
 export type LockAnswer = "unlock" | "unlocked-only" | "cancel";
@@ -124,8 +129,29 @@ const groupOf = (groupNumber: number | null): DecideGroup | null => {
 
 /** The group these files are in now, also when it has another number. */
 const groupOfFiles = (filePaths: readonly string[]): DecideGroup | null => {
-  const group = groupWith(useAppStore.getState().manifest.groups, filePaths);
+  const group = groupWith(listedGroups(useAppStore.getState().manifest.groups), filePaths);
   return group === undefined ? null : toDecideGroup(group);
+};
+
+/** The number of the group that this decision is about. Null: the list is grouped in another
+ *  way now, and no group has exactly these files. */
+const numberOf = ({ after, grouping }: GroupDecision): number | null => {
+  const files = after.map((row) => row.file_path);
+  const group = groupOfFiles(files);
+  if (group === null) return null;
+  const isSame =
+    grouping === useAppStore.getState().manifest.grouping ||
+    sameFiles(group.items.map((row) => row.file_path), files);
+  return isSame ? group.group_number : null;
+};
+
+/** Where the Undo of this decision can be seen: the group with a mark that it changes, or
+ *  one that it opens again. Its files can be in several groups by now, or in none. */
+const groupToShow = ({ before, after, opens }: GroupDecision): DecideGroup | null => {
+  const markAfter = new Map(after.map((row) => [row.file_path, row.decision]));
+  const changed = before.filter((row) => markAfter.get(row.file_path) !== row.decision);
+  const paths = (rows: readonly RowState[]) => rows.map((row) => row.file_path);
+  return groupOfFiles(paths(changed)) ?? groupOfFiles(opens) ?? groupOfFiles(paths(after));
 };
 
 /** After a decision: the next group left, starting again at the top. */
@@ -250,15 +276,17 @@ export const useDecideView = create<DecideView>()((set, get) => {
     void later?.then((result) => {
       if (unsureId === said.id) unsureId = null;
       if (pressed.manifestPath !== useAppStore.getState().manifest.path) return;
-      const found = groupOfFiles(pressed.filePaths)?.group_number;
-      if (found === undefined) return;
+      const group = groupOfFiles(pressed.filePaths);
+      if (group === null) return;
+      const found = group.group_number;
+      const isSame = sameFiles(group.items.map((row) => row.file_path), pressed.filePaths);
       step((now) => withoutNotKnown(now, found, ["save"]));
       if (!result.ok) return settled(pressed, result, said);
       // Its Undo has been pressed, and says what became of that.
       if (saysNotKnown(session(), found, ["undo"])) return;
       const isLast = useAppStore.getState().groupDecision?.id === said.id;
       step((now) =>
-        isLast && now.message === null && found === said.groupNumber
+        isLast && now.message === null && isSame && found === said.groupNumber
           ? { ...now, message: said.message }
           : withFailure(now, afterAllText(found))
       );
@@ -314,7 +342,7 @@ export const useDecideView = create<DecideView>()((set, get) => {
   });
 
   // Before anything is drawn: the numbers here are always those of the list shown.
-  useAppStore.subscribe(({ manifest: now }, { manifest: before }) => {
+  useAppStore.subscribe(({ manifest: now, groupDecision }, { manifest: before }) => {
     if (now.path !== before.path) return leaveList();
     if (now.groups === before.groups || session().listPath !== now.path) return;
     const [had, has] = [listedGroups(before.groups), listedGroups(now.groups)];
@@ -323,7 +351,13 @@ export const useDecideView = create<DecideView>()((set, get) => {
     if (moves !== null && returnTo !== null) {
       set({ returnTo: moves.near(returnTo, () => true) });
     }
-    step((view) => followList(view, had, has, currentIndex(), moves));
+    step((view) => {
+      const shown = followList(view, had, has, currentIndex(), moves);
+      const { message } = view;
+      const isSplit = groupDecision?.source === "view" && groupDecision.groupNumber === null;
+      if (now.grouping === before.grouping || message?.kind !== "decided" || !isSplit) return shown;
+      return { ...shown, message: { ...message, texts: [lastDecisionText(groupDecision)] } };
+    });
   });
   useAppStore.subscribe(({ execute: now }, { execute: before }) => {
     const isGone = before.lockConflict !== null && now.lockConflict !== before.lockConflict;
@@ -389,7 +423,7 @@ export const useDecideView = create<DecideView>()((set, get) => {
       if (isUnchanged(group, wanted)) {
         const files = group.items.map((row) => row.file_path);
         set({ cameFrom: null });
-        decidedAgain(useAppStore.getState(), group.group_number, files);
+        decidedAgain(useAppStore.getState(), files);
         step((now) => goOn(forget(now, group.group_number), group.group_number));
       } else if (key === "enter" && needsSecondEnter(group, wanted) && !session().isArmed) {
         step((now) => ({ ...now, isArmed: true }));
@@ -404,37 +438,36 @@ export const useDecideView = create<DecideView>()((set, get) => {
       if (!canTakeBack(groupDecision)) return;
       const { id, manifestPath } = groupDecision;
       const { excludePaths = [] } = opts ?? {};
-      const filePaths = groupDecision.after.map((row) => row.file_path);
       const wasUnsure = unsureId === id;
-      const does = undoNow(groupDecision, useAppStore.getState().manifest.groups, excludePaths);
+      const does = undoNow(groupDecision, useAppStore.getState().manifest, excludePaths);
       const answer = undoGroupDecision(opts);
+      const locked = excludePaths.length;
       step((now) => {
-        const group = groupOfFiles(filePaths);
-        if (group === null) return now;
+        const g = numberOf(groupDecision);
+        const told = {
+          note: null,
+          message: wasUnsure
+            ? messageOf("failed", [undoNotKnownText(g)])
+            : messageOf("undone", [undoneText(g, does, locked)]),
+        };
+        const group = groupToShow(groupDecision);
+        // Its files are in no group: the user stays where they are.
+        if (group === null) return { ...now, ...told };
         const groupNumber = group.group_number;
         // The choice of before is not for files that were touched since.
         const known =
           undoable?.id === id && does.left === 0
             ? remember(now, group, undoable.choice)
             : forget(now, groupNumber);
-        return {
-          ...openGroup(known, currentIndex(), groupNumber),
-          note: null,
-          message: wasUnsure
-            ? messageOf("failed", [notKnownText("undo", groupNumber)])
-            : messageOf("undone", [undoneText(groupNumber, does, excludePaths.length)]),
-        };
+        return { ...openGroup(known, currentIndex(), groupNumber), ...told };
       });
       const { message: said } = session();
       const tell = (result: GroupDecisionResult): void => {
         if (manifestPath !== useAppStore.getState().manifest.path) return;
-        const g = groupOfFiles(filePaths)?.group_number;
-        if (g === undefined) return;
+        const g = numberOf(groupDecision);
         if (result.ok) {
           // A file can have changed between the press and the sending.
-          const done = messageOf("undone", [
-            undoneText(g, result.undo ?? does, excludePaths.length),
-          ]);
+          const done = messageOf("undone", [undoneText(g, result.undo ?? does, locked)]);
           step((now) =>
             now.message === said || saysNotKnown(now, g) ? { ...now, message: done } : now
           );
@@ -445,14 +478,14 @@ export const useDecideView = create<DecideView>()((set, get) => {
           return;
         }
         if (result.reason === "not_known") {
-          step((now) => withFailure(now, notKnownText("undo", g)));
+          step((now) => withFailure(now, undoNotKnownText(g)));
           void result.later?.then(tell);
           return;
         }
         // "locked": the decision holds until the question is answered. Then this
         // runs again with the answer.
         const isLocked = result.reason === "locked" || result.isLocked;
-        step((now) => withFailure(now, failedText("undo", g, isLocked)));
+        step((now) => withFailure(now, undoFailedText(g, isLocked)));
       };
       void answer.then(tell);
     },
