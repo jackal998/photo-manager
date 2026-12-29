@@ -1,7 +1,7 @@
 // What the question before a clearing says: which files go now, and where, drive by drive.
 
 import { addPair, bytesOf, type Sum } from "./numbers";
-import type { Overview, Pair } from "./types";
+import type { BinKind, Overview, Pair } from "./types";
 
 export interface Row extends Sum {
   drives: string[];
@@ -18,12 +18,14 @@ export interface Question extends Sum {
   nas: Row[];
   /** Without a bin: these go only when the user ticks them. */
   gone: Row[];
-  /** What the rows are about. */
+  /** What the rows are about. Execute knows its files itself: none. */
   pairs: Pair[];
   /** No room in the Recycle Bin: these stay for now. */
   waiting: Row[];
   /** Nobody can say how much room there is: these stay as well. */
   unknown: Row[];
+  /** Larger than the whole bin: these stay too. The simple way does not offer them at all. */
+  large: Row[];
   /** Their drive does not answer: these stay too, and there is nothing to tick. */
   away: Row[];
 }
@@ -65,33 +67,76 @@ function whatFits(pairs: Pair[], hasLimit: (drive: string) => boolean, rooms: Ro
 
 export function questionOf({ pairs, drives }: Pick<Overview, "pairs" | "drives">, rooms: Rooms = {}): Question {
   const hasLimit = (drive: string) => drives[drive]?.kind === "bin" && drives[drive].size !== null;
-  const isAway = (pair: Pair) => (drives[pair.drive]?.kind ?? "away") === "away";
+  const kindOf = (drive: string) => drives[drive]?.kind ?? "away";
   const open = pairs.filter((pair) => !pair.kept);
-  const [now, later] = whatFits(open.filter((pair) => !isAway(pair)), hasLimit, rooms);
+  const [now, later] = whatFits(open.filter((pair) => kindOf(pair.drive) !== "away"), hasLimit, rooms);
   const isKnown = (row: Row) => typeof rooms[row.drives[0]] === "number";
-  const kindOf = (row: Row) => drives[row.drives[0]].kind;
-  const rows = rowsOf(now);
-  const each = rows.filter((row) => kindOf(row) === "bin");
-  const nas = rows.filter((row) => kindOf(row) === "nas_bin");
-  const gone = rows.filter((row) => kindOf(row) === "gone");
-  // The user sees one Recycle Bin, however many drives fill it.
-  const bins = each.length > 1 ? [together(each)] : each;
-  const isMixed = [bins, nas, gone].filter((part) => part.length > 0).length > 1;
-  const mode = isMixed ? "multi" : nas.length > 0 ? "nas" : gone.length > 0 ? "gone" : "bin";
-  const { files, bytes } = together(rows);
   return {
-    mode,
-    drives: rows.length,
-    bins,
-    nas,
-    gone,
-    files,
-    bytes,
+    ...inKinds(rowsOf(now), kindOf),
     pairs: now,
     waiting: rowsOf(later).filter(isKnown),
     unknown: rowsOf(later).filter((row) => !isKnown(row)),
-    away: rowsOf(open.filter(isAway)),
+    large: [],
+    away: rowsOf(open.filter((pair) => kindOf(pair.drive) === "away")),
   };
+}
+
+/** What POST /api/execute/question says of one drive. */
+export interface ExecuteDrive extends Sum {
+  kind: BinKind;
+  waiting_files: number;
+  waiting_bytes: number;
+  large_files: number;
+  large_bytes: number;
+  /** False: nobody can say how much room is in its Recycle Bin. */
+  is_known: boolean;
+}
+
+/** Execute asks the same. The server has counted already what fits. */
+export function questionOfExecute(found: Readonly<Record<string, ExecuteDrive>>): Question {
+  const names = Object.keys(found).sort();
+  const isThere = (row: Row) => row.files > 0;
+  const waiting = (isKnown: boolean) =>
+    names
+      .filter((drive) => found[drive].is_known === isKnown)
+      .map((drive) => ({ drives: [drive], files: found[drive].waiting_files, bytes: found[drive].waiting_bytes }))
+      .filter(isThere);
+  const large = names.map((drive) => ({
+    drives: [drive],
+    files: found[drive].large_files,
+    bytes: found[drive].large_bytes,
+  }));
+  const isAway = (row: Row) => found[row.drives[0]].kind === "away";
+  const now = names
+    .map((drive) => ({ drives: [drive], files: found[drive].files, bytes: found[drive].bytes }))
+    .filter(isThere);
+  return {
+    ...inKinds(now.filter((row) => !isAway(row)), (drive) => found[drive].kind),
+    pairs: [],
+    waiting: waiting(true),
+    unknown: waiting(false),
+    large: large.filter(isThere),
+    away: now.filter(isAway),
+  };
+}
+
+/** All of it goes to the Recycle Bin of this computer, and has room there. */
+export const isOnlyBin = (question: Question): boolean => question.mode === "bin" && !isShort(question);
+
+/** Some files stay for now. Later there may be room, or a larger bin, or their drive answers. */
+export const isShort = ({ waiting, unknown, large, away }: Question): boolean =>
+  waiting.length + unknown.length + large.length + away.length > 0;
+
+function inKinds(rows: Row[], kindOf: (drive: string) => BinKind) {
+  const each = rows.filter((row) => kindOf(row.drives[0]) === "bin");
+  const nas = rows.filter((row) => kindOf(row.drives[0]) === "nas_bin");
+  const gone = rows.filter((row) => kindOf(row.drives[0]) === "gone");
+  // The user sees one Recycle Bin, however many drives fill it.
+  const bins = each.length > 1 ? [together(each)] : each;
+  const isMixed = [bins, nas, gone].filter((part) => part.length > 0).length > 1;
+  const mode: Question["mode"] = isMixed ? "multi" : nas.length > 0 ? "nas" : gone.length > 0 ? "gone" : "bin";
+  const { files, bytes } = together(rows);
+  return { mode, drives: rows.length, bins, nas, gone, files, bytes };
 }
 
 export interface Agreed {

@@ -502,6 +502,16 @@ describe("the room in the Recycle Bin", () => {
     expect(state().result?.drives["D:"].kind).toBe("gone");
   });
 
+  it("reads the list again when a drive did not answer, which may be there now", async () => {
+    found = overview([pair("a.jpg")], { drives: { "D:": { kind: "away", size: null } } });
+    await state().open();
+    found = overview([pair("a.jpg")], { drives: D });
+    api.getBinRoom.mockResolvedValueOnce({ "D:": 4000 });
+    state().ask(true);
+    await vi.waitFor(() => expect(state().rooms).toEqual({ "D:": 4000 }));
+    expect(state().result?.drives["D:"].kind).toBe("bin");
+  });
+
   /** The question is open, and has said that "a.jpg" with its 1000 bytes has no room. */
   async function askAboutAFullBin(): Promise<void> {
     found = overview([pair("a.jpg")], { drives: D });
@@ -784,10 +794,10 @@ describe("clearing", () => {
     expect(state()).toMatchObject({ step: "found", note: { key: "run_changed" } });
   });
 
-  it("says that the bin has less room when that stopped it", async () => {
-    api.getClearing.mockResolvedValue(ended({ error: "no_room" }));
+  it.each(["no_room", "room_unknown"])("says what is with the bin when that stopped it: %s", async (error) => {
+    api.getClearing.mockResolvedValue(ended({ error }));
     await state().clear(yes(2));
-    expect(state()).toMatchObject({ step: "found", note: { key: "run_no_room" } });
+    expect(state()).toMatchObject({ step: "found", note: { key: `run_${error}` } });
   });
 
   it("shows what went when an error stopped it, and the error", async () => {

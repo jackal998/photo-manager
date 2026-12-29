@@ -21,6 +21,9 @@ Web slice:
   4. Right-click each of the 5 file rows → CTX_SET_ACTION_DELETE via context menu.
   5. GET /api/manifest → assert every item has user_decision == 'delete'.
   6. open_execute_dialog(page) → wait EXECUTE_DIALOG visible.
+  6b. Drives without a Recycle Bin or without an answer, and files that do not fit (R-EXEC-5), with a faked
+      answer of the server: nothing goes without the tick, Cancel forgets it, and the
+      request names the ticked drive. No file is touched.
   7. Click EXECUTE_BTN_EXECUTE → all-delete safety gate fires:
      wait EXECUTE_ALL_DELETE_CONFIRM visible.
   8. (Optional) Assert the confirm sheet body contains a digit (row count sanity).
@@ -167,6 +170,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from playwright.sync_api import expect
+
 from qa.web._pw import PWContext
 from qa.web._invariants import (
     await_execute,
@@ -192,6 +197,9 @@ from qa.web.testid_constants import (
     EXECUTE_RESULT_MISSING,
     EXECUTE_RESULT_FAILED,
     MAIN_LANG_TOGGLE,
+    SIMPLE_AWAY,
+    SIMPLE_GONE_TICK,
+    SIMPLE_NO_ROOM,
     row_file_testid,
     row_decision_testid,
 )
@@ -574,6 +582,7 @@ def _run_full_delete_phase(base_url: str) -> None:
             # EXECUTE_ALL_DELETE_CONFIRM sheet before proceeding.
             execute_btn = page.get_by_test_id(EXECUTE_BTN_EXECUTE)
             execute_btn.wait_for(state="visible", timeout=10_000)
+            _check_places(page, execute_btn, copied_paths)
             execute_btn.click()
 
             # ── Step 7: wait for the all-delete confirmation sheet ────────────
@@ -638,6 +647,57 @@ def _run_full_delete_phase(base_url: str) -> None:
         # (e.g. if the test failed before Execute) are removed here so the
         # machine's filesystem stays tidy across repeated runs.
         shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def _check_places(page, execute_btn, paths: list[str]) -> None:
+    """Drives where files do not simply go to the Recycle Bin (R-EXEC-5). This computer has
+    none, so the page gets the answer of one that has."""
+    nothing = {"files": 0, "bytes": 0, "waiting_files": 0, "waiting_bytes": 0,
+               "large_files": 0, "large_bytes": 0, "is_known": True}
+    drives = {
+        "C:": nothing | {"kind": "bin", "waiting_files": 3, "waiting_bytes": 9_000_000},
+        "D:": nothing | {"kind": "gone", "files": 2, "bytes": 5_000_000},
+        "E:": nothing | {"kind": "bin", "large_files": 1, "large_bytes": 7_000_000_000},
+        "N:": nothing | {"kind": "away", "files": 4, "bytes": 8_000_000},
+    }
+    page.route(re.compile(r"/api/execute/question$"), lambda route: route.fulfill(json={"drives": drives}))
+    sent: list[dict] = []
+
+    def not_really(route) -> None:
+        sent.append(route.request.post_data_json)
+        route.fulfill(status=409, json={"detail": {"code": "execute_already_running"}})
+
+    page.route(re.compile(r"/api/execute$"), not_really)
+
+    execute_btn.click()
+    sheet = page.get_by_test_id(EXECUTE_ALL_DELETE_CONFIRM)
+    yes = page.get_by_test_id(EXECUTE_ALL_DELETE_CONFIRM_YES)
+    no_room, too_large = page.get_by_test_id(SIMPLE_NO_ROOM).nth(0), page.get_by_test_id(SIMPLE_NO_ROOM).nth(1)
+    expect(no_room).to_contain_text("3 files do not fit")
+    expect(no_room.get_by_role("button")).to_be_visible()
+    expect(too_large).to_contain_text("1 file is larger than the Recycle Bin")
+    expect(too_large.get_by_role("button")).to_be_hidden()  # to empty the bin does not help
+    expect(page.get_by_test_id(SIMPLE_AWAY)).to_contain_text("4 files are on a drive that does not answer")
+    expect(page.get_by_test_id(SIMPLE_GONE_TICK)).to_have_count(1)
+    expect(sheet).to_contain_text("has no recycle bin")
+    expect(sheet).not_to_contain_text("can be restored")
+    expect(yes).to_be_disabled()
+    page.get_by_test_id(SIMPLE_GONE_TICK).check()
+    expect(yes).to_have_text("Delete 2 files for good")
+    expect(yes).to_be_in_viewport()
+
+    # Cancel forgets the tick.
+    page.get_by_test_id(EXECUTE_ALL_DELETE_CONFIRM_NO).click()
+    execute_btn.click()
+    expect(page.get_by_test_id(SIMPLE_GONE_TICK)).not_to_be_checked()
+    page.get_by_test_id(SIMPLE_GONE_TICK).check()
+    with await_execute(page):
+        yes.click()
+    print(f"probe_status: s13 places sent for_good={[body['for_good'] for body in sent]}")
+    assert [body["for_good"] for body in sent] == [["D:"]], sent
+    assert all(os.path.exists(path) for path in paths), "a file is gone"
+    page.unroute(re.compile(r"/api/execute/question$"))
+    page.unroute(re.compile(r"/api/execute$"))
 
 
 # ---------------------------------------------------------------------------

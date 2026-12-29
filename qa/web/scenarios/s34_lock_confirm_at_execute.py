@@ -285,7 +285,7 @@ def run(*, base_url: str) -> None:
 
             # IMMEDIATE/execute context: the body must make the delete-now
             # consequence explicit. Web body copy reads "...about to be
-            # deleted (sent to the Recycle Bin)..." — assert the DELETE cue
+            # deleted..." — assert the DELETE cue
             # (replaces Qt's per-context apply-button-label assertion, which
             # the web has no equivalent of) and that it does NOT overclaim
             # permanence (deletion is via send2trash, never permanent).

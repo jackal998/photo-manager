@@ -876,7 +876,7 @@ export const useAppStore = create<AppStore>()(
             postExecute({
               manifest_path: manifestPath,
               scope_paths: opts.scopePaths ?? null,
-              recycle: true,
+              for_good: opts.forGood ?? [],
               confirmed_locked: opts.confirmedLocked ?? [],
               shown_state: agreed,
             }),
@@ -939,6 +939,7 @@ export const useAppStore = create<AppStore>()(
           ...aboutFiles(manifestPath, scopedPaths, locked, opts.confirmedLocked),
           op: "execute",
           agreed: withLocks,
+          forGood: opts.forGood,
           notSaved: textOf(err),
         });
       }

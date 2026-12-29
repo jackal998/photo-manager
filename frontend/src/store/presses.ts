@@ -132,15 +132,15 @@ export const aboutFiles = (
  * stays, so a clip that was marked with it is left out too.
  */
 export function answeredExecute(
-  { paths: locked, originalPaths, agreed }: LockConflict,
+  { paths: locked, originalPaths, agreed, forGood }: LockConflict,
   isUnlocking: boolean,
   groups: readonly Group[]
 ) {
   const scope = originalPaths ?? [];
-  if (isUnlocking) return { scopePaths: scope, confirmedLocked: locked, agreed };
+  if (isUnlocking) return { scopePaths: scope, confirmedLocked: locked, agreed, forGood };
   const lockedOnes = new Set(locked);
   const left = new Set([...locked, ...clipsLeftWith(groups, lockedOnes)]);
-  return { scopePaths: scope.filter((path) => !left.has(path)), agreed };
+  return { scopePaths: scope.filter((path) => !left.has(path)), agreed, forGood };
 }
 
 /**

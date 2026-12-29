@@ -272,7 +272,7 @@ class TestExecute:
     def test_a_photo_that_the_disk_did_not_show_for_a_moment_keeps_its_clip(self, make, monkeypatch):
         """The connection to a network drive was gone while the photo had its turn."""
         live, trash = make("best.jpg", "dup.jpg", "dup.mov")
-        exists, away = os.path.exists, [live.full("dup.jpg")]
+        exists, away = os.path.exists, [live.full("dup.jpg")] * 2  # it is looked for twice
 
         def seen(path: str) -> bool:
             if path in away:

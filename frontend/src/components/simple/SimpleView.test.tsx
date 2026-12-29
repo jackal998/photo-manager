@@ -10,6 +10,7 @@ import {
   SIMPLE_AGAIN,
   SIMPLE_CLEAR,
   SIMPLE_GO_ON,
+  SIMPLE_AWAY,
   SIMPLE_GONE_TICK,
   SIMPLE_KEEP,
   SIMPLE_KEPT,
@@ -82,7 +83,7 @@ describe("the question", () => {
 
   it("names the files on a drive that does not answer, with nothing to tick", () => {
     show(overview([onStick], { drives: { "X:": { kind: "away", size: null } } }), { step: "found", isAsking: true, rooms: {} });
-    expect(screen.getByTestId(SIMPLE_NO_ROOM)).toHaveTextContent("1 file is on a drive that does not answer");
+    expect(screen.getByTestId(SIMPLE_AWAY)).toHaveTextContent("1 file is on a drive that does not answer");
     expect(screen.queryByTestId(SIMPLE_GONE_TICK)).toBeNull();
     expect(screen.getByTestId(SIMPLE_YES)).toBeDisabled();
   });
@@ -99,6 +100,18 @@ describe("the question", () => {
     await act(async () => void fireEvent.focus(window));
     await vi.waitFor(() => expect(screen.getByTestId(SIMPLE_YES)).toBeEnabled());
     expect(screen.queryByTestId(SIMPLE_NO_ROOM)).toBeNull();
+  });
+
+  it("asks again when more files would be gone for good than at the tick", async () => {
+    const asleep = pair("y.jpg", { copy: file("C:\\nas\\y.jpg"), drive: "C:\\nas" });
+    const silent = { ...drives, "C:\\nas": { kind: "away", size: null } } as const;
+    show(overview([onStick, asleep], { drives: silent }), { step: "found", isAsking: true, rooms: {} });
+    fireEvent.click(screen.getByTestId(SIMPLE_GONE_TICK));
+    expect(screen.getByTestId(SIMPLE_YES)).toBeEnabled();
+    // The folder answers while the question is open: it leads to the same place.
+    act(() => useSimple.setState({ result: overview([onStick, { ...asleep, drive: "X:" }], { drives }) }));
+    expect(screen.getByTestId(SIMPLE_GONE_TICK)).not.toBeChecked();
+    expect(screen.getByTestId(SIMPLE_YES)).toBeDisabled();
   });
 
   it("forgets the ticks when it is closed", async () => {
@@ -398,6 +411,16 @@ describe("the end", () => {
     show(overview([pair("a.jpg")], { last: { ...cleared, left: { no_room: 1 } } }), { step: "done" });
     expect(screen.getByText(/no room for them in the Recycle Bin/)).toBeInTheDocument();
     expect(screen.getByTestId(SIMPLE_GO_ON)).toHaveTextContent("Go on with 1 file");
+  });
+
+  it.each([
+    ["room_unknown", /did not say how much room/, "Go on with 1 file"],
+    ["too_large", /Larger than the Recycle Bin/, "again"],
+  ])("does not tell the user to empty the bin when that does not help: %s", (reason, words, button) => {
+    show(overview([pair("a.jpg")], { last: { ...cleared, left: { [reason]: 1 } } }), { step: "done" });
+    expect(screen.getByText(words)).toBeInTheDocument();
+    expect(screen.getByTestId(SIMPLE_GO_ON)).toHaveTextContent(new RegExp(button));
+    expect(screen.queryByText(/Empty it/)).not.toBeInTheDocument();
   });
 
   it("says why files are left, and offers the rest", () => {

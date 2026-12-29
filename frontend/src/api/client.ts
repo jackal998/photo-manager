@@ -10,6 +10,7 @@ import type {
   DecideGroupsRequest,
   DecideGroupsResult,
   DecisionValue,
+  ExecuteQuestionRequest,
   ExecuteRequest,
   ExecuteResult,
   FsBrowseResponse,
@@ -32,6 +33,7 @@ import type {
   SettingsMap,
   WebScanRequest,
 } from "./types";
+import type { ExecuteDrive } from "@/lib/simple/question";
 import type { Clearing, Overview, Part, Places } from "@/lib/simple/types";
 
 const BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? "";
@@ -330,6 +332,13 @@ async function patchJsonOrConflict<T>(path: string, body: unknown): Promise<T> {
 
 export async function postExecute(req: ExecuteRequest): Promise<ExecuteResult> {
   return postJsonOrConflict<ExecuteResult>("/api/execute", req);
+}
+
+/** What becomes of the files on each drive when they are executed now. Changes nothing. */
+export async function postExecuteQuestion(
+  req: ExecuteQuestionRequest
+): Promise<{ drives: Record<string, ExecuteDrive> }> {
+  return postJson("/api/execute/question", req);
 }
 
 // POST /api/remove

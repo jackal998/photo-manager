@@ -37,38 +37,74 @@ export interface ExecuteResultSummaryProps {
 
 /** The reasons of files that no delete has failed for: they stay on purpose, or were
  * never to be deleted. Every other file of `failed` is a failed delete. */
-const KEPT: ReadonlySet<string> = new Set([
+const KEPT: readonly string[] = [
+  "no_room",
+  "room_unknown",
+  "too_large",
+  "no_bin",
+  "away",
+  "place_changed",
   "locked_meanwhile",
   "handled_meanwhile",
   "unmarked_meanwhile",
   "clip_photo_not_deleted",
   "skip_not_saved",
   "skip_locked",
-]);
+];
 
-/** The words for the reasons of the app itself (core/app_service/live_clips.py,
- * execute_service.py); those of Windows as they are. */
+/** The words for the reasons of the app itself (core/app_service/live_clips.py, bin_room.py,
+ * execute_service.py); those of Windows as they are. Each of `KEPT` stands above all its files. */
 function reasonText(reason: string, t: ReturnType<typeof useT>): string {
   switch (reason) {
     case "locked_meanwhile":
       return t(
         "web.execute_dialog.reason.locked_meanwhile",
-        "It was locked while Execute was running, so it was kept."
+        "Locked while Execute was running, so kept."
       );
     case "handled_meanwhile":
       return t(
         "web.execute_dialog.reason.handled_meanwhile",
-        "It was taken out of the list while Execute was running, so it was kept."
+        "Taken out of the list while Execute was running, so kept."
       );
     case "unmarked_meanwhile":
       return t(
         "web.execute_dialog.reason.unmarked_meanwhile",
-        "It was no longer marked for delete when its turn came, so it was kept."
+        "No longer marked for delete when it was their turn, so kept."
       );
     case "clip_photo_not_deleted":
       return t(
         "web.execute_dialog.reason.clip_photo_not_deleted",
-        "A photo of this Live Photo stays, so its clip was kept too."
+        "A photo of the same Live Photo stays, so its clip was kept too."
+      );
+    case "no_room":
+      return t(
+        "web.execute_dialog.reason.no_room",
+        "No room in the Recycle Bin. Empty it when you need nothing in it any more, then press Execute again."
+      );
+    case "room_unknown":
+      return t(
+        "web.execute_dialog.reason.room_unknown",
+        "Windows does not say how much room there is in the Recycle Bin. Try again in a while."
+      );
+    case "too_large":
+      return t(
+        "web.execute_dialog.reason.too_large",
+        "Larger than the Recycle Bin of this drive. A Live Photo counts together with its clip. Make the bin larger in its properties, or delete the file yourself."
+      );
+    case "no_bin":
+      return t(
+        "web.execute_dialog.reason.no_bin",
+        "The drive has no recycle bin, or it is turned off by now. There they would have been gone for good, and you did not agree to that."
+      );
+    case "away":
+      return t(
+        "web.execute_dialog.reason.away",
+        "The drive did not answer. Try again when it is there."
+      );
+    case "place_changed":
+      return t(
+        "web.execute_dialog.reason.place_changed",
+        "The folder leads to another drive than when you were asked. Press Execute again."
       );
     case "not_recorded":
       return t(
@@ -83,12 +119,12 @@ function reasonText(reason: string, t: ReturnType<typeof useT>): string {
     case "skip_not_saved":
       return t(
         "web.execute_dialog.reason.skip_not_saved",
-        "It was to be skipped, but that could not be saved. The file is untouched and still in the list: press Execute again."
+        "To be skipped, but that could not be saved. Untouched and still in the list: press Execute again."
       );
     case "skip_locked":
       return t(
         "web.execute_dialog.reason.skip_locked",
-        "It was to be skipped, but it was locked while Execute was running, so it stays in the list."
+        "To be skipped, but locked while Execute was running, so still in the list."
       );
     case "stopped_in_doubt":
       return t(
@@ -110,8 +146,8 @@ export function ExecuteResultSummary({
   const t = useT();
   const gone = [...new Set([...unwritten, ...goneWithError])];
   if (missing.length === 0 && failed.length === 0 && gone.length === 0) return null;
-  const kept = failed.filter(([, reason]) => KEPT.has(reason));
-  const notDeleted = failed.filter(([, reason]) => !KEPT.has(reason));
+  const kept = failed.filter(([, reason]) => KEPT.includes(reason));
+  const notDeleted = failed.filter(([, reason]) => !KEPT.includes(reason));
 
   return (
     <div className="mt-2 flex flex-col gap-2 text-sm">
@@ -205,13 +241,23 @@ export function ExecuteResultSummary({
           <p className="text-[13px] font-medium leading-[1.5]">
             {t("web.execute_dialog.files_kept_title", "Files Kept")}
           </p>
-          <ul className="mt-1 list-disc pl-5 text-[13px] leading-[1.5]">
-            {kept.map(([path, reason]) => (
-              <li key={path} className="[overflow-wrap:anywhere]">
-                {path} — {reasonText(reason, t)}
-              </li>
-            ))}
-          </ul>
+          {KEPT.map((reason) => {
+            const paths = kept.filter(([, why]) => why === reason).map(([path]) => path);
+            return (
+              paths.length > 0 && (
+                <div key={reason} className="mt-1 text-[13px] leading-[1.5]">
+                  <p>{reasonText(reason, t)}</p>
+                  <ul className="max-h-40 list-disc overflow-y-auto pl-5">
+                    {paths.map((path) => (
+                      <li key={path} className="[overflow-wrap:anywhere]">
+                        {path}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )
+            );
+          })}
         </div>
       )}
     </div>

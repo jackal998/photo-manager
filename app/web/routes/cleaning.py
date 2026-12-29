@@ -8,7 +8,6 @@ delete at once.
 from __future__ import annotations
 
 import asyncio
-import os
 from pathlib import Path
 import re
 import sqlite3
@@ -80,8 +79,7 @@ def get_overview(request: Request, list_path: str = "", part: cleaning.Part = "q
         if _may_pass(error):
             raise HTTPException(status_code=503, detail={"code": "list_unreadable"}) from error
         raise HTTPException(status_code=422, detail={"code": "list_damaged"}) from error
-    folders = {os.path.dirname(pair[side]["path"]) for pair in found["pairs"] for side in ("copy", "stays")}
-    _merge_roots(request, sorted(str(Path(folder)) for folder in folders))
+    _merge_roots(request, found.pop("folders"))
     request.app.state.opened_lists.add(list_key(path))
     # Not the dictionary: FastAPI would look at each value of it, which takes longer than all else.
     return JSONResponse({"found": found})
@@ -95,10 +93,11 @@ def _may_pass(error: Exception) -> bool:
 
 @router.get("/api/cleaning/room")
 def get_room(drives: list[str] = Query(default=[])) -> dict[str, int | None]:  # noqa: B008
-    """How many bytes still fit in the Recycle Bin of each of these disks ("D:"), now; null when
-    nobody can say. A disk without a bin is not in the answer."""
-    # Only letters: a name of a network place would make Windows sign in there.
-    return deleted_places.bin_rooms([drive for drive in drives if re.fullmatch("[A-Z]:", drive)])
+    """How many bytes still fit in the Recycle Bin of each of these disks ("D:", or the folder of a
+    disk without a letter), now; null when nobody can say. A disk without a bin is not in the answer."""
+    # Only on this computer: a name of a network place would make Windows sign in there.
+    is_here = re.compile(r"[A-Z]:(\\(?!\.\.?(\\|$))[^\\/]+)*")
+    return deleted_places.bin_rooms([drive for drive in drives if is_here.fullmatch(drive)])
 
 
 @router.post("/api/cleaning/keep")

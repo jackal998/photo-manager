@@ -307,6 +307,9 @@ export class SavedList {
         );
         return { pruned, locked_skipped: [], groups: this.view() };
       }
+      case "/api/execute/question":
+        // As a computer with one drive says it, whose Recycle Bin has room for all.
+        return { drives: {} };
       case "/api/execute":
         return this.execute(body as ExecuteRequest);
       default:

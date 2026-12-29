@@ -210,7 +210,7 @@ def _sums(answer: dict) -> dict:
 
 
 def _without_pairs(answer: dict) -> dict:
-    return {key: value for key, value in answer.items() if key not in ("pairs", "examples", "rest")}
+    return {key: value for key, value in answer.items() if key not in ("pairs", "examples", "rest", "folders")}
 
 
 def test_the_first_answer_adds_up_to_the_whole_one(large, monkeypatch):
@@ -222,6 +222,9 @@ def test_the_first_answer_adds_up_to_the_whole_one(large, monkeypatch):
     assert len(first["pairs"]) < 20
     assert _sums(first) == _sums(whole)
     assert _without_pairs(first) == _without_pairs(whole)
+    for answer in (first, whole):
+        files = [pair[side]["path"] for pair in answer["pairs"] for side in ("copy", "stays")]
+        assert [str(Path(folder)) for folder in answer["folders"]] == sorted({str(Path(file).parent) for file in files}), "the page may show just these"
     assert whole == cleaning.overview(large, "question")
 
 

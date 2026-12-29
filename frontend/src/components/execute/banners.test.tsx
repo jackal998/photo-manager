@@ -192,11 +192,25 @@ describe("caution role on the execute banners", () => {
   const linesOf = (testid: string) =>
     [...screen.getByTestId(testid).querySelectorAll("li")].map((line) => line.textContent);
 
+  /** Each reason of the kept files, with the files below it. */
+  const keptByReason = () =>
+    [...screen.getByTestId(EXECUTE_RESULT_KEPT).querySelectorAll("ul")].map((list) => [
+      list.previousElementSibling!.textContent,
+      ...[...list.children].map((line) => line.textContent),
+    ]);
+
   it("lists what was kept on purpose apart from what could not be deleted (#1025)", () => {
     render(
       <ExecuteResultSummary
         missing={[]}
         failed={[
+          ["C:/large.mov", "no_room"],
+          ["C:/huge.mov", "too_large"],
+          ["C:/link/a.jpg", "place_changed"],
+          ["D:/c.jpg", "room_unknown"],
+          ["E:/a.jpg", "no_bin"],
+          ["N:/b.jpg", "away"],
+          ["C:/large.jpg", "no_room"],
           ["C:/locked.jpg", "locked_meanwhile"],
           ["C:/in use.jpg", "file is in use by another process"],
           ["C:/skipped.jpg", "handled_meanwhile"],
@@ -205,12 +219,18 @@ describe("caution role on the execute banners", () => {
         ]}
       />
     );
-    expect(linesOf(EXECUTE_RESULT_KEPT)).toEqual([
-      "C:/locked.jpg — It was locked while Execute was running, so it was kept.",
-      "C:/skipped.jpg — It was taken out of the list while Execute was running, so it was kept.",
-      "C:/keep.jpg — It was no longer marked for delete when its turn came, so it was kept.",
-      "C:/a.mov — A photo of this Live Photo stays, so its clip was kept too.",
-    ]);
+    expect(keptByReason()).toEqual([
+      ["No room in the Recycle Bin.", "C:/large.mov", "C:/large.jpg"],
+      ["Windows does not say how much room", "D:/c.jpg"],
+      ["Larger than the Recycle Bin of this drive. A Live Photo counts together with its clip.", "C:/huge.mov"],
+      ["The drive has no recycle bin,", "E:/a.jpg"],
+      ["The drive did not answer.", "N:/b.jpg"],
+      ["The folder leads to another drive", "C:/link/a.jpg"],
+      ["Locked while Execute was running,", "C:/locked.jpg"],
+      ["Taken out of the list while Execute was running,", "C:/skipped.jpg"],
+      ["No longer marked for delete", "C:/keep.jpg"],
+      ["A photo of the same Live Photo stays,", "C:/a.mov"],
+    ].map(([reason, ...paths]) => [expect.stringContaining(reason), ...paths]));
     expect(linesOf(EXECUTE_RESULT_FAILED)).toEqual([
       "C:/in use.jpg — file is in use by another process",
     ]);
@@ -225,17 +245,13 @@ describe("caution role on the execute banners", () => {
 
   it("does not call a Skip that could not be saved a failed delete", () => {
     render(<ExecuteResultSummary missing={[]} failed={[["C:/a.jpg", "skip_not_saved"]]} />);
-    expect(linesOf(EXECUTE_RESULT_KEPT)).toEqual([
-      expect.stringMatching(/^C:\/a.jpg — It was to be skipped, but that could not be saved/),
-    ]);
+    expect(keptByReason()).toEqual([[expect.stringContaining("To be skipped, but that could not be saved"), "C:/a.jpg"]]);
     expect(screen.queryByTestId(EXECUTE_RESULT_FAILED)).not.toBeInTheDocument();
   });
 
   it("says of a Skip that was locked meanwhile that it stays in the list", () => {
     render(<ExecuteResultSummary missing={[]} failed={[["C:/a.jpg", "skip_locked"]]} />);
-    expect(linesOf(EXECUTE_RESULT_KEPT)).toEqual([
-      "C:/a.jpg — It was to be skipped, but it was locked while Execute was running, so it stays in the list.",
-    ]);
+    expect(keptByReason()).toEqual([[expect.stringContaining("so still in the list"), "C:/a.jpg"]]);
   });
 
   it("names the files that are gone and that the list still has, and says that it stopped", () => {

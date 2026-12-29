@@ -664,7 +664,8 @@ web parity with the desktop's execute_dialog.files_failed_* QMessageBox."""
 
 EXECUTE_RESULT_KEPT = "execute-result-kept"
 """Files-Kept section after an Execute (#1025): the files of `failed` that stay on
-purpose (locked or decided otherwise while it ran, the clip of a photo that stays)."""
+purpose (locked or decided otherwise while it ran, the clip of a photo that stays, no
+Recycle Bin that would take them), below the reason they share."""
 
 EXECUTE_RESULT_GONE = "execute-result-gone"
 """Files that an Execute deleted, but not as it should be: the list could not be updated,
@@ -1472,6 +1473,7 @@ SIMPLE_QUESTION = "simple-question"
 SIMPLE_NOT_NOW = "simple-not-now"
 SIMPLE_YES = "simple-yes"
 SIMPLE_NO_ROOM = "simple-no-room"
+SIMPLE_AWAY = "simple-away"
 SIMPLE_GONE_TICK = "simple-gone-tick"
 
 SIMPLE_GO_ON = "simple-go-on"

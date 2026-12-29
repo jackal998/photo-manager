@@ -220,7 +220,7 @@ def run(*, base_url: str) -> None:
             page.get_by_test_id(MAIN_EXECUTE_BUTTON).click()
             dialog = page.get_by_test_id(EXECUTE_DIALOG)
             expect(dialog.get_by_text(Path(unseen).name)).to_have_count(0)
-            with page.expect_response(lambda r: "/api/execute" in r.url, timeout=15_000) as refused:
+            with page.expect_response(lambda r: r.url.endswith("/api/execute"), timeout=15_000) as refused:
                 page.get_by_test_id(EXECUTE_BTN_EXECUTE).click()
             print(f"probe_status: s83 Execute on an older list = {refused.value.status} {refused.value.text()}")
             assert refused.value.status == 409, refused.value.text()

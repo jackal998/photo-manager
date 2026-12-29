@@ -7,8 +7,8 @@
 //   4. Body contains the deleteCount digit.
 //   5. Clicking Yes calls onConfirm.
 //   6. Clicking Cancel calls onCancel.
-//   7. Plural copy: "N files will be deleted" for N > 1.
-//   8. Singular copy: "1 file will be deleted" for N === 1.
+//   7. Plural copy: "N files marked in all" for N > 1.
+//   8. Singular copy: "1 file marked in all" for N === 1.
 //   9. Body names the qualifying group IDs (#733 Qt-parity copy).
 //  10. patternSummary prop (#741 sub-item C): overrides title + shows the
 //      summary sentence + confirm button reads "Mark N files for deletion".
@@ -140,7 +140,7 @@ describe("DeleteConfirmDialog", () => {
 
   it("body contains the deleteCount digit", () => {
     renderDialog(true, 7);
-    // The description renders "7 files will be deleted"
+    // The description renders "7 files marked in all"
     const dialog = screen.getByTestId(EXECUTE_ALL_DELETE_CONFIRM);
     expect(dialog).toHaveTextContent("7");
   });
@@ -164,21 +164,21 @@ describe("DeleteConfirmDialog", () => {
   it("uses plural copy for N > 1", () => {
     renderDialog(true, 5);
     expect(screen.getByTestId(EXECUTE_ALL_DELETE_CONFIRM)).toHaveTextContent(
-      "5 files will be deleted"
+      "5 files marked in all"
     );
   });
 
   it("uses singular copy for N === 1", () => {
     renderDialog(true, 1);
     expect(screen.getByTestId(EXECUTE_ALL_DELETE_CONFIRM)).toHaveTextContent(
-      "1 file will be deleted"
+      "1 file marked in all"
     );
   });
 
   it("body names the qualifying group IDs", () => {
     renderDialog(true, 3, ["3", "5"]);
     expect(screen.getByTestId(EXECUTE_ALL_DELETE_CONFIRM)).toHaveTextContent(
-      "Group(s) 3, 5 will have EVERY file deleted"
+      "In group(s) 3, 5 EVERY file is marked for delete"
     );
   });
 
@@ -199,7 +199,7 @@ describe("DeleteConfirmDialog", () => {
     expect(screen.getByTestId(EXECUTE_ALL_DELETE_CONFIRM_YES)).toHaveTextContent(
       "Mark 5 files for deletion"
     );
-    // The generic "will be deleted" / "delete all" copy must NOT appear —
+    // The generic "Marked for delete" / "delete all" copy must NOT appear —
     // the deferred-decision wording is the whole point of this variant.
     expect(
       screen.queryByText(/delete all files\?/i)

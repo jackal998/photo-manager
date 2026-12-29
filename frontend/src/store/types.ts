@@ -486,6 +486,8 @@ export interface LockConflict {
   undoesGroup?: boolean;
   /** `op === "execute"`: `listState` of the list the user agreed to, with these locks. */
   agreed?: number;
+  /** `op === "execute"`: the drives where the user agreed that files are gone for good. */
+  forGood?: string[];
   /** `op === "remove"`: the refused skip offers Undo, so its re-send must too (#1007). */
   undoable?: boolean;
   /** `op === "restore"`: the rows the re-send locks again (#1007). */
@@ -877,8 +879,10 @@ export interface AppActions {
   executeDecisions(opts?: {
     scopePaths?: string[];
     confirmedLocked?: string[];
-    /** An answer to the lock question: it covers the list the user agreed to, no other. */
+    /** An answer to a question: it covers the list the user agreed to, no other. */
     agreed?: number;
+    /** The drives without a recycle bin where the user agreed that files are gone for good. */
+    forGood?: string[];
   }): Promise<void>;
 
   /**

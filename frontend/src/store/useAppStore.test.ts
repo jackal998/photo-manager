@@ -54,6 +54,7 @@ vi.mock("../api/client", async (importOriginal) => {
 });
 
 import * as client from "../api/client";
+import { answeredExecute } from "./presses";
 import { useAppStore } from "./useAppStore";
 import { loadDensity } from "../lib/density";
 import type { Group } from "../api/types";
@@ -649,8 +650,8 @@ describe("executeDecisions – success replaces manifest groups and clears runni
   });
 });
 
-describe("executeDecisions – the default request recycles, it never unlinks", () => {
-  it("executeDecisions sends recycle: true by default", async () => {
+describe("executeDecisions – which drives may lose files for good", () => {
+  it("names no drive unless the user agreed to it", async () => {
     const group = makeGroup(1, ["/photos/e.jpg", "/photos/f.jpg"]);
     group.items[0].user_decision = "delete";
     group.items[1].user_decision = "ignore";
@@ -670,7 +671,7 @@ describe("executeDecisions – the default request recycles, it never unlinks", 
 
     await useAppStore.getState().executeDecisions();
 
-    expect(fetchBody(fetchSpy, 0)).toMatchObject({ recycle: true });
+    expect(fetchBody(fetchSpy, 0)).toMatchObject({ for_good: [] });
   });
 });
 
@@ -690,11 +691,15 @@ describe("executeDecisions – 409 locked_paths captures originalPaths and op=ex
     );
     lockedElsewhere("/photos/c.jpg");
 
-    await useAppStore.getState().executeDecisions();
+    await useAppStore.getState().executeDecisions({ forGood: ["D:"] });
 
-    const { execute } = useAppStore.getState();
+    const { execute, manifest } = useAppStore.getState();
     expect(execute.lockConflict).not.toBeNull();
     expect(execute.lockConflict!.op).toBe("execute");
+    // The answer to this question must not forget the one before.
+    for (const isUnlocking of [true, false]) {
+      expect(answeredExecute(execute.lockConflict!, isUnlocking, manifest.groups)).toMatchObject({ forGood: ["D:"] });
+    }
     expect(execute.lockConflict!.paths).toEqual(["/photos/c.jpg"]);
     // originalPaths must include ALL decided files so "Unlock Only" can filter.
     expect(execute.lockConflict!.originalPaths).toContain("/photos/c.jpg");

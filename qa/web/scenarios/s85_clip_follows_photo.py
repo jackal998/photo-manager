@@ -246,10 +246,13 @@ def _execute_with_a_photo_in_use(page, folder: Path, db_path: str) -> None:
     failed = page.get_by_test_id(EXECUTE_RESULT_FAILED).get_by_role("listitem")
     expect(failed).to_have_count(1)
     expect(failed).to_contain_text("b1.jpg")
+    cut = failed.evaluate(_CUT_WORDS)
+    print(f"probe_status: s85 words of the reason that go over two lines = {cut}")
+    assert cut == [], "only a long path may break inside a word"
     kept = page.get_by_test_id(EXECUTE_RESULT_KEPT).get_by_role("listitem")
     expect(kept).to_have_count(1)
     expect(kept).to_contain_text("b1.mov")
-    expect(kept).to_contain_text("A photo of this Live Photo stays")
+    expect(page.get_by_test_id(EXECUTE_RESULT_KEPT)).to_contain_text("A photo of the same Live Photo stays")
 
 
 # The words after the path that do not fit on one line. Only a browser breaks lines.
@@ -284,10 +287,7 @@ def _execute_leaves_the_last_clip(page, folder: Path, db_path: str) -> None:
     kept = page.get_by_test_id(EXECUTE_RESULT_KEPT).get_by_role("listitem")
     expect(kept).to_have_count(1)
     expect(kept).to_contain_text("d1.mov")
-    expect(kept).to_contain_text("A photo of this Live Photo stays")
-    cut = kept.evaluate(_CUT_WORDS)
-    print(f"probe_status: s85 words of the reason that go over two lines = {cut}")
-    assert cut == [], "only a long path may break inside a word"
+    expect(page.get_by_test_id(EXECUTE_RESULT_KEPT)).to_contain_text("A photo of the same Live Photo stays")
     assert kept.evaluate("line => line.scrollWidth <= line.clientWidth"), "the path runs out of the box"
     expect(page.get_by_test_id(EXECUTE_RESULT_FAILED)).to_have_count(0)
 
