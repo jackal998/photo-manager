@@ -21,10 +21,17 @@ of one place.
   8. The list is made one of an older version. The page says so, and still what was interrupted.
      Its one button looks in the same place again: while the folder is away it says that,
      afterwards there is a new result, with the kept copy still kept.
+  9. A longer list comes in two pieces. While the browser holds the second one back, the page
+     has the numbers of the whole list and the first examples, and the question cannot be
+     answered. When it is here, no number has changed and every pair can be looked at.
+ 10. Another program holds the list while the page is loaded. The page says that it cannot be
+     read now, and shows the result by itself once it can. The question closes with the same
+     words, and on the way back from "All tools" the page says "One moment…" and is not empty.
 """
 from __future__ import annotations
 
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 import json
 import shutil
 import sqlite3
@@ -55,6 +62,7 @@ from qa.web.testid_constants import (
     SIMPLE_NO_ROOM,
     SIMPLE_NOT_NOW,
     SIMPLE_OPEN_BIN,
+    SIMPLE_OTHER,
     SIMPLE_PAIR,
     SIMPLE_QUESTION,
     SIMPLE_SEE,
@@ -66,6 +74,8 @@ from qa.web.testid_constants import (
 
 # "/" opens the full screen in the scenarios (PWContext.new_page); this one wants the other.
 _SIMPLE = "/?simple"
+# More pairs than the first answer brings.
+MORE = 20
 
 
 def _choose(base_url: str, folder: Path) -> None:
@@ -156,6 +166,51 @@ def _as_if_killed(base_url: str, going: set[str]) -> None:
     write_cleared(list_path, last | {"files": 0, "bytes": 0, "left": left, "going": dict.fromkeys(going, 1000)})
 
 
+def _a_list_in_two_pieces(page: Page, photos: Path) -> None:
+    source = sorted(photos.rglob("*.jpg"))[0]
+    (photos / "more").mkdir()
+    for number in range(MORE):
+        shutil.copy2(source, photos / "more" / f"again {number}.jpg")
+    held: list[Route] = []
+    is_open = False
+
+    def hold(route: Route) -> None:
+        if is_open:
+            route.continue_()
+        else:
+            held.append(route)
+
+    page.get_by_test_id(SIMPLE_OTHER).click()
+    page.route(re.compile(r"/api/cleaning\?part=(all|question)"), hold)
+    page.get_by_test_id(SIMPLE_START).click()
+    _expect_step(page, "found", timeout=60_000)
+    clear = page.get_by_test_id(SIMPLE_CLEAR)
+    expect(clear).to_contain_text(f"{MORE} files")
+    first_screen = page.get_by_test_id(SIMPLE_VIEW).inner_text()
+
+    clear.click()
+    page.wait_for_timeout(300)
+    expect(page.get_by_test_id(SIMPLE_YES)).to_be_disabled()
+    page.keyboard.press("Escape")
+    page.get_by_test_id(SIMPLE_SEE).click()
+    expect(page.get_by_test_id(SIMPLE_PAIR)).to_have_count(6)
+    expect(page.get_by_test_id(SIMPLE_SUM)).to_contain_text(f"{MORE} files")
+    page.get_by_test_id(SIMPLE_BACK).click()
+
+    print(f"probe_status: s91 held back {[route.request.url.split('?')[1][:13] for route in held]}")
+    assert held, "the rest of the list was never asked for"
+    is_open = True
+    for route in held:
+        route.continue_()
+    clear.click()
+    expect(page.get_by_test_id(SIMPLE_YES)).to_be_enabled()
+    expect(page.get_by_test_id(SIMPLE_QUESTION)).to_contain_text(f"{MORE} files")
+    page.keyboard.press("Escape")
+    assert page.get_by_test_id(SIMPLE_VIEW).inner_text() == first_screen, "a number changed"
+    page.get_by_test_id(SIMPLE_SEE).click()
+    assert len(_going(page)) == MORE
+
+
 def _look_again_after_an_update(page: Page, base_url: str, photos: Path) -> None:
     list_path = _own_list(base_url)
     with closing(sqlite3.connect(list_path)) as conn, conn:
@@ -178,6 +233,40 @@ def _look_again_after_an_update(page: Page, base_url: str, photos: Path) -> None
     page.get_by_test_id(SIMPLE_AGAIN).click()
     _expect_step(page, "nothing", timeout=60_000)
     expect(page.get_by_test_id(SIMPLE_KEPT)).to_be_visible()
+
+
+@contextmanager
+def _held(base_url: str) -> Iterator[None]:
+    """Another program holds the list."""
+    with closing(sqlite3.connect(_own_list(base_url), isolation_level=None)) as other:
+        other.execute("PRAGMA locking_mode = EXCLUSIVE")
+        other.execute("BEGIN EXCLUSIVE")
+        yield
+
+
+def _a_list_in_use(page: Page, base_url: str) -> None:
+    with _held(base_url):
+        page.reload()
+        _expect_step(page, "start", timeout=60_000)
+        expect(page.get_by_test_id(SIMPLE_NOTE)).to_contain_text("cannot be read right now")
+    _expect_step(page, "found", timeout=60_000)
+    expect(page.get_by_test_id(SIMPLE_NOTE)).to_have_count(0)
+
+    with _held(base_url):
+        page.get_by_test_id(SIMPLE_CLEAR).click()
+        expect(page.get_by_test_id(SIMPLE_NOTE)).to_contain_text("cannot be read right now", timeout=60_000)
+        expect(page.get_by_test_id(SIMPLE_QUESTION)).to_have_count(0)
+    expect(page.get_by_test_id(SIMPLE_NOTE)).to_have_count(0, timeout=60_000)
+
+    page.get_by_test_id(SIMPLE_ALL_TOOLS).click()
+    expect(page.get_by_test_id(MAIN_STATUS_BAR)).to_contain_text("group")
+    with _held(base_url):
+        page.get_by_test_id(MENU_SIMPLE).click()
+        expect(page.get_by_text("One moment…")).to_be_visible()
+    expect(page.get_by_text("One moment…")).to_have_count(0, timeout=60_000)
+    _expect_step(page, "found", timeout=60_000)
+    expect(page.get_by_test_id(SIMPLE_NOTE)).to_have_count(0)
+    expect(page.get_by_test_id(SIMPLE_CLEAR)).to_contain_text(f"{MORE} files")
 
 
 def run(*, base_url: str) -> None:
@@ -231,5 +320,8 @@ def run(*, base_url: str) -> None:
             expect(page.get_by_test_id(SIMPLE_HEADING)).to_contain_text(f"interrupted. {COPIES - 1} files")
             expect(page.get_by_text("The clearing was interrupted before these were done")).to_be_visible()
             _look_again_after_an_update(page, base_url, photos)
+
+            _a_list_in_two_pieces(page, photos)
+            _a_list_in_use(page, base_url)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)

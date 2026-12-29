@@ -35,6 +35,8 @@ export function overview(pairs: Pair[], over: Partial<Overview> = {}): Overview 
     too_large: 0,
     other_marks: 0,
     pairs,
+    examples: pairs.map((_, at) => at),
+    rest: null,
     drives: { "D:": { kind: "bin", size: null } },
     last: null,
     ...over,

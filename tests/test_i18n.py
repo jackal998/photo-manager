@@ -191,3 +191,14 @@ def test_zh_tw_has_every_key_present_in_english() -> None:
     zh_keys = set(zh._strings.keys())
     missing = sorted(en_keys - zh_keys)
     assert not missing, f"zh_TW missing translations for: {missing}"
+
+
+def test_the_texts_are_not_read_by_the_slow_reader(monkeypatch):
+    """Catches: the first page stays empty for half a second after the app has started, because
+    PyYAML reads all texts with its reader in plain Python, which takes nine times as long."""
+    slow = []
+    plain = yaml.SafeLoader.__init__
+    monkeypatch.setattr(yaml.SafeLoader, "__init__", lambda self, stream: slow.append(stream) or plain(self, stream))
+    translator = Translator("zh_TW", Path(__file__).resolve().parents[1] / "translations")
+    assert translator.available_locales()
+    assert not slow

@@ -21,6 +21,17 @@
   line-height: 20px;
 }
 
+/* In the place of a page that has nothing to show yet. */
+.simple-wait {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  color: #24211e;
+  font-size: 18px;
+}
+
 /* The questions stand outside of .simple, at the end of the page. */
 .simple,
 .simple-dialog {

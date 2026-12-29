@@ -24,6 +24,8 @@ export interface Question extends Sum {
   waiting: Row[];
   /** Nobody can say how much room there is: these stay as well. */
   unknown: Row[];
+  /** Their drive does not answer: these stay too, and there is nothing to tick. */
+  away: Row[];
 }
 
 const together = (rows: Row[]): Row => ({
@@ -63,9 +65,11 @@ function whatFits(pairs: Pair[], hasLimit: (drive: string) => boolean, rooms: Ro
 
 export function questionOf({ pairs, drives }: Pick<Overview, "pairs" | "drives">, rooms: Rooms = {}): Question {
   const hasLimit = (drive: string) => drives[drive]?.kind === "bin" && drives[drive].size !== null;
-  const [now, later] = whatFits(pairs.filter((pair) => !pair.kept), hasLimit, rooms);
+  const isAway = (pair: Pair) => (drives[pair.drive]?.kind ?? "away") === "away";
+  const open = pairs.filter((pair) => !pair.kept);
+  const [now, later] = whatFits(open.filter((pair) => !isAway(pair)), hasLimit, rooms);
   const isKnown = (row: Row) => typeof rooms[row.drives[0]] === "number";
-  const kindOf = (row: Row) => drives[row.drives[0]]?.kind ?? "gone";
+  const kindOf = (row: Row) => drives[row.drives[0]].kind;
   const rows = rowsOf(now);
   const each = rows.filter((row) => kindOf(row) === "bin");
   const nas = rows.filter((row) => kindOf(row) === "nas_bin");
@@ -86,6 +90,7 @@ export function questionOf({ pairs, drives }: Pick<Overview, "pairs" | "drives">
     pairs: now,
     waiting: rowsOf(later).filter(isKnown),
     unknown: rowsOf(later).filter((row) => !isKnown(row)),
+    away: rowsOf(open.filter(isAway)),
   };
 }
 
@@ -97,6 +102,8 @@ export interface Agreed {
   forGood: number;
   /** The drives without a bin that were ticked. */
   goneDrives: string[];
+  /** The drives that did not answer: why their files stay. */
+  awayDrives: string[];
 }
 
 /** What goes when the user presses the red button. */
@@ -111,5 +118,6 @@ export function agreed(question: Question, ticked: ReadonlySet<string>): Agreed 
     paths: question.pairs.filter((pair) => !leaveDrives.includes(pair.drive)).map((pair) => pair.copy.path),
     forGood,
     goneDrives: ticks.flatMap((row) => row.drives),
+    awayDrives: question.away.flatMap((row) => row.drives),
   };
 }

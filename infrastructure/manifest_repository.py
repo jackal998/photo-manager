@@ -34,7 +34,7 @@ import itertools
 import os
 import sqlite3
 import threading
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -111,6 +111,28 @@ _EXECUTED = ("delete", "ignore")
 # Paths per query: SQLite before 3.32 takes at most 999 variables.
 _PATH_CHUNK = 900
 
+# The order of the review.
+_REVIEW_ORDER_SQL = """ORDER  BY
+    group_id,
+    -- "Ref tier" first (KEEP / UNDATED / unset all render as "Ref"
+    -- per core/app_service/review_view.compute_similarity), then
+    -- duplicates in descending similarity: EXACT (100%) before
+    -- REVIEW_DUPLICATE (near-match). Top-down a group reads as "winner"
+    -- → strongest match → weaker matches (#55, #76). The legacy MOVE
+    -- action (and dest_path column) were dropped in #433 — old MOVE rows
+    -- are migrated to '' (undecided) by the drop-move migration below,
+    -- which also falls into tier 1 via the '' branch.
+    CASE action
+        WHEN 'KEEP'             THEN 1
+        WHEN 'UNDATED'          THEN 1
+        WHEN ''                 THEN 1
+        WHEN 'EXACT'            THEN 2
+        WHEN 'REVIEW_DUPLICATE' THEN 3
+        ELSE 4
+    END,
+    id
+"""
+
 _LOAD_ALL_SQL = """
 SELECT id, source_path, source_label, group_id, hamming_distance, reason,
        action, executed, user_decision, is_locked,
@@ -143,25 +165,18 @@ SELECT id, source_path, source_label, group_id, hamming_distance, reason,
        {key}
 FROM   migration_manifest
 WHERE  outcome = '' AND group_id IS NOT NULL {only}
-ORDER  BY
-    group_id,
-    -- "Ref tier" first (KEEP / UNDATED / unset all render as "Ref"
-    -- per core/app_service/review_view.compute_similarity), then
-    -- duplicates in descending similarity: EXACT (100%) before
-    -- REVIEW_DUPLICATE (near-match). Top-down a group reads as "winner"
-    -- → strongest match → weaker matches (#55, #76). The legacy MOVE
-    -- action (and dest_path column) were dropped in #433 — old MOVE rows
-    -- are migrated to '' (undecided) by the drop-move migration below,
-    -- which also falls into tier 1 via the '' branch.
-    CASE action
-        WHEN 'KEEP'             THEN 1
-        WHEN 'UNDATED'          THEN 1
-        WHEN ''                 THEN 1
-        WHEN 'EXACT'            THEN 2
-        WHEN 'REVIEW_DUPLICATE' THEN 3
-        ELSE 4
-    END,
-    id
+{order}"""
+
+# The fields of ListedFile, in its order. In one pass over the table: with 40,000 files each
+# pass takes a tenth of the time that the page has.
+_LISTED_SQL = """
+SELECT id, source_path, group_id, file_size_bytes, content_identifier,
+       -- Not "NOT is_locked": a "yes" that another program wrote is a lock as well.
+       COALESCE(user_decision = 'delete' AND (is_locked IS NULL OR is_locked IN (0, '')), 0),
+       COALESCE(action = 'EXACT' AND match_confidence = 'low', 0),
+       outcome
+FROM   migration_manifest
+WHERE  outcome <> '' OR group_id <> '' OR content_identifier <> ''
 """
 
 # Migration list: (column_name, DDL_snippet)
@@ -644,7 +659,82 @@ def _records(
 
 def _load_sql(way: str, only: str = "") -> str:
     """_LOAD_ALL_SQL for one way of grouping."""
-    return _LOAD_ALL_SQL.format(key=group_key(way), similarity=similarity_column(way), only=only)
+    return _LOAD_ALL_SQL.format(
+        key=group_key(way), similarity=similarity_column(way), only=only, order=_REVIEW_ORDER_SQL
+    )
+
+
+class ListedFile(NamedTuple):
+    """A file of the list, with what the simple cleanup needs to find its pairs. Whole
+    records of 25,000 files take half a second; ``details_of`` has the rest, for a few."""
+
+    row: int
+    file_path: str
+    group_id: str | None
+    file_size_bytes: int
+    content_identifier: str | None
+    is_leaving: int  # it has a delete mark that no lock holds back
+    is_unsure: int  # an exact duplicate by its content, but with low confidence
+    outcome: str
+
+    @property
+    def folder_path(self) -> str:
+        return _folder_of(self.file_path)
+
+
+class Details(NamedTuple):
+    """What the scan read of a file."""
+
+    shot_date: str | None  # both as ISO text
+    modified_date: str | None
+    pixel_width: int | None
+    pixel_height: int | None
+    source_hash: str | None
+
+
+def listed_files(conn: sqlite3.Connection) -> tuple[list[ListedFile], list[ListedFile]]:
+    """The files that :meth:`ManifestRepository.load` gives in the widest way of grouping, and
+    the others: those with an outcome, and those of a Live Photo that are in no group.
+
+    Changes nothing: the caller sees to the schema and to the skip directories."""
+    rows = conn.execute(_LISTED_SQL).fetchall()
+    if len({row[1] for row in rows}) < len(rows):  # a damaged list: the last one counts, as there
+        rows = conn.execute(_LISTED_SQL + _REVIEW_ORDER_SQL).fetchall()
+    files = list(map(ListedFile._make, rows))
+    files_of_group = Counter([file.group_id for file in files if not file.outcome])
+    shown, others = [], []
+    for file in files:
+        is_shown = not file.outcome and file.group_id and files_of_group[file.group_id] > 1
+        if is_shown and file.file_size_bytes is None:  # an old list
+            file = file._replace(file_size_bytes=_size_on_disk(file.file_path))
+        (shown if is_shown else others).append(file)
+    return shown, others
+
+
+def may_hold_skip_directory(paths: Iterable[str]) -> bool:
+    """Whether ``reconcile_skip_directory_rows`` has something to look at in these paths. As
+    LIKE there, it ignores the case of ASCII letters only."""
+    text = "\n".join(paths).encode(errors="surrogatepass").lower()
+    return any(name.lower().encode() in text for name in SKIP_DIRECTORIES)
+
+
+def details_of(conn: sqlite3.Connection, files: Collection[ListedFile]) -> dict[str, Details] | None:
+    """By path. None when the list is another one than that of ``files``."""
+    sql = "SELECT id, source_path, shot_date, mtime, pixel_width, pixel_height, source_hash FROM migration_manifest"
+    rows = {file.row: file.file_path for file in files}
+    if len(rows) > _PATH_CHUNK:
+        found = conn.execute(sql)
+    else:
+        found = conn.execute(f"{sql} WHERE id IN ({', '.join('?' * len(rows))})", tuple(rows))
+    details = {path: Details._make(facts) for row, path, *facts in found if rows.get(row) == path}
+    return details if len(details) == len(set(rows.values())) else None
+
+
+def _size_on_disk(path: str) -> int:
+    try:
+        return int(os.path.getsize(path))
+    except OSError:
+        return 0
 
 
 def _photo_record(row: tuple, group_number: int) -> PhotoRecord:
@@ -681,13 +771,7 @@ def _photo_record(row: tuple, group_number: int) -> PhotoRecord:
     read_exif = action == "REVIEW_DUPLICATE" and not has_scan_meta
 
     # file_size_bytes — DB first, filesystem fallback
-    if file_size_bytes is not None:
-        size: int = file_size_bytes
-    else:
-        try:
-            size = int(os.path.getsize(source_path))
-        except OSError:
-            size = 0
+    size: int = file_size_bytes if file_size_bytes is not None else _size_on_disk(source_path)
 
     # shot_date — DB first, Pillow EXIF fallback (only for REVIEW_DUPLICATE)
     if shot_date is not None:
