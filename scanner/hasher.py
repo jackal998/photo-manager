@@ -154,6 +154,10 @@ except ImportError:
 # "8" — the fingerprint also holds what people wrote (scanner/written.py). No hash VALUE
 # changes. Facts that were kept for scripts/scan_replay.py without it are refused: they
 # would say that nothing is lost.
+#
+# Since R-SCAN-26 a scan does not read an unchanged file again, and what an earlier one read
+# is thrown away when this number changes. Count it up whenever a file can give another
+# answer; tests/test_read_recipe.py asks for that.
 HASH_RECIPE_VERSION = "8"
 
 # Shrink-on-load target shared by every pixel path, so RAW and JPEG hash at the

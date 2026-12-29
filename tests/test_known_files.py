@@ -99,6 +99,7 @@ def _written(path: Path) -> dict[str, list]:
         found = {name: sorted(conn.execute(f"SELECT * FROM {name}").fetchall(), key=repr) for name in tables}
     found["list_settings"] = [row for row in found["list_settings"] if row[0] != "scanned"]  # when it was
     found.pop("decision_log", None)
+    found.pop("unread_files", None)  # tests/test_read_again.py
     return found
 
 
