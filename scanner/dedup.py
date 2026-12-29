@@ -60,7 +60,6 @@ from scanner.thumb_store import Thumb
 from scanner.media import RAW_EXTENSIONS, is_video
 from scanner.one_scene import Link, links_that_hold, only_a_frame
 from scanner.other_shot import is_other_shot
-from scanner.phash_distance import hamming_distance
 from scanner.walker import FileRecord
 
 # ---------------------------------------------------------------------------
@@ -327,8 +326,8 @@ def _dhash_vote(a: HashResult, b: HashResult, dhash_threshold: int) -> str:
                          near-duplicate (group it, high confidence).
       * ``"disagree"`` — both dHashes present but beyond the threshold →
                          the pHash match is a false positive; do NOT group.
-      * ``"unknown"``  — dHash unavailable on either side (no imagehash /
-                         decode failure) → fall back to pHash-only and group
+      * ``"unknown"``  — dHash unavailable on either side (the picture
+                         could not be hashed) → fall back to pHash-only and group
                          with low confidence (preserves the #517 fallback).
 
     pHash (DCT/frequency) and dHash (gradient/brightness) capture different
@@ -338,14 +337,14 @@ def _dhash_vote(a: HashResult, b: HashResult, dhash_threshold: int) -> str:
     Requiring agreement (#524) is therefore a high-precision grouping gate
     that doesn't cost real near-duplicates.
     """
-    distance = hamming_distance(a.dhash, b.dhash)
-    if distance is None:
+    one, other = _hash_bits(a.dhash), _hash_bits(b.dhash)
+    if one is None or other is None:
         return "unknown"
-    return "agree" if distance <= dhash_threshold else "disagree"
+    return "agree" if (one ^ other).bit_count() <= dhash_threshold else "disagree"
 
 
 def _hash_bits(text: Optional[str]) -> Optional[int]:
-    """The 64 bits of a hash, read once for all its comparisons. None as for ``unknown`` above."""
+    """The 64 bits of a hash, read once for all its comparisons. None when it cannot be used."""
     try:
         return int(text, 16) if text and len(text) == 16 else None
     except ValueError:
@@ -426,8 +425,8 @@ def classify(
             gate. A pHash near-dup candidate is only grouped when its dHash
             ALSO agrees within this distance (``match_confidence="high"``);
             if both dHashes are present but disagree, the pair is a pHash false
-            positive and is NOT grouped. When dHash is unavailable (no
-            imagehash / decode failure) the pair is a low-confidence hint:
+            positive and is NOT grouped. When dHash is unavailable (the
+            picture could not be hashed) the pair is a low-confidence hint:
             it never groups (GROUPING "10"), and both files name it in their
             reason.
         min_phash_dimension: dimension gate. An image whose smaller side is
@@ -1605,7 +1604,7 @@ def _scenes(records: list[HashResult]) -> Callable[[str], Optional[Scene]]:
         except OSError:
             return None
 
-    return lru_cache(maxsize=1024)(scene)  # about 60 KB a picture
+    return lru_cache(maxsize=1024)(scene)  # about 200 KB a picture
 
 
 def _dates(records: list[HashResult]) -> dict[str, datetime]:
