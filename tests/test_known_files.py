@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from contextlib import closing
 from datetime import datetime
+import json
 import os
 from pathlib import Path
 import random
@@ -38,6 +39,19 @@ def app_data(tmp_path, monkeypatch) -> Path:
     monkeypatch.setenv("PHOTO_MANAGER_DATA_DIR", str(tmp_path / "app"))
     monkeypatch.setattr(known_files, "_SETTLED_NS", 0)  # the photos here were made just now
     return tmp_path / "app"
+
+
+@pytest.fixture(autouse=True)
+def _some_exiftool(monkeypatch):
+    """What exiftool did not answer for is read again on purpose. Where it is not installed, as
+    on the Windows machine of the checks, somebody has to answer, or no HEIC is ever known."""
+    if shutil.which("exiftool") is None:
+        monkeypatch.setattr(ExiftoolProcess, "__init__", lambda _: None)
+        monkeypatch.setattr(ExiftoolProcess, "close", lambda _: None)
+        monkeypatch.setattr(ExiftoolProcess, "kill", lambda _: None)
+        monkeypatch.setattr(ExiftoolProcess, "execute", lambda _, args, **__: json.dumps(
+            [{"SourceFile": str(arg)} for arg in args if os.path.isabs(str(arg))]
+        ))
 
 
 @pytest.fixture
