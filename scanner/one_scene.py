@@ -224,8 +224,11 @@ class _Fits:
         return product(some, others)
 
     def _are_one_burst(self, a: str, b: str) -> bool:
+        """Also when one of the two was shot again later. When both were, they are two things
+        that somebody came back to, such as two pages of one screen."""
         runs = self._bursts[a] | self._bursts[b]
-        return len(runs) == 1 and a not in self._beside and b not in self._beside
+        again = {a, b} & self._beside
+        return len(runs) == 1 and (not again or len(again) == 1 and self._bursts[a] == self._bursts[b])
 
     def least(self, some: Sequence[str], others: Sequence[str]) -> float:
         """Of all pairs. It stops at one that does not fit."""

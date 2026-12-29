@@ -470,14 +470,15 @@ def classify(
     # union-find edges (#538 — a true transitive closure, decoupled from
     # classification so a genuine near-dup is never orphaned; #824 — plus the
     # complementary edges for exact buckets that get no dedup decision).
-    scene, when = _scenes(records), _dates(records)
-    phash_edges, phash_hints, second_look = _classify_phash(
+    scene = _scenes(records)
+    phash_edges, phash_hints, second_look, refused = _classify_phash(
         records, rows, threshold, source_priority, mean_color_threshold,
         min_phash_entropy_bits, dhash_threshold, min_phash_dimension,
         min_phash_quality,
         screenshot_demotion=screenshot_demotion,
-        only_framed=lambda links, given: only_a_frame(links, given, scene, when, cancelled),
+        only_framed=lambda links, given: only_a_frame(links, given, scene, _dates(records, rows), cancelled),
     )
+    when = _dates(records, rows)
 
     # Pass 3: remaining unclassified files — all sources treated equally
     for hr in records:
@@ -500,10 +501,11 @@ def classify(
     # cluster that would bridge two groups is skipped and says so in its reason.
     skipped_pairs = _assign_group_ids(rows, pair_edges + phash_edges)
     if burst_stacks:
-        _mark_burst_stacks(rows)
+        # Also the frames of a burst that ``only_a_frame`` put in several groups are all kept.
+        _mark_burst_stacks(rows, _whole_bursts(rows, pair_edges, refused) if refused else None)
     burst_edges = _burst_edges(records) if group_bursts else []
     if burst_edges:
-        whole_bursts = _whole_bursts(rows, pair_edges, burst_edges)
+        whole_bursts = _whole_bursts(rows, pair_edges, refused + burst_edges)
         skipped_pairs = _join_shots(rows, pair_edges, burst_edges, BURST_JOIN_REASON, burst_edges, scene, when, cancelled)
         if burst_stacks:
             # The whole burst, also where it is in several groups now: it keeps all its frames.
@@ -666,11 +668,11 @@ def _classify_phash(
     min_phash_quality: float = 16.0,
     screenshot_demotion: bool = True,
     only_framed: Callable[[list[Link], list[Link]], set[Link]] = lambda links, given: set(),
-) -> tuple[list[Edge], list[Hint], list[tuple[HashResult, HashResult]]]:
+) -> tuple[list[Edge], list[Hint], list[tuple[HashResult, HashResult]], list[Edge]]:
     """Group by pHash; classify FORMAT_DUPLICATE and REVIEW_DUPLICATE, and
     return the pHash union-find edges — near-duplicate (#538) plus
     complementary exact-bucket (#824) — and the low-confidence hints (GROUPING
-    "10") that did not earn an edge.
+    "10") that did not earn an edge. Last come the links that ``only_framed`` refused.
 
     Records are excluded from BOTH the exact-pHash format-group path and the
     near-duplicate scan when their pHash is degenerate (flat image — see
@@ -726,13 +728,13 @@ def _classify_phash(
     # Returns the union-find edges (#538 — a true transitive closure, decoupled
     # from classification).
     given = [(a, b) for a, b, _ in exact_edges + _row_edges(rows)]
-    near_edges, near_hints, second_look = _classify_near_duplicates(
+    near_edges, near_hints, second_look, refused = _classify_near_duplicates(
         candidates, rows, threshold, source_priority, mean_color_threshold,
         dhash_threshold,
         screenshot_demotion=screenshot_demotion,
         only_framed=lambda links: only_framed(links, given),
     )
-    return exact_edges + near_edges, hints + near_hints, second_look
+    return exact_edges + near_edges, hints + near_hints, second_look, refused
 
 
 # Pixel-identity gate for an EXACT format duplicate (pHash 0, different bytes).
@@ -1308,9 +1310,9 @@ def _classify_near_duplicates(
     dhash_threshold: int = 10,
     screenshot_demotion: bool = True,
     only_framed: Callable[[list[Link]], set[Link]] = lambda links: set(),
-) -> tuple[list[Edge], list[Hint], list[tuple[HashResult, HashResult]]]:
+) -> tuple[list[Edge], list[Hint], list[tuple[HashResult, HashResult]], list[Edge]]:
     """Flag pHash pairs with hamming distance 1–threshold as REVIEW_DUPLICATE,
-    and return their ``(edges, hints, pairs for a second look)``.
+    and return their ``(edges, hints, pairs for a second look, refused links)``.
 
     #538 — edge collection is DECOUPLED from classification. Every pair that
     passes the distance + dHash (#524) gates (and the mean-colour gate, #462,
@@ -1417,7 +1419,7 @@ def _classify_near_duplicates(
                 reason=f"near-duplicate (hamming={distance}) of {keeper.record.path.name}",
                 match_confidence="high",
             )
-    return edges, hints, second_look
+    return edges, hints, second_look, [(a, b, "high") for a, b in framed]
 
 
 def _collect_pair_edges(
@@ -1607,8 +1609,20 @@ def _scenes(records: list[HashResult]) -> Callable[[str], Optional[Scene]]:
     return lru_cache(maxsize=1024)(scene)  # about 200 KB a picture
 
 
-def _dates(records: list[HashResult]) -> dict[str, datetime]:
-    return {str(hr.record.path): hr.exif_date for hr in records if hr.exif_date is not None}
+def _dates(records: list[HashResult], rows: dict[str, ManifestRow]) -> dict[str, datetime]:
+    """When each picture was shot, as far as known. Tools write their own date into a copy, so
+    proven copies count with the earliest date among them."""
+    dates = {str(hr.record.path): hr.exif_date for hr in records if hr.exif_date is not None}
+    first = dict(dates)
+    original_of = {}
+    for path, row in rows.items():
+        original = path
+        while rows.get(original) is not None and rows[original].action == "EXACT":
+            original = rows[original].duplicate_of
+        if original != path and path in dates:
+            original_of[path] = original
+            first[original] = min(first.get(original, dates[path]), dates[path])
+    return {path: first[original_of.get(path, path)] for path in dates}
 
 
 _LINKS_OF_A_GROUP = 8
@@ -1748,13 +1762,13 @@ def _relabel_burst(
 
 
 def _whole_bursts(
-    rows: dict[str, ManifestRow], pair_edges: list[Edge], burst_edges: list[Edge]
+    rows: dict[str, ManifestRow], pair_edges: list[Edge], more_edges: list[Edge]
 ) -> dict[str, str]:
-    """``path -> its group`` as if every burst were joined whole, whatever it shows. No row
+    """``path -> its group`` as if ``more_edges`` were joined too, whatever they show. No row
     changes. The other still of a Live Photo is in it too: it can close a gap in time."""
     whole = {path: replace(row) for path, row in rows.items()}
     grouped = [(row.group_id, path, "high") for path, row in rows.items() if row.group_id not in (None, path)]
-    _assign_group_ids(whole, grouped + pair_edges + burst_edges)
+    _assign_group_ids(whole, grouped + pair_edges + more_edges)
     return {path: row.group_id for path, row in whole.items() if row.group_id is not None}
 
 
