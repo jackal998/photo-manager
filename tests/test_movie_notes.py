@@ -32,6 +32,16 @@ def _keys(name: bytes, value: bytes) -> bytes:
     return _box(b"meta", handler, keys, _box(b"ilst", _entry(struct.pack(">I", 1), value)))
 
 
+def _text(value: bytes) -> bytes:
+    """In the old way: its length and its language come first."""
+    return struct.pack(">HH", len(value), 0x15C7) + value
+
+
+def _free(name: str, value: bytes) -> bytes:
+    name_of = _box(b"mean", bytes(4), b"com.apple.iTunes") + _box(b"name", bytes(4), name.encode())
+    return _box(b"----", name_of, _box(b"data", struct.pack(">II", 1, 0), value))
+
+
 def _listed(*entries: bytes) -> bytes:
     return _box(b"meta", bytes(4), _box(b"hdlr", bytes(8), b"mdir", bytes(12)), _box(b"ilst", *entries))
 
@@ -81,8 +91,27 @@ def _pair(folder: Path, going: bytes, kept: bytes) -> list[HashResult]:
     (_noted(_box(b"\xa9cmt", b"\0\x1a\0\0Edited 2024-01-15 10:00:00")),
      _noted(_box(b"\xa9cmt", b"\0\x1a\0\0Edited 2024-01-15 10:00:00"), TAKEN + 90_000_000)),
     (_dates(0, TAKEN), _dates(0, 0)),
+    (_dates(TAKEN, TAKEN - 90_000_000), _dates(TAKEN, TAKEN)),
+    (_language(0), _language(0x55C4)),
+    (_noted(_box(b"\xa9day", _text("2020年5月1日".encode()))), _noted(_box(b"\xa9day", _text(b"2020")))),
+    (_noted(_box(b"\xa9day", _text(b"2020") + _text(b"May"))), _noted(_box(b"\xa9day", _text(b"2020")))),
+    (_noted(_box(b"loci", bytes(6), b"Grandma's house\0\0", bytes(12), b"earth\0\0")),
+     _noted(_box(b"loci", bytes(6), b"\0\0", bytes(12), b"earth\0\0"))),
+    (_noted(_listed(_entry(b"\xa9enc", b"Anna"))), _noted(b"")),
+    (_noted(_listed(_free("creationdate", b"May 1999"))), _noted(b"")),
+    (_noted(_listed(_free("tooltip", b"this"))), _noted(b"")),
+    (_noted(_listed(_entry(b"gnre", b"\0\n", 0))), _noted(b"")),
+    (_noted(_listed(_entry(b"urat", b"4"))), _noted(b"")),
+    (_noted(_box(b"udta", _box(b"\xa9nam", _text(b"Cake")))), _noted(b"")),
+    (_noted(_listed(_box(b"\xa9nam", _box(b"data", bytes(8), b"x"), _box(b"itif", b"y")))), _noted(_listed(_entry(b"\xa9nam", b"x", 0)))),
+    (_noted(_keys(b"com.apple.quicktime.creationdate", b"May 1999") + _box(b"\xa9cmt", _text(b"1999-05-02"))),
+     _noted(_box(b"\xa9cmt", _text(b"1999-05-02")))),
+    (_noted(struct.pack(">I4sQ", 1, b"\xa9day", 24) + _text(b"2020")), _noted(b"")),
 ], ids=["chapters", "a cover", "the speed it was filmed with", "another speed", "a 360 degree mark", "more behind XMP",
-        "the camera", "loose ends", "the language", "the date behind a comment with a date", "the date of a track"])
+        "the camera", "loose ends", "the language", "the date behind a comment with a date", "the date of a track",
+        "another date of a track", "English in the old way", "a date that is cut", "a date and another text", "the name of a place",
+        "who encoded it", "a vague date under a free name", "a word with tool in it", "a genre by number", "a rating where nobody looks",
+        "a title further down", "two parts under one name", "a vague date beside a full one", "a box with a long size"])
 def test_what_only_one_file_holds_is_not_held_by_the_other(tmp_path, going, kept):
     going, kept = _pair(tmp_path, going, kept)
     add_all_notes([going, kept])
@@ -99,8 +128,12 @@ def test_what_only_one_file_holds_is_not_held_by_the_other(tmp_path, going, kept
     (_noted(b"", TAKEN), _noted(b"", TAKEN + 8 * 3600)),
     (_dates(TAKEN, TAKEN), _dates(TAKEN, 0)),
     (_noted(_box(b"free", bytes(30))), _noted(b"")),
+    (_noted(_box(b"\xa9nam", _text(b"Cake"))), _noted(_listed(_entry(b"\xa9nam", b"Cake")))),
+    (_noted(_box(b"\xa9xyz", _text(b"+25.0330+121.5654/"))), _noted(_keys(b"com.apple.quicktime.location.ISO6709", b"+25.03301+121.56541+009.1/"))),
+    (_noted(_keys(b"com.apple.quicktime.creationdate", b"2020-05-01T12:00:00+0800")), _noted(_box(b"\xa9day", _text(b"2020-05-01T04:00:00Z")))),
 ], ids=["rated", "rated in a box of its own", "the program that wrote it", "its version", "both hold the chapters",
-        "no language", "another zone", "the header still says when", "padding"])
+        "no language", "another zone", "the header still says when", "padding", "the title in another field",
+        "the place in another field", "the date in another field and zone"])
 def test_nothing_is_lost_with_the_file(tmp_path, going, kept):
     going, kept = _pair(tmp_path, going, kept)
     add_all_notes([going, kept])

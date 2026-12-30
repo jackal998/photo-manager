@@ -29,13 +29,21 @@ MOVIE_NOTES_RECIPE = 1
 
 NOTE = "note"
 # What the other modules read, and compare with more sense than byte by byte: a place may be
-# rounded, a date in another zone, a title in another field.
-_READ = frozenset({*written.MOVIE_NAMES, b"\xa9day", b"\xa9xyz", b"loci"})
-_PLACE_OR_DATE = re.compile(r"creationdate|location\.")
+# rounded, a date in another zone, a title in another field. Only a box that holds one such value
+# and nothing beside it is left to them.
+_DATE = re.compile(r"\d{4}([-:]\d\d[-:]\d\d([T ]\d\d:\d\d(:\d\d(\.\d+)?)? ?(Z|[+-]\d\d:?\d\d)?)?)?")
+_PLACE = re.compile(r"[+-]\d{2}(\.\d+)?[+-]\d{3}(\.\d+)?([+-]\d+(\.\d+)?)?/?")  # the height counts in no photo either
+_SHORT_VALUES = {b"\xa9day": _DATE, b"\xa9xyz": _PLACE}
+_LONG_VALUES = {
+    b"com.apple.quicktime.creationdate": re.compile(r"\d{4}[-:]\d\d[-:]\d\d([T ]\d\d:\d\d(:\d\d(\.\d+)?)? ?(Z|[+-]\d\d:?\d\d)?)?"),
+    b"com.apple.quicktime.location.ISO6709": _PLACE,
+    b"com.apple.quicktime.location.accuracy.horizontal": re.compile(r"[\d.]*"),
+}
 # What programs note about themselves, and the name of the kind of notes that follow.
-_OF_A_PROGRAM = frozenset({b"\xa9too", b"\xa9swr", b"\xa9enc", b"hdlr"})
-_PROGRAM = re.compile(r"software|encoder|encoding|tool", re.IGNORECASE)
-_NO_LANGUAGE = frozenset({0, 0x55C4, 0x7FFF})  # none, "und", none in the old way
+_OF_A_PROGRAM = frozenset({b"\xa9too", b"\xa9swr", b"hdlr"})
+_PROGRAM = re.compile(r"(\b|_)(software|encoder|encoding)(\b|_)", re.IGNORECASE)
+_LONG = b"long "  # a box with 64 bits for its size
+_NO_LANGUAGE = frozenset({0x55C4, 0x7FFF})  # "und", and none in the old way
 _TOP_MAX = 10_000
 
 
@@ -88,11 +96,11 @@ def _has_xmp_number(file: BinaryIO, at: int) -> bool:
 
 
 def _index(moov: bytes) -> Iterator[Fact]:
-    dates: dict[bytes, list[int]] = {b"mvhd": [], b"tkhd": [], b"mdhd": []}
     todo, tracks = [("", moov)], 0
     while todo:
         track, body = todo.pop()
         for name, inner in _boxes(body):
+            name = name.removeprefix(_LONG)
             if name == b"trak":
                 tracks += 1
                 todo.append((str(tracks), inner))
@@ -100,20 +108,17 @@ def _index(moov: bytes) -> Iterator[Fact]:
                 todo.append((track, inner))
             elif name in (b"udta", b"meta"):
                 yield from _block(name, inner, track)
-            elif name in dates:
+            elif name in (b"mvhd", b"tkhd", b"mdhd"):
                 long = inner[0] == 1
-                dates[name].append(struct.unpack_from(">Q" if long else ">I", inner, 4)[0])
+                # Each may be the only one that a tool left alone.
+                if created := struct.unpack_from(">Q" if long else ">I", inner, 4)[0]:
+                    yield movie_date(created)
                 if name == b"mdhd" and (language := struct.unpack_from(">H", inner, 32 if long else 20)[0]) not in _NO_LANGUAGE:
                     yield _note(track, "language", language)
-    # Those of the tracks say the same again, or are the only ones left.
-    for moments in dates.values():
-        if any(moments):
-            yield from (movie_date(moment) for moment in moments if moment)
-            return
 
 
-def _block(kind: bytes, body: bytes, track: str, depth: int = 0) -> Iterator[Fact]:
-    """From a ``udta`` or ``meta``."""
+def _block(kind: bytes, body: bytes, track: str, depth: int = 0, is_read: bool = True) -> Iterator[Fact]:
+    """From a ``udta`` or ``meta``. ``is_read``: the other modules look into it too."""
     if depth > 5:
         raise ValueError("notes that cannot be read")
     if kind == b"meta" and body[4:8] != b"hdlr":  # MP4 puts a version first, Apple does not
@@ -121,31 +126,55 @@ def _block(kind: bytes, body: bytes, track: str, depth: int = 0) -> Iterator[Fac
     keys: list[bytes] = []
     for name, inner in _boxes(body):
         if name in (b"udta", b"meta"):
-            yield from _block(name, inner, track, depth + 1)
+            yield from _block(name, inner, track, depth + 1, is_read and name == b"meta")
         elif name == b"keys":
             keys = [key for _, key in _boxes(inner[8:])]
         elif name == b"ilst":
             for short, entry in _boxes(inner):
-                number = int.from_bytes(short, "big")
-                if 0 < number <= len(keys):
-                    yield from _named(keys[number - 1], entry, track)
-                elif short == b"----":
-                    yield from _named(b" ".join(value[4:] for part, value in _boxes(entry) if part == b"name"), entry, track)
-                elif short != b"rate":
-                    yield from _leaf(short, entry, track)
-        else:
+                number = int.from_bytes(short, "big") if len(short) == 4 else 0
+                long = keys[number - 1] if 0 < number <= len(keys) else None
+                if not (is_read and _is_known_entry(short, long, entry)):
+                    yield from _leaf(long or short, entry, track)
+        elif not (is_read and _is_known_box(name, inner)):
             yield from _leaf(name, inner, track)
 
 
-def _named(key: bytes, entry: bytes, track: str) -> Iterator[Fact]:
-    name = key.decode("latin-1")
-    if not (written.is_read(key) or _PLACE_OR_DATE.search(name) or _PROGRAM.search(name)):
-        yield from _leaf(key, entry, track)
+def _is_known_box(name: bytes, body: bytes) -> bool:
+    """Whether one value stands in it, and the other modules read all of that."""
+    if name in _OF_A_PROGRAM or name in written.MOVIE_NUMBERS:
+        return True
+    if body[4:8] == b"data":
+        return _is_known_entry(name, None, body)
+    if name in written.MOBILE_NAMES and body[:4] == bytes(4):
+        return True  # one text by its layout
+    # The length of the text and its language. Behind it another language may follow.
+    is_one = name != b"rate" and len(body) >= 4 and not any(body[4 + int.from_bytes(body[:2], "big"):])
+    return is_one and _is_known_value(name, None, body[4:4 + int.from_bytes(body[:2], "big")])
+
+
+def _is_known_entry(short: bytes, long: bytes | None, entry: bytes) -> bool:
+    parts = list(_boxes(entry))
+    if short in _OF_A_PROGRAM and long is None:
+        return True
+    if short == b"----" and [part for part, _ in parts] == [b"mean", b"name", b"data"]:
+        long = parts[1][1][4:]
+        parts = parts[2:]
+        if long in _LONG_VALUES:
+            return False  # Apple's own names do not stand here
+    if len(parts) != 1 or parts[0][0] != b"data":
+        return False
+    return _is_known_value(short, long, parts[0][1][8:])
+
+
+def _is_known_value(short: bytes, long: bytes | None, value: bytes) -> bool:
+    if form := _SHORT_VALUES.get(short) if long is None else _LONG_VALUES.get(long):
+        return bool(form.fullmatch(value.rstrip(b"\0").decode("latin-1")))
+    if long is None:
+        return short == b"rate" or short in written.MOVIE_TEXTS
+    return written.is_read(long) or bool(_PROGRAM.search(long.decode("latin-1")))
 
 
 def _leaf(name: bytes, body: bytes, track: str) -> Iterator[Fact]:
-    if name in _READ or name in _OF_A_PROGRAM:
-        return
     rest, at = [], 0
     while opening := XMP_OPENING.search(body, at):
         end = xmp_end(body, opening)
@@ -161,16 +190,18 @@ def _leaf(name: bytes, body: bytes, track: str) -> Iterator[Fact]:
 
 
 def _boxes(body: bytes) -> Iterator[tuple[bytes, bytes]]:
-    """The boxes, and under no name what stands behind them. Zeros may follow."""
+    """The boxes, and under no name what stands behind them. Zeros may follow. A long box gets
+    a name that nobody knows: the other modules do not read it."""
     at = 0
     while at + 8 <= len(body) and any(body[at:at + 4]):
         size, start = int.from_bytes(body[at:at + 4], "big"), 8
+        name = body[at + 4:at + 8]
         if size == 1:
-            size, start = int.from_bytes(body[at + 8:at + 16], "big"), 16
+            size, start, name = int.from_bytes(body[at + 8:at + 16], "big"), 16, _LONG + name
         if size < start or at + size > len(body):
             break
-        if body[at + 4:at + 8] not in FREE or any(body[at + start:at + size]):
-            yield body[at + 4:at + 8], body[at + start:at + size]
+        if name not in FREE or any(body[at + start:at + size]):
+            yield name, body[at + start:at + size]
         at += size
     if any(body[at:]):
         yield b"", body[at:]
