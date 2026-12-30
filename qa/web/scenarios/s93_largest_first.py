@@ -51,8 +51,8 @@ _LONGEST = (
     "Files have left this group, so its best copy is being worked out again. Nothing was marked. "
     "Press Enter again in a moment, or choose the files yourself."
 )
-# What is cut off at the edge of one of the three parts of the top bar.
-_CUT_OFF = """view => [...view.firstElementChild.children]
+# What is cut off at the edge of the top bar or of one of its three parts.
+_CUT_OFF = """view => [view.firstElementChild, ...view.firstElementChild.children]
     .filter(part => part.scrollWidth > part.clientWidth + 1)
     .map(part => part.textContent)"""
 

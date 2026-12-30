@@ -337,10 +337,16 @@ export const useDecideView = create<DecideView>()((set, get) => {
   }
 
   /** "Keep the rest" was not saved, or nobody knows yet. */
-  function restSettled(listPath: string, said: Message, result: GroupDecisionResult): void {
+  function restSettled(
+    asked: { listPath: string; said: Message; opened: number | null },
+    result: GroupDecisionResult
+  ): void {
+    const { listPath, said, opened } = asked;
     if (listPath !== useAppStore.getState().manifest.path) return;
-    // "No group is left" would not be true any more. A group on the screen stays there.
-    const open = (now: Session) => (now.isOpen && now.group === null ? openFirstLeft(now) : now);
+    // The summary, or the group that was opened as the only one left, is not the next one any
+    // more. Where the user went since stays on the screen.
+    const open = (now: Session) =>
+      now.isOpen && (now.group === null || now.group === opened) ? openFirstLeft(now) : now;
     if (result.ok) {
       step((now) => {
         if (!saysNotKnown(now, null, ["rest"])) return now;
@@ -350,7 +356,7 @@ export const useDecideView = create<DecideView>()((set, get) => {
       });
     } else if (result.reason === "not_known") {
       step((now) => withFailure(open(now), REST_NOT_KNOWN));
-      void result.later?.then((later) => restSettled(listPath, said, later));
+      void result.later?.then((later) => restSettled(asked, later));
     } else if (result.reason !== "replaced") {
       const why = result.reason === "group_changed" ? REST_CHANGED : REST_FAILED;
       step((now) => withFailure(withoutNotKnown(open(now), null, ["rest"]), why));
@@ -503,8 +509,11 @@ export const useDecideView = create<DecideView>()((set, get) => {
         path,
         rest.map(({ items }) => items.map((row) => row.file_path))
       );
+      const from = session().group;
       step((now) => ({ ...openFirstLeft(now), message: said, note: null }));
-      void answer.then((result) => restSettled(path, said, result));
+      const { group } = session();
+      const opened = group === from ? null : group;
+      void answer.then((result) => restSettled({ listPath: path, said, opened }, result));
     },
 
     undo(opts) {

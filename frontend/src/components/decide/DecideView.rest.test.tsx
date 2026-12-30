@@ -211,6 +211,48 @@ describe("keep the rest", () => {
     expect(screen.queryByTestId(DECIDE_MESSAGE_UNDO)).toBeNull();
   });
 
+  it("goes back to the largest also when a group with every file marked was opened", async () => {
+    await show([sized(1, MB), sized(2, 5 * MB), sized(3, 100, [0, 1])]);
+    server.gates = [];
+    server.refuseNext = broken();
+    await click(DECIDE_KEEP_REST);
+    expect(openGroup()).toBe("3");
+    server.gates.shift()!();
+    server.gates = null;
+    await look();
+    expect(openGroup()).toBe("2");
+  });
+
+  it("shows every mark as it was while the answer is on its way", async () => {
+    await show([sized(1, MB, [1]), sized(2, 5 * MB)]);
+    server.gates = [];
+    await click(DECIDE_KEEP_REST);
+    const rows = useAppStore.getState().manifest.groups.flatMap(({ items }) => items);
+    expect(rows.map((row) => row.user_decision)).toEqual(["", "delete", "", ""]);
+  });
+
+  it("does not take away that a mark of before could not be saved", async () => {
+    await show([sized(1, MB), sized(2, 5 * MB)]);
+    server.loseNext = true;
+    server.isUnreadable = true;
+    void useAppStore.getState().setDecisions(["/p/1-2.jpg"], "delete");
+    await wait(2000);
+    changeServer([sized(1, MB), sized(2, 5 * MB)]);
+    server.isUnreadable = false;
+    await click(DECIDE_KEEP_REST);
+    expect(savedRow("1-2.jpg").user_decision).toBe("");
+    expect(JSON.stringify(useAppStore.getState().manifest.error)).toContain("not saved");
+  });
+
+  it("counts files, not groups, when the list says that it is not known", async () => {
+    await show([sized(1, MB), sized(2, 5 * MB), sized(3, MB)]);
+    server.loseNext = true;
+    server.isUnreadable = true;
+    await click(DECIDE_KEEP_REST);
+    await wait(2000);
+    expect(JSON.stringify(useAppStore.getState().manifest.error)).toContain("6");
+  });
+
   it("tells it when the answer got lost and the list shows that it was saved", async () => {
     await show([sized(1, MB), sized(2, 5 * MB)]);
     server.loseNext = true;

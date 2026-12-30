@@ -229,10 +229,17 @@ export function createPresses(set: ImmerSetFn, listOnScreen: ListOnScreen): Pres
       answered(own, []);
     });
 
+  /** The files a message counts: without the words for groups, all when only these are left. */
+  function filesIn(left: readonly string[], files: readonly string[]): readonly string[] {
+    const all = new Set(files);
+    const some = left.filter((one) => all.has(one));
+    return some.length > 0 ? some : files;
+  }
+
   function say<T>(args: Press<T>, own: Sent, said: PressMessage["said"], error?: unknown) {
     const { list, name, files, sets } = args;
     const isOpen = said === "not known" && own.found === undefined;
-    const [what, about] = [name?.(), sets ? own.left : files];
+    const [what, about] = [name?.(), sets ? filesIn(own.left, files) : files];
     set((state) =>
       messages.say(state, { about: own, list, said, name: what, files: about, error, isOpen })
     );
@@ -263,7 +270,7 @@ export function createPresses(set: ImmerSetFn, listOnScreen: ListOnScreen): Pres
     const { found, left } = lookedUp(args, own, groups);
     own.found = found;
     const isToldThere = found === "cannot tell" && !isReplaced(own) && tell?.(error, "not known");
-    const [what, about] = [name?.(groups), sets ? left : files];
+    const [what, about] = [name?.(groups), sets ? filesIn(left, files) : files];
     const message = { about: own, list, name: what, files: about };
     // Their answers can put another Undo in the place of this one at any time.
     const hasOthers = [...onTheirWay, ...unsaved].some(
