@@ -80,7 +80,7 @@ def hand_over_thumbnails(
             return None
         try:
             return folder.resolve()
-        except (OSError, RuntimeError):
+        except (OSError, ValueError, RuntimeError):
             return None
 
     with ThreadPoolExecutor(_AT_ONCE) as pool:

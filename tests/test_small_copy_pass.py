@@ -7,7 +7,7 @@ import pytest
 
 from core.app_service.small_copy_pass import REASON, name_reduced_copies
 from qa.web._small_copy import write_small_copy
-from scanner.dedup import ManifestRow
+from scanner.dedup import ManifestRow, local_time
 from scanner.facts import Fingerprint
 from scanner.hasher import compute_sha256
 
@@ -18,9 +18,9 @@ def _rows(folder) -> list[ManifestRow]:
               "picture_digest": Fingerprint(b"", frozenset())}
     return [
         ManifestRow(source_path=str(photo), action="", reason="unique", score=0.9, shot_date="2024-05-06T07:08:09",
-                    pixel_width=1500, pixel_height=2000, file_size_bytes=photo.stat().st_size, **common),
+                    pixel_width=1500, pixel_height=2000, file_size_bytes=photo.stat().st_size, mtime=local_time(photo.stat().st_mtime_ns), **common),
         ManifestRow(source_path=str(copy), action="REVIEW_DUPLICATE", reason="similar", score=0.2, shot_date=None,
-                    pixel_width=960, pixel_height=1280, file_size_bytes=copy.stat().st_size, **common),
+                    pixel_width=960, pixel_height=1280, file_size_bytes=copy.stat().st_size, mtime=local_time(copy.stat().st_mtime_ns), **common),
     ]
 
 
@@ -31,6 +31,15 @@ def test_the_count_is_known_before_the_first_file_is_read(tmp_path):
     # A hint for the review: the row stays one that is never marked on its own.
     assert (rows[1].action, rows[1].reason) == ("REVIEW_DUPLICATE", REASON)
     assert (rows[0].copy_of, rows[1].copy_of) == (None, rows[0].source_path), "the simple cleanup shows this pair"
+
+
+def test_a_pair_whose_answer_is_known_is_not_announced(tmp_path):
+    rows, known, heard = _rows(tmp_path), {}, []
+    for row in rows:
+        row.source_hash = compute_sha256(Path(row.source_path))
+    name_reduced_copies(rows, starting=heard.append, known=known)
+    name_reduced_copies(rows, starting=heard.append, known=known)
+    assert heard == [1]
 
 
 def test_after_a_cancel_nothing_is_read_or_changed(tmp_path):

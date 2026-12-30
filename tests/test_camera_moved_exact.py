@@ -5,11 +5,13 @@ and then the same library has other groups after an update.
 """
 from __future__ import annotations
 
+import gc
+import weakref
 from itertools import product
 
 import numpy as np
 
-from scanner.camera_moved import Scene, fit, shared_detail
+from scanner.camera_moved import Answers, Scene, fit, same_scene, shared_detail, surely_same_scene
 
 
 def _plain_edges(picture: np.ndarray) -> np.ndarray:
@@ -76,6 +78,66 @@ def _pictures() -> list[bytes]:
             shot = room[top:top + 128, left:left + 128] * rng.uniform(0.4, 1.1) + rng.normal(0, rng.choice([1, 4, 12]), (128, 128))
             pictures.append(np.clip(shot, 0, 255).astype(np.uint8).tobytes())
     return pictures
+
+
+def _all_numbers(scenes: list[Scene]) -> list:
+    return [
+        (fit(a, b), same_scene(a, b), surely_same_scene(a, b, dark=False), surely_same_scene(a, b, dark=True), shared_detail(a, b))
+        for a, b in product(scenes, repeat=2)
+    ]
+
+
+def test_what_an_earlier_scan_found_is_the_same_number_and_no_picture_is_read():
+    """Catches: a light taken for edges, a pair taken for the same one the other way round,
+    or a number that was rounded on its way."""
+    pictures = _pictures()[:8]
+    first = Answers()
+    found = _all_numbers([Scene(grey, str(i), first) for i, grey in enumerate(pictures)])
+    assert found == _all_numbers([Scene(grey) for grey in pictures])
+
+    def read() -> bytes:
+        raise AssertionError("read again")
+
+    second = Answers(first.asked)
+    assert _all_numbers([Scene(read, str(i), second) for i in range(len(pictures))]) == found
+    assert second.asked == first.asked, "the next scan would not know it any more"
+
+
+def test_a_picture_that_is_gone_fits_nothing_and_nobody_remembers_it():
+    """The file with the small pictures lies in a temporary folder. A disk that fails for a
+    moment must not part two pictures for all scans to come."""
+    def gone() -> bytes:
+        raise OSError("no such file")
+
+    answers, shot = Answers(), _pictures()[2]
+    here, lost = Scene(shot, "a", answers), Scene(gone, "b", answers)
+    assert (fit(here, lost), same_scene(lost, here), surely_same_scene(here, lost, dark=False)) == (0.0, False, False)
+    assert shared_detail(here, lost) == 1.0, "it says nothing against the pair"
+    assert answers.asked == {}
+    assert same_scene(here, Scene(shot, "b", answers))
+
+
+def test_a_scan_that_is_over_holds_no_memory():
+    """The app stays open after a scan. The last two pictures held all numbers and the file with
+    the small pictures."""
+    answers = Answers()
+    here, there = (Scene(grey, name, answers) for grey, name in zip(_pictures()[2:4], "ab", strict=True))
+    shared_detail(here, there)
+    left = weakref.ref(answers)
+    del answers, here, there
+    gc.collect()
+    assert left() is None
+
+
+def test_a_huge_library_is_compared_again_in_part(monkeypatch):
+    """Chance alone makes a hundred times the pairs in a library ten times larger: hundreds of
+    megabytes on the disk, and more in memory."""
+    monkeypatch.setattr("scanner.camera_moved.REMEMBERED", 7)
+    pictures = _pictures()[2:7]
+    first = Answers()
+    found = _all_numbers([Scene(grey, str(i), first) for i, grey in enumerate(pictures)])
+    assert len(first.asked) == 7
+    assert _all_numbers([Scene(grey, str(i), Answers(first.asked)) for i, grey in enumerate(pictures)]) == found
 
 
 def test_every_number_is_the_one_of_the_plain_way():

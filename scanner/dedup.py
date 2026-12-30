@@ -53,7 +53,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Iterator, Optional
 
 from scanner.facts import Fingerprint
-from scanner.camera_moved import Scene, same_scene, surely_same_scene
+from scanner.camera_moved import Answers, Scene, same_scene, surely_same_scene
 from scanner.grey_store import GREY_SIDE, GREY_SIG_BYTES, GreySig
 from scanner.hash_search import far_pairs, near_pairs
 from scanner.thumb_store import Thumb
@@ -394,6 +394,7 @@ def classify(
     group_bursts: bool = True,
     cancelled: Callable[[], bool] = lambda: False,
     progress: Callable[[int, int], None] = lambda done, total: None,
+    answers: Optional[Answers] = None,
 ) -> list[ManifestRow]:
     """Assign an action to every record and return ManifestRows.
 
@@ -401,7 +402,8 @@ def classify(
     to the grouping-9 behaviour; the scan passes the user's rule toggles.
     ``cancelled`` is asked before each comparison of the slow last step; once it says
     yes, that step ends and the caller must throw the rows away. ``progress`` hears how
-    many of its pictures that step has dealt with.
+    many of its pictures that step has dealt with. ``answers``: how well pictures fit, from
+    earlier scans; what it holds is not worked out again.
 
     ``group_bursts`` (GROUPING 20): a run of shots from one camera with gaps of at most
     ``BURST_MAX_GAP_S`` is one group. A scan always does this and keeps the groups
@@ -473,7 +475,7 @@ def classify(
     # union-find edges (#538 — a true transitive closure, decoupled from
     # classification so a genuine near-dup is never orphaned; #824 — plus the
     # complementary edges for exact buckets that get no dedup decision).
-    scene = _scenes(records)
+    scene = _scenes(records, answers)
     phash_edges, phash_hints, second_look, refused = _classify_phash(
         records, rows, threshold, source_priority, mean_color_threshold,
         min_phash_entropy_bits, dhash_threshold, min_phash_dimension,
@@ -1636,21 +1638,19 @@ def _far_candidates(
         yield pictures[i], pictures[j], partial(surely_same_scene, dark=dark)
 
 
-def _scenes(records: list[HashResult]) -> Callable[[str], Optional[Scene]]:
-    """The scene of a picture by its path. None without a grey picture that can be read
-    (a failure is counted by the store and logged by scan_runner), and for a PNG: screens
-    of one app share their frame and would all fit."""
-    greys = {
-        str(hr.record.path): hr.grey128
+def _scenes(records: list[HashResult], answers: Optional[Answers] = None) -> Callable[[str], Optional[Scene]]:
+    """The scene of a picture by its path. None without a grey picture, and for a PNG: screens
+    of one app share their frame and would all fit. A grey picture that cannot be read is
+    counted by the store and logged by scan_runner."""
+    pictures = {
+        str(hr.record.path): hr
         for hr in records
         if hr.grey128 is not None and hr.record.file_type != "png"
     }
 
     def scene(path: str) -> Optional[Scene]:
-        try:
-            return Scene(greys[path].bytes()) if path in greys else None
-        except OSError:
-            return None
+        hr = pictures.get(path)
+        return None if hr is None else Scene(hr.grey128.bytes, hr.grey128.name, answers)
 
     return lru_cache(maxsize=1024)(scene)  # about 200 KB a picture
 
@@ -2017,7 +2017,8 @@ def _on_disk(record: FileRecord) -> tuple[int | None, int | None, int | None]:
     return seen.st_size, seen.st_mtime_ns, getattr(seen, "st_birthtime_ns", seen.st_ctime_ns)
 
 
-def _local_time(ns: int | None) -> str | None:
+def local_time(ns: int | None) -> str | None:
+    """A time of the file system as the rows hold it."""
     if ns is None:
         return None
     try:
@@ -2049,8 +2050,8 @@ def _make_row(
         reason=reason,
         file_size_bytes=size,
         shot_date=_shot,
-        creation_date=_local_time(created_ns),
-        mtime=_local_time(mtime_ns),
+        creation_date=local_time(created_ns),
+        mtime=local_time(mtime_ns),
         pixel_width=hr.pixel_width,
         pixel_height=hr.pixel_height,
         phash_quality=hr.phash_quality,

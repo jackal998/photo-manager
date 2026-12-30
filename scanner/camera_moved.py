@@ -8,11 +8,20 @@ Light alone also fits for two dogs on the same floor.
 """
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 from functools import cached_property, lru_cache
+from hashlib import blake2b
+from weakref import ReferenceType, ref
 
 import numpy as np
 
 from scanner.grey_store import GREY_SIDE
+
+# A scan takes the numbers of an earlier one (:class:`Answers`). Count up when any pair can get
+# another number (``tests/test_read_recipe.py``).
+SCENE_RECIPE = 1
+# 50 MB on the disk and 3 seconds to load.
+REMEMBERED = 1_000_000
 
 _SIDE = 64
 _BLUR = 3
@@ -46,17 +55,60 @@ _CELL = 8
 _CELL_FIT = 0.5
 
 
+class Answers:
+    """What earlier scans found out about pictures, and in ``asked`` what this one wanted to
+    know. The pictures do not change, only the groups they are in: half of the time for
+    grouping a library went into the same comparisons as the day before.
+
+    After ``REMEMBERED`` numbers it keeps no more: chance alone makes a hundred times the pairs
+    in a library ten times larger. The rest is compared in every scan, as all of it once was."""
+
+    def __init__(self, earlier: Mapping[bytes, float] | None = None) -> None:
+        self._earlier = earlier or {}
+        self.asked: dict[bytes, float] = {}
+
+    def find(self, what: str, a: Scene, b: Scene, compare: Callable[[Scene, Scene], float]) -> float:
+        key = blake2b(f"{what} {a.name} {b.name}".encode(), digest_size=16).digest()
+        number = self.asked.get(key, self._earlier.get(key))
+        if number is None:
+            number = float(compare(a, b))
+            if a.is_gone or b.is_gone:
+                return number
+        if len(self.asked) < REMEMBERED:
+            self.asked[key] = number
+        return number
+
+
 class Scene:
     """One picture, from its grey signature (:mod:`scanner.grey_store`). What a comparison
-    needs of it is worked out once, so a picture can be compared with many others."""
+    needs of it is worked out once, so a picture can be compared with many others.
 
-    def __init__(self, grey: bytes) -> None:
+    ``grey`` can be a function, called when a number is not in ``answers``. There the picture
+    goes by its ``name``, a hash of the grey picture itself: one file can give another one when
+    a RAW is read in another way. A picture that cannot be read fits nothing."""
+
+    def __init__(self, grey: bytes | Callable[[], bytes], name: str = "", answers: Answers | None = None) -> None:
         self._grey = grey
+        self.name = name
+        self.answers = answers
+        self.is_gone = False
+        self._last: tuple[ReferenceType[Scene], tuple[float, int, int]] | None = None
+
+    def best_edges(self, other: Scene) -> tuple[float, int, int]:
+        # ``shared_detail`` is asked right after ``fit``, of the same two. The other one is not
+        # held: it would keep all pictures and numbers of a scan after its end.
+        if self._last is None or self._last[0]() is not other:
+            self._last = ref(other), _best(self.edges, other.edges)
+        return self._last[1]
 
     @cached_property
     def _picture(self) -> np.ndarray:
         step = GREY_SIDE // _SIDE
-        grey = np.frombuffer(self._grey, np.uint8).reshape(GREY_SIDE, GREY_SIDE).astype(np.uint16)
+        try:
+            data = self._grey() if callable(self._grey) else self._grey
+        except OSError:
+            self.is_gone, data = True, bytes(GREY_SIDE * GREY_SIDE)
+        grey = np.frombuffer(data, np.uint8).reshape(GREY_SIDE, GREY_SIDE).astype(np.uint16)
         return sum(grey[y::step, x::step] for y in range(step) for x in range(step)) / step ** 2
 
     @cached_property
@@ -78,27 +130,38 @@ class Scene:
         return power.mean() >= _DETAIL_LEVELS ** 2 and power.sum() ** 2 >= _DETAIL_CELLS * (power ** 2).sum()
 
 
+def _number(what: str, a: Scene, b: Scene, compare: Callable[[Scene, Scene], float]) -> float:
+    return compare(a, b) if a.answers is None else a.answers.find(what, a, b, compare)
+
+
+def _light_fit(a: Scene, b: Scene) -> float:
+    return _number("light", a, b, lambda a, b: _best(a.light, b.light)[0])
+
+
+def _edges_fit(a: Scene, b: Scene) -> float:
+    return _number("edges", a, b, lambda a, b: a.best_edges(b)[0])
+
+
+def _has_detail(a: Scene) -> bool:
+    return bool(_number("has detail", a, a, lambda a, _: a.has_detail))
+
+
 def same_scene(a: Scene, b: Scene) -> bool:
-    return _best(a.light, b.light)[0] >= _LIGHT_MIN and _best(a.edges, b.edges)[0] >= _EDGES_MIN
+    return _light_fit(a, b) >= _LIGHT_MIN and _edges_fit(a, b) >= _EDGES_MIN
 
 
 def fit(a: Scene, b: Scene) -> float:
     """How well two pictures fit; from 1 on they are the :func:`same_scene`."""
-    light = _best(a.light, b.light)[0] / _LIGHT_MIN
-    return min(light, _best_edges(a, b)[0] / _EDGES_MIN) if light > 0 else 0.0
-
-
-@lru_cache(maxsize=1)  # ``shared_detail`` is asked right after ``fit``, of the same two
-def _best_edges(a: Scene, b: Scene) -> tuple[float, int, int]:
-    return _best(a.edges, b.edges)
+    light = _light_fit(a, b) / _LIGHT_MIN
+    return min(light, _edges_fit(a, b) / _EDGES_MIN) if light > 0 else 0.0
 
 
 def surely_same_scene(a: Scene, b: Scene, *, dark: bool) -> bool:
     """The same question where the hashes say less; ``dark`` when they say least."""
     return (
-        _best(a.light, b.light)[0] >= _FAR_LIGHT_MIN
-        and a.has_detail and b.has_detail
-        and _best(a.edges, b.edges)[0] >= (_DARK_EDGES_MIN if dark else _FAR_EDGES_MIN)
+        _light_fit(a, b) >= _FAR_LIGHT_MIN
+        and _has_detail(a) and _has_detail(b)
+        and _edges_fit(a, b) >= (_DARK_EDGES_MIN if dark else _FAR_EDGES_MIN)
     )
 
 
@@ -107,8 +170,13 @@ def shared_detail(a: Scene, b: Scene) -> float:
     that look alike in both, laid over each other where the edges fit best.
 
     :func:`fit` weighs strong edges more. The dark frame of a screen, or the bench below it,
-    then says "one scene" whatever the screen shows. Here every cell counts the same."""
-    _, down, right = _best_edges(a, b)
+    then says "one scene" whatever the screen shows. Here every cell counts the same.
+    A picture that cannot be read does not speak against it."""
+    return _number("shared detail", a, b, _compare_cells)
+
+
+def _compare_cells(a: Scene, b: Scene) -> float:
+    _, down, right = a.best_edges(b)
     (top, rows), (left, columns) = _cells_shared(down), _cells_shared(right)
 
     def cells(picture: np.ndarray, y: int, x: int, around: int) -> tuple[np.ndarray, np.ndarray]:
@@ -126,6 +194,8 @@ def shared_detail(a: Scene, b: Scene) -> float:
     there, others = cells(b.fine, top - down, left - right, 1)  # perspective, or a thing that moved a little
     best = ((here * there).mean(2) / np.sqrt(np.maximum(power * others, 1e-3))).max(0)
     power, unmoved = power[0], others[len(others) // 2]
+    if a.is_gone or b.is_gone:
+        return 1.0
     detail = np.maximum(power, unmoved) >= _DETAIL_LEVELS ** 2
     return float((best[detail] >= _CELL_FIT).mean()) if detail.any() else 1.0
 

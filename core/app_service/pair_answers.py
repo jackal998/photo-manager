@@ -1,17 +1,19 @@
 """Ask one question about pairs of photos, and read no pair again whose answer is known.
 
 Each pair is a file that may go and the one that stays. The answer depends on nothing but
-the bytes of the two, so the one of an earlier scan is as good as a new one.
+the bytes of the two, so the one of an earlier scan is as good as a new one, while both files
+are still what this scan has read.
 """
 from __future__ import annotations
 
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+import os
 from pathlib import Path
 
 from loguru import logger
 
-from scanner.dedup import ManifestRow
+from scanner.dedup import ManifestRow, local_time
 from scanner.hasher import compute_sha256
 from scanner.small_copy import NotCompared
 
@@ -46,7 +48,7 @@ def ask_about(
     def answer(candidate: tuple[ManifestRow, ManifestRow]) -> bool:
         copy, kept = candidate
         pair = _pair(copy, kept)
-        if pair in earlier:
+        if pair in earlier and _looks_unchanged(copy) and _looks_unchanged(kept):
             asked[pair] = earlier[pair]
             return bool(earlier[pair])
         if cancelled():
@@ -69,6 +71,16 @@ def ask_about(
 
 def _pair(copy: ManifestRow, kept: ManifestRow) -> Pair:
     return kept.source_hash, copy.source_hash
+
+
+def _looks_unchanged(row: ManifestRow) -> bool:
+    """By size and date. A file can be saved again while the scan runs, and nobody has opened
+    this one since: only a comparison would see it."""
+    try:
+        seen = os.stat(row.source_path)
+    except OSError:
+        return False
+    return (seen.st_size, local_time(seen.st_mtime_ns)) == (row.file_size_bytes, row.mtime)
 
 
 def _still_hold(*rows: ManifestRow) -> bool:

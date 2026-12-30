@@ -49,6 +49,14 @@ _CREATE = (
         proof  BLOB    NOT NULL,
         PRIMARY KEY (ref, other)
     ) WITHOUT ROWID""" for table in (SIMILARITY, SMALL_COPIES, SAME_PIXELS)),
+    # How well two pictures fit on one another (scanner/camera_moved.py), by a hash of both.
+    """CREATE TABLE IF NOT EXISTS scenes (
+        pictures BLOB    PRIMARY KEY,
+        recipe   INTEGER NOT NULL,
+        number   REAL    NOT NULL,
+        day      INTEGER NOT NULL,
+        proof    BLOB    NOT NULL
+    ) WITHOUT ROWID""",
     # All that stands in the notes of a video (scanner/movie_notes.py), by its SHA-256.
     """CREATE TABLE IF NOT EXISTS movie_notes (
         video  TEXT    PRIMARY KEY,
@@ -81,13 +89,13 @@ class ReadFiles:
         self._path = app_data_root() / "read_files.sqlite"
         self._recipe = recipe
 
-    def find(self, wanted: Mapping[str, str]) -> Iterable[ReadFile]:
-        """What is known of the files (path: stamp) that still have this stamp."""
+    def find(self, wanted: Iterable[tuple[str, str]]) -> Iterable[ReadFile]:
+        """What is known of the files (path, stamp) that still have this stamp."""
         try:
             with closing(self._open()) as conn:
                 self._forget_unused(conn)
                 day, asked = _today(), []
-                for path, stamp in wanted.items():
+                for path, stamp in wanted:
                     row = conn.execute(
                         "SELECT id, proof, path, stamp, file_type, facts, extract, rgb32, grey128"
                         " FROM files JOIN pictures USING (id) WHERE path = ? AND stamp = ?", (path, stamp)
@@ -103,9 +111,7 @@ class ReadFiles:
     def keep(self, files: Iterable[ReadFile]) -> bool:
         """False when nothing more can be saved, so that nobody tries again."""
         try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-            if shutil.disk_usage(self._path.parent).free < _ROOM_LEFT:
-                logger.warning("The disk is too full to save for the next scan what this one reads")
+            if not self._has_room():
                 return False
             day = _today()
             with closing(self._open()) as conn, conn:
@@ -140,6 +146,8 @@ class ReadFiles:
         """All that a scan asked for, also those that were known."""
         day = _today()
         try:
+            if not self._has_room():
+                return
             with closing(self._open()) as conn, conn:
                 conn.executemany(
                     f"INSERT OR REPLACE INTO {table} VALUES (?, ?, ?, ?, ?, ?)",  # noqa: S608
@@ -150,6 +158,46 @@ class ReadFiles:
                 )
         except (OSError, sqlite3.Error) as error:
             self._give_up("The numbers for the next scan cannot be saved", error)
+
+    def scenes(self, recipe: int) -> dict[bytes, float]:
+        """How well pictures fit, for ``scanner.camera_moved.Answers``."""
+        try:
+            with closing(self._open()) as conn:
+                rows = conn.execute("SELECT pictures, number, proof FROM scenes WHERE recipe = ?", (recipe,))
+                return {key: number for key, number, proof in rows if proof == _proof((key, recipe, number))}
+        except (OSError, sqlite3.Error) as error:
+            self._give_up("The comparisons of earlier scans cannot be used", error)
+            return {}
+
+    def keep_scenes(self, numbers: Mapping[bytes, float], recipe: int, most: int) -> None:
+        """All that a scan asked for, also those that were known. These are written again only
+        once in a while, to note that they are still in use. Above ``most`` the oldest go: with
+        two large libraries in turn, each scan would load the numbers of both."""
+        day = _today()
+        try:
+            if not self._has_room():
+                return
+            with closing(self._open()) as conn, conn:
+                conn.executemany(
+                    "INSERT INTO scenes VALUES (?, ?, ?, ?, ?) ON CONFLICT (pictures) DO UPDATE SET"
+                    " recipe = excluded.recipe, number = excluded.number, day = excluded.day, proof = excluded.proof"
+                    " WHERE proof <> excluded.proof OR number <> excluded.number OR day < excluded.day - 7",
+                    ((key, recipe, number, day, _proof((key, recipe, number))) for key, number in numbers.items()),
+                )
+                conn.execute("DELETE FROM scenes WHERE recipe <> ? OR day < ?", (recipe, day - _UNUSED_DAYS))
+                conn.execute(
+                    "DELETE FROM scenes WHERE pictures IN"
+                    " (SELECT pictures FROM scenes ORDER BY day DESC LIMIT -1 OFFSET ?)", (most,)
+                )
+        except (OSError, sqlite3.Error) as error:
+            self._give_up("The comparisons for the next scan cannot be saved", error)
+
+    def _has_room(self) -> bool:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(self._path.parent).free >= _ROOM_LEFT:
+            return True
+        logger.warning("The disk is too full to save for the next scan what this one finds out")
+        return False
 
     def movie_notes(self, recipe: int) -> dict[str, frozenset]:
         """What earlier scans found in the notes of videos."""
@@ -169,6 +217,8 @@ class ReadFiles:
         day = _today()
         rows = [(video, recipe, json.dumps(sorted(facts, key=repr))) for video, facts in notes.items()]
         try:
+            if not self._has_room():
+                return
             with closing(self._open()) as conn, conn:
                 conn.executemany(
                     "INSERT OR REPLACE INTO movie_notes VALUES (?, ?, ?, ?, ?)", [(*row, day, _proof(row)) for row in rows]

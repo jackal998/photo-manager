@@ -15,6 +15,7 @@ from pathlib import Path
 import random
 import shutil
 import sqlite3
+import threading
 import time
 
 from PIL import Image
@@ -28,7 +29,7 @@ from infrastructure import read_files
 from infrastructure.image_service import ImageService
 from infrastructure.read_files import ReadFiles
 from qa.web._small_copy import write_same_pixels, write_small_copy
-from scanner import hasher, media, walker
+from scanner import dedup, hasher, media, walker
 from scanner.exif import ExiftoolProcess
 from scanner.file_stamp import FileStamp, stamp_of
 from scanner.thumb_store import ThumbStore
@@ -113,6 +114,16 @@ def library(tmp_path) -> Path:
     _photo(folder / "a jpeg again.jpg", 4, quality=70)
     _photo(folder / "alone.jpg", 3, second=30)
     return folder
+
+
+def _burst(folder: Path) -> None:
+    """One view, and the camera moves on: two shots fit, and the first and the last do not."""
+    wide = Image.frombytes("RGB", (24, 9), random.Random(40).randbytes(24 * 9 * 3)).resize((1600, 600), Image.Resampling.BICUBIC)
+    exif = Image.Exif()
+    exif[0x010F], exif[0x0110] = "maker", "phone"
+    for number in range(4):
+        exif[0x8769] = {0x9003: f"2024:05:06 10:00:0{number + 1}"}
+        wide.crop((number * 110, 0, number * 110 + 800, 600)).save(folder / f"burst {number}.jpg", quality=92, exif=exif)
 
 
 def _scan(library: Path, *, memory: bool = True, bus: _SpyBus | None = None, **config) -> tuple[dict, list[str]]:
@@ -261,6 +272,23 @@ def test_a_copy_is_compared_in_full_detail_once(library, compared, write, copy, 
     assert copy in compared
 
 
+def test_two_pictures_are_laid_over_each_other_once(library, monkeypatch):
+    """Half of the time for grouping 40,000 files, in every scan."""
+    import scanner.camera_moved as moved
+
+    _burst(library)
+    asked, compare = [], moved._best
+    monkeypatch.setattr(moved, "_best", lambda a, b: asked.append(1) or compare(a, b))
+    full, _ = _scan(library, memory=False)
+    _scan(library)
+    assert asked, "nothing to compare: nothing is tested"
+    asked.clear()
+
+    assert (_scan(library)[0], asked) == (full, [])
+    assert _scan(library, read_every_file=True)[0] == full
+    assert asked
+
+
 @pytest.mark.parametrize("trouble", [
     OSError(errno.EIO, "Input/output error"), MemoryError(), RuntimeError("Out of memory"),
     ValueError("Decoder plugin generated an error: out of memory"),
@@ -276,6 +304,28 @@ def test_a_smaller_copy_that_cannot_be_read_for_a_moment_is_compared_again(libra
         broken.setattr("scanner.small_copy._check_kept", away)
         assert _scan(library)[0] != full, "nothing is lost by it: nothing is tested"
     assert _scan(library)[0] == full
+
+
+@pytest.mark.parametrize("write, name", [
+    (write_same_pixels, "a_photo.jpg"), (write_same_pixels, "b_saved.jpg"),
+    (write_small_copy, "a_photo.jpg"), (write_small_copy, "b_sent.jpg"),
+])
+def test_a_copy_that_is_saved_again_during_the_scan_is_compared_anew(library, compared, monkeypatch, write, name):
+    """The answer of the scan before is about what the file was. Keep best would mark a photo
+    that shows something else by now."""
+    copy = write(library)[1].name
+    _scan(library)
+    assert copy in compared
+    compared.clear()
+    real = dedup.classify
+
+    def save_first(*args, **options):
+        _photo(library / name, 9)
+        return real(*args, **options)
+
+    monkeypatch.setattr(dedup, "classify", save_first)
+    _scan(library)
+    assert compared == [copy]
 
 
 def test_the_same_picture_that_cannot_be_read_for_a_moment_is_compared_again(library, monkeypatch):
@@ -433,6 +483,45 @@ def test_each_part_of_the_stamp_counts(library, read, monkeypatch, what):
     assert "one.jpg" in read
 
 
+def test_what_is_known_is_taken_over_while_a_slow_server_still_answers(library, read, monkeypatch):
+    """Real cost: with 27,000 files on a NAS, one after the other is about twice as long."""
+    _scan(library)
+    taken, all_seen = threading.Event(), []
+    real = known_files._taken_over
+
+    def noted(*args):
+        taken.set()
+        return real(*args)
+
+    def slow(path):
+        if path.name == "two.png":  # the last one
+            all_seen.append(taken.wait(20))
+        return stamp_of(path)
+
+    monkeypatch.setattr(known_files, "_taken_over", noted)
+    monkeypatch.setattr(known_files, "stamp_of", slow)
+    read.clear()
+
+    _scan(library)
+
+    assert all_seen == [True]
+    assert "one.jpg" not in read
+
+
+def test_the_drive_is_asked_for_many_files_at_a_time_also_in_a_small_library(library, monkeypatch):
+    """A network drive that takes a tenth of a second for each: 5 s for 50 files, not 1 s."""
+    _scan(library)
+    many = threading.Barrier(4, timeout=20)
+
+    def slow(path):
+        if path.name in ("one.jpg", "one copy.jpg", "alone.jpg", "two.png"):
+            many.wait()  # raises when the four are not under way at the same time
+        return stamp_of(path)
+
+    monkeypatch.setattr(known_files, "stamp_of", slow)
+    assert _scan(library)[0]["migration_manifest"]
+
+
 def test_a_memory_that_is_in_use_for_a_moment_is_used_again(library, read, monkeypatch):
     monkeypatch.setattr(known_files, "_SAVE_EVERY", 4)
     real, tries = ReadFiles.keep, []
@@ -461,9 +550,11 @@ def test_a_photo_that_changed_during_the_scan_gives_no_picture(library):
     "UPDATE files SET extract = '\"x\"'",
     "UPDATE pictures SET grey128 = zeroblob(16384)",
     "UPDATE similarity SET number = 7",
-], ids=["a date", "no extract", "a picture", "a number"])
+    "UPDATE scenes SET number = 0",
+], ids=["a date", "no extract", "a picture", "a number", "how well two fit"])
 def test_a_value_that_the_disk_changed_is_not_believed(library, app_data, sql):
     """It is a value like any other: nothing else in the app could notice."""
+    _burst(library)
     full, _ = _scan(library)
     with closing(sqlite3.connect(app_data / "read_files.sqlite")) as conn, conn:
         assert conn.execute(sql).rowcount > 0
@@ -516,8 +607,16 @@ def test_a_full_disk_is_left_alone(library, app_data, monkeypatch):
 
 
 def test_files_that_no_scan_asks_for_are_forgotten(library, app_data, monkeypatch):
+    _burst(library)
     _scan(library)
     (library / "alone.jpg").unlink()
+    (library / "burst 3.jpg").unlink()
+
+    def compared() -> int:
+        with closing(sqlite3.connect(app_data / "read_files.sqlite")) as conn:
+            return conn.execute("SELECT COUNT(*) FROM scenes").fetchone()[0]
+
+    before = compared()
     real = read_files._today()
     monkeypatch.setattr(read_files, "_today", lambda: real + 60)
     _scan(library)
@@ -527,6 +626,7 @@ def test_files_that_no_scan_asks_for_are_forgotten(library, app_data, monkeypatc
         names = {Path(path).name for (path,) in conn.execute("SELECT path FROM files")}
         counts = {conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone() for t in ("files", "pictures", "used")}
     assert "one.jpg" in names and "alone.jpg" not in names
+    assert 0 < compared() < before
     assert len(counts) == 1
 
 

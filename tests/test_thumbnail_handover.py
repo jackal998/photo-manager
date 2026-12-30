@@ -118,6 +118,19 @@ class TestScanToReview:
         _scan(library, service)
         assert {p: p.stat().st_mtime_ns for p in _cached(service)} == first
 
+    def test_the_cache_is_listed_once_for_all_pictures(self, library, service, monkeypatch):
+        """Once for each picture takes minutes in a library of thousands."""
+        listed, real = [], os.scandir
+
+        def scandir(folder):
+            listed.append(Path(folder))
+            return real(folder)
+
+        monkeypatch.setattr("infrastructure.image_service.os.scandir", scandir)
+        _scan(library, service)
+        assert listed.count(service._versioned_disk_path) == 1
+        assert len(_cached(service)) == 2, "one picture or none: nothing is tested"
+
     def test_a_scan_counts_as_a_use_of_the_pictures(self, library, service):
         """Catches: a library that is scanned but rarely reviewed loses its pictures."""
         _scan(library, service)

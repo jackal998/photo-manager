@@ -7,7 +7,7 @@ groups and the marks above all, is worked out anew in every scan.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 import json
@@ -19,7 +19,7 @@ from loguru import logger
 from infrastructure.read_files import ReadFile
 from scanner.dedup import HashResult
 from scanner.file_stamp import FileStamp, stamp_of
-from scanner.grey_store import GreySigStore, StoredGreySig
+from scanner.grey_store import GreySigStore
 from scanner.hasher import is_no_raw, run_hash_for_record
 from scanner.media import type_by_name
 from scanner.media_extract import MediaExtract
@@ -28,6 +28,9 @@ from scanner.thumb_store import Thumb, ThumbStore
 from scanner.walker import FileRecord
 
 _LOOKERS = 8
+# Files that one of them looks at in one go, at most. One at a time, handing them out takes
+# longer than looking on a quick disk; with few files, all of them have to have some.
+_AT_ONCE = 50
 # One write to the memory. What a scan read until it was stopped is there for the next one.
 _SAVE_EVERY = 500
 # Another program can hold the memory for a moment. Each try can take 5 s.
@@ -37,13 +40,17 @@ _TRIES = 3
 class Memory(Protocol):
     """What earlier scans read (``infrastructure/read_files.py``)."""
 
-    def find(self, wanted: Mapping[str, str]) -> Iterable[ReadFile]: ...
+    def find(self, wanted: Iterable[tuple[str, str]]) -> Iterable[ReadFile]: ...
 
     def keep(self, files: Iterable[ReadFile]) -> bool: ...
 
     def numbers(self, recipe: int, table: str = ...) -> dict[tuple[str, str], int]: ...
 
     def keep_numbers(self, numbers: Mapping[tuple[str, str], int], recipe: int, table: str = ...) -> None: ...
+
+    def scenes(self, recipe: int) -> dict[bytes, float]: ...
+
+    def keep_scenes(self, numbers: Mapping[bytes, float], recipe: int, most: int) -> None: ...
 
     def movie_notes(self, recipe: int) -> dict[str, frozenset]: ...
 
@@ -92,30 +99,31 @@ def recall(
     thumbs: ThumbStore,
     cancelled: Callable[[], bool] = lambda: False,
 ) -> Known:
-    """What is known of ``records``. All others have to be read."""
+    """What is known of ``records``. All others have to be read.
 
-    def look(record: FileRecord) -> FileStamp | None:
-        try:
-            return None if cancelled() else stamp_of(record.path)
-        except (OSError, ValueError):
-            return None
-
-    with ThreadPoolExecutor(_LOOKERS) as pool:
-        stamps = list(pool.map(look, records))
+    A server takes its time to answer about a file. What is known of the files before it is
+    taken over meanwhile."""
     places: dict[str, list[int]] = {}  # two sources can overlap
-    for at, (record, stamp) in enumerate(zip(records, stamps, strict=True)):
-        if stamp is not None and _can_be_text(record.path):
+    for at, record in enumerate(records):
+        if _can_be_text(record.path):
             places.setdefault(str(record.path), []).append(at)
     known = Known({}, {})
-    wanted = {path: _text(stamps[at[0]]) for path, at in places.items()}
-    for found in memory.find(wanted):
+    stamps: dict[str, FileStamp] = {}
+
+    def wanted() -> Iterator[tuple[str, str]]:
+        for path, stamp in _stamps(list(places), cancelled):
+            if stamp is not None:
+                stamps[path] = stamp
+                yield path, _text(stamp)
+
+    for found in memory.find(wanted()):
         if cancelled():
             break
         for at in places[found.path]:
             if records[at].is_type_sure and records[at].file_type != found.file_type:
                 continue
             try:
-                result, extract = _taken_over(found, records[at], stamps[at], greys, thumbs)
+                result, extract = _taken_over(found, records[at], stamps[found.path], greys, thumbs)
             except Exception as error:  # noqa: BLE001 - whatever was stored, a scan goes on
                 logger.warning("Read again, as its facts cannot be used: {}", error)
                 continue
@@ -123,6 +131,20 @@ def recall(
             if extract is not None:
                 known.extracts[result.record.path] = extract
     return known
+
+
+def _stamps(paths: list[str], cancelled: Callable[[], bool]) -> Iterator[tuple[str, FileStamp | None]]:
+    def look(path: str) -> tuple[str, FileStamp | None]:
+        try:
+            return path, None if cancelled() else stamp_of(Path(path))
+        except (OSError, ValueError):
+            return path, None
+
+    size = max(1, min(_AT_ONCE, len(paths) // (4 * _LOOKERS)))
+    parts = [paths[at:at + size] for at in range(0, len(paths), size)]
+    with ThreadPoolExecutor(_LOOKERS) as pool:
+        for seen in pool.map(lambda part: [look(path) for path in part], parts):
+            yield from seen
 
 
 def _taken_over(
@@ -139,7 +161,7 @@ def _taken_over(
         )
     result = HashResult(record=_stamped(record, stamp), rgb32=found.rgb32, **facts)
     if found.grey128 is not None:
-        result.grey128 = StoredGreySig(greys, greys.put(found.grey128))
+        result.grey128 = greys.add(found.grey128)
         result.thumb = PictureLater(result.record, result.sha256, thumbs)
     return result, extract
 
