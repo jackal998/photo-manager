@@ -3,6 +3,7 @@ whatever a tool wrote into one of them. No note may be lost with the file that g
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -85,6 +86,29 @@ def test_a_clip_of_a_live_photo_is_no_copy_by_its_notes():
     clip = _file("a.mov", DATE, cid="X")
     alike = [_file("b.mov", DATE, cid="Y"), _file("c.mov", DATE)]
     assert _groups(_rows(clip, *alike)) == set()
+
+
+@pytest.mark.parametrize("photo, joined", [("a.jpg", False), ("A.jpg", False), ("other.jpg", True)])
+def test_a_video_named_like_the_photo_beside_it_may_be_its_clip(photo, joined):
+    """A Live Photo whose identifier could not be read. Its clip was marked, because a copy with
+    a title lay in another folder, and the photo lost it."""
+    still = replace(_file("a.jpg", movie=None), record=FileRecord(Path(f"/a/{photo}"), "src", "jpeg"))
+    rows = _rows(still, _file("a.mov", DATE), _file("titled.mov", DATE, RATED))
+    assert _groups(rows) == ({frozenset({"a.mov", "titled.mov"})} if joined else set())
+
+
+def test_a_byte_copy_keeps_its_own_reason():
+    rows = _rows(_file("a.mov", DATE, sha="1"), _file("b.mov", DATE, sha="1"), _file("c.mov", DATE))
+    assert (rows["b.mov"].reason, rows["c.mov"].reason) == (
+        "exact duplicate of a.mov", "the same sound and picture as a.mov, in another file"
+    )
+
+
+def test_the_file_of_the_first_source_is_the_original():
+    files = [_file("a.mov", DATE), _file("b.mov", DATE)]
+    files[1].record = replace(files[1].record, source_label="first")
+    rows = classify(files, source_priority={"first": 0, "src": 1})
+    assert [Path(row.duplicate_of).name for row in rows if row.duplicate_of] == ["b.mov"]
 
 
 def test_a_damaged_video_is_no_copy_of_another():

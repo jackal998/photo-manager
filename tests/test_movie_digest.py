@@ -97,13 +97,15 @@ def test_a_copy_with_other_metadata_is_the_same_movie(other):
     _movie() + _box(b"uuid", b"edit"),
     _movie() + _box(b"uuid", bytes(16), RATED),
     _movie() + _box(b"uuid", XMP_NUMBER, b"no text of that kind"),
+    _movie() + _box(b"uuid", XMP_NUMBER, RATED.replace(b"http://ns.adobe.com/xap/1.0/", b"http://ns.google.com/photos/1.0/panorama/")),
+    _movie() + _box(b"uuid", XMP_NUMBER, RATED, b"something else"),
     _movie() + _box(b"uuid", XMP_NUMBER, RATED, bytes(1 << 20)),
     _movie(more=_box(b"uuid", b"a view of 360 degrees")),
     _movie(offset=528),
     _movie() + _box(b"free", b"something"),
     _movie(more=_box(b"free", b"something")),
     _box(b"mdat", MEDIA[:9]) + _box(b"mdat", MEDIA[9:]) + _index(offset=8),
-], ids=["one byte of the picture", "turned", "trimmed", "another codec", "an unknown part", "XMP under another number", "the number without XMP", "an endless XMP", "an unknown part of the track",
+], ids=["one byte of the picture", "turned", "trimmed", "another codec", "an unknown part", "XMP under another number", "the number without XMP", "a 360 degree mark in XMP", "more behind the XMP", "an endless XMP", "an unknown part of the track",
         "plays from another place", "bytes in the free space", "bytes in the free space of the index",
         "another layout of the data"])
 def test_what_changes_the_movie_counts(other):

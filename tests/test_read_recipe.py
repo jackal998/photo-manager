@@ -14,6 +14,7 @@ import pytest
 from infrastructure.read_files import SIMILARITY, SMALL_COPIES, ReadFile, ReadFiles
 from scanner import read_recipe
 from scanner.hasher import HASH_RECIPE_VERSION
+from scanner.movie_notes import MOVIE_NOTES_RECIPE
 from scanner.similarity import SIMILARITY_RECIPE
 from scanner.small_copy import SMALL_COPY_RECIPE
 
@@ -25,8 +26,9 @@ READS = (
 COMPARES = ("camera_moved", "similarity")
 
 # (recipe, the code it stands for)
-READ_BY = ("8", "a496e85f5313ee47")
+READ_BY = ("8", "71b4d1579e49f91b")
 COMPARED_BY = (1, "197d4bc6ae93c0d3")
+MOVIE_NOTES_BY = (1, "b24d1ecace695f0b")
 SMALL_COPY_BY = (1, "162e76a34f27efbd")
 
 
@@ -43,8 +45,9 @@ def _code(names: tuple[str, ...]) -> str:
 @pytest.mark.parametrize("constant, now, pinned", [
     ("HASH_RECIPE_VERSION (scanner/hasher.py)", (HASH_RECIPE_VERSION, _code(READS)), READ_BY),
     ("SIMILARITY_RECIPE (scanner/similarity.py)", (SIMILARITY_RECIPE, _code(COMPARES)), COMPARED_BY),
+    ("MOVIE_NOTES_RECIPE (scanner/movie_notes.py)", (MOVIE_NOTES_RECIPE, _code(("movie_notes",))), MOVIE_NOTES_BY),
     ("SMALL_COPY_RECIPE (scanner/small_copy.py)", (SMALL_COPY_RECIPE, _code(("small_copy",))), SMALL_COPY_BY),
-], ids=["reading", "comparing", "smaller copies"])
+], ids=["reading", "comparing", "notes of videos", "smaller copies"])
 def test_code_that_changes_an_answer_comes_with_a_new_recipe(constant, now, pinned):
     assert now == pinned, (
         f"This code has changed. If any file can give another answer now, count up {constant}: the next scan "

@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterator
 from itertools import accumulate
 
 from scanner.facts import Fact, Fingerprint, fingerprint, video_facts
-from scanner.picture_digest import xmp_all_facts
+from scanner.picture_digest import xmp_all_facts, xmp_unknown
 from scanner.written import movie_written
 
 # What may differ: at the top of the file, and anywhere in the index. Anything
@@ -30,34 +30,48 @@ _IGNORED = frozenset({b"ftyp", _NOTES})
 _INDEX_NOTES = frozenset({_NOTES, b"meta"})
 # Free space may differ in size. Bytes in it count: nobody knows what they are,
 # and a damaged index can play from there.
-_FREE = frozenset({b"free", b"skip", b"wide"})
+FREE = frozenset({b"free", b"skip", b"wide"})
 # A box that only its number names. Under this one the XMP standard keeps the notes of an
 # MP4; in a MOV they are in the index.
 _NUMBERED = b"uuid"
-_XMP_NUMBER = bytes.fromhex("BE7ACFCB97A942E89C71999491E3AFAC")
+XMP_NUMBER = bytes.fromhex("BE7ACFCB97A942E89C71999491E3AFAC")
 _CONTAINERS = frozenset({b"trak", b"mdia", b"minf", b"stbl"})
 # Where each piece of sound and picture starts in the file.
 _OFFSETS = {b"stco": "I", b"co64": "Q"}
 # Fragmented, compressed or encrypted: these hold positions this module does not read.
 _UNREADABLE = frozenset({b"mvex", b"cmov", b"saio"})
 # Real indexes have some megabytes for hours of video.
-_INDEX_BYTES_MAX = 16 << 20
-_NOTES_BYTES_MAX = 1 << 20
+INDEX_BYTES_MAX = 16 << 20
+NOTES_BYTES_MAX = 1 << 20
 # A camera writes one or two blocks of sound and picture data.
 _PLACES_MAX = 1000
 _NAME = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_\xa9"
 
 
-_XMP_OPENING = re.compile(rb"<(x:xmpmeta|rdf:RDF)\b")
+XMP_OPENING = re.compile(rb"<(x:xmpmeta|rdf:RDF)\b")
+
+
+def xmp_end(notes: bytes, opening: re.Match[bytes]) -> int:
+    """Where the XMP text ends that ``XMP_OPENING`` found."""
+    closing = b"</" + opening[1] + b">"
+    return notes.index(closing, opening.end()) + len(closing)
+
+
+def _is_plain_xmp(text: bytes) -> bool:
+    """Whether an XMP text holds nothing but notes: no 360 degree mark, no edits. Those count,
+    as they do in a photo."""
+    try:
+        return next(xmp_unknown(text), None) is None
+    except (ValueError, SyntaxError, RuntimeError):
+        return False
 
 
 def _noted(notes: bytes, created: int) -> Iterator[Fact]:
     """What the notes say. Programs also put the XMP text of a photo
     there, which has names for both."""
     at, plain, dated = 0, [], False
-    while opening := _XMP_OPENING.search(notes, at):
-        closing = b"</" + opening[1] + b">"
-        end = notes.index(closing, opening.end()) + len(closing)
+    while opening := XMP_OPENING.search(notes, at):
+        end = xmp_end(notes, opening)
         for fact in xmp_all_facts(notes[opening.start():end]):
             dated |= fact[0] == "date"
             yield fact
@@ -137,8 +151,8 @@ class MovieDigest:
     def _end_box(self) -> None:
         if self._numbered is not None:
             whole, self._numbered = self._numbered, None
-            if whole.startswith(_XMP_NUMBER) and _XMP_OPENING.search(whole):
-                self._texts.append(whole[len(_XMP_NUMBER):])
+            if whole.startswith(XMP_NUMBER) and _is_plain_xmp(bytes(whole[len(XMP_NUMBER):])):
+                self._texts.append(whole[len(XMP_NUMBER):])
             else:
                 self._data.update(_NUMBERED + struct.pack(">q", len(whole)))
                 self._data.update(whole)
@@ -152,13 +166,13 @@ class MovieDigest:
         if not self._valid or any(letter not in _NAME for letter in kind) or kind == b"moof":
             self._valid = False
         elif kind == b"moov":
-            self._valid = self._index is None and 0 < self._left <= _INDEX_BYTES_MAX
+            self._valid = self._index is None and 0 < self._left <= INDEX_BYTES_MAX
             self._index = bytearray()
         elif kind == _NOTES:
             self._notes.append(bytearray())
-        elif kind == _NUMBERED and 0 <= self._left <= _NOTES_BYTES_MAX - sum(map(len, self._texts)):
+        elif kind == _NUMBERED and 0 <= self._left <= NOTES_BYTES_MAX - sum(map(len, self._texts)):
             self._numbered = bytearray()
-        elif kind not in _IGNORED and kind not in _FREE:
+        elif kind not in _IGNORED and kind not in FREE:
             self._data.update(kind + struct.pack(">q", self._left))
             if kind == b"mdat":
                 self._places.append((self._at, self._at))
@@ -169,10 +183,10 @@ class MovieDigest:
             self._index += part
         elif self._kind == _NOTES:
             self._notes[-1] += part
-            self._valid = sum(map(len, self._notes)) <= _NOTES_BYTES_MAX
+            self._valid = sum(map(len, self._notes)) <= NOTES_BYTES_MAX
         elif self._numbered is not None:
             self._numbered += part
-        elif self._kind in _FREE:
+        elif self._kind in FREE:
             self._free.update(part)
             self._free_counts = self._free_counts or bool(bytes(part).strip(b"\0"))
         elif self._kind not in _IGNORED:
@@ -223,7 +237,7 @@ def _created_and_notes(index: memoryview) -> tuple[int, list[tuple[bytes, bytes]
             if kind in _INDEX_NOTES:
                 notes.append((kind, bytes(body)))
                 size += len(body)
-                if size > _NOTES_BYTES_MAX:
+                if size > NOTES_BYTES_MAX:
                     raise ValueError("notes too large")
             elif kind == b"mvhd":
                 created = struct.unpack_from(">Q" if body[0] == 1 else ">I", body, 4)[0]
@@ -237,7 +251,7 @@ def _played(
 ) -> Iterator[tuple[bytes, memoryview | bytes]]:
     """Everything the index says except names, places, dates and free space."""
     for kind, body in _boxes(index):
-        if kind in _INDEX_NOTES or (kind in _FREE and not any(body)):
+        if kind in _INDEX_NOTES or (kind in FREE and not any(body)):
             continue
         if kind in _UNREADABLE:
             raise ValueError("not readable here")
