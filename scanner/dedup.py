@@ -2017,7 +2017,8 @@ def _on_disk(record: FileRecord) -> tuple[int | None, int | None, int | None]:
     return seen.st_size, seen.st_mtime_ns, getattr(seen, "st_birthtime_ns", seen.st_ctime_ns)
 
 
-def _local_time(ns: int | None) -> str | None:
+def local_time(ns: int | None) -> str | None:
+    """A time of the file system as the rows hold it."""
     if ns is None:
         return None
     try:
@@ -2049,8 +2050,8 @@ def _make_row(
         reason=reason,
         file_size_bytes=size,
         shot_date=_shot,
-        creation_date=_local_time(created_ns),
-        mtime=_local_time(mtime_ns),
+        creation_date=local_time(created_ns),
+        mtime=local_time(mtime_ns),
         pixel_width=hr.pixel_width,
         pixel_height=hr.pixel_height,
         phash_quality=hr.phash_quality,

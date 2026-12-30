@@ -4,20 +4,16 @@ The scan sees that two files look the same but cannot prove it from its small pi
 so the group asks for a look. This step decodes such a file and the one that stays, and
 compares every pixel (:mod:`scanner.same_pixels`). A file that is equal gets that as its
 reason. The scan never marks it: "Keep best" offers it, and the user decides. Only these
-few files are read again.
+few files are read again, and the answer for two files is kept for the next scan.
 """
 from __future__ import annotations
 
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
+from core.app_service.pair_answers import Pair, ask_about
 from core.services.auto_select import call_same_pixels, same_pixels_candidates
 from scanner.dedup import ManifestRow
 from scanner.same_pixels import show_the_same
-
-# Two full-size pictures are in memory per worker.
-_WORKERS = 4
 
 
 def name_same_pixels(
@@ -26,23 +22,16 @@ def name_same_pixels(
     confirm_below: str,
     cancelled: Callable[[], bool] = lambda: False,
     starting: Callable[[int], None] = lambda count: None,
+    known: dict[Pair, int] | None = None,
 ) -> tuple[int, set[str], set[str]]:
     """Name every photo that shows the same picture as the best file.
 
-    ``starting`` hears how many files will be read, before the first one. Returns how
-    many were looked at, the paths that were named, and the paths of the best files that
-    are no longer in doubt. Once ``cancelled()``, nothing more is read or changed."""
+    ``starting`` and ``known`` as in :func:`~core.app_service.pair_answers.ask_about`.
+    Returns how many were looked at, the paths that were named, and the paths of the best
+    files that are no longer in doubt. Once ``cancelled()``, nothing more is read or
+    changed."""
     candidates = same_pixels_candidates(rows, confirm_below=confirm_below)
-    if not candidates:
-        return 0, set(), set()
-    starting(len(candidates))
-
-    def equal(candidate: tuple[ManifestRow, ManifestRow]) -> bool:
-        copy, kept = candidate
-        return not cancelled() and show_the_same(Path(kept.source_path), Path(copy.source_path))
-
-    with ThreadPoolExecutor(_WORKERS) as pool:
-        verdicts = list(pool.map(equal, candidates))
+    verdicts = ask_about(candidates, show_the_same, cancelled, starting, known)
     named, sure = set(), set()
     if cancelled():
         return len(candidates), named, sure

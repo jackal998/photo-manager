@@ -729,24 +729,36 @@ class ImageService:
             source_mtime_ns = _source_mtime_ns(path)
         return self._versioned_disk_path / f"{_picture_key(path, size, source_mtime_ns)}.jpg"
 
-    def keep_thumbnail(self, path: str, source_mtime_ns: int, picture: Callable[[], bytes | None]) -> bool:
-        """Store a review thumbnail the scan already made, so the first
-        request for it is a cache hit. ``False`` when the cache has it, or
-        when ``picture`` has none to give.
+    def thumbnail_keeper(self) -> Callable[[str, int, Callable[[], bytes | None]], bool]:
+        """What stores the review thumbnails that a scan already made, so the first
+        request for one is a cache hit. It says ``False`` when the cache has it, or when
+        ``picture`` has none to give, and raises ``OSError`` when it cannot be written.
+
+        For one scan. It lists the cache once, as each look for one of thousands of
+        pictures is a question to the disk. What comes in or goes out meanwhile is stored
+        twice, or made again by the review.
 
         ``path`` must be resolved as the image route resolves it, and
         ``source_mtime_ns`` must belong to the bytes the picture was made from.
-        Raises ``OSError`` when it cannot be written.
         """
-        disk_file = self.image_disk_cache_path(path, THUMBNAIL_SIDE, source_mtime_ns)
-        if disk_file.exists():
-            mark_used(disk_file)
-            return False
-        jpeg = picture()
-        if jpeg is None:
-            return False
-        _write_cache_file(disk_file, jpeg)
-        return True
+        stored: dict[str, float] | None = None
+
+        def keep(path: str, source_mtime_ns: int, picture: Callable[[], bytes | None]) -> bool:
+            nonlocal stored
+            if stored is None:
+                with os.scandir(self._versioned_disk_path) as entries:
+                    stored = {entry.name: entry.stat().st_mtime for entry in entries}
+            disk_file = self.image_disk_cache_path(path, THUMBNAIL_SIDE, source_mtime_ns)
+            if disk_file.name in stored:
+                mark_used(disk_file, stored[disk_file.name])
+                return False
+            jpeg = picture()
+            if jpeg is None:
+                return False
+            _write_cache_file(disk_file, jpeg)
+            return True
+
+        return keep
 
     def trim_disk_cache(self) -> int:
         """Remove old pictures from the disk cache; returns the bytes freed."""

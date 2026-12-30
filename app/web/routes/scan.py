@@ -263,7 +263,7 @@ async def start_scan(req: WebScanRequest, request: Request) -> JSONResponse:
     bus = SseScanBus(task, loop)
     # The scan's thumbnails go into the cache /api/image reads.
     image_service = getattr(request.app.state, "image_service", None)
-    keep_thumbnail = image_service.keep_thumbnail if image_service is not None else None
+    keep_thumbnail = image_service.thumbnail_keeper() if image_service is not None else None
 
     thread = threading.Thread(
         target=_run_scan,

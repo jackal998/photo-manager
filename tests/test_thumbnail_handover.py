@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import os
 import sqlite3
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -48,7 +49,7 @@ def _photo(path: Path, seed: int, quality: int = 92, size=(1600, 1200)) -> Path:
 def _scan(folder: Path, service: ImageService, token=None) -> list[tuple[str, str | None]]:
     out = folder.parent / "m.sqlite"
     config = ScanConfig(sources={"s": folder}, output_path=out, workers=2)
-    run_pipeline(config, token or _CancelToken(), _Bus(), service.keep_thumbnail)
+    run_pipeline(config, token or _CancelToken(), _Bus(), service.thumbnail_keeper())
     with sqlite3.connect(out) as conn:
         return conn.execute("SELECT source_path, group_id FROM migration_manifest").fetchall()
 
@@ -116,6 +117,27 @@ class TestScanToReview:
         first = {p: p.stat().st_mtime_ns for p in _cached(service)}
         _scan(library, service)
         assert {p: p.stat().st_mtime_ns for p in _cached(service)} == first
+
+    def test_the_cache_is_listed_once_for_all_pictures(self, library, service, monkeypatch):
+        """Once for each picture takes minutes in a library of thousands."""
+        listed, real = [], os.scandir
+
+        def scandir(folder):
+            listed.append(Path(folder))
+            return real(folder)
+
+        monkeypatch.setattr("infrastructure.image_service.os.scandir", scandir)
+        _scan(library, service)
+        assert listed.count(service._versioned_disk_path) == 1
+        assert len(_cached(service)) == 2, "one picture or none: nothing is tested"
+
+    def test_a_scan_counts_as_a_use_of_the_pictures(self, library, service):
+        """Catches: a library that is scanned but rarely reviewed loses its pictures."""
+        _scan(library, service)
+        for picture in _cached(service):
+            os.utime(picture, (1e9, 1e9))
+        _scan(library, service)
+        assert all(picture.stat().st_mtime > 1.7e9 for picture in _cached(service))
 
     @pytest.mark.parametrize("suffix, options", [
         ("jpg", {"quality": 90}), ("png", {}), ("webp", {"quality": 90}), ("heic", {"quality": 80}),
@@ -203,6 +225,23 @@ class TestWhatIsHandedOver:
             [r for r, _ in pairs], [h for _, h in pairs], lambda p, *_: bool(kept.append(p)) or True
         )
         assert [Path(p).parent.name for p in kept] == ["Trip", "trip"]
+
+    def test_the_drive_is_asked_for_many_folders_at_a_time(self, tmp_path, monkeypatch):
+        """One after the other, a network drive takes seconds for a large library."""
+        both = threading.Barrier(2, timeout=10)
+        monkeypatch.setattr(Path, "resolve", lambda self, strict=False: (both.wait(), self)[1])
+        pairs = [_row_and_hash(tmp_path / name / "a.jpg", 512, 4000) for name in ("one", "two")]
+        assert hand_over_thumbnails([r for r, _ in pairs], [h for _, h in pairs], _keeps_what_it_gets) == (2, 0)
+
+    def test_a_folder_that_does_not_answer_is_counted(self, tmp_path, monkeypatch):
+        def resolve(self, strict=False):
+            if self.name == "gone":
+                raise OSError(53, "The network path was not found")
+            return self
+
+        monkeypatch.setattr(Path, "resolve", resolve)
+        pairs = [_row_and_hash(tmp_path / name / "a.jpg", 512, 4000) for name in ("gone", "here")]
+        assert hand_over_thumbnails([r for r, _ in pairs], [h for _, h in pairs], _keeps_what_it_gets) == (1, 1)
 
     def test_a_full_disk_is_counted_and_does_not_stop_the_scan(self, tmp_path):
         pairs = [_row_and_hash(tmp_path / f"{i}.dng", 512, 4000) for i in range(3)]
