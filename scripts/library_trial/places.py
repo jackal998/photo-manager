@@ -5,7 +5,6 @@ region and town a coordinate lies in, and finds the names of places in a clue.
 """
 from __future__ import annotations
 
-from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 import json
@@ -51,13 +50,15 @@ class Places:
         self._town_people = people
         # How far from its middle a town reaches, from the number of people.
         self._reach = np.maximum(3.0, 0.012 * np.sqrt(people))
-        self._areas_of, self._towns_of = defaultdict(set), defaultdict(set)
+        self._areas_of: dict[str, tuple[int, ...]] = {}
+        self._towns_of: dict[str, tuple[int, ...]] = {}
         for names, of in ((raw["area_names"], self._areas_of),
                           ((names.split("|") for names in raw["town_names"]), self._towns_of)):
             for number, written in enumerate(names):
                 for name in written:
                     for key in self._keys(name):
-                        of[key].add(number)
+                        if number not in (known := of.get(key, ())):
+                            of[key] = (*known, number)
 
     def plain(self, text: str) -> str:
         """Small letters, and one way of writing for signs that have several (臺 台)."""
@@ -120,7 +121,7 @@ class Places:
         return " ".join(kept.split()), found
 
     def _place(self, clue: str, plain: str, at: int, end: int, kept: str) -> Place:
-        areas, towns = self._areas_of.get(plain[at:end], set()), sorted(self._towns_of.get(plain[at:end], ()))
+        areas, towns = self._areas_of.get(plain[at:end], ()), sorted(self._towns_of.get(plain[at:end], ()))
         large = max([*self._people[list(areas)], *self._town_people[towns]]) >= _LARGE
         spoken_of = _BEFORE.search(kept) or _AFTER.match(clue, end) or self._place_at(clue, plain, end)
         return Place(clue[at:end], bool(large and spoken_of), frozenset(areas), tuple(towns))

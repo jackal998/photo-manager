@@ -12,6 +12,8 @@ import urllib.request
 import numpy as np
 from PIL import Image
 
+from scripts.library_trial.table import without_table
+
 _REVISION = "dedd1e35000301332db9d8d769b3c0f9d5af72ad"
 _SOURCE = f"https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/resolve/{_REVISION}/"
 _FILES = {
@@ -62,18 +64,22 @@ class Model:
 
     def __init__(self, folder: Path) -> None:
         self._folder = folder
-        self._text = self._vision = self._words = None
+        self._text = self._vision = self._words = self._table = None
+        self._rows = ""
 
-    def _session(self, name: str):
+    @staticmethod
+    def _session(model: str | bytes, small: bool = False):
         import onnxruntime  # pylint: disable=import-outside-toplevel
 
-        return onnxruntime.InferenceSession(
-            str(self._folder / name), providers=["CPUExecutionProvider"]
-        )
+        options = onnxruntime.SessionOptions()
+        if small:
+            # No second, rearranged copy of the numbers: 190 MB less, and 15 ms more for a sentence.
+            options.add_session_config_entry("session.disable_prepacking", "1")
+        return onnxruntime.InferenceSession(model, options, providers=["CPUExecutionProvider"])
 
     def pictures(self, images: list[Image.Image]) -> np.ndarray:
         if self._vision is None:
-            self._vision = self._session("vision_model_q4.onnx")
+            self._vision = self._session(str(self._folder / "vision_model_q4.onnx"))
         pixels = np.stack([
             np.asarray(image.convert("RGB").resize((SIDE, SIDE), Image.Resampling.BILINEAR), np.float32)
             for image in images
@@ -89,12 +95,17 @@ class Model:
             words.padding = words.truncation = None
             self._words = words.compile()
             full = (self._folder / "text_model.onnx").is_file()
-            self._text = self._session("text_model.onnx" if full else "text_model_quantized.onnx")
+            model, self._rows, self._table = without_table(
+                self._folder / ("text_model.onnx" if full else "text_model_quantized.onnx"))
+            self._text = self._session(model, small=True)
         # The model was trained on small letters, and on 64 places of which the rest is 0.
         ids = [i for i in self._words.encode(text.lower()).ids if i not in (0, 1, 2)][: _WORDS - 1] + [1]
         row = np.zeros((1, _WORDS), np.int64)
         row[0, : len(ids)] = ids
-        return _unit(self._text.run(["pooler_output"], {"input_ids": row})[0])[0]
+        # The model gets only the rows of its table that the sentence needs, and where they are among these.
+        needed, places = np.unique(row, return_inverse=True)
+        return _unit(self._text.run(["pooler_output"], {
+            "input_ids": places.reshape(row.shape).astype(np.int64), self._rows: self._table[needed]})[0])[0]
 
 
 def _unit(vectors: np.ndarray) -> np.ndarray:

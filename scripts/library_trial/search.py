@@ -95,14 +95,19 @@ class Library:
         self._with_letters = np.array([row for row, _ in texts], np.int64)
         self._signs_in = [_NO_SIGN.sub("", text) for _, text in texts]
         self._words_in = [f" {' '.join(_LATIN.findall(text))} " for _, text in texts]
-        self._whole, self._whole_of = _load(db, "part = 0", width, self._row_of)
+        whole, whole_of = _load(db, "part = 0", width, self._row_of)
         self._part, self._part_of = _load(db, "part > 0", width, self._row_of)
-        self.traces = len(self._whole) + len(self._part)
-        # One vector for each photo; the moments of a video are averaged.
-        self._mean = _unit(_by_photo(np.add, self._whole, self._whole_of, len(rows), 0.0))
+        self.traces = len(whole) + len(self._part)
+        # One vector for each photo; the moments of a video are averaged, and only they are kept one by one as well.
+        self._mean = _unit(_by_photo(np.add, whole, whole_of, len(rows), 0.0))
+        of_several = np.bincount(whole_of, minlength=len(rows))[whole_of] > 1
+        self._moments, self._moments_of = whole[of_several], whole_of[of_several]
+        del whole
         # What the picks are compared by: the whole and its parts, half and half.
-        parts = _unit(_by_photo(np.add, self._part, self._part_of, len(rows), 0.0))
-        self._look = _telling_apart(_unit(self._mean + parts))
+        look = self._mean
+        if len(self._part):
+            look = _unit(look + _unit(_by_photo(np.add, self._part, self._part_of, len(rows), 0.0)))
+        self._look = _telling_apart(look)
 
     def rank(self, clue: Clue, part_weight: float = PART_WEIGHT) -> list[int]:
         """All photos of the wanted time, best first."""
@@ -300,7 +305,10 @@ class Library:
         return _PICKED * said / (said + _HALF) * (alike - alike.mean()) / (alike.std() + 1e-6)
 
     def _fit(self, sentence: np.ndarray, part_weight: float) -> np.ndarray:
-        whole = _by_photo(np.maximum, self._whole @ sentence, self._whole_of, len(self.ids), -1.0)
+        whole = self._mean @ sentence
+        if len(self._moments):
+            best = _by_photo(np.maximum, self._moments @ sentence, self._moments_of, len(self.ids), -np.inf)
+            whole = np.where(np.isfinite(best), best, whole)
         if not part_weight or not len(self._part):
             return whole
         part = _by_photo(np.maximum, self._part @ sentence, self._part_of, len(self.ids), -1.0)
@@ -369,4 +377,4 @@ def _telling_apart(vectors: np.ndarray) -> np.ndarray:
         return vectors
     own = vectors - vectors.mean(axis=0)
     spread, along = np.linalg.eigh((own.T @ own / len(own)).astype(np.float64))
-    return _unit((own @ (along / np.sqrt(np.maximum(spread, 0) + spread.mean() + 1e-9))).astype(np.float32))
+    return _unit(own @ (along / np.sqrt(np.maximum(spread, 0) + spread.mean() + 1e-9)).astype(np.float32))

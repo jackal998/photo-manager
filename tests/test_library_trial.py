@@ -700,3 +700,31 @@ def test_an_original_is_read_upright(tmp_path):
     assert traces.original_at(str(tmp_path / "scan.tif"), 400).size == (400, 300)
     (tmp_path / "broken.jpg").write_bytes(b"no picture")
     assert traces.original_at(str(tmp_path / "broken.jpg"), 400) == "damaged"
+
+
+def test_the_table_of_a_model_is_left_in_the_file_and_the_rest_is_untouched(tmp_path):
+    from scripts.library_trial.table import _field, _fields, _number, without_table
+
+    rows = np.arange(400 * 3, dtype=np.float32).reshape(400, 3)
+    plain = [b"\x08" + _number(size) for size in (400, 3)]
+    table = b"".join([*plain, b"\x10\x01", _field(8, b"rows"), _field(9, rows.tobytes())])
+    other = _field(5, b"\x08\x02\x10\x01" + _field(8, b"weights") + _field(9, b"12345678"))
+    before, after, end = b"\x08\x08", _field(11, _field(1, b"input_ids")), _field(8, b"version")
+    (tmp_path / "model").write_bytes(before + _field(7, other + _field(5, table) + after) + end)
+
+    small, name, read = without_table(tmp_path / "model")
+
+    assert name == "rows" and np.array_equal(read, rows)
+    assert [number for number, *_ in _fields(small, 0, len(small))] == [1, 7, 8]
+    graph = next(small[start:stop] for number, _, start, stop in _fields(small, 0, len(small)) if number == 7)
+    assert graph.startswith(other + after) and small.startswith(before) and small.endswith(end)
+    added = graph[len(other + after):]
+    assert [number for number, *_ in _fields(added, 0, len(added))] == [11] and b"rows" in added
+
+
+def test_a_video_fits_by_its_best_moment_and_a_photo_by_itself():
+    library = _library_of(np.eye(4)[[0, 1, 2]])
+    library._moments = np.array([[0, 0, 1, 0], [0, 0, 0, 1]], np.float32)
+    library._moments_of = np.array([2, 2])
+    assert library._fit(np.eye(4, dtype=np.float32)[3], 0).tolist() == [0, 0, 1]
+    assert library._fit(np.eye(4, dtype=np.float32)[0], 0).tolist() == [1, 0, 0]
