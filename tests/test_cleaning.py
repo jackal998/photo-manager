@@ -282,7 +282,9 @@ def test_the_numbers_of_a_large_list_take_no_longer_than_finding_its_pairs(tmp_p
         return time.perf_counter() - started
 
     assert len(cleaning.overview(str(out))["pairs"]) == 10_000
-    assert min(seconds(cleaning.overview) for _ in range(2)) < 4 * min(seconds(cleaning.find) for _ in range(2))
+    # In turns and more than once: other work on the machine must not hit only one of them.
+    took = [(seconds(cleaning.overview), seconds(cleaning.find)) for _ in range(5)]
+    assert min(one for one, _ in took) < 4 * min(other for _, other in took), took
 
 
 def test_a_list_from_a_scan_that_asked_for_less_proof_needs_a_new_search(tmp_path, monkeypatch):
@@ -946,7 +948,8 @@ def test_every_file_is_in_one_number_after_an_error_with_a_drive_that_is_over(ma
 
 
 def test_a_list_that_stays_held_is_waited_for_once(make, monkeypatch, bin_folder):
-    monkeypatch.setattr(list_file, "WAIT_SECONDS", 1)
+    # Long enough to tell one wait from two on a busy machine, where the rest took a second.
+    monkeypatch.setattr(list_file, "WAIT_SECONDS", 3)
     monkeypatch.setattr(list_file, "_WAIT_AGAIN_SECONDS", 0, raising=False)
     shelf = make({"b.jpg": ("a.jpg", SAME_FILE), "c.jpg": ("a.jpg", SAME_FILE)})
     with closing(sqlite3.connect(shelf.list, isolation_level=None)) as other:
@@ -959,7 +962,7 @@ def test_a_list_that_stays_held_is_waited_for_once(make, monkeypatch, bin_folder
         started = time.monotonic()
         with pytest.raises(sqlite3.OperationalError, match="database is locked"):
             shelf.clear()
-        assert time.monotonic() - started < 1.9
+        assert time.monotonic() - started < 5.9
     assert shelf.on_disk() == {"a.jpg", "c.jpg"}
 
 

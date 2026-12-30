@@ -12,6 +12,7 @@ import logging
 import tempfile
 import threading
 from dataclasses import dataclass
+from hashlib import blake2b
 from pathlib import Path
 from typing import IO, Protocol
 
@@ -24,7 +25,15 @@ GREY_SIG_BYTES = GREY_SIDE * GREY_SIDE
 class GreySig(Protocol):
     """Anything that can produce a grey signature's 16,384 bytes."""
 
+    @property
+    def name(self) -> str: ...
+
     def bytes(self) -> bytes: ...
+
+
+def _name_of(data: bytes) -> str:
+    """The same for the same picture only, whatever file it was made from."""
+    return blake2b(data, digest_size=16).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -34,6 +43,10 @@ class GreyBytes:
     Picklable, so it can cross the process pool."""
 
     data: bytes
+
+    @property
+    def name(self) -> str:
+        return _name_of(self.data)
 
     def bytes(self) -> bytes:
         return self.data
@@ -46,6 +59,7 @@ class StoredGreySig:
 
     store: GreySigStore
     index: int
+    name: str
 
     def bytes(self) -> bytes:
         return self.store.get(self.index)
@@ -96,6 +110,10 @@ class GreySigStore:
                 raise
             self._count += 1
             return index
+
+    def add(self, data: bytes) -> StoredGreySig:
+        """:meth:`put`, and the reference to it."""
+        return StoredGreySig(self, self.put(data), _name_of(data))
 
     def get(self, index: int) -> bytes:
         """Return the signature stored at ``index``.

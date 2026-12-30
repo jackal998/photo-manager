@@ -25,7 +25,7 @@ from core.app_service.events import ScanProgressBus
 from core.app_service.known_files import Memory as KnownFiles, Saver, recall
 from core.app_service.thumbnail_handover import KeepThumbnail, hand_over_thumbnails
 from core.app_service.two_shots_pass import Memory, find_two_shots, open_questions
-from scanner.grey_store import GreyBytes, GreySigStore, StoredGreySig
+from scanner.grey_store import GreyBytes, GreySigStore
 from scanner.thumb_store import ThumbBytes, ThumbStore
 
 if TYPE_CHECKING:
@@ -500,7 +500,7 @@ def _spill_grey(outcome, store: GreySigStore) -> None:
     if not isinstance(grey, GreyBytes):
         return
     try:
-        outcome.grey128 = StoredGreySig(store, store.put(grey.bytes()))
+        outcome.grey128 = store.add(grey.bytes())
     except (OSError, ValueError, RuntimeError):
         outcome.grey128 = None
 
@@ -1498,6 +1498,7 @@ def decide_and_write(
     from core.app_service.similarity_pass import apply_similarity_to_rows
     from core.app_service.same_pixels_pass import name_same_pixels
     from core.app_service.small_copy_pass import name_reduced_copies
+    from scanner.camera_moved import REMEMBERED, SCENE_RECIPE, Answers
     from scanner.dedup import classify
     from scanner.manifest import write_manifest
     from scanner.movie_notes import MOVIE_NOTES_RECIPE
@@ -1523,6 +1524,7 @@ def decide_and_write(
     bus.log("Classifying…")
     classify_tracker = _StageTracker(STAGE_CLASSIFY)
     _emit_stage(bus, classify_tracker, 0, 0, force=True)
+    fits = Answers({} if known_files is None or config.read_every_file else known_files.scenes(SCENE_RECIPE))
     if read_photos:
         notes = {} if known_files is None or config.read_every_file else known_files.movie_notes(MOVIE_NOTES_RECIPE)
         if count := add_all_notes(hash_results, cancel_token, notes):
@@ -1540,7 +1542,10 @@ def decide_and_write(
         screenshot_demotion=config.auto_select_rules.b7,
         cancelled=cancel_token,
         progress=lambda done, total: _emit_stage(bus, classify_tracker, done, total),
+        answers=fits,
     )
+    if known_files is not None:
+        known_files.keep_scenes(fits.asked, SCENE_RECIPE, REMEMBERED)
     _emit_stage(bus, classify_tracker, 1, 1, force=True)
     _report_grey_failures(
         bus, grey_store.failures - grey_put_failures, "could not be read"

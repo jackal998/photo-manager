@@ -60,7 +60,7 @@ from infrastructure.list_settings import read_grouping  # noqa: E402
 from scanner.dedup import GROUPING_STRATEGY_VERSION, HashResult  # noqa: E402
 from scanner.fact_codec import FactCodec  # noqa: E402
 from scanner.facts import Fingerprint  # noqa: E402
-from scanner.grey_store import GreySigStore, StoredGreySig  # noqa: E402
+from scanner.grey_store import GreySigStore  # noqa: E402
 from scanner.hasher import HASH_RECIPE_VERSION  # noqa: E402
 from scanner.media_extract import MediaExtract  # noqa: E402
 from scanner.thumb_store import ThumbStore  # noqa: E402
@@ -161,7 +161,7 @@ def read_facts(
             result = _real(json.loads(row["facts"]))
             result.rgb32 = row["rgb32"]
             if row["grey128"] is not None:
-                result.grey128 = StoredGreySig(greys, greys.put(row["grey128"]))
+                result.grey128 = greys.add(row["grey128"])
             results.append(result)
             extract = _real(json.loads(row["extract"]))
             if extract is not None:
