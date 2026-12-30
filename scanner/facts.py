@@ -50,9 +50,11 @@ EXIF_DATES = frozenset({36867, 36868})
 EXIF_PLACE = frozenset({2, 4, 29})
 # Tools round the coordinates; this is about 50 metres.
 _PLACE_TOLERANCE = 0.0005
+# In a video: when the file was written, and when a phone recorded what is in it.
+WRITTEN_AT, RECORDED = "written at", "recorded"
 # One tool writes local time, the next one UTC: zones are quarters of an hour apart.
-_MEASURED = frozenset({"date", "lat", "lon"})  # all others must be equal
-_PLACES = _MEASURED | {"text"}
+_MEASURED = frozenset({"date", WRITTEN_AT, "lat", "lon"})  # all others must be equal
+_PLACES = _MEASURED | {"text", RECORDED}
 _ZONE, _ZONE_MAX, _ROUNDING = 900, 14 * 3600, 2
 _DATE = re.compile(r"(\d{4})[-:/.](\d\d)[-:/.](\d\d)[T ](\d\d):(\d\d)(?::(\d\d))?")
 _NOTHING = re.compile(r"[\s\0:0/.TZ+-]*")
@@ -83,18 +85,47 @@ _EPOCH = datetime(1970, 1, 1)
 
 def held_by(kept: Iterable[Fact], going: Iterable[Fact]) -> bool:
     """True when every fact of the file that goes is in the one that is kept."""
-    kept = frozenset(kept)
-    missing = frozenset(going) - kept
+    kept, going = frozenset(kept), frozenset(going)
+    missing = {fact for fact in going - kept if fact[0] != RECORDED}
+    if _name_one_recording(kept, going):
+        missing = {fact for fact in missing if fact[0] != WRITTEN_AT}
     if any(kind not in _MEASURED for kind, _ in missing):
         return False
     return all(any(_close(fact, other) for other in kept) for fact in missing)
 
 
+def recorded_at(text: str) -> Iterator[Fact]:
+    """When a phone recorded a video: the second, and how far the clock was from UTC. Nothing
+    for a time without a zone, or of a clock that was never set."""
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return
+    if moment.tzinfo is not None and moment.timestamp() > 0:
+        yield RECORDED, f"{int(moment.timestamp())} {int(moment.utcoffset().total_seconds())}"
+
+
+def _name_one_recording(kept: frozenset[Fact], going: frozenset[Fact]) -> bool:
+    """True when the kept video says that it was recorded in the same second, and names the zone
+    if the other one does (UTC is none: a program may have put it there). Then it says nothing
+    about the recording when one of the two files was written later. Any other date of the file
+    that goes must be in the kept one as it is: by a zone apart it can be what names the zone."""
+    times = [value.split() for kind, value in going if kind == RECORDED]
+    there = {tuple(value.split()) for kind, value in kept if kind == RECORDED}
+    in_utc = {("date", float(moment)) for moment, _ in times}
+    if any(fact[0] == "date" for fact in going - kept - in_utc):
+        return False
+    return bool(times) and all(
+        any(moment == other and zone in ("0", its_zone) for other, its_zone in there) for moment, zone in times
+    )
+
+
 def _close(one: Fact, other: Fact) -> bool:
-    if one[0] != other[0]:
+    kind, its_kind = ("date" if fact[0] == WRITTEN_AT else fact[0] for fact in (one, other))
+    if kind != its_kind:
         return False
     gap = abs(float(one[1]) - float(other[1]))
-    if one[0] == "date":
+    if kind == "date":
         return gap <= _ZONE_MAX + _ROUNDING and min(gap % _ZONE, -gap % _ZONE) <= _ROUNDING
     return gap <= _PLACE_TOLERANCE
 
