@@ -1,0 +1,1 @@
+Grouping a library in which nothing changed is faster: the app no longer compares the same pictures again at each scan
