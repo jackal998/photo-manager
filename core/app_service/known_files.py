@@ -28,8 +28,8 @@ from scanner.thumb_store import Thumb, ThumbStore
 from scanner.walker import FileRecord
 
 _LOOKERS = 8
-# Files that one of them looks at in one go. One at a time, handing them out takes longer
-# than looking on a quick disk.
+# Files that one of them looks at in one go, at most. One at a time, handing them out takes
+# longer than looking on a quick disk; with few files, all of them have to have some.
 _AT_ONCE = 50
 # One write to the memory. What a scan read until it was stopped is there for the next one.
 _SAVE_EVERY = 500
@@ -136,7 +136,8 @@ def _stamps(paths: list[str], cancelled: Callable[[], bool]) -> Iterator[tuple[s
         except (OSError, ValueError):
             return path, None
 
-    parts = [paths[at:at + _AT_ONCE] for at in range(0, len(paths), _AT_ONCE)]
+    size = max(1, min(_AT_ONCE, len(paths) // (4 * _LOOKERS)))
+    parts = [paths[at:at + size] for at in range(0, len(paths), size)]
     with ThreadPoolExecutor(_LOOKERS) as pool:
         for seen in pool.map(lambda part: [look(path) for path in part], parts):
             yield from seen
