@@ -1501,10 +1501,11 @@ def decide_and_write(
     from scanner.dedup import classify
     from scanner.manifest import write_manifest
     from scanner.movie_notes import MOVIE_NOTES_RECIPE
+    from scanner.same_pixels import SAME_PIXELS_RECIPE
     from scanner.scoring import apply_scoring_to_rows
     from scanner.similarity import SIMILARITY_RECIPE
     from scanner.small_copy import SMALL_COPY_RECIPE
-    from infrastructure.read_files import SMALL_COPIES
+    from infrastructure.read_files import SAME_PIXELS, SMALL_COPIES
 
     grey_put_failures = grey_store.failures
 
@@ -1580,9 +1581,13 @@ def decide_and_write(
             rule_trace,
         )
         confirm_below = config.auto_select_confirm_below
-        answers = None
-        if known_files is not None:
-            answers = {} if config.read_every_file else known_files.numbers(SMALL_COPY_RECIPE, SMALL_COPIES)
+
+        def earlier_answers(recipe: int, table: str) -> dict[tuple[str, str], int] | None:
+            if known_files is None:
+                return None
+            return {} if config.read_every_file else known_files.numbers(recipe, table)
+
+        answers = earlier_answers(SMALL_COPY_RECIPE, SMALL_COPIES)
         looked_at, confirmed = name_reduced_copies(
             rows,
             cancel_token,
@@ -1600,12 +1605,16 @@ def decide_and_write(
         doubted = _doubt(rows, config)
         if doubted:
             bus.log(_UNPROVEN.format(len(doubted)))
+        answers = earlier_answers(SAME_PIXELS_RECIPE, SAME_PIXELS)
         looked_at, again, sure = name_same_pixels(
             rows,
             confirm_below=confirm_below,
             cancelled=cancel_token,
             starting=lambda count: bus.log(f"Comparing {count:,} photos with the kept file pixel by pixel…"),
+            known=answers,
         ) if read_photos else (0, set(), set())
+        if answers and read_photos:
+            known_files.keep_numbers(answers, SAME_PIXELS_RECIPE, SAME_PIXELS)
         if looked_at:
             bus.log(f"  {len(again):,} of {looked_at:,} show the very same picture; they stay for you to decide.")
         if cancel_token():

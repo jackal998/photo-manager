@@ -9,6 +9,7 @@ from PIL import Image, ImageCms
 
 from qa.web._small_copy import receipt
 from scanner.same_pixels import show_the_same
+from scanner.small_copy import NotCompared
 
 
 def _again(path: Path, exif: Image.Exif | None = None, **save) -> Path:
@@ -105,7 +106,8 @@ def test_a_clip_behind_a_picture_without_a_certain_end(photo, tmp_path):
     copy = _again(tmp_path / "c.jpg")
     assert copy.read_bytes().endswith(b"\xff\xd9")
     copy.write_bytes(copy.read_bytes()[:-2] + b"\xff\xe1\0\0\xff\xd9" + b"\0\0\0\x18ftypmp42")
-    assert not show_the_same(photo, copy)
+    with pytest.raises(NotCompared):
+        show_the_same(photo, copy)
 
 
 def test_a_title_is_no_loss(photo, tmp_path):
@@ -121,5 +123,6 @@ def test_files_that_cannot_be_compared(photo, tmp_path):
     half = photo.read_bytes()[: photo.stat().st_size // 2]
     for name in ("a.jpg", "b.jpg"):
         (tmp_path / name).write_bytes(half)
-    assert not show_the_same(photo, tmp_path / "a.jpg")
-    assert not show_the_same(tmp_path / "a.jpg", tmp_path / "b.jpg")
+    for kept in (photo, tmp_path / "a.jpg"):
+        with pytest.raises(NotCompared):  # nobody can tell it from a drive that failed for a moment
+            show_the_same(kept, tmp_path / "b.jpg")

@@ -23,6 +23,7 @@ from infrastructure.app_data import app_data_root
 # What two pictures are to one another, each named by its SHA-256.
 SIMILARITY = "similarity"  # how alike they look: 0 to 99
 SMALL_COPIES = "small_copies"  # 1: the other is a smaller copy of the first
+SAME_PIXELS = "same_pixels"  # 1: the first shows exactly what the other shows
 
 _CREATE = (
     "CREATE TABLE IF NOT EXISTS about (recipe TEXT NOT NULL)",
@@ -47,7 +48,7 @@ _CREATE = (
         day    INTEGER NOT NULL,
         proof  BLOB    NOT NULL,
         PRIMARY KEY (ref, other)
-    ) WITHOUT ROWID""" for table in (SIMILARITY, SMALL_COPIES)),
+    ) WITHOUT ROWID""" for table in (SIMILARITY, SMALL_COPIES, SAME_PIXELS)),
     # All that stands in the notes of a video (scanner/movie_notes.py), by its SHA-256.
     """CREATE TABLE IF NOT EXISTS movie_notes (
         video  TEXT    PRIMARY KEY,

@@ -11,10 +11,11 @@ from pathlib import Path
 
 import pytest
 
-from infrastructure.read_files import SIMILARITY, SMALL_COPIES, ReadFile, ReadFiles
+from infrastructure.read_files import SAME_PIXELS, SIMILARITY, SMALL_COPIES, ReadFile, ReadFiles
 from scanner import read_recipe
 from scanner.hasher import HASH_RECIPE_VERSION
 from scanner.movie_notes import MOVIE_NOTES_RECIPE
+from scanner.same_pixels import SAME_PIXELS_RECIPE
 from scanner.similarity import SIMILARITY_RECIPE
 from scanner.small_copy import SMALL_COPY_RECIPE
 
@@ -30,6 +31,7 @@ READ_BY = ("8", "c7d7516e30e53072")
 COMPARED_BY = (1, "197d4bc6ae93c0d3")
 MOVIE_NOTES_BY = (1, "aef65baf83a91491")
 SMALL_COPY_BY = (1, "162e76a34f27efbd")
+SAME_PIXELS_BY = (1, "00446ddddd19f19d")
 
 
 def _code(names: tuple[str, ...]) -> str:
@@ -47,7 +49,9 @@ def _code(names: tuple[str, ...]) -> str:
     ("SIMILARITY_RECIPE (scanner/similarity.py)", (SIMILARITY_RECIPE, _code(COMPARES)), COMPARED_BY),
     ("MOVIE_NOTES_RECIPE (scanner/movie_notes.py)", (MOVIE_NOTES_RECIPE, _code(("movie_notes",))), MOVIE_NOTES_BY),
     ("SMALL_COPY_RECIPE (scanner/small_copy.py)", (SMALL_COPY_RECIPE, _code(("small_copy",))), SMALL_COPY_BY),
-], ids=["reading", "comparing", "notes of videos", "smaller copies"])
+    ("SAME_PIXELS_RECIPE (scanner/same_pixels.py)", (SAME_PIXELS_RECIPE, _code(("picture_digest", "same_pixels"))),
+     SAME_PIXELS_BY),
+], ids=["reading", "comparing", "notes of videos", "smaller copies", "same pixels"])
 def test_code_that_changes_an_answer_comes_with_a_new_recipe(constant, now, pinned):
     assert now == pinned, (
         f"This code has changed. If any file can give another answer now, count up {constant}: the next scan "
@@ -55,7 +59,7 @@ def test_code_that_changes_an_answer_comes_with_a_new_recipe(constant, now, pinn
     )
 
 
-@pytest.mark.parametrize("table", [SIMILARITY, SMALL_COPIES])
+@pytest.mark.parametrize("table", [SIMILARITY, SMALL_COPIES, SAME_PIXELS])
 def test_numbers_of_another_way_to_compare_are_not_used(tmp_path, monkeypatch, table):
     monkeypatch.setenv("PHOTO_MANAGER_DATA_DIR", str(tmp_path))
     memory = ReadFiles(read_recipe.read_recipe())
