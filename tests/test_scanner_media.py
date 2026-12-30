@@ -163,12 +163,10 @@ class TestGetFileType:
         assert kind == "png"
         assert mismatch is False
 
-    def test_nonexistent_path_returns_declared(self, tmp_path):
-        # OSError path: read fails, magic returns None, declared type wins
-        path = tmp_path / "ghost.heic"
-        kind, mismatch = get_file_type(path)
-        assert kind == "heic"
-        assert mismatch is False
+    def test_a_file_that_cannot_be_opened_has_no_answer(self, tmp_path):
+        """What the ending says is no answer to keep; the walk goes on with it for one scan."""
+        with pytest.raises(OSError):
+            get_file_type(tmp_path / "ghost.heic")
 
     def test_heic_brand_variants(self, tmp_path):
         for brand in (b"heic", b"heix", b"mif1", b"msf1", b"heim", b"heis", b"hevc"):

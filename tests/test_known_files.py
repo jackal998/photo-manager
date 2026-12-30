@@ -28,7 +28,7 @@ from infrastructure import read_files
 from infrastructure.image_service import ImageService
 from infrastructure.read_files import ReadFiles
 from qa.web._small_copy import write_small_copy
-from scanner import hasher
+from scanner import hasher, media
 from scanner.exif import ExiftoolProcess
 from scanner.file_stamp import FileStamp, stamp_of
 from scanner.thumb_store import ThumbStore
@@ -73,6 +73,20 @@ def read(monkeypatch) -> list[str]:
     return names
 
 
+@pytest.fixture
+def typed(monkeypatch) -> list[str]:
+    """The names of the files that were opened to learn their type."""
+    names: list[str] = []
+    real = media._magic_type
+
+    def noted(path):
+        names.append(path.name)
+        return real(path)
+
+    monkeypatch.setattr(media, "_magic_type", noted)
+    return names
+
+
 def _photo(path: Path, seed: int, *, second: int | None = 0, quality: int = 92, **options) -> Path:
     cells = Image.frombytes("RGB", (12, 9), random.Random(seed).randbytes(12 * 9 * 3))
     exif = Image.Exif()
@@ -95,6 +109,8 @@ def library(tmp_path) -> Path:
     shutil.copy(folder / "one.jpg", folder / "one copy.jpg")
     _photo(folder / "one small.jpg", 1, second=None, quality=60)
     _photo(folder / "two.png", 2)
+    _photo(folder / "a jpeg.jpg", 4).rename(folder / "a jpeg.heic")
+    _photo(folder / "a jpeg again.jpg", 4, quality=70)
     _photo(folder / "alone.jpg", 3, second=30)
     return folder
 
@@ -137,6 +153,34 @@ def test_a_second_scan_reads_nothing_and_writes_the_same_list(library, read):
     assert set(read) <= {"corrupted_truncated.jpg", "corrupted_garbage.jpg", "corrupted_empty.jpg"}
     assert len(everything) > 20
     assert any("have not changed since they were last read" in line for line in log)
+
+
+def test_an_unchanged_file_is_not_opened_for_its_type(library, typed):
+    first, _ = _scan(library)
+    assert {"a jpeg.heic", "two.png"} <= set(typed)
+    typed.clear()
+    _photo(library / "new.jpg", 5).rename(library / "new.heic")
+
+    second, _ = _scan(library)
+
+    assert typed == ["new.heic"]
+    assert second == _scan(library, memory=False)[0] != first
+
+
+def test_a_type_that_could_not_be_seen_for_a_moment_is_looked_up_again(library, monkeypatch):
+    """Kept as what the ending says, a JPEG named ``.heic`` would stay a HEIC for good."""
+    real, away = media._magic_type, []
+
+    def busy(path):
+        away.append(path.name)
+        raise PermissionError(errno.EACCES, "in use")
+
+    monkeypatch.setattr(media, "_magic_type", busy)
+    _scan(library)
+    assert "a jpeg.heic" in away
+    monkeypatch.setattr(media, "_magic_type", real)
+
+    assert _scan(library)[0] == _scan(library, memory=False)[0]
 
 
 def test_a_photo_is_not_read_for_the_number_of_its_clip(tmp_path, read, monkeypatch):
