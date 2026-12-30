@@ -10,6 +10,7 @@ Each test guards a specific failure mode:
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
+import pytest
 
 from app.web.main import create_app
 
@@ -114,19 +115,16 @@ def test_zh_tw_all_web_keys_present() -> None:
 
 
 def test_strings_are_web_namespace_only() -> None:
-    """The route serves ONLY web.* keys — not the ~300 Qt-only desktop strings.
+    """The route serves ONLY web.* keys — not those that the server reads itself.
 
     Real failure mode: a regression drops the web.* filter and the route ships
-    the full catalog, leaking internal desktop copy (menu mnemonics, tooltip
-    HTML) over HTTP and bloating every locale-switch response ~22x. It surfaces
-    as a Qt-only key (e.g. menu.file.scan_sources) appearing in the payload."""
+    the full catalog, texts for the server included."""
     client = _client()
     strings = client.get("/api/i18n/en").json()["strings"]
     assert strings, "web catalog is empty"
     non_web = [k for k in strings if not k.startswith("web.")]
     assert not non_web, f"non-web keys leaked into the i18n payload: {non_web[:5]}"
-    # Spot-check a known Qt-only key is absent from the web payload.
-    assert "menu.file.scan_sources" not in strings
+    assert "manifest_summary.keep" not in strings
 
 
 # ---------------------------------------------------------------------------
@@ -187,25 +185,31 @@ def test_patch_settings_accepts_ui_locale(tmp_path) -> None:
     assert resp.status_code != 400, f"ui.locale was rejected by the allowlist: {resp.json()}"
 
 
-def test_decide_view_falls_back_to_the_same_english() -> None:
-    """The texts in the code of "Decide one by one" equal web.decide in en.yml.
-
-    Real failure mode: a text is corrected in one place only, and the view says
-    something else for as long as (or whenever) the catalog is not loaded."""
+def _english_in_code(area: str) -> dict[str, str]:
     import json
-    import re
     from pathlib import Path
+    import re
 
-    source = Path(__file__).parents[1] / "frontend/src/lib/decide/english.ts"
+    source = Path(__file__).parents[1] / f"frontend/src/lib/{area}/english.ts"
     pairs = re.findall(
-        r'^\s*("web\.decide\.[^"]+"):\s*("(?:[^"\\]|\\.)*"),$',
+        r'^\s*("web\.[^"]+"):\s*("(?:[^"\\]|\\.)*"),$',
         source.read_text(encoding="utf-8"),
         re.MULTILINE,
     )
-    in_code = {json.loads(key): json.loads(value) for key, value in pairs}
+    return {json.loads(key): json.loads(value) for key, value in pairs}
+
+
+@pytest.mark.parametrize("area", ["decide", "simple"])
+def test_the_code_falls_back_to_the_same_english(area: str) -> None:
+    """The texts in the code of "Decide one by one" and of the simple way equal those in
+    en.yml, and the few of the list that they say too equal theirs.
+
+    Real failure mode: a text is corrected in one place only, and the view says
+    something else for as long as (or whenever) the catalog is not loaded."""
+    in_code = _english_in_code(area)
     in_catalog = {
         key: value
         for key, value in _client().get("/api/i18n/en").json()["strings"].items()
-        if key.startswith("web.decide.")
+        if key.startswith(f"web.{area}.") or key in in_code
     }
     assert in_code == in_catalog

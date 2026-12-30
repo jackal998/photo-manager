@@ -30,9 +30,9 @@ def test_phase4_target_derives_from_source_count() -> None:
 
 
 def test_phase4_target_matches_todays_real_registry() -> None:
-    """Sanity pin: today's real ALL_SCENARIOS count is 84, and the target
-    tracks it exactly (no slack) since all 84 are already non-todo
-    (81 done + 3 skip). Bumped 71 -> 72 by #893/#894, which added
+    """Sanity pin: today's real ALL_SCENARIOS count is 86, and the target
+    tracks it exactly (no slack) since all 86 are already non-todo
+    (83 done + 3 skip). Bumped 71 -> 72 by #893/#894, which added
     s73_action_seed_and_page_scroll; 72 -> 73 by #878, which added
     s74_daylight_theme; 73 -> 74 by #878's layout slice G, which added
     s75_keep_best_button; 74 -> 75 by #878's layout slice TB, which added
@@ -45,14 +45,20 @@ def test_phase4_target_matches_todays_real_registry() -> None:
     81 -> 82 by the group decisions, which added s83_decide_groups;
     82 -> 83 by "Decide one by one", which added s84_decide_one_by_one;
     83 -> 84 by the clips that go with their photo, which added s85_clip_follows_photo;
-    84 -> 85 by GROUPING 24, which added s86_same_video.
+    84 -> 85 by the similar photos, which added s86_similar_photos;
+    85 -> 86 by the ways of grouping, which added s87_ways_of_grouping;
+    86 -> 87 by "Decide many at once", which added s88_decide_many;
+    87 -> 88 by the two shots told by what moved, which added s90_two_shots;
+    88 -> 89 by the simple way, which added s91_simple_cleaning;
+    89 -> 90 by the files that are not read again, which added s92_unchanged_files;
+    90 -> 91 by GROUPING 26, which added s93_same_video.
 
     Not a tautology — this would fail if the formula stopped deriving from
     the live registry count.
     """
     all_scenarios = parity._load_all_scenarios()
-    assert len(all_scenarios) == 85
-    assert parity._phase4_target(len(all_scenarios)) == 85
+    assert len(all_scenarios) == 91
+    assert parity._phase4_target(len(all_scenarios)) == 91
 
 
 def test_new_todo_scenario_fails_phase4_gate(monkeypatch) -> None:

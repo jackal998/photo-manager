@@ -19,6 +19,7 @@ Web-observable assertions:
   2. The execute dialog is still open (execute-dialog is visible) and
      the preview pane (execute-preview-pane) is mounted in the DOM.
   3. Manifest decisions are unchanged after Close (non-destructive).
+  4. Opened again, the dialog has no selected row and no preview image (#966).
 
 Qt divergences:
   - Qt locates the QSplitter by desktop class_name='QSplitter' — no DOM
@@ -42,6 +43,8 @@ import urllib.request
 import urllib.parse
 from pathlib import Path
 
+from playwright.sync_api import expect
+
 from qa.web._pw import PWContext
 from qa.web._invariants import (
     run_scan,
@@ -51,6 +54,7 @@ from qa.web._invariants import (
 )
 from qa.web.testid_constants import (
     CTX_SET_ACTION_DELETE,
+    EXECUTE_BTN_EXECUTE_SELECTED,
     EXECUTE_DIALOG,
     EXECUTE_PREVIEW_PANE,
     EXECUTE_PREVIEW_IMAGE,
@@ -161,6 +165,12 @@ def run(*, base_url: str) -> None:
                     f"user_decision is now {f.get('user_decision')!r} "
                     f"(expected 'delete')"
                 )
+
+            # The row from before is not selected any more (#966).
+            open_execute_dialog(page)
+            expect(exec_row).to_have_attribute("aria-selected", "false")
+            expect(preview_img).to_have_count(0)
+            expect(page.get_by_test_id(EXECUTE_BTN_EXECUTE_SELECTED)).to_be_disabled()
     finally:
         try:
             os.unlink(db_path)

@@ -14,6 +14,7 @@ from typing import Any
 
 from core.app_service.gc_pause import no_garbage_collection
 from core.app_service.lock_gate import apply_gated_writes, verdict_from_named
+from core.models import PhotoGroup
 from infrastructure.manifest_repository import DecisionWrite, ManifestRepository
 from infrastructure.settings import load_settings
 from app.viewmodels.main_vm import MainVM
@@ -39,9 +40,11 @@ def _require_manifest(manifest_path: str) -> None:
         raise FileNotFoundError(f"Manifest not found: {manifest_path!r}")
 
 
-def _load_groups(manifest_path: str, settings: Any) -> list[Any]:
+def _load_groups(
+    manifest_path: str, settings: Any, grouping: str | None = None
+) -> list[PhotoGroup]:
     vm = MainVM(default_sort=settings.get("sorting.defaults", []))
-    vm.load_from_repo(ManifestRepository(), manifest_path)
+    vm.load_from_repo(ManifestRepository(), manifest_path, grouping)
     return vm.groups
 
 
@@ -75,8 +78,9 @@ def load_review(
         {
             "manifest_path": str,
             "groups": [...],
+            "grouping": the way of grouping, see infrastructure/list_settings.py,
             "total_groups": int,
-            "total_files": int,
+            "total_files": int, both of the groups in the list
             "roots": [sorted distinct folder_path strings],
             "confirm_below": "high" | "medium" (PR-3 threshold),
         }
@@ -88,9 +92,11 @@ def load_review(
     if settings is None:
         settings = load_settings()
 
-    groups = serialize_groups(_load_groups(manifest_path, settings))
-
-    total_files = sum(g["member_count"] for g in groups)
+    # Read once, so that the answer names the way it is grouped in.
+    grouping = ManifestRepository().grouping(manifest_path)
+    loaded = _load_groups(manifest_path, settings, grouping)
+    groups = serialize_groups(loaded)
+    listed = [group for group in loaded if group.is_listed]
 
     # Collect distinct folder_path values from ALL items for allowed_roots.
     roots: list[str] = sorted(
@@ -105,13 +111,56 @@ def load_review(
     return {
         "manifest_path": manifest_path,
         "groups": groups,
-        "total_groups": len(groups),
-        "total_files": total_files,
+        "grouping": grouping,
+        "total_groups": len(listed),
+        "total_files": sum(len(group.items) for group in listed),
         "roots": roots,
         "confirm_below": resolve_confirm_below(
             settings.get("scan.auto_select.confirm_below")
         ),
     }
+
+
+@no_garbage_collection()
+def grouped_in(manifest_path: str, way: str) -> dict[str, Any]:
+    """What another way of grouping changes in the list, without going over to it.
+
+    Returns:
+        {
+            "grouping": the way asked for,
+            "groups": the groups that are not the same in every way of grouping, as
+                load_review gives them and numbered as in the whole list,
+            "replaced": the files of all such groups, also of those that this way does
+                not show; the window drops every group that holds one of them,
+            "total_groups": int,
+            "total_files": int,
+        }
+
+    Raises:
+        FileNotFoundError: If manifest_path does not exist on disk.
+        ValueError: If no way has this name.
+    """
+    _require_manifest(manifest_path)
+    new = ManifestRepository().regrouped(manifest_path, way)
+    vm = MainVM(default_sort=load_settings().get("sorting.defaults", []))
+    vm.load_records(new.records)
+    return {
+        "grouping": way,
+        "groups": serialize_groups(vm.groups),
+        "replaced": new.replaced,
+        "total_groups": new.total_groups,
+        "total_files": new.total_files,
+    }
+
+
+def group_by(manifest_path: str, way: str) -> dict[str, Any]:
+    """Group the list in another way from now on. No mark, lock or answer changes.
+
+    Returns what grouped_in does; raises FileNotFoundError and ValueError as it does.
+    """
+    _require_manifest(manifest_path)
+    ManifestRepository().set_grouping(manifest_path, way)
+    return grouped_in(manifest_path, way)
 
 
 def set_decisions(
@@ -191,7 +240,7 @@ def set_decisions(
         written = len(apply_gated_writes(tx, writes, verdict, named=named))
         if handled is not None:
             paths, value = handled
-            tx.set_group_handled(tx.groups_of(paths), value)
+            tx.set_files_handled(paths, value)
         return written
 
 

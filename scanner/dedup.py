@@ -44,25 +44,21 @@ Format priority (lossy only): heic > jpeg > png > others
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import lru_cache, partial
 from itertools import chain
 from pathlib import Path
 from typing import Callable, Iterable, Iterator, Optional
 
-try:
-    import imagehash
-    _IMAGEHASH_AVAILABLE = True
-except ImportError:
-    _IMAGEHASH_AVAILABLE = False
-
 from scanner.facts import Fingerprint
 from scanner.camera_moved import Scene, same_scene, surely_same_scene
 from scanner.grey_store import GREY_SIDE, GREY_SIG_BYTES, GreySig
-from scanner.hash_search import _near_dup_neighbors, far_pairs
+from scanner.hash_search import far_pairs, near_pairs
 from scanner.thumb_store import Thumb
 from scanner.media import RAW_EXTENSIONS, is_video
+from scanner.one_scene import Link, links_that_hold, only_a_frame
 from scanner.other_shot import is_other_shot
 from scanner.walker import FileRecord
 
@@ -289,6 +285,9 @@ class ManifestRow:
     # and groups whose Ref has none. Persisted
     # (``similarity`` column).
     similarity: int | None = None
+    # The same number against the Ref of the row's look-alike group, only where that
+    # is another file than the Ref of the whole group. Persisted.
+    look_alike_similarity: int | None = None
     # GROUPING 20: set only on the rows of a group that a burst or a moved camera
     # (GROUPING 21, 22) joined. Rows
     # with the same value are the ones the pictures alone would have grouped (a
@@ -302,6 +301,10 @@ class ManifestRow:
     # its original. Turned into REVIEW_DUPLICATE after auto-select
     # (``core.services.auto_select.call_other_shots_similar``). NOT written to the DB.
     other_shot: bool = False
+    # The file that stays of which this one was found to be a smaller copy, or to show
+    # every pixel (``core.services.auto_select.copies_of_kept``). NOT written here, but
+    # in the ``copies`` table.
+    copy_of: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -323,8 +326,8 @@ def _dhash_vote(a: HashResult, b: HashResult, dhash_threshold: int) -> str:
                          near-duplicate (group it, high confidence).
       * ``"disagree"`` — both dHashes present but beyond the threshold →
                          the pHash match is a false positive; do NOT group.
-      * ``"unknown"``  — dHash unavailable on either side (no imagehash /
-                         decode failure) → fall back to pHash-only and group
+      * ``"unknown"``  — dHash unavailable on either side (the picture
+                         could not be hashed) → fall back to pHash-only and group
                          with low confidence (preserves the #517 fallback).
 
     pHash (DCT/frequency) and dHash (gradient/brightness) capture different
@@ -334,13 +337,18 @@ def _dhash_vote(a: HashResult, b: HashResult, dhash_threshold: int) -> str:
     Requiring agreement (#524) is therefore a high-precision grouping gate
     that doesn't cost real near-duplicates.
     """
-    if not a.dhash or not b.dhash or not _IMAGEHASH_AVAILABLE:
+    one, other = _hash_bits(a.dhash), _hash_bits(b.dhash)
+    if one is None or other is None:
         return "unknown"
+    return "agree" if (one ^ other).bit_count() <= dhash_threshold else "disagree"
+
+
+def _hash_bits(text: Optional[str]) -> Optional[int]:
+    """The 64 bits of a hash, read once for all its comparisons. None when it cannot be used."""
     try:
-        distance = imagehash.hex_to_hash(a.dhash) - imagehash.hex_to_hash(b.dhash)
-    except (ValueError, TypeError):
-        return "unknown"
-    return "agree" if distance <= dhash_threshold else "disagree"
+        return int(text, 16) if text and len(text) == 16 else None
+    except ValueError:
+        return None
 
 
 def _screenshot_pair(a: HashResult, b: HashResult) -> bool:
@@ -396,11 +404,11 @@ def classify(
     yes, that step ends and the caller must throw the rows away. ``progress`` hears how
     many of its pictures that step has dealt with.
 
-    ``group_bursts`` (GROUPING 20) is the user's burst grouping mode: on, a run of
-    shots from one camera with gaps of at most ``BURST_MAX_GAP_S`` is one group;
-    off, content alone groups.
+    ``group_bursts`` (GROUPING 20): a run of shots from one camera with gaps of at most
+    ``BURST_MAX_GAP_S`` is one group. A scan always does this and keeps the groups
+    inside it (``content_group_id``); off is for a comparison without bursts.
 
-    ``same_videos`` (GROUPING 24) are the pairs of paths that show one recording
+    ``same_videos`` (GROUPING 26) are the pairs of paths that show one recording
     (``core.app_service.video_pass``).
 
     Args:
@@ -421,8 +429,8 @@ def classify(
             gate. A pHash near-dup candidate is only grouped when its dHash
             ALSO agrees within this distance (``match_confidence="high"``);
             if both dHashes are present but disagree, the pair is a pHash false
-            positive and is NOT grouped. When dHash is unavailable (no
-            imagehash / decode failure) the pair is a low-confidence hint:
+            positive and is NOT grouped. When dHash is unavailable (the
+            picture could not be hashed) the pair is a low-confidence hint:
             it never groups (GROUPING "10"), and both files name it in their
             reason.
         min_phash_dimension: dimension gate. An image whose smaller side is
@@ -466,12 +474,15 @@ def classify(
     # union-find edges (#538 — a true transitive closure, decoupled from
     # classification so a genuine near-dup is never orphaned; #824 — plus the
     # complementary edges for exact buckets that get no dedup decision).
-    phash_edges, phash_hints, dhash_apart = _classify_phash(
+    scene = _scenes(records)
+    phash_edges, phash_hints, second_look, refused = _classify_phash(
         records, rows, threshold, source_priority, mean_color_threshold,
         min_phash_entropy_bits, dhash_threshold, min_phash_dimension,
         min_phash_quality,
         screenshot_demotion=screenshot_demotion,
+        only_framed=lambda links, given: only_a_frame(links, given, scene, _dates(records, rows), cancelled),
     )
+    when = _dates(records, rows)
 
     # Pass 3: remaining unclassified files — all sources treated equally
     for hr in records:
@@ -494,28 +505,35 @@ def classify(
     # cluster that would bridge two groups is skipped and says so in its reason.
     skipped_pairs = _assign_group_ids(rows, pair_edges + phash_edges)
     if burst_stacks:
-        _mark_burst_stacks(rows)
+        # Also the frames of a burst that ``only_a_frame`` put in several groups are all kept.
+        _mark_burst_stacks(rows, _whole_bursts(rows, pair_edges, refused) if refused else None)
     burst_edges = _burst_edges(records) if group_bursts else []
     if burst_edges:
-        skipped_pairs = _join_shots(rows, pair_edges, burst_edges, BURST_JOIN_REASON)
+        whole_bursts = _whole_bursts(rows, pair_edges, refused + burst_edges)
+        links = _links_of_one_scene(rows, burst_edges, burst_edges, scene, when, cancelled)
+        skipped_pairs = _join_shots(rows, pair_edges, links, BURST_JOIN_REASON)
         if burst_stacks:
-            _mark_burst_stacks(rows, spare_exact=True)
+            # The whole burst, also where it is in several groups now: it keeps all its frames.
+            _mark_burst_stacks(rows, whole_bursts, spare_exact=True)
     # After the burst stacks: a moved camera must not change any verdict.
     moved_edges = _moved_edges(
-        records, rows,
+        rows,
         chain(
-            ((a, b, same_scene) for a, b in dhash_apart),
+            ((a, b, same_scene) for a, b in second_look),
             _far_candidates(
                 records, rows, threshold, min_phash_entropy_bits, min_phash_dimension,
                 min_phash_quality, progress,
             ),
         ),
+        scene,
         cancelled,
     )
     if moved_edges:
-        skipped_pairs = _join_shots(rows, pair_edges, moved_edges, MOVED_JOIN_REASON)
+        links = _links_of_one_scene(rows, moved_edges, burst_edges, scene, when, cancelled)
+        skipped_pairs = _join_shots(rows, pair_edges, links, MOVED_JOIN_REASON)
     video_edges: list[Edge] = [(a, b, "high") for a, b in same_videos]
     if video_edges:
+        # A video has no picture that could fit a scene. Its look at five places says more.
         skipped_pairs = _join_shots(rows, pair_edges, video_edges, VIDEO_JOIN_REASON)
     _note_other_shots(records, rows)
     for path in skipped_pairs:
@@ -659,11 +677,12 @@ def _classify_phash(
     min_phash_dimension: int = 128,
     min_phash_quality: float = 16.0,
     screenshot_demotion: bool = True,
-) -> tuple[list[Edge], list[Hint]]:
+    only_framed: Callable[[list[Link], list[Link]], set[Link]] = lambda links, given: set(),
+) -> tuple[list[Edge], list[Hint], list[tuple[HashResult, HashResult]], list[Edge]]:
     """Group by pHash; classify FORMAT_DUPLICATE and REVIEW_DUPLICATE, and
     return the pHash union-find edges — near-duplicate (#538) plus
     complementary exact-bucket (#824) — and the low-confidence hints (GROUPING
-    "10") that did not earn an edge.
+    "10") that did not earn an edge. Last come the links that ``only_framed`` refused.
 
     Records are excluded from BOTH the exact-pHash format-group path and the
     near-duplicate scan when their pHash is degenerate (flat image — see
@@ -718,12 +737,14 @@ def _classify_phash(
     # Near-duplicate scan: compare all pairs with hamming distance ≤ threshold.
     # Returns the union-find edges (#538 — a true transitive closure, decoupled
     # from classification).
-    near_edges, near_hints, dhash_apart = _classify_near_duplicates(
+    given = [(a, b) for a, b, _ in exact_edges + _row_edges(rows)]
+    near_edges, near_hints, second_look, refused = _classify_near_duplicates(
         candidates, rows, threshold, source_priority, mean_color_threshold,
         dhash_threshold,
         screenshot_demotion=screenshot_demotion,
+        only_framed=lambda links: only_framed(links, given),
     )
-    return exact_edges + near_edges, hints + near_hints, dhash_apart
+    return exact_edges + near_edges, hints + near_hints, second_look, refused
 
 
 # Pixel-identity gate for an EXACT format duplicate (pHash 0, different bytes).
@@ -745,6 +766,7 @@ GREY_TAIL_MAX = 8          # per-pixel |diff| ceiling for the 99.9th percentile
 GREY_TAIL_BUDGET = GREY_SIG_BYTES // 1000   # 16 pixels may exceed GREY_TAIL_MAX
 
 
+@lru_cache(maxsize=1024)  # one picture is compared with many
 def _channel_means(sig: bytes) -> tuple[float, float, float]:
     """Mean of the R, G and B bytes over the signature's pixels."""
     n = len(sig) // 3
@@ -1278,9 +1300,17 @@ def _mean_color_passes(a: HashResult, b: HashResult, threshold: int) -> bool:
 # time zone, wrong date or moment of saving changes. Groups and delete marks stay as they were.
 # Measured on 64 EXACT pairs with other times: 3 were other shots, 61 were copies with a
 # rewritten date, and this told all of them apart.
-# "24": two videos of one recording are one group although their files differ, a converted
+# "24": a burst and a moved camera link one picture with the next, and a chain of such links
+# joined views that have nothing in common (a walk through a park, the sea in two years).
+# Now two groups are joined only when each part of the one fits each part of the other
+# (``_join_shots``, scanner/one_scene.py). Content groups and delete marks stay as they were.
+# "25": what is around a picture is not the picture. Slides shot from one seat, or the pages
+# of one screen, had one group because of the frame they share. Pictures shot more than a
+# minute apart now need detail that agrees nearly everywhere (``only_a_frame`` for the content
+# groups, ``links_that_hold`` for the rest). A pair refused by the first is no duplicate.
+# "26": two videos of one recording are one group although their files differ, a converted
 # or smaller copy for example (scanner/video_look.py). Like "21", it never makes a verdict.
-GROUPING_STRATEGY_VERSION = "24"
+GROUPING_STRATEGY_VERSION = "26"
 
 
 def _classify_near_duplicates(
@@ -1291,9 +1321,10 @@ def _classify_near_duplicates(
     mean_color_threshold: int = 30,
     dhash_threshold: int = 10,
     screenshot_demotion: bool = True,
-) -> tuple[list[Edge], list[Hint]]:
+    only_framed: Callable[[list[Link]], set[Link]] = lambda links: set(),
+) -> tuple[list[Edge], list[Hint], list[tuple[HashResult, HashResult]], list[Edge]]:
     """Flag pHash pairs with hamming distance 1–threshold as REVIEW_DUPLICATE,
-    and return their ``(edges, hints)``.
+    and return their ``(edges, hints, pairs for a second look, refused links)``.
 
     #538 — edge collection is DECOUPLED from classification. Every pair that
     passes the distance + dHash (#524) gates (and the mean-colour gate, #462,
@@ -1307,99 +1338,100 @@ def _classify_near_duplicates(
     GROUPING "10" — a ``low`` pair is a hint: it writes no row and no edge
     (Principle A). Only ``high`` pairs classify, so a hint never claims a row
     that a later high pair could have flagged.
-    """
-    if not _IMAGEHASH_AVAILABLE:
-        return [], [], []
 
+    GROUPING "25" — neither does a pair that ``only_framed`` names: too little of the two
+    pictures is alike.
+    """
     # GROUPING 6: iterate in path order, so the first pair that flags a row (and
     # therefore its duplicate_of / reason) does not depend on record order.
     unclassified = sorted(
         (hr for hr in candidates if str(hr.record.path) not in rows),
         key=lambda hr: str(hr.record.path),
     )
-    hashes = [(hr, imagehash.hex_to_hash(hr.phash)) for hr in unclassified if hr.phash]
-
-    # Candidate pairs come from one numpy XOR-popcount pass per record; every
-    # per-pair gate below is unchanged. The recorded distance is still
-    # ``hash_a - hash_b`` (imagehash) on the surviving candidates.
-    int_hashes = [int(hr.phash, 16) for hr, _ in hashes]
-    neighbors = _near_dup_neighbors(int_hashes, threshold)
+    paths = [str(hr.record.path) for hr in unclassified]
 
     edges: list[Edge] = []
     hints: list[Hint] = []
-    dhash_apart: list[tuple[HashResult, HashResult]] = []
-    for i, (hr_a, hash_a) in enumerate(hashes):
-        # hr_a may already be classified — it still serves as a comparator so
-        # transitively-similar files connect into one component.
-        for j in neighbors(i):
-            hr_b, hash_b = hashes[j]
-            distance = hash_a - hash_b
-            if not (0 < distance <= threshold):
-                continue
+    second_look: list[tuple[HashResult, HashResult]] = []
+    near: list[tuple[int, int, int]] = []  # (bits apart, i, j)
+    # Every per-pair gate below is asked in path order. A picture that is classified
+    # already still serves as a comparator, so transitively-similar files connect into
+    # one component.
+    for i, found in near_pairs(
+        [int(hr.phash, 16) for hr in unclassified],
+        [_hash_bits(hr.dhash) for hr in unclassified],
+        threshold,
+        dhash_threshold,
+    ):
+        hr_a = unclassified[i]
+        for j, distance, agrees in found:
             # #524 — dHash grouping gate: pHash is only a candidate; the
-            # independent dHash must also agree (or be unavailable). A
-            # "disagree" verdict means the two scenes only collided on the
-            # coarse pHash → not a real near-dup → no edge, no classification.
-            # The pair gets a second look at the end (``_moved_edges``).
-            vote = _dhash_vote(hr_a, hr_b, dhash_threshold)
-            if vote == "disagree":
-                dhash_apart.append((hr_a, hr_b))
+            # independent dHash must also agree (or be unavailable). When it does
+            # not, the two scenes only collided on the coarse pHash → not a real
+            # near-dup → no edge, no classification. The pair gets a second look
+            # at the end (``_moved_edges``).
+            if agrees is False:
+                second_look.append((hr_a, unclassified[j]))
                 continue
+            hr_b = unclassified[j]
             # #462 mean-colour gate, GROUPING 16: read only for the pHash-only
             # fallback (dHash unavailable). Two agreeing structures are one
             # picture whatever their colours (a grade, an exposure step).
-            if vote != "agree" and not _mean_color_passes(
-                hr_a, hr_b, mean_color_threshold
-            ):
+            if agrees is None and not _mean_color_passes(hr_a, hr_b, mean_color_threshold):
                 continue
-            # dedup-core research 2026-11-05 class B — a PNG-pair demotion caps
-            # confidence at "low" whatever the dHash said (GROUPING 14: shot
-            # time no longer demotes).
+            # dedup-core research 2026-11-05 class B — a PNG-pair demotion makes a
+            # hint of it whatever the dHash said (GROUPING 14: shot time no longer
+            # demotes).
             note = _demotion_note(hr_a, hr_b, screenshot_demotion)
-            confidence = _edge_confidence(vote, note)
-            if confidence == "low":
-                detail = f"hamming={distance}"
-                detail += f", {note}" if note is not None else ", dHash unavailable"
-                hints.append((str(hr_a.record.path), str(hr_b.record.path), detail))
+            if agrees is None or note is not None:
+                hints.append((paths[i], paths[j], f"hamming={distance}, {note or 'dHash unavailable'}"))
                 continue
-            # #538 — record the union-find edge for EVERY surviving high pair,
-            # decoupled from the in-rows classification guard below. The edge
-            # stands even when hr_b is already classified (exactly the case the
-            # old top-of-loop guard dropped → orphan). Redundant edges are
-            # union-find no-ops.
-            edges.append((str(hr_a.record.path), str(hr_b.record.path), confidence))
-            # Classification (unchanged from pre-#538): flag the lower-priority
-            # side, but only when hr_b is still unclassified — so the
-            # REVIEW_DUPLICATE / match_confidence assignment is byte-identical.
-            if str(hr_b.record.path) in rows:
-                continue
-            ordered = sorted(
-                [hr_a, hr_b],
-                key=lambda h: (
-                    _priority(h.record.source_label, source_priority),
-                    _pixel_rank(h),  # GROUPING 17: the larger picture keeps
-                    str(h.record.path),  # deterministic on same-priority (#792)
-                ),
+            near.append((distance, i, j))
+
+    # The paths are in order, so this is by distance and then by path.
+    framed = only_framed([(paths[i], paths[j]) for _, i, j in sorted(near)]) if near else set()
+    part = list(range(len(paths)))
+
+    def find(i: int) -> int:
+        while part[i] != i:
+            part[i] = i = part[part[i]]
+        return i
+
+    for distance, i, j in near:
+        if framed and (paths[i], paths[j]) in framed:
+            continue
+        # #538 — the union-find edge is decoupled from the in-rows classification
+        # guard below: it stands even when hr_b is already classified (exactly the
+        # case the old top-of-loop guard dropped → orphan). One that joins nothing
+        # new is left out: a thousand look-alikes have half a million.
+        ends = find(i), find(j)
+        if ends[0] != ends[1]:
+            part[ends[1]] = ends[0]
+            edges.append((paths[i], paths[j], "high"))
+        # Classification (unchanged from pre-#538): flag the lower-priority
+        # side, but only when hr_b is still unclassified — so the
+        # REVIEW_DUPLICATE / match_confidence assignment is byte-identical.
+        if paths[j] in rows:
+            continue
+        keeper, flagged = sorted(
+            [unclassified[i], unclassified[j]],
+            key=lambda h: (
+                _priority(h.record.source_label, source_priority),
+                _pixel_rank(h),  # GROUPING 17: the larger picture keeps
+                str(h.record.path),  # deterministic on same-priority (#792)
+            ),
+        )
+        flagged_key = str(flagged.record.path)
+        if flagged_key not in rows:
+            rows[flagged_key] = _make_row(
+                flagged,
+                "REVIEW_DUPLICATE",
+                duplicate_of=str(keeper.record.path),
+                hamming=distance,
+                reason=f"near-duplicate (hamming={distance}) of {keeper.record.path.name}",
+                match_confidence="high",
             )
-            flagged = ordered[1]
-            flagged_key = str(flagged.record.path)
-            if flagged_key not in rows:
-                rows[flagged_key] = _make_row(
-                    flagged,
-                    "REVIEW_DUPLICATE",
-                    duplicate_of=str(ordered[0].record.path),
-                    hamming=distance,
-                    reason=f"near-duplicate (hamming={distance}) of "
-                           f"{ordered[0].record.path.name}",
-                    match_confidence=confidence,
-                )
-    return edges, hints, dhash_apart
-
-
-def _edge_confidence(vote: str, note: Optional[str]) -> str:
-    """Confidence of a pHash near-dup pair: ``high`` only when dHash agrees
-    and no demotion note (both-PNG, class B) applies."""
-    return "high" if vote == "agree" and note is None else "low"
+    return edges, hints, second_look, [(a, b, "high") for a, b in framed]
 
 
 def _collect_pair_edges(
@@ -1457,7 +1489,7 @@ BURST_JOIN_REASON = (
 _NO_DATE_REASON = "no EXIF DateTimeOriginal"
 # The same as the burst reason, for two shots of one scene with the camera moved a little.
 MOVED_JOIN_REASON = "same scene, the camera moved a little"
-# GROUPING 24: for two videos of one recording, one of them converted or made smaller.
+# GROUPING 26: for two videos of one recording, one of them converted or made smaller.
 VIDEO_JOIN_REASON = "same recording, saved in another way"
 # GROUPING 10 (G7) — appended to an unjoined pair member whose cluster would
 # have bridged two groups that content kept apart.
@@ -1572,55 +1604,119 @@ def _far_candidates(
         yield pictures[i], pictures[j], partial(surely_same_scene, dark=dark)
 
 
-def _moved_edges(
-    records: list[HashResult],
-    rows: dict[str, ManifestRow],
-    candidates: Iterable[Candidate],
-    cancelled: Callable[[], bool],
-) -> list[Edge]:
-    """GROUPING 21 and 22: an edge for each candidate pair whose two pictures show one
-    scene with the camera moved a little, by the pair's own test.
-
-    A pair that is in one group already, also through another pair, is not compared.
-    Neither is a PNG: screens of one app share their frame and would all fit.
-    Stops early when ``cancelled``; the caller then throws the result away."""
-    parent: dict[str, str] = {}
-
-    def find(x: str) -> str:
-        while x in parent:
-            x = parent[x]
-        return x
-
-    def join(a: str, b: str) -> None:
-        a, b = find(a), find(b)
-        if a != b:
-            parent[b] = a
-
-    for path, row in rows.items():
-        if row.group_id is not None:
-            join(row.group_id, path)
+def _scenes(records: list[HashResult]) -> Callable[[str], Optional[Scene]]:
+    """The scene of a picture by its path. None without a grey picture that can be read
+    (a failure is counted by the store and logged by scan_runner), and for a PNG: screens
+    of one app share their frame and would all fit."""
     greys = {
         str(hr.record.path): hr.grey128
         for hr in records
         if hr.grey128 is not None and hr.record.file_type != "png"
     }
-    # About 60 KB a picture.
-    scene = lru_cache(maxsize=1024)(lambda path: Scene(greys[path].bytes()))
+
+    def scene(path: str) -> Optional[Scene]:
+        try:
+            return Scene(greys[path].bytes()) if path in greys else None
+        except OSError:
+            return None
+
+    return lru_cache(maxsize=1024)(scene)  # about 200 KB a picture
+
+
+def _dates(records: list[HashResult], rows: dict[str, ManifestRow]) -> dict[str, datetime]:
+    """When each picture was shot, as far as known. Tools write their own date into a copy, so
+    proven copies count with the earliest date among them."""
+    dates = {str(hr.record.path): hr.exif_date for hr in records if hr.exif_date is not None}
+    first = dict(dates)
+    original_of = {}
+    for path, row in rows.items():
+        original = path
+        while rows.get(original) is not None and rows[original].action == "EXACT":
+            original = rows[original].duplicate_of
+        if original != path and path in dates:
+            original_of[path] = original
+            first[original] = min(first.get(original, dates[path]), dates[path])
+    return {path: first[original_of.get(path, path)] for path in dates}
+
+
+_LINKS_OF_A_GROUP = 8
+
+
+def _moved_edges(
+    rows: dict[str, ManifestRow],
+    candidates: Iterable[Candidate],
+    scene: Callable[[str], Optional[Scene]],
+    cancelled: Callable[[], bool],
+) -> list[Edge]:
+    """GROUPING 21 and 22: an edge for each candidate pair whose two pictures show one
+    scene with the camera moved a little, by the pair's own test.
+
+    A pair that is in one group already, or whose groups another pair links, is not
+    compared. Neither is one whose groups are linked through others, when one of the two has
+    ``_LINKS_OF_A_GROUP`` links: a thousand look-alikes would take minutes.
+    Stops early when ``cancelled``; the caller then throws the result away."""
+    group = {path: row.group_id or path for path, row in rows.items()}
+    linked: set[tuple[str, str]] = set()
+    count: Counter[str] = Counter()
+    parent: dict[str, str] = {}
+
+    def find(x: str) -> str:
+        root = x
+        while root in parent:
+            root = parent[root]
+        while x != root:
+            parent[x], x = root, parent[x]
+        return root
+
     edges: list[Edge] = []
     for hr_a, hr_b, same in candidates:
         if cancelled():
             break
         a, b = str(hr_a.record.path), str(hr_b.record.path)
-        if a not in greys or b not in greys or find(a) == find(b):
+        one, other = group[a], group[b]
+        if one == other:
             continue
-        try:
-            fits = same(scene(a), scene(b))
-        except OSError:
-            continue  # store read failed: counted by the store, logged by scan_runner
-        if fits:
-            join(a, b)
+        groups = (one, other) if one < other else (other, one)
+        if groups in linked:
+            continue
+        ends = find(groups[0]), find(groups[1])
+        if ends[0] == ends[1] and (count[one] >= _LINKS_OF_A_GROUP or count[other] >= _LINKS_OF_A_GROUP):
+            continue
+        scene_a, scene_b = scene(a), scene(b)
+        if scene_a is not None and scene_b is not None and same(scene_a, scene_b):
+            linked.add(groups)
+            count.update(groups)
+            if ends[0] != ends[1]:
+                parent[ends[1]] = ends[0]
             edges.append((a, b, "high"))
     return edges
+
+
+def _content_groups(rows: dict[str, ManifestRow]) -> dict[str, str]:
+    return {path: row.content_group_id or row.group_id or path for path, row in rows.items()}
+
+
+def _links_of_one_scene(
+    rows: dict[str, ManifestRow],
+    shot_edges: list[Edge],
+    burst_edges: list[Edge],
+    scene: Callable[[str], Optional[Scene]],
+    when: dict[str, datetime],
+    cancelled: Callable[[], bool],
+) -> list[Edge]:
+    """GROUPING 24: what is left of ``shot_edges`` (a burst, or a camera that moved a
+    little) when each new group has to show one scene (:mod:`scanner.one_scene`)."""
+    links = links_that_hold(
+        [(a, b) for a, b, _ in shot_edges],
+        # Without the clips: they follow their stills, and have no picture that could fit.
+        {path: row.group_id or path for path, row in rows.items() if not is_video(path)},
+        _content_groups(rows),
+        [(a, b) for a, b, _ in burst_edges],
+        scene,
+        when,
+        cancelled,
+    )
+    return [(a, b, "high") for a, b in links]
 
 
 def _join_shots(
@@ -1629,7 +1725,7 @@ def _join_shots(
     shot_edges: list[Edge],
     reason: str,
 ) -> list[str]:
-    """GROUPING 20 to 22 and 24: merge the groups that ``shot_edges`` link (a burst, a
+    """GROUPING 20 to 22 and 26: merge the groups that ``shot_edges`` link (a burst, a
     camera that moved a little, or two videos of one recording).
 
     ``rows`` already carry their groups. Each one goes in whole (every member linked
@@ -1639,7 +1735,7 @@ def _join_shots(
     ``content_group_id``. No action or confidence moves: a shot that only came in this
     way stays undecided and says ``reason``.
     Returns the skipped pair members, as ``_assign_group_ids`` does."""
-    content_group = {path: row.content_group_id or row.group_id or path for path, row in rows.items()}
+    content_group = _content_groups(rows)
     whole: list[Edge] = [
         (row.group_id, path, "high")
         for path, row in rows.items()
@@ -1690,7 +1786,20 @@ def _relabel_burst(
             row.reason += f"; {old}"
 
 
-def _mark_burst_stacks(rows: dict[str, ManifestRow], *, spare_exact: bool = False) -> None:
+def _whole_bursts(
+    rows: dict[str, ManifestRow], pair_edges: list[Edge], more_edges: list[Edge]
+) -> dict[str, str]:
+    """``path -> its group`` as if ``more_edges`` were joined too, whatever they show. No row
+    changes. The other still of a Live Photo is in it too: it can close a gap in time."""
+    whole = {path: replace(row) for path, row in rows.items()}
+    grouped = [(row.group_id, path, "high") for path, row in rows.items() if row.group_id not in (None, path)]
+    _assign_group_ids(whole, grouped + pair_edges + more_edges)
+    return {path: row.group_id for path, row in whole.items() if row.group_id is not None}
+
+
+def _mark_burst_stacks(
+    rows: dict[str, ManifestRow], together: Optional[dict[str, str]] = None, *, spare_exact: bool = False
+) -> None:
     """GROUPING 7 — a same-moment burst inside an already-formed group becomes
     a keep-all stack. Groups are visited in sorted group_id order. Only the
     verdicts of the burst's frames change; no edge is added or merged.
@@ -1698,11 +1807,14 @@ def _mark_burst_stacks(rows: dict[str, ManifestRow], *, spare_exact: bool = Fals
     GROUPING 14: a group is formed on content alone, so it may also hold a
     near-duplicate shot hours away. The stack is therefore each run of
     consecutive frames within ``BURST_MAX_GAP_S`` (``_burst_runs``), not the
-    whole group; a far member keeps its own verdict."""
+    whole group; a far member keeps its own verdict.
+
+    ``together`` names what counts as one group here, by path; without it the groups do."""
+    if together is None:
+        together = {path: row.group_id for path, row in rows.items() if row.group_id is not None}
     by_group: dict[str, list[ManifestRow]] = {}
-    for row in rows.values():
-        if row.group_id is not None:
-            by_group.setdefault(row.group_id, []).append(row)
+    for path, group_id in together.items():
+        by_group.setdefault(group_id, []).append(rows[path])
     for group_id in sorted(by_group):
         for run in _burst_runs(_burst_frames(by_group[group_id])):
             if _is_burst([datetime.fromisoformat(r.shot_date) for r in run]):

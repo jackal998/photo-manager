@@ -19,7 +19,8 @@ import imagehash
 import numpy as np
 from PIL import Image
 
-QA_DIR = Path(r"D:\Downloads\Takeout\Google 相簿\QA_1")
+# Example folder: change it to the one to write into.
+QA_DIR = Path(r"D:\photo-samples\QA_1")
 THRESHOLD = 10  # scanner default
 
 

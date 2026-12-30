@@ -15,6 +15,8 @@ import {
   EXECUTE_ALL_DELETE_BANNER,
   EXECUTE_HIDDEN_DESTRUCTIVE_BANNER,
   EXECUTE_RESULT_FAILED,
+  EXECUTE_RESULT_GONE,
+  EXECUTE_RESULT_KEPT,
   EXECUTE_RESULT_MISSING,
   executeAllDeleteJumpTestid,
 } from "@/testids";
@@ -187,18 +189,131 @@ describe("caution role on the execute banners", () => {
     expect(failed.querySelector("p")!.className).toContain("text-danger-warm");
   });
 
-  it("says in words why the clip of a Live Photo was left, and leaves other reasons as they are", () => {
+  const linesOf = (testid: string) =>
+    [...screen.getByTestId(testid).querySelectorAll("li")].map((line) => line.textContent);
+
+  /** Each reason of the kept files, with the files below it. */
+  const keptByReason = () =>
+    [...screen.getByTestId(EXECUTE_RESULT_KEPT).querySelectorAll("ul")].map((list) => [
+      list.previousElementSibling!.textContent,
+      ...[...list.children].map((line) => line.textContent),
+    ]);
+
+  it("lists what was kept on purpose apart from what could not be deleted (#1025)", () => {
+    render(
+      <ExecuteResultSummary
+        missing={[]}
+        failed={[
+          ["C:/large.mov", "no_room"],
+          ["C:/huge.mov", "too_large"],
+          ["C:/link/a.jpg", "place_changed"],
+          ["D:/c.jpg", "room_unknown"],
+          ["E:/a.jpg", "no_bin"],
+          ["C:/long path.jpg", "no_bin_here"],
+          ["N:/b.jpg", "away"],
+          ["N:/edited.jpg", "file_changed"],
+          ["N:/copy.jpg", "staying_file_gone"],
+          ["C:/large.jpg", "no_room"],
+          ["C:/locked.jpg", "locked_meanwhile"],
+          ["C:/in use.jpg", "file is in use by another process"],
+          ["C:/skipped.jpg", "handled_meanwhile"],
+          ["C:/keep.jpg", "unmarked_meanwhile"],
+          ["C:/a.mov", "clip_photo_not_deleted"],
+        ]}
+      />
+    );
+    expect(keptByReason()).toEqual([
+      ["No room in the Recycle Bin.", "C:/large.mov", "C:/large.jpg"],
+      ["Windows does not say how much room", "D:/c.jpg"],
+      ["Larger than the Recycle Bin of this drive. A Live Photo counts together with its clip.", "C:/huge.mov"],
+      ["The drive has no recycle bin,", "E:/a.jpg"],
+      ["Windows cannot put this file into the Recycle Bin", "C:/long path.jpg"],
+      ["The drive did not answer.", "N:/b.jpg"],
+      ["The folder leads to another drive", "C:/link/a.jpg"],
+      ["It has changed since the scan,", "N:/edited.jpg"],
+      ["The file that was to stay in its place has changed", "N:/copy.jpg"],
+      ["Locked while Execute was running,", "C:/locked.jpg"],
+      ["Taken out of the list while Execute was running,", "C:/skipped.jpg"],
+      ["No longer marked for delete", "C:/keep.jpg"],
+      ["A photo of the same Live Photo stays,", "C:/a.mov"],
+    ].map(([reason, ...paths]) => [expect.stringContaining(reason), ...paths]));
+    expect(linesOf(EXECUTE_RESULT_FAILED)).toEqual([
+      "C:/in use.jpg — file is in use by another process",
+    ]);
+    expect(screen.getByTestId(EXECUTE_RESULT_KEPT).outerHTML).not.toMatch(/danger|caution/);
+  });
+
+  it("shows no red list when everything that stayed was kept on purpose", () => {
+    render(<ExecuteResultSummary missing={[]} failed={[["C:/a.jpg", "locked_meanwhile"]]} />);
+    expect(screen.getByTestId(EXECUTE_RESULT_KEPT)).toHaveTextContent("Files Kept");
+    expect(screen.queryByTestId(EXECUTE_RESULT_FAILED)).not.toBeInTheDocument();
+  });
+
+  it("does not call a Skip that could not be saved a failed delete", () => {
+    render(<ExecuteResultSummary missing={[]} failed={[["C:/a.jpg", "skip_not_saved"]]} />);
+    expect(keptByReason()).toEqual([[expect.stringContaining("To be skipped, but that could not be saved"), "C:/a.jpg"]]);
+    expect(screen.queryByTestId(EXECUTE_RESULT_FAILED)).not.toBeInTheDocument();
+  });
+
+  it("says of a Skip that was locked meanwhile that it stays in the list", () => {
+    render(<ExecuteResultSummary missing={[]} failed={[["C:/a.jpg", "skip_locked"]]} />);
+    expect(keptByReason()).toEqual([[expect.stringContaining("so still in the list"), "C:/a.jpg"]]);
+  });
+
+  it("names the files that are gone and that the list still has, and says that it stopped", () => {
+    render(
+      <ExecuteResultSummary
+        missing={[]}
+        failed={[]}
+        unwritten={["C:/a.jpg"]}
+        goneWithError={["C:/b.jpg"]}
+        isStopped
+      />
+    );
+    expect(linesOf(EXECUTE_RESULT_GONE)).toEqual([
+      expect.stringMatching(/^C:\/a.jpg — .*still marked there/),
+      expect.stringMatching(/^C:\/b.jpg — .*may not be in the Recycle Bin/),
+    ]);
+    expect(screen.getByTestId(EXECUTE_RESULT_GONE)).toHaveTextContent("deleted nothing more");
+    expect(screen.queryByTestId(EXECUTE_RESULT_FAILED)).not.toBeInTheDocument();
+  });
+
+  it("does not send the user on after a file that the Recycle Bin did not take", () => {
+    render(
+      <ExecuteResultSummary missing={[]} failed={[]} goneWithError={["C:/a.jpg"]} pastBin="C:/a.jpg" isStopped />
+    );
+    expect(linesOf(EXECUTE_RESULT_GONE)).toEqual([expect.stringMatching(/^C:\/a.jpg — .*gone for good\.$/)]);
+    expect(screen.getByTestId(EXECUTE_RESULT_GONE)).not.toHaveTextContent("Press Execute again");
+    expect(screen.getByTestId(EXECUTE_RESULT_GONE)).toHaveTextContent("open it again");
+  });
+
+  it("names only the last file as the one where it stopped", () => {
+    render(
+      <ExecuteResultSummary
+        missing={[]}
+        failed={[["C:/b.jpg", "stopped_in_doubt"]]}
+        goneWithError={["C:/a.jpg"]}
+        isStopped
+      />
+    );
+    expect(linesOf(EXECUTE_RESULT_FAILED)).toEqual([expect.stringMatching(/stopped here/)]);
+    expect(screen.getByTestId(EXECUTE_RESULT_GONE)).not.toHaveTextContent("stopped there");
+  });
+
+  it("keeps red, in words, what the app itself could not do", () => {
     const failed: [string, string][] = [
       ["C:/a.jpg", "in use"],
-      ["C:/a.mov", "clip_photo_not_deleted"],
-      ["C:/b.mov", "clip_photo_not_recorded"],
+      ["C:/c.jpg", "not_recorded"],
+      ["C:/d.jpg", "outside_allowed_roots"],
+      ["C:/f.jpg", "stopped_in_doubt"],
     ];
     render(<ExecuteResultSummary missing={[]} failed={failed} />);
-    const lines = screen.getAllByRole("listitem").map((line) => line.textContent);
-    expect(lines).toEqual([
+    expect(screen.queryByTestId(EXECUTE_RESULT_KEPT)).not.toBeInTheDocument();
+    expect(linesOf(EXECUTE_RESULT_FAILED)).toEqual([
       "C:/a.jpg — in use",
-      "C:/a.mov — A photo of this Live Photo stays, so its clip was kept too.",
-      expect.stringMatching(/^C:\/b.mov — The photo of this Live Photo was deleted, but the list/),
+      expect.stringMatching(/^C:\/c.jpg — The app could not write down/),
+      expect.stringMatching(/^C:\/d.jpg — It is not in the folders of this list/),
+      expect.stringMatching(/^C:\/f.jpg — Something went wrong .* deleted nothing more/),
     ]);
   });
 });

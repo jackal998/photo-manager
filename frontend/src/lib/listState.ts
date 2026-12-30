@@ -3,6 +3,7 @@
 // then may it answer with the changed files alone. Mirrors `list_state` in
 // core/app_service/review_view.py.
 import type { Group } from "../api/types";
+import { isListed } from "./listed";
 
 const TABLE = Uint32Array.from({ length: 256 }, (_, byte) => {
   let value = byte;
@@ -12,14 +13,26 @@ const TABLE = Uint32Array.from({ length: 256 }, (_, byte) => {
   return value;
 });
 
+/** Without a group that was marked and is no more: the server leaves it out then. */
+const shownBoth = (groups: readonly Group[]) =>
+  groups.filter((group) => isListed(group) || group.items.some((row) => row.user_decision !== ""));
+
+const stateOf = (group: Group) => (group.handled ? 1 : 0);
+const linesOf = (group: Group) =>
+  group.items.map((row) => `${row.file_path}\t${row.user_decision}\t${row.is_locked ? 1 : 0}`);
+
+/** Whether both show the same groups of files with the same marks and locks. Only the numbers
+ *  of the groups may differ: these change when a group before them goes. */
+export function hasSameGroups(one: readonly Group[], other: readonly Group[]): boolean {
+  if (one === other) return true;
+  const [texts, others] = [one, other].map((groups) =>
+    shownBoth(groups).map((group) => [stateOf(group), ...linesOf(group).sort()].join("\n")).sort()
+  );
+  return texts.length === others.length && texts.every((text, i) => text === others[i]);
+}
+
 export function listState(groups: readonly Group[]): number {
-  const lines: string[] = [];
-  for (const group of groups) {
-    lines.push(`${group.group_number}\t${group.handled ? 1 : 0}`);
-    for (const row of group.items) {
-      lines.push(`${row.file_path}\t${row.user_decision}\t${row.is_locked ? 1 : 0}`);
-    }
-  }
+  const lines = shownBoth(groups).flatMap((group) => [`${group.group_number}\t${stateOf(group)}`, ...linesOf(group)]);
   const bytes = new TextEncoder().encode(lines.join("\n"));
   let crc = 0xffffffff;
   // By index: `for…of` takes five times as long over the 2 MB of a long list.

@@ -26,6 +26,25 @@ export function groupSizeTotal(items: readonly FileRow[]): number {
 }
 
 /**
+ * When the first and the last photo of the group were taken, as the camera wrote it:
+ * the times, with the date when the days differ. Null when there is nothing to tell apart.
+ */
+export function groupMoments(
+  items: readonly FileRow[]
+): { first: string; last: string } | null {
+  const taken = items
+    .filter((item) => item.media_type !== "video")
+    .flatMap((item) => (item.shot_date ? [item.shot_date.slice(0, 19)] : []))
+    .sort();
+  const [first, last] = [taken[0], taken[taken.length - 1]];
+  if (first === undefined || first === last) return null;
+  const isOneDay = first.slice(0, 10) === last.slice(0, 10);
+  const shown = (moment: string) =>
+    isOneDay ? moment.slice(11) : moment.replace("T", " ");
+  return { first: shown(first), last: shown(last) };
+}
+
+/**
  * What the derived suffix after the count should say.
  *
  *  - `{ kind: "leaf" }`  — every member shares one folder; `leaf` is its last

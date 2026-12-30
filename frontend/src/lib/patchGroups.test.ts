@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { FileRow, Group } from "../api/types";
-import { changedHere, markFiles, withoutFiles, type Change } from "./patchGroups";
+import { changedHere, keepSameGroups, markFiles, withoutFiles, type Change } from "./patchGroups";
 
 const row = (name: string, suggestion: FileRow["suggestion"], over: Partial<FileRow> = {}) =>
   ({ file_path: `/${name}`, suggestion, user_decision: "", is_locked: false, ...over }) as FileRow;
@@ -26,6 +26,19 @@ const addOne: Change = ([first, ...others]) => [
   { ...first, items: [...first.items, row("new", "keep")] },
   ...others,
 ];
+
+describe("another read of the list", () => {
+  it("draws only the groups again that say something else", () => {
+    const read = (percent: number) => [
+      group(1, [row("a", "keep", { similarity: { kind: "near_dup", percent: 95 } })]),
+      group(2, [row("b", "keep", { similarity: { kind: "near_dup", percent } })]),
+    ];
+    const shown = read(90);
+    expect(keepSameGroups(shown, read(90))).toBe(shown);
+    const next = keepSameGroups(shown, read(80));
+    expect([next[0] === shown[0], next[1] === shown[1]]).toEqual([true, false]);
+  });
+});
 
 describe("a change that the window makes by itself", () => {
   it("leaves a group of other files without a suggestion, whatever the change was", () => {

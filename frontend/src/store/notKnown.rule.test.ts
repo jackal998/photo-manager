@@ -257,7 +257,7 @@ describe("what was not known is told once, and stays until the user presses agai
   });
 
   it("when only a part of a decision is in the list, and a later press on that part was not saved", async () => {
-    list().handled.add("1"); // Or that would tell that it was saved.
+    list().setHandled("1"); // Or that would tell that it was saved.
     void store().loadManifest(LIST);
     await answerAll();
     keepBest(1);
@@ -351,7 +351,7 @@ describe("a delete mark that was cleared, and only that answer got lost", () => 
     await answerAll();
     void store().undoGroupDecision();
     await answerAll();
-    expect([inFile("/dup1").decision, list().handled.has("1")]).toEqual(["", false]);
+    expect([inFile("/dup1").decision, list().isHandled("1")]).toEqual(["", false]);
   });
 });
 
@@ -444,7 +444,7 @@ describe("Undo of a decision of which nobody knows whether it was saved", () => 
       ok: true,
       undo: { restored: 2, left: 0, isReopened: true },
     });
-    expect([inFile("/dup1").decision, list().handled.has("1")]).toEqual(["", false]);
+    expect([inFile("/dup1").decision, list().isHandled("1")]).toEqual(["", false]);
     expect([error(), store().groupDecision]).toEqual([null, null]);
   });
 

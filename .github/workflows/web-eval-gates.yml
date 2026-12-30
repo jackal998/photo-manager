@@ -326,7 +326,7 @@ jobs:
 
       # V2 transcode: verify a real HEVC→H.264 transcode produces valid output.
       # Blocking since the Phase 4 cutover (2026-07-24) — runs after sandbox build.
-      # The same ffmpeg reads the videos that a scan compares (GROUPING 24).
+      # The same ffmpeg reads the videos that a scan compares (GROUPING 26).
       - name: Run the video integration tests
         if: needs.detect-web-changes.outputs.web == 'true'
         run: >

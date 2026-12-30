@@ -82,7 +82,7 @@ export interface FileRow {
  *  a look and gets no keeper stamp. */
 export type ConfirmBelow = "high" | "medium";
 
-/** GROUPING 20 — what a burst does to the groups (`scan.burst_grouping`). */
+/** GROUPING 20 — how a new list opens, with its bursts or without (`scan.burst_grouping`). */
 export type BurstGrouping = "camera_run" | "content";
 
 /** PR-4a — the auto-select rule ids, and one on/off flag per id. */
@@ -95,6 +95,12 @@ export interface Group {
   items: FileRow[];
   /** The user has decided this group (Keep best, Keep all, Done as marked). */
   handled?: boolean;
+  /** How unsure the app is about what is still open in the group; null: nothing is. */
+  question?: "low" | "medium" | null;
+  /** Nothing stays open once the user takes the suggestion, and something is open now. */
+  suggestion_settles?: boolean;
+  /** At least two of the files that stay were taken at different moments. */
+  other_moments?: boolean;
   /** Not from the server: the window has changed which files are in the group, so what
    *  "Keep best" would do is not known until the list is read (lib/patchGroups.ts). */
   isSuggestionOld?: boolean;
@@ -103,10 +109,23 @@ export interface Group {
 export interface ManifestResponse {
   manifest_path: string;
   groups: Group[];
+  /** The way of grouping in use (infrastructure/list_settings.py). */
+  grouping?: string;
   total_groups: number;
   total_files: number;
   /** PR-3 — the saved confirm threshold; absent on a pre-PR-3 backend. */
   confirm_below?: ConfirmBelow;
+}
+
+/** What another way of grouping changes in the list (GET and POST /api/grouping). */
+export interface RegroupedResponse {
+  grouping: string;
+  /** The groups that are not the same in every way, with their number in the whole list. */
+  groups: Group[];
+  /** The files of the groups that they take the place of. */
+  replaced: string[];
+  total_groups: number;
+  total_files: number;
 }
 
 export type DecisionValue = "" | "delete" | "ignore";
@@ -193,11 +212,15 @@ export interface WebScanRequest {
   auto_select_aggressive_delete?: boolean;
   auto_select_confirm_below?: ConfirmBelow;
   /** PR-4a — the rule toggles; omitted, the server reads settings. */
-  auto_select_rules?: RuleToggles;
+  auto_select_rules?: Partial<RuleToggles>;
   /** GROUPING 20 — omitted, the server reads settings. */
   burst_grouping?: BurstGrouping;
   autotune_read_knee?: boolean;
   autotune_knees?: Record<string, number>;
+  /** Also those that have not changed since an earlier scan read them. */
+  read_every_file?: boolean;
+  /** The language of the summary in the scan log. */
+  locale?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -263,7 +286,9 @@ export interface SettingsMap {
   "scan.auto_select.rules"?: Partial<Record<string, unknown>> | null;
   /** The keys panel of "Decide one by one" has opened by itself once. */
   "ui.decide_view.keys_seen"?: boolean | null;
-  /** GROUPING 20: the burst grouping mode; any other value is refused with 422. */
+  /** The places of the simple way, as the user left them. */
+  "simple.places"?: { chosen: string[]; added: string[] } | null;
+  /** GROUPING 20: how a new list opens; any other value is refused with 422. */
   "scan.burst_grouping"?: BurstGrouping | null;
 }
 
@@ -282,12 +307,18 @@ export interface I18nResponse {
 // Mirrors app/web/models.py and app/web/routes/execute.py exactly.
 // ---------------------------------------------------------------------------
 
+// POST /api/execute/question
+
+export type ExecuteQuestionRequest = Pick<ExecuteRequest, "manifest_path" | "scope_paths">;
+
 // POST /api/execute
 
 export interface ExecuteRequest {
   manifest_path: string;
   scope_paths?: string[] | null;
-  recycle?: boolean;
+  /** The drives where the user agreed that files are gone for good. Elsewhere a file goes
+   *  only into a recycle bin, or stays. */
+  for_good?: string[];
   /** A8: locked rows the user confirmed by name. Never a boolean force. */
   confirmed_locked?: string[];
   /** lib/listState.ts of the list shown. Another list in the file: 409 list_changed. */
@@ -300,9 +331,17 @@ export interface ExecuteResult {
   failed: [string, string][];
   ignored: string[];
   missing: string[];
+  /** Of success_paths too: gone, but still marked in the list file. */
   db_write_failed: string[];
+  /** Of success_paths too: gone, although the delete reported an error. */
+  gone_with_error?: string[];
+  /** The one of them that was to go to the Recycle Bin, and is gone for good. */
+  past_bin?: string | null;
+  /** An error ended the deletes early. */
+  stopped?: boolean;
   log_path: string | null;
-  groups: Group[];
+  /** null: the list could not be read again. */
+  groups: Group[] | null;
 }
 
 // POST /api/remove
@@ -317,7 +356,8 @@ export interface RemoveRequest {
 
 export interface RemoveResult {
   removed: number;
-  groups: Group[];
+  /** null: the list could not be read again. */
+  groups: Group[] | null;
 }
 
 // POST /api/restore (#909 — the Undo of an immediate Skip)
@@ -338,7 +378,7 @@ export interface RestoreRequest {
 
 export interface RestoreResult {
   restored: number;
-  groups: Group[];
+  groups: Group[] | null;
 }
 
 // POST /api/prune
@@ -365,7 +405,7 @@ export interface PruneRequest {
 export interface PruneResult {
   pruned: string[];
   locked_skipped: string[];
-  groups: Group[];
+  groups: Group[] | null;
 }
 
 // POST /api/prune/candidates (#686)
@@ -436,6 +476,8 @@ export interface BulkDecideRequest {
   preview?: boolean;
   /** `listState` of the list shown. Without it the answer is the whole list. */
   shown_state?: number;
+  /** The way of grouping shown. Another one in the file: 409 list_changed. */
+  grouping?: string;
 }
 
 export interface BulkDecideResult {
@@ -477,4 +519,17 @@ export interface DecideGroupResult {
   before: RowState[];
   after: RowState[];
   handled_before: boolean;
+  /** The files that were not handled before: what an Undo opens again. */
+  opened_by_undo: string[];
+}
+
+/** Several groups in one step: all of them are saved, or none. */
+export interface DecideGroupsRequest {
+  manifest_path: string;
+  groups: Pick<DecideGroupRequest, "file_paths" | "delete_paths" | "lock_paths">[];
+}
+
+/** In the order of the request. */
+export interface DecideGroupsResult {
+  groups: DecideGroupResult[];
 }

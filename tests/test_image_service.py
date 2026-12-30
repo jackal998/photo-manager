@@ -17,6 +17,7 @@ import hashlib
 import io
 import tempfile
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -35,9 +36,6 @@ from infrastructure.image_service import (
     _FULLRES_DECODE_SEM,
     _PLACEHOLDER_JPEG,
     _SHELL_GETIMAGE_FLAG_ATTEMPTS,
-    _SIIGBF_BIGGERSIZEOK,
-    _SIIGBF_RESIZETOFIT,
-    _SIIGBF_SCALEUP,
     _SIIGBF_THUMBNAILONLY,
     _compute_cache_key,
 )
@@ -1305,87 +1303,156 @@ class TestStatusReporterWiring:
             "(prevents repeated retries)"
         )
 
-    def test_build_rebuilding_cache_message_uses_translator_when_available(
-        self, tmp_path
-    ):
-        """When ``infrastructure.i18n.t`` resolves the key, the translated
-        string wins. Confirms the i18n path is wired.
 
-        Failure mode: a regression where ``_build_rebuilding_cache_message``
-        ignored the translator would leave Chinese users seeing English on
-        a translated cache-rebuild flow.
-        """
-        svc = ImageService.__new__(ImageService)
-        with patch(
-            "infrastructure.i18n.t",
-            return_value="TRANSLATED-CACHE-MSG",
-        ):
-            msg = svc._build_rebuilding_cache_message()
-        assert msg == "TRANSLATED-CACHE-MSG"
-
-    def test_build_rebuilding_cache_message_falls_back_on_catalog_miss(
-        self, tmp_path
-    ):
-        """When the translator returns the bare key (catalog miss), the
-        fallback English string is returned instead.
-
-        Failure mode: an English-locale user seeing the literal dotted key
-        "preview.rebuilding_cache" in the status bar instead of a sentence —
-        the canonical translator-miss UX bug class.
-        """
-        svc = ImageService.__new__(ImageService)
-        with patch(
-            "infrastructure.i18n.t",
-            return_value="preview.rebuilding_cache",
-        ):
-            msg = svc._build_rebuilding_cache_message()
-        assert "Rebuilding thumbnail cache" in msg
-        assert PREVIEW_RECIPE_VERSION in msg
+# ── Windows' own previews ────────────────────────────────────────────────
 
 
-# ── Shell/WIC GetImage flag attempt sequence (#734) ──────────────────────
+def test_windows_is_never_asked_for_an_icon():
+    """Catches: every video shows the same icon of its file type (28 of 28 did). COM cannot
+    run here, so this looks at the flags; what they do is in the Windows documentation."""
+    assert _SHELL_GETIMAGE_FLAG_ATTEMPTS
+    assert all(flags & _SIIGBF_THUMBNAILONLY for flags in _SHELL_GETIMAGE_FLAG_ATTEMPTS)
 
 
-class TestShellGetImageFlagAttempts:
-    """Pins the ordered flag-combo sequence _shell_thumbnail_sync tries
-    against IShellItemImageFactory::GetImage.
+# ── Whose picture comes first ────────────────────────────────────────────
 
-    This is a structural pin, not a live COM test (COM behavior can't be
-    faked without test padding — see photo-manager CLAUDE.md). The failure
-    mode it guards: a well-meaning refactor silently dropping or reordering
-    the bare-RESIZETOFIT rescue would re-break video thumbnails (they'd
-    revert to the grey placeholder) with no CI signal, since ubuntu CI has
-    no WIC and Windows CI has no guaranteed video codec support — only a
-    static assertion on the tuple's shape catches this.
-    """
 
-    def test_legacy_two_combos_are_first_in_original_order(self):
-        """The two pre-existing flag combos must stay first and in order —
-        this is exactly the behavior images already relied on before #734,
-        and reordering them would change which attempt succeeds for images
-        with a live thumbcache entry.
-        """
-        legacy_first = (
-            _SIIGBF_RESIZETOFIT | _SIIGBF_THUMBNAILONLY | _SIIGBF_BIGGERSIZEOK | _SIIGBF_SCALEUP
-        )
-        legacy_second = _SIIGBF_RESIZETOFIT | _SIIGBF_BIGGERSIZEOK | _SIIGBF_SCALEUP
-        assert _SHELL_GETIMAGE_FLAG_ATTEMPTS[0] == legacy_first
-        assert _SHELL_GETIMAGE_FLAG_ATTEMPTS[1] == legacy_second
+def _wait_until(is_so) -> None:
+    end = time.monotonic() + 10
+    while not is_so():
+        assert time.monotonic() < end
+        time.sleep(0.001)
 
-    def test_bare_resizetofit_rescue_is_last(self):
-        """The rescue attempt (flags=0, i.e. bare RESIZETOFIT) must be the
-        final attempt in the sequence.
 
-        Failure mode: dropping this attempt, or placing it before the
-        legacy combos, silently re-breaks video thumbnails — the Media
-        Foundation video provider rejects BIGGERSIZEOK|SCALEUP with
-        hr=0x80004005 (E_FAIL) and only succeeds with flags=0.
-        """
-        assert _SHELL_GETIMAGE_FLAG_ATTEMPTS[-1] == _SIIGBF_RESIZETOFIT
-        assert _SHELL_GETIMAGE_FLAG_ATTEMPTS[-1] == 0x00
+def test_the_opened_photo_is_decoded_next_and_then_the_newest_small_one():
+    """Catches: the photo that a person opens comes only after a page of others."""
+    turns, order, first_may_end = svc_mod._Turns(room=8), [], threading.Event()
 
-    def test_exactly_three_attempts_no_extras(self):
-        """Pins the sequence length so a stray 4th attempt (or an
-        accidental duplicate) doesn't slip in unnoticed.
-        """
-        assert len(_SHELL_GETIMAGE_FLAG_ATTEMPTS) == 3
+    def decode(name: str, is_large: bool) -> None:
+        with turns.turn(is_large=is_large, threads=4):
+            order.append(name)
+            if name == "first":
+                assert first_may_end.wait(10)
+
+    names = [("first", True), ("old", False), ("opened", True), ("read ahead", True), ("new", False)]
+    threads = [threading.Thread(target=decode, args=one) for one in names]
+    for at, thread in enumerate(threads):
+        thread.start()
+        _wait_until(lambda started=at + 1: len(order) + len(turns._waiting) == started)
+    assert order == ["first"]
+    first_may_end.set()
+    for thread in threads:
+        thread.join(10)
+    assert order == ["first", "opened", "read ahead", "new", "old"]
+
+
+def test_photos_that_leave_room_for_one_another_are_decoded_together():
+    turns = svc_mod._Turns(room=2)
+    together = threading.Barrier(2, timeout=10)
+
+    def decode() -> None:
+        with turns.turn(is_large=False, threads=1):
+            together.wait()
+
+    threads = [threading.Thread(target=decode) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    assert not together.broken
+
+
+def test_the_opened_photo_does_not_wait_for_a_small_one():
+    turns = svc_mod._Turns(room=4)
+    with turns.turn(is_large=False, threads=4):
+        opened = threading.Thread(target=lambda: turns.turn(is_large=True, threads=4).__enter__())
+        opened.start()
+        opened.join(10)
+        assert not opened.is_alive()
+
+
+def test_a_photo_nobody_waits_for_is_not_decoded_and_not_remembered_as_broken(tmp_path, monkeypatch):
+    monkeypatch.setenv("PHOTO_MANAGER_DATA_DIR", str(tmp_path / "data"))
+    photo = tmp_path / "a.heic"
+    PILImage.new("RGB", (300, 200), (200, 30, 30)).save(photo)
+    svc = ImageService()
+    with pytest.raises(svc_mod.NoLongerWanted):
+        svc.get_image_bytes(str(photo), 0, is_wanted=lambda: False)
+    with PILImage.open(io.BytesIO(svc.get_image_bytes(str(photo), 0))) as shown:
+        assert shown.size == (300, 200)
+
+
+# ── Pictures of videos ───────────────────────────────────────────────────
+
+
+@pytest.fixture
+def clip(tmp_path, monkeypatch):
+    monkeypatch.setenv("PHOTO_MANAGER_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(ImageService, "_load_via_shell_thumbnail", lambda *_: None)
+    path = tmp_path / "clip.mov"
+    path.write_bytes(b"a video")
+    return str(path)
+
+
+def test_the_picture_of_a_video_takes_the_place_of_the_stored_icon(clip):
+    """Catches: the icon that an earlier version stored is shown for ever."""
+    frame, asked = _make_jpeg(40, 30), []
+    svc = ImageService(first_frame=lambda path, side, is_wanted: asked.append(side) or frame)
+    icon = svc._versioned_disk_path / f"{_compute_cache_key(clip, 512, 5)}.jpg"
+    icon.write_bytes(_make_jpeg(9, 9))
+    assert svc.get_image_bytes(clip, 512, source_mtime_ns=5) == frame
+    assert not icon.exists()
+    assert svc.image_disk_cache_path(clip, 512, 5).read_bytes() == frame
+    assert svc.get_image_bytes(clip, 512, source_mtime_ns=5) == frame
+    assert asked == [512]
+
+
+def test_a_video_without_a_picture_gets_no_other_one(clip):
+    """Catches: a grey square is stored as if it were a picture of the video."""
+    asked = []
+    svc = ImageService(first_frame=lambda path, side, is_wanted: asked.append(side))
+    assert svc.get_image_bytes(clip, 512) == b""
+    assert svc.get_image_bytes(clip, 512) == b""
+    assert asked == [512], "it is asked once: that can take a second"
+    assert list(svc._versioned_disk_path.iterdir()) == []
+
+
+def test_a_video_that_could_not_be_read_is_asked_again_after_a_minute(clip, monkeypatch):
+    """Catches: a drive that was waking up leaves a video without its picture until a restart."""
+    now, frames = [1000.0], [None, _make_jpeg(40, 30)]
+    monkeypatch.setattr(svc_mod.time, "monotonic", lambda: now[0])
+    svc = ImageService(first_frame=lambda path, side, is_wanted: frames.pop(0))
+    assert svc.get_image_bytes(clip, 512) == b""
+    now[0] += 30
+    assert svc.get_image_bytes(clip, 512) == b""
+    now[0] += 31
+    assert svc.get_image_bytes(clip, 512) != b""
+
+
+def test_windows_is_not_asked_for_a_video_that_left_the_page(clip, monkeypatch):
+    monkeypatch.setattr(ImageService, "_load_via_shell_thumbnail", lambda *_: pytest.fail("Windows was asked"))
+    svc = ImageService(first_frame=lambda path, side, is_wanted: None)
+    with pytest.raises(svc_mod.NoLongerWanted):
+        svc.get_image_bytes(clip, 512, is_wanted=lambda: False)
+
+
+def test_an_icon_that_is_in_use_does_not_cost_the_picture(clip, monkeypatch):
+    """Windows refuses to delete a file that another request is reading."""
+    svc = ImageService(first_frame=lambda path, side, is_wanted: _make_jpeg(40, 30))
+    monkeypatch.setattr(Path, "unlink", MagicMock(side_effect=PermissionError("in use")))
+    assert svc.get_image_bytes(clip, 512, source_mtime_ns=5) == _make_jpeg(40, 30)
+
+
+def test_windows_is_asked_once_when_it_says_that_a_video_has_no_picture():
+    """Catches: 0.9 seconds for each such video instead of 0.2, for four times the same no."""
+    refused, unknown = -0x7FFB4E00, -0x7FFFBFFB  # as COM gives them: 0x8004B200, 0x80004005
+    asked = []
+
+    def windows(answers):
+        asked.clear()
+        return lambda px, flags: asked.append((px, flags)) or answers.pop(0)
+
+    assert list(svc_mod._bitmaps(windows([(refused, None)]), [512, 1024])) == []
+    assert len(asked) == 1
+    assert list(svc_mod._bitmaps(windows([(unknown, None), (0, "small"), (0, "large")]), [512, 1024])) == ["small", "large"]
+    assert [px for px, _ in asked] == [512, 512, 1024]

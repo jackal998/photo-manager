@@ -1,11 +1,14 @@
 # NAS read-probe session results — 2026-07-21
 
+> Folder, file and share names in this document are made-up stand-ins for the
+> real ones. Every measurement and conclusion is unchanged.
+
 Owner-present session executed per `nas-probe-runbook-2026-07.md`. All probes
 at commit `6420dd9` (PR #784). Raw JSONs archived locally at
 `~/.claude/handovers/2026-07-21-probe-results/` (not committed — they contain
 personal library paths); every claim below carries the 4-tuple
 (probe + SHA `6420dd9` + args + JSON file). NAS: `\\NAS-HOST` mapped `J:`,
-target trees `J:/圖片` (28,741 files / 266 dirs) and a generated
+target trees `J:/photo-library` (28,741 files / 266 dirs) and a generated
 5000×~40KB corpus (seed 42, deleted after the session as authorized).
 
 ## H1 — is the NAS read-concurrency knee above 8? **YES for small files (≈16); NO for the real workload.**
@@ -26,7 +29,7 @@ on the small-file corpus (`ladder-smallfile.json`):
 c=16 / c=8 = **1.39×** — clears the runbook's ≥1.15× threshold. c=32
 regresses (p95 ×12.7 vs c=16): the small-file knee sits at ≈16.
 
-Same ladder on the real tree (`--root J:/圖片 --files-per-rung 150
+Same ladder on the real tree (`--root J:/photo-library --files-per-rung 150
 --shuffle-seed 7`, `ladder-real.json`): files/s flat at 13–16 from c=2
 upward; MB/s peaks at c=8 (78.9) and FALLS to 47.4 at c=32 while p50
 latency climbs 78ms→1.7s. The real mixed workload is bandwidth-bound by
@@ -47,7 +50,7 @@ metadata). Listed only; not implemented (session mandate: report-only).
 
 ## H2 — is directory enumeration worth parallelizing? **NO — do-not-build.**
 
-`probe_walk_timing.py --root J:/圖片 --repeat 2` (`walk.json`): cold walk
+`probe_walk_timing.py --root J:/photo-library --repeat 2` (`walk.json`): cold walk
 30.5 s (951 entries/s), warm 29.1 s (no meaningful SMB dir-cache effect),
 266 dirs / 28,741 files. Against this tree's own full-scan time at the
 measured 13–16 files/s hash rate (~32–37 min), the walk is **~1.4 % of
@@ -62,7 +65,7 @@ library shape (few, large directories).
 | Corpus | Phase A (hash-shaped read) | Phase B (real exiftool batch) | B/A |
 |---|---|---|---|
 | small-file (2000 × ~40KB) | 4.0 s (501 files/s) | 31.8 s (62.8 files/s) | **7.98×** |
-| real dir (1000 files, 20110709_大陸十日) | — | — (32.2 files/s) | **1.93×** |
+| real dir (1000 files, trip-b) | — | — (32.2 files/s) | **1.93×** |
 
 The "single-read" design is real for hashing, but every non-skip file is
 re-opened by exiftool (`scan_worker.py:972` → `exif.py:487`), and that
@@ -76,7 +79,7 @@ only; not implemented.
 ## #737 — HEVC first-byte latency (gate measurement)
 
 `probe_hevc_first_byte.py` against a live isolated-home server, 5 real
-iPhone HEVC files from `J:/圖片/20240601-0712大阪` (`hevc.json`):
+iPhone HEVC files from `J:/photo-library/trip-a` (`hevc.json`):
 
 | Source | Cold TTFB | Warm TTFB |
 |---|---|---|
@@ -100,8 +103,8 @@ a look if disk-cache growth ever matters (observation only).
 
 ## Cross-validation run — 2026-07-21, second tree (owner-requested)
 
-Full re-run on `\\Nas-Host\home\Photos\MobileBackup\iPhone\2024` — same
-NAS box, different share (`home` vs `J`), very different composition:
+Full re-run on `\\NAS-HOST\share-a\phone-backup\phone-1` — same
+NAS box, different share (`share-a` vs `share-b`), very different composition:
 2,988 files / 12 dirs / 81.3 GB, HEIC-dominant (1,563) + 541 MOV +
 422 DNG, p50 2.4 MB but mean 27 MB (video-skewed). JSONs:
 `ladder-iphone2024.json`, `exif-iphone2024.json`, `hevc-iphone2024.json`.
@@ -110,7 +113,7 @@ NAS box, different share (`home` vs `J`), very different composition:
   at c=4-8 again (137→149 MB/s peak, plateau ~127-133 above; p50 latency
   98ms→6.9s climbing c=1→64). The 149 MB/s ceiling matches the 2026-06-06
   audit's 137 MB/s link rate — proving the first run's 78.9 MB/s peak on
-  `J:/圖片` was FILE-COMPOSITION drag (small files pay per-op round-trip
+  `J:/photo-library` was FILE-COMPOSITION drag (small files pay per-op round-trip
   tax per byte), not NAS slowdown or contention. Conclusion unchanged and
   now二-share confirmed: real workloads are bandwidth-bound by c≈4-8;
   only genuinely small-file-heavy sets have a deeper knee (≈16).
@@ -124,7 +127,7 @@ NAS box, different share (`home` vs `J`), very different composition:
   small-file-heavy libraries and is negligible for video-heavy ones.
 - **#737 STEEPER THAN FIRST SAMPLE**: cold TTFB 3.2MB→0.65s,
   59.7MB→12.8s, 137MB→24.3s, 220MB→41.6s, 334MB→**46.1s** (warm all
-  <30 ms). The `圖片` sample's 231MB→16.9s vs this tree's 220MB→41.6s
+  <30 ms). The `photo-library` sample's 231MB→16.9s vs this tree's 220MB→41.6s
   shows transcode cost follows DURATION×resolution, not bytes — long
   clips stall the first view for 40+ s. This strengthens the case that
   the gate decision should assume worst-case ~45-60 s first views on
@@ -132,7 +135,7 @@ NAS box, different share (`home` vs `J`), very different composition:
 
 ## Session deviations (contingency defaults applied, none required a question)
 
-- First HEVC sample all resolved under `J:/圖片/$RECYCLE.BIN/…` —
+- First HEVC sample all resolved under `J:/photo-library/$RECYCLE.BIN/…` —
   excluded per the never-touch list; re-sampled from live folders.
 - Scan-completion poll initially watched the wrong signal (server access
   log); switched to the scan SSE stream (`event: finished`).

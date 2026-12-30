@@ -7,6 +7,7 @@ import type { ColumnId, SortDirection } from "../lib/resultColumns";
 import type { DecisionSnapshot } from "../lib/decisionSort";
 import type { PanelId } from "../lib/panelWidths";
 import type { Density } from "../lib/density";
+import type { GroupingWay } from "../lib/regroup";
 import type { PrunePref } from "../lib/prune";
 
 // ---------------------------------------------------------------------------
@@ -39,7 +40,10 @@ export interface ScanState {
 
 export interface ManifestState {
   path: string | null;
+  /** Also marked files that are in no group of the list: see lib/listed.ts. */
   groups: Group[];
+  /** The way of grouping the groups are made in; what a bulk action is meant for. */
+  grouping?: string;
   totalGroups: number;
   totalFiles: number;
   /** PR-3 — the saved confirm threshold; the needs-look filter reads it. */
@@ -173,9 +177,11 @@ export interface ResultViewState {
    * filterText. Optional so the ResultTree test literals still typecheck.
    */
   needsLookOnly?: boolean;
-  /** The "Handled" switch: only groups the user has decided. The two switches
+  /** The "Handled" switch: only groups the user has decided. The three switches
    *  exclude each other. */
   handledOnly?: boolean;
+  /** The "Similar photos" switch: only groups with nothing to do. */
+  similarOnly?: boolean;
   /**
    * #923 — the decisions the Action sort ordered by (lib/decisionSort.ts),
    * captured when that sort was applied or last re-sorted; null whenever
@@ -261,9 +267,15 @@ export interface UndoToast {
     | "bulk-lock"
     | "bulk-unlock"
     | "skip-now"
+    /** Another way of grouping; the Undo of it gives "regrouped-back", without an Undo. */
+    | "regrouped"
+    | "regrouped-back"
     /** What an Undo did when it left files alone. It has no Undo itself. */
     | "undone";
-  /** The group a group decision is about; null for a toolbar verb. */
+  /** Delete marks that "Keep all, unmark n" took back. */
+  unmarkedCount?: number;
+  /** The group a group decision is about; null for a toolbar verb, and when no group of
+   *  the list has exactly these files, as after a change of the way of grouping. */
   groupNumber: number | null;
   /**
    * The decision a toolbar verb wrote — the word its sentence uses. Null for
@@ -279,6 +291,17 @@ export interface UndoToast {
   freedCount?: number;
   /** "undone" only: files left alone because they were touched since. */
   leftCount?: number;
+  /** "regrouped" only: the way before it, and how many of the marked files (then
+   *  `affectedCount`) are in no group of the list now. */
+  wayBefore?: GroupingWay;
+  notInListCount?: number;
+  /** The way of grouping was changed while this message was up: that message, with its own
+   *  Undo. Both are shown, for the Undo of the action must not go with the change. */
+  regrouped?: UndoToast;
+  /** Of a change of the way of grouping: an Undo came after it, so marks have changed. */
+  isBeforeUndo?: boolean;
+  /** Kind "undone": it worked, and the list does not show that by itself. */
+  isReopened?: boolean;
   /** Group decision only: files kept, and all files of the group. */
   keptCount?: number;
   totalCount?: number;
@@ -312,8 +335,17 @@ export interface UndoOpts {
 // Decisions about a whole group
 // ---------------------------------------------------------------------------
 
-/** "view" is the full-window view, which shows its own message, not the toast. */
-export type GroupDecisionSource = "keep-best" | "keep-all" | "as-marked" | "view";
+/** "view" is the full-window view, which shows its own message, not the toast. So does
+ *  "page": many groups decided at once. */
+export type GroupDecisionSource = "keep-best" | "keep-all" | "as-marked" | "view" | "page";
+
+/** What the user wants for one group of a page. */
+export interface GroupChoice {
+  filePaths: readonly string[];
+  /** The complete wanted state: every row not named here is kept. */
+  deletePaths: readonly string[];
+  lockPaths: readonly string[];
+}
 
 /** What Set Action was asked to do, and in which list. */
 export interface BulkDecideQuestion {
@@ -376,15 +408,23 @@ export interface GroupUndo {
   isReopened: boolean;
 }
 
-/** The last decision about a group: what its Undo restores. */
+/** The last decision about a group, or about a page of groups: what its Undo restores. */
 export interface GroupDecision {
   id: number;
   manifestPath: string;
-  groupNumber: number;
+  /** The way of grouping in which it was made. */
+  grouping?: string;
+  /** Null: it is about a page, or no group has exactly these files in the way of
+   *  grouping in use. */
+  groupNumber: number | null;
+  /** The files of each group of a page. Absent: all of `after` are one group. */
+  groups?: readonly (readonly string[])[];
   source: GroupDecisionSource;
   before: RowState[];
   after: RowState[];
   handledBefore: boolean;
+  /** The files whose group its Undo opens again. */
+  opens: readonly string[];
   lockedLeft: number;
   /** True while its Undo is on its way. */
   undoing: boolean;
@@ -446,6 +486,8 @@ export interface LockConflict {
   undoesGroup?: boolean;
   /** `op === "execute"`: `listState` of the list the user agreed to, with these locks. */
   agreed?: number;
+  /** `op === "execute"`: the drives where the user agreed that files are gone for good. */
+  forGood?: string[];
   /** `op === "remove"`: the refused skip offers Undo, so its re-send must too (#1007). */
   undoable?: boolean;
   /** `op === "restore"`: the rows the re-send locks again (#1007). */
@@ -773,8 +815,11 @@ export interface AppActions {
   /** PR-3 — toggle the "Needs your look" group filter. View state only. */
   setNeedsLookOnly(on: boolean): void;
 
-  /** Toggle the "Handled" group filter; switching one on switches the other off. */
+  /** Toggle the "Handled" group filter; switching one on switches the others off. */
   setHandledOnly(on: boolean): void;
+
+  /** Toggle the "Similar photos" group filter. */
+  setSimilarOnly(on: boolean): void;
 
   /** GET /api/settings and populate settings.values. */
   loadSettings(): Promise<void>;
@@ -834,8 +879,10 @@ export interface AppActions {
   executeDecisions(opts?: {
     scopePaths?: string[];
     confirmedLocked?: string[];
-    /** An answer to the lock question: it covers the list the user agreed to, no other. */
+    /** An answer to a question: it covers the list the user agreed to, no other. */
     agreed?: number;
+    /** The drives without a recycle bin where the user agreed that files are gone for good. */
+    forGood?: string[];
   }): Promise<void>;
 
   /**
@@ -998,6 +1045,15 @@ export interface AppActions {
   decideGroup(args: DecideGroupArgs): Promise<GroupDecisionResult>;
 
   /**
+   * The same for several groups in one step: all of them are saved, or none. Their Undo
+   * is one step too. It never asks about locks; when one is in the way, nothing is saved.
+   */
+  decidePage(
+    manifestPath: string,
+    choices: readonly GroupChoice[]
+  ): Promise<GroupDecisionResult>;
+
+  /**
    * "Keep best · delete rest" on one group: what `FileRow.suggestion` says.
    * The header button leaves locked files alone (Q5); the menu item asks. While that is
    * not known (`Group.isSuggestionOld`) it marks nothing, says so and reads the list.
@@ -1012,6 +1068,9 @@ export interface AppActions {
 
   /** "Keep all" / "Done, as marked": the marks stay as they are, the group is handled. */
   keepAsMarked(groupNumber: number): Promise<void>;
+
+  /** "Keep all, unmark n": the delete marks are taken back, the group is handled. */
+  keepAllUnmarked(groupNumber: number): Promise<void>;
 
   /**
    * Take back the last group decision: marks, locks and "handled" go back to just
@@ -1074,6 +1133,15 @@ export interface AppActions {
       leftForLock?: string[];
     }
   ): Promise<void>;
+
+  /**
+   * Show the list in another way of grouping. No mark, lock or answer changes. At once
+   * when `readOtherWays` has read that way before; else with the answer to the write.
+   */
+  changeGrouping(way: GroupingWay, isUndo?: boolean): Promise<void>;
+
+  /** Read the list in these ways (store/otherWays.ts); the one in use needs no read. */
+  readOtherWays(ways: readonly GroupingWay[]): Promise<void>;
 
   /** Clear the toast (its timer expired, or Undo finished). */
   dismissToast(): void;

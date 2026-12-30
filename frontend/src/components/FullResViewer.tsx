@@ -5,7 +5,9 @@
 //
 // Features:
 //   - Loads GET /api/image?path=...&size=0 via the fullResUrl helper.
-//   - Loading spinner while the <img> is decoding.
+//   - Until it is there, the small picture in the size of the original, with a
+//     spinner in the corner: the small one is there at once, decoding takes
+//     half a second.
 //   - onError handler: if the server returns 413 (file_too_large_for_full_res)
 //     the <img> fires onerror. We show a fallback button that calls
 //     store.revealInExplorer(path) so the user can open it in their native app.
@@ -26,6 +28,7 @@ import {
   useRef,
   useCallback,
   useEffect,
+  type CSSProperties,
   type MouseEvent,
   type SyntheticEvent,
   type WheelEvent,
@@ -43,9 +46,14 @@ import {
   FULLRES_DIALOG,
   FULLRES_IMAGE,
   FULLRES_RESIZE_HANDLE,
+  FULLRES_SMALL,
   FULLRES_TITLE_BAR,
 } from "@/testids";
 import type { FileRow } from "@/api/types";
+import type { Size } from "@/lib/decide/arrange";
+import { originalSize } from "@/lib/decide/pictures";
+import { endLoadOnLeave } from "@/lib/endLoad";
+import { cn } from "@/lib/utils";
 
 // ---------------------------------------------------------------------------
 // FullResViewer
@@ -90,6 +98,7 @@ export function FullResViewer() {
   // Reset image + video state whenever the path changes.
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+  const [smallDims, setSmallDims] = useState<Size | null>(null);
   const [naturalDims, setNaturalDims] = useState<{
     w: number;
     h: number;
@@ -125,6 +134,7 @@ export function FullResViewer() {
     setLoading(true);
     setLoadError(false);
     setNaturalDims(null);
+    setSmallDims(null);
     setScale(1);
     setPan({ x: 0, y: 0 });
     setVideoFailed(false);
@@ -230,6 +240,12 @@ export function FullResViewer() {
     fullResPath !== null
       ? fullResPath.split(/[\\/]/).pop() ?? fullResPath
       : "";
+  const onCanvas: CSSProperties = {
+    transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`,
+    transformOrigin: "center center",
+    cursor: scale > 1 ? "grab" : "default",
+  };
+  const original = row !== null && smallDims !== null ? originalSize(row, smallDims) : null;
   const dimsLabel =
     naturalDims !== null ? `${naturalDims.w} × ${naturalDims.h}` : "";
 
@@ -325,6 +341,7 @@ export function FullResViewer() {
                     // URL so the browser re-initiates the decode attempt.
                     key={fullResPath + (useTranscode ? ":h264" : "")}
                     src={mediaUrl(fullResPath, useTranscode ? { transcode: "h264" } : undefined)}
+                    poster={videoCanPlay ? undefined : row.thumbnail_url}
                     controls
                     className="max-w-full max-h-full"
                     onError={handleVideoError}
@@ -337,7 +354,12 @@ export function FullResViewer() {
               <>
                 {/* Loading spinner (images only) */}
                 {loading && !loadError && fullResPath !== null && (
-                  <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                  <div
+                    className={cn(
+                      "absolute inset-0 z-10 flex pointer-events-none",
+                      smallDims === null ? "items-center justify-center" : "items-end justify-start p-4"
+                    )}
+                  >
                     <div className="w-10 h-10 border-4 border-white/30 border-t-white rounded-full animate-spin" />
                   </div>
                 )}
@@ -355,9 +377,25 @@ export function FullResViewer() {
                       onClick={handleReveal}
                       className="px-4 py-2 bg-white text-neutral-900 rounded font-medium text-sm hover:bg-neutral-200 transition-colors"
                     >
-                      {t("web.fullres.open_in_default_app", "Open in default app")}
+                      {t("web.fullres.show_in_explorer", "Show in Explorer")}
                     </button>
                   </div>
+                )}
+
+                {loading && !loadError && row !== null && (
+                  <img
+                    key={`${row.file_path} small`}
+                    data-testid={FULLRES_SMALL}
+                    src={row.thumbnail_url}
+                    alt=""
+                    className="absolute max-w-none"
+                    style={{ ...onCanvas, ...original, visibility: original ? "visible" : "hidden" }}
+                    onLoad={({ currentTarget: { naturalWidth: width, naturalHeight: height } }) =>
+                      setSmallDims({ width, height })
+                    }
+                    onMouseDown={handleMouseDown}
+                    draggable={false}
+                  />
                 )}
 
                 {/* The full-res image — rendered even while loading so onLoad fires */}
@@ -368,12 +406,8 @@ export function FullResViewer() {
                     src={fullResUrl(fullResPath)}
                     alt={basename}
                     className="max-w-none"
-                    style={{
-                      transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`,
-                      transformOrigin: "center center",
-                      cursor: scale > 1 ? "grab" : "default",
-                      visibility: loading ? "hidden" : "visible",
-                    }}
+                    style={{ ...onCanvas, visibility: loading ? "hidden" : "visible" }}
+                    ref={endLoadOnLeave}
                     onLoad={handleLoad}
                     onError={handleError}
                     onMouseDown={handleMouseDown}

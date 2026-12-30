@@ -23,6 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.responses import Response
 
 from app.web.routes.action import router as action_router
+from app.web.routes.cleaning import router as cleaning_router
 from app.web.routes.execute import router as execute_router
 from app.web.routes.fs import router as fs_router
 from app.web.routes.health import router as health_router
@@ -72,19 +73,17 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # executable in a frozen build. A missing file yields an empty
     # JsonSettings, so the defaults are unchanged on a fresh install.
     settings = load_settings()
-    image_service = _img_svc_mod.ImageService(settings)
-    app.state.image_service = image_service
     transcode_service = _transcode_svc_mod.TranscodeService(settings)
     app.state.transcode_service = transcode_service
-    video_look_cache = VideoLookCache()
-    app.state.video_look_cache = video_look_cache
+    image_service = _img_svc_mod.ImageService(settings, first_frame=transcode_service.first_frame)
+    app.state.image_service = image_service
     # On its own thread: the window must not wait for it.
     threading.Thread(
         target=clean_up,
         args=(
             image_service.trim_disk_cache,
             transcode_service.trim_disk_cache,
-            video_look_cache.trim_disk_cache,
+            VideoLookCache().trim_disk_cache,
             lambda: trim_logs(Path(get_log_directory()), Path(get_delete_log_directory())),
         ),
         name="clean-up",
@@ -115,6 +114,11 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         yield
 
     finally:
+        # A clearing ends after the file it is at.
+        cleaning = getattr(app.state, "cleaning", None)
+        if cleaning is not None:
+            cleaning.stop.set()
+
         # Shutdown: graceful scan cancel + join ---------------------------------
         from app.web.registry import registry
 
@@ -211,6 +215,7 @@ def create_app(frontend_dist: Optional[Path] = None) -> FastAPI:
     app.include_router(settings_router)
     app.include_router(fs_router)
     app.include_router(execute_router)
+    app.include_router(cleaning_router)
     app.include_router(action_router)
     app.include_router(i18n_router)
 

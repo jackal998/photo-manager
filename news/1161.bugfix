@@ -1,0 +1,1 @@
+Windows now has to confirm that a file goes to the Recycle Bin; a file it would delete for good, for example because its path is too long, stays where it is.

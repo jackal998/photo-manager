@@ -80,7 +80,8 @@ class PWContext:
             headless=self.headless,
             slow_mo=self.slow_mo,
         )
-        self._context = self._browser.new_context(base_url=self.base_url)
+        # The app starts in the language of the browser, and the scenarios read English.
+        self._context = self._browser.new_context(base_url=self.base_url, locale="en-US")
         return self
 
     def __exit__(self, *exc_info: object) -> None:
@@ -100,10 +101,17 @@ class PWContext:
             self._playwright = None
 
     def new_page(self) -> "Page":
-        """Open a new page inside the browser context."""
+        """Open a new page inside the browser context.
+
+        "/" opens the full screen ("All tools"), which nearly every scenario is about.
+        The app itself opens on the simple way there: "/?simple" (s91).
+        """
         if self._context is None:
             raise RuntimeError("PWContext must be used as a context manager")
-        return self._context.new_page()
+        page = self._context.new_page()
+        go = page.goto
+        page.goto = lambda url, **options: go("/?all" if url == "/" else url, **options)  # type: ignore[method-assign]
+        return page
 
     # ------------------------------------------------------------------
     # Higher-level convenience stubs (Phase 2+ will flesh these out)

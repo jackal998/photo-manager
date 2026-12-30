@@ -32,7 +32,7 @@ const CONFLICT_RE = /^409 Conflict:\s*(\S+)\s*$/;
 const OTHER_LIST_RE = /^Other list: ([\s\S]*)$/;
 /** What the store says about a press without a good answer, and why. */
 const NOT_SAVED_RE =
-  /^(?:(\d+) files?|Group (\d+)|(Undo|Set Action)) (not saved(?:, still left)?|not known|saved after all)(?:: ([\s\S]*))?$/;
+  /^(?:(\d+) files?|Group (\d+)|(Undo|Set Action|Grouping)) (not saved(?:, still left)?|not known|saved after all)(?:: ([\s\S]*))?$/;
 /** Between two messages about presses that were not saved. */
 export const ALSO = "\nAlso: ";
 export const filesNotSaved = (n: number) => `${n} ${n === 1 ? "file" : "files"} not saved`;
@@ -78,6 +78,10 @@ const ERROR_CODES: Record<string, [string, string]> = {
     "web.error.list_not_loaded",
     "Your choice is saved, but the list could not be loaded again. Open it again to see it.",
   ],
+  list_not_read: [
+    "web.error.list_not_read",
+    "Execute has ended, but the list could not be read again. Open the list again to see it as it is now.",
+  ],
   marks_not_saved: [
     "web.error.marks_not_saved",
     "A change could not be saved, so nothing was deleted. Look at the list and try again.",
@@ -102,7 +106,7 @@ const ERROR_CODES: Record<string, [string, string]> = {
  * Order matters only in that each prefix is unique; matching is exact.
  */
 const DETAIL_PREFIXES: [string, string, string][] = [
-  ["Execute failed:", "web.error.execute_failed", "The action could not be completed."],
+  ["Execute failed:", "web.error.execute_failed", "This could not be started, so nothing was deleted."],
   ["Remove failed:", "web.error.remove_failed", "The rows could not be skipped."],
   ["Prune failed:", "web.error.prune_failed", "The singleton groups could not be pruned."],
   [
@@ -208,6 +212,9 @@ function notKnownText([, n, g, verb]: RegExpExecArray, t: Translate): string {
   if (verb === "Undo") {
     return t("web.error.undo_not_known", "It is not known whether the Undo was saved.");
   }
+  if (verb === "Grouping") {
+    return t("web.error.grouping_not_known", "It is not known whether the grouping was changed.");
+  }
   return verb !== undefined
     ? t("web.error.bulk_decide_not_known", "It is not known whether the bulk action was applied.")
     : t("web.error.group_not_known", "It is not known whether group {g} was saved.", { g });
@@ -237,6 +244,9 @@ function notSavedText(what: RegExpExecArray, t: Translate): string {
     return t("web.error.files_not_saved", "The change to {n} files could not be saved.", { n });
   }
   if (verb === "Undo") return t("web.error.undo_not_saved", "Undo could not be saved.");
+  if (verb === "Grouping") {
+    return t("web.error.grouping_not_saved", "The grouping could not be changed.");
+  }
   if (verb !== undefined) {
     return t("web.error.bulk_decide_failed", "The bulk action could not be applied.");
   }

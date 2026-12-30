@@ -121,7 +121,7 @@ def test_a_movie_whose_positions_were_not_moved_with_the_data_is_no_copy():
     _movie(place=b"<x:xmpmeta " * 9),
     _movie(more=_box(b"free", bytes(16 << 20))),
     _movie() + _box(b"mdat") * 1000,
-    _movie(place=b"".join(b"+%02d.5+100.5/" % n for n in range(90)) + b"".join(b"-%02d.5+100.5/" % n for n in range(90))),
+    _movie(place=b"".join(b"+%02d.%02d+100.5/" % divmod(n, 100) for n in range(1001))),
     _index(offset=len(_index()) + 8) + struct.pack(">I4s", 7, b"mdat") + MEDIA,
     _box(b"mdat", MEDIA[:9]) + _box(b"free", bytes(99)) + _box(b"mdat", MEDIA[9:]) + _index(offset=30),
 ], ids=["empty", "no movie", "cut off", "no index", "fragmented", "damaged index", "empty header", "nested without end",
@@ -147,7 +147,7 @@ def _packet(*properties: str) -> bytes:
 def test_the_photo_text_in_a_clip_comes_with_it(text):
     """Catches: the clip of a Live Photo goes with its photo, and the only copy of the
     place the user typed in goes too."""
-    full, bare = (_digest(_movie(date=0, place=place)) for place in (_packet(text), _packet('xmp:Rating="4"')))
+    full, bare = (_digest(_movie(date=0, place=place)) for place in (_packet(text), _packet('xmp:CreatorTool="a program"')))
     assert full.content == bare.content
     assert held_by(full.facts, bare.facts)
     assert not held_by(bare.facts, full.facts)

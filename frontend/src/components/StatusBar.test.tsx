@@ -89,6 +89,23 @@ describe("StatusBar figures (#906)", () => {
     expect(screen.getByTestId(MAIN_STATUS_RECLAIM)).toHaveTextContent("2.9 MB");
   });
 
+  it("says how many of the files to delete are in no group of the list", () => {
+    seed([mkRow("a.jpg", "delete"), mkRow("b.jpg", "")]);
+    act(() => {
+      useAppStore.setState((s) => {
+        s.manifest.groups.push({
+          group_number: -7,
+          member_count: 1,
+          items: [mkRow("alone.jpg", "delete")],
+        });
+      });
+    });
+    render(<StatusBar statusText="1 group · 2 files" />);
+    expect(screen.getByTestId(MAIN_STATUS_DELETE_COUNT)).toHaveTextContent(
+      "⊗ 2 to delete (1 not in this list)"
+    );
+  });
+
   it("keeps the summary <p> as its own element, unchanged", () => {
     // s74 and others read the footer surface through
     // `[data-testid=main-status-bar].closest('footer')`, and the summary text

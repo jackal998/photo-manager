@@ -10,27 +10,20 @@ docs/design/web-port-tech-design.md:2265).
 
 Semantics under test (the review-time twin of scan-time auto-select,
 core.services.auto_select): within the target group, the top-score row
-becomes the keeper (user_decision="" + is_locked=True); every row the
-classifier positively identified as a duplicate (EXACT / REVIEW_DUPLICATE)
-gets user_decision="delete" — except a row whose stored match_confidence is
-"low" (a pHash-only match with no independent dHash agreement, #517), which is
-left untouched exactly as the scan-time aggressive path leaves it. The
-near-duplicates fixture carries no "low" row, so the expected split below is
-the same as s57's (see core.services.auto_select.best_copy_plan).
+becomes the keeper (user_decision="" + is_locked=True); every proven copy of it
+gets user_decision="delete". A file that only looks the same stays, also when the
+scan called it an exact copy and auto-select was off (R-SCAN-15, R-REVIEW-9).
 
-Fixture: qa/sandbox/near-duplicates/ (5 JPEGs; neardup_00_q95.jpg is the
-highest-score row — the SAME fixture + expected keeper/non-keeper split as
-s57_scan_auto_select_aggressive.py's aggressive auto-select path, exercised
-here via the review-time context-menu action instead of a scan-time flag).
+Fixture: qa/web/_two_copies.py (5 JPEGs of one photo; neardup_00_q95.jpg is the
+highest-score row, two files are copies of it, two were saved again).
 
 Steps
 -----
-1. Scan the near-duplicates fixture with auto-select OFF (plain scan) so
+1. Scan the fixture with auto-select OFF (plain scan) so
    every row starts undecided/unlocked.
 2. Right-click the GROUP row → click ctx-apply-best-copy.
-3. Assert via GET /api/manifest: keeper locked + user_decision=="", every
-   duplicate-action non-keeper user_decision=="delete" and unlocked, the
-   ref-tier non-keeper (not a positively-classified duplicate) untouched.
+3. Assert via GET /api/manifest: keeper locked + user_decision=="", both
+   copies user_decision=="delete" and unlocked, the two others untouched.
 4. Reload the page (clears in-memory client state) and re-open the SAME
    manifest via the FsBrowser picker, then re-fetch GET /api/manifest —
    assert the exact same per-file state, proving the write is a durable
@@ -46,6 +39,7 @@ import urllib.request
 from pathlib import Path
 
 from qa.web._pw import PWContext
+from qa.web._two_copies import COPIES, KEPT, SAVED_AGAIN, write_two_copies
 from qa.web._invariants import (
     click_context_item,
     open_manifest_via_picker,
@@ -58,20 +52,7 @@ from qa.web.testid_constants import (
     row_group_testid,
 )
 
-_REPO = Path(__file__).resolve().parents[3]
-_NEAR_DUPS_DIR = str(_REPO / "qa" / "sandbox" / "near-duplicates")
-
-_EXPECTED_KEEPER = "neardup_00_q95.jpg"
-_EXPECTED_NON_KEEPERS = {
-    "neardup_01_q88.jpg",
-    "neardup_02_q80.jpg",
-    "neardup_03_q72.jpg",
-    "neardup_04_q65.jpg",
-}
-# Classifier actions the service treats as a positively-identified duplicate
-# (mirrors core.services.auto_select._DUPLICATE_ACTIONS). A ref-tier
-# non-keeper (action == "") is the reference and must be left untouched.
-_DUPLICATE_ACTIONS = frozenset({"REVIEW_DUPLICATE", "EXACT"})
+_EXPECTED_KEEPER = KEPT
 
 
 def _get_manifest(base_url: str, db_path: str) -> dict:
@@ -117,33 +98,21 @@ def _assert_best_copy_applied(state: dict[str, dict], *, context: str) -> None:
         f"[{context}] Keep best is a decision, so the group must be handled: {state}"
     )
 
-    deleted = 0
-    for name in _EXPECTED_NON_KEEPERS:
+    for name in COPIES + SAVED_AGAIN:
         assert name in state, f"[{context}] Expected non-keeper {name!r} missing."
         r = state[name]
         assert r["is_locked"] is False, (
             f"[{context}] Non-keeper {name}.is_locked={r['is_locked']!r}, expected "
             f"False — apply-best-copy must NOT lock non-keepers."
         )
-        if r["action"] in _DUPLICATE_ACTIONS:
-            assert r["user_decision"] == "delete", (
-                f"[{context}] Non-keeper duplicate {name} (action={r['action']!r}) "
-                f"expected user_decision='delete'. Got {r['user_decision']!r}."
-            )
-            deleted += 1
-        else:
-            # Ref-tier non-keeper — observed, not asserted-delete (platform-
-            # dependent which variant classifies as the reference; s57 D3).
-            print(
-                f"probe_status: s72 [{context}] ref-tier non-keeper {name} "
-                f"(action={r['action']!r}) user_decision={r['user_decision']!r} "
-                f"— not auto-deleted (correct: references are kept)."
-            )
-
-    assert deleted >= 1, (
-        f"[{context}] apply-best-copy marked zero non-keeper duplicates for "
-        f"delete — the write did not fire (silent no-op)."
-    )
+        expected = "delete" if name in COPIES else ""
+        print(f"probe_status: s72 [{context}] {name} (action={r['action']!r}) = {r['user_decision']!r}")
+        if name == SAVED_AGAIN[0]:
+            assert r["action"] == "EXACT", f"[{context}] {name} is to look like a copy: {r}"
+        assert r["user_decision"] == expected, (
+            f"[{context}] {name} (action={r['action']!r}) expected "
+            f"user_decision={expected!r}: only a proven copy goes. Got {r['user_decision']!r}."
+        )
 
 
 def run(*, base_url: str) -> None:
@@ -159,7 +128,7 @@ def run(*, base_url: str) -> None:
             # Plain scan — auto-select OFF, every row starts undecided/unlocked.
             run_scan(
                 page,
-                sources=[_NEAR_DUPS_DIR],
+                sources=[write_two_copies(tmpdir)],
                 output_path=db_path,
                 scan_timeout=120_000,
             )

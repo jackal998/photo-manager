@@ -4,11 +4,13 @@ from __future__ import annotations
 from core.app_service.small_copy_pass import REASON, name_reduced_copies
 from qa.web._small_copy import write_small_copy
 from scanner.dedup import ManifestRow
+from scanner.facts import Fingerprint
 
 
 def _rows(folder) -> list[ManifestRow]:
     photo, copy = write_small_copy(folder)
-    common = {"source_label": "a", "duplicate_of": None, "source_hash": "", "phash": "", "group_id": "g", "hamming_distance": 0}
+    common = {"source_label": "a", "duplicate_of": None, "source_hash": "", "phash": "", "group_id": "g", "hamming_distance": 0,
+              "picture_digest": Fingerprint(b"", frozenset())}
     return [
         ManifestRow(source_path=str(photo), action="", reason="unique", score=0.9, shot_date="2024-05-06T07:08:09",
                     pixel_width=1500, pixel_height=2000, file_size_bytes=photo.stat().st_size, **common),
@@ -23,6 +25,7 @@ def test_the_count_is_known_before_the_first_file_is_read(tmp_path):
     assert heard == [(1, "similar")]
     # A hint for the review: the row stays one that is never marked on its own.
     assert (rows[1].action, rows[1].reason) == ("REVIEW_DUPLICATE", REASON)
+    assert (rows[0].copy_of, rows[1].copy_of) == (None, rows[0].source_path), "the simple cleanup shows this pair"
 
 
 def test_after_a_cancel_nothing_is_read_or_changed(tmp_path):

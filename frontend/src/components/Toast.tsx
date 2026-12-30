@@ -17,15 +17,23 @@
 //     most likely to trigger a bulk verb by accident are the ones driving the
 //     list from the keyboard.
 //
+// The way of grouping can be changed while this is up. That is said in a second line with its
+// own Undo, and the first line keeps the Undo of the action.
+//
 // There is no toast QUEUE: a second keep-best replaces this one (see
 // `KeepBestToast` in store/types.ts for why).
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { regroupedText } from "@/components/grouping/groupingText";
 import { useT } from "@/i18n/useT";
-import { isGroupToast } from "@/store/groupDecision";
+import { LIST_ENGLISH } from "@/lib/decide/english";
+import { deleteTotals } from "@/lib/deleteTotals";
+import { isKnownWay } from "@/lib/regroup";
+import { isGroupToast } from "@/store/decidedGroup";
 import { useAppStore } from "@/store/useAppStore";
 import { DECISION_VOCAB } from "@/components/result/DecisionControl";
-import { MAIN_TOAST, MAIN_TOAST_UNDO } from "@/testids";
+import type { UndoToast } from "@/store/types";
+import { MAIN_TOAST, MAIN_TOAST_GROUPING_UNDO, MAIN_TOAST_UNDO } from "@/testids";
 
 /** Q5: «~6 s». */
 export const TOAST_TIMEOUT_MS = 6000;
@@ -37,6 +45,19 @@ export function Toast() {
   const undoBulk = useAppStore((s) => s.undoBulk);
   const undoGroupDecision = useAppStore((s) => s.undoGroupDecision);
   const undoSkipNow = useAppStore((s) => s.undoSkipNow);
+  const changeGrouping = useAppStore((s) => s.changeGrouping);
+  const grouping = useAppStore((s) => s.manifest.grouping);
+
+  // Counted from the list and not kept: a marked file that is in no group comes with the read
+  // after the Undo.
+  const regrouping = toast?.regrouped ?? toast;
+  const groupsAfterUndo = useAppStore((s) =>
+    regrouping?.isBeforeUndo === true ? s.manifest.groups : null
+  );
+  const totals = useMemo(
+    () => (groupsAfterUndo === null ? null : deleteTotals(groupsAfterUndo)),
+    [groupsAfterUndo]
+  );
 
   const [paused, setPaused] = useState(false);
   // Milliseconds still owed when the timer was last paused. Tracked rather
@@ -46,7 +67,8 @@ export function Toast() {
   const remainingRef = useRef(TOAST_TIMEOUT_MS);
   const startedAtRef = useRef(0);
 
-  const toastId = toast?.id ?? null;
+  // The change of the way of grouping is news too, also when it stands below the action.
+  const toastId = toast === null ? null : `${toast.id}/${toast.regrouped?.id ?? ""}`;
   // A7 (#999): a lock refused on Undo opens LockConfirmDialog over this toast.
   // The timer waits for that answer, and Cancel gives the toast a full budget.
   const undoDialogOpen = useAppStore(
@@ -101,7 +123,17 @@ export function Toast() {
   // immediate Skip (#909) writes no decision at all: the rows LEAVE the
   // review, and the sentence says so with the count the issue requires.
   let message: string;
-  if (toast.kind === "undone") {
+  const isRegrouped = toast.kind === "regrouped" || toast.kind === "regrouped-back";
+  if (isRegrouped && isKnownWay(grouping)) {
+    message = regroupedText(toast, grouping, t, totals);
+  } else if (isGroupToast(toast) && toast.groupNumber === null) {
+    // No group has exactly these files in the way of grouping in use.
+    const params = { d: toast.affectedCount, m: toast.totalCount ?? 0 };
+    message =
+      toast.keptCount === toast.totalCount
+        ? t("web.toast.last_decision_kept", LIST_ENGLISH["web.toast.last_decision_kept"], params)
+        : t("web.toast.last_decision", LIST_ENGLISH["web.toast.last_decision"], params);
+  } else if (toast.kind === "undone") {
     message =
       toast.affectedCount > 0
         ? t("web.toast.undone", "Undone for {count} {fileWord}", {
@@ -112,7 +144,9 @@ export function Toast() {
           ? t("web.toast.undone_group", "Undone: group {g} is open again", {
               g: toast.groupNumber,
             })
-          : t("web.toast.undone_none", "There is nothing left to undo");
+          : toast.isReopened
+            ? t("web.toast.undone_last", "Undone: your last decision is taken back")
+            : t("web.toast.undone_none", LIST_ENGLISH["web.toast.undone_none"]);
   } else if (toast.kind === "skip-now") {
     message = t(
       "web.toast.skip_now",
@@ -150,13 +184,24 @@ export function Toast() {
           ? t("web.toast.file_singular", "file")
           : t("web.toast.file_plural", "files"),
     };
+    const unmarked = toast.unmarkedCount ?? 0;
+    const allKept =
+      unmarked === 0
+        ? t("web.toast.group_all_kept", "Group {g}: all {m} {fileWord} kept, none marked.", params)
+        : unmarked === 1
+          ? t(
+              "web.toast.group_unmarked_singular",
+              "Group {g}: all {m} {fileWord} kept, 1 mark taken back.",
+              params
+            )
+          : t(
+              "web.toast.group_unmarked_plural",
+              "Group {g}: all {m} {fileWord} kept, {u} marks taken back.",
+              { ...params, u: unmarked }
+            );
     message =
       kept === toast.totalCount
-        ? t(
-            "web.toast.group_all_kept",
-            "Group {g}: all {m} {fileWord} kept, none marked.",
-            params
-          )
+        ? allKept
         : kept === 0
           ? t(
               "web.toast.group_none_kept",
@@ -177,12 +222,17 @@ export function Toast() {
   }
   // A skip finalized `outcome`, so it is undone by /api/restore; a group
   // decision also takes back "handled"; the bulk verbs wrote decisions or locks.
+  const goBack = ({ kind, wayBefore }: UndoToast) =>
+    kind === "regrouped" && wayBefore !== undefined
+      ? () => changeGrouping(wayBefore, true)
+      : null;
   const undo =
-    toast.kind === "skip-now"
+    goBack(toast) ??
+    (toast.kind === "skip-now"
       ? undoSkipNow
       : isGroupToast(toast)
         ? undoGroupDecision
-        : undoBulk;
+        : undoBulk);
   const leftCount = toast.leftCount ?? 0;
   const changedNote =
     leftCount === 1
@@ -211,6 +261,8 @@ export function Toast() {
           count: freedCount,
         });
   const note = leftCount > 0 ? changedNote : freedCount > 0 ? freedNote : lockedNote;
+  const { regrouped } = toast;
+  const undoGrouping = t("web.toast.undo_grouping", "Undo the change of grouping");
 
   return (
     // Bottom-centre, ABOVE the 30px status strip rather than over it — the
@@ -233,37 +285,76 @@ export function Toast() {
         onFocus={pause}
         onBlur={resume}
         className={[
-          "pointer-events-auto flex max-w-[min(90vw,42rem)] items-center gap-2",
+          "pointer-events-auto flex max-w-[min(90vw,42rem)] flex-col gap-1",
           "rounded-[10px] border border-hairline-input bg-panel px-4 py-2",
           "text-[12.5px] text-ink shadow-lg",
         ].join(" ")}
       >
-        <span className="truncate">{message}</span>
-        {note !== null && (
-          <>
-            <span className="text-ink-hairline">·</span>
-            <span className="truncate text-ink-muted">{note}</span>
-          </>
-        )}
-        {toast.kind !== "undone" && (
-          <>
-            <span className="text-ink-hairline">·</span>
-            <button
-              type="button"
-              data-testid={MAIN_TOAST_UNDO}
-              disabled={toast.undoing}
-              onClick={() => void undo()}
-              className={[
-                "flex-shrink-0 rounded-[6px] px-2 py-0.5 font-semibold text-warm",
-                "hover:bg-panel-hover disabled:opacity-50",
-                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warm",
-              ].join(" ")}
-            >
-              {t("web.toast.undo", "Undo")}
-            </button>
-          </>
+        <ToastLine
+          message={message}
+          note={note}
+          onUndo={toast.kind === "undone" || toast.kind === "regrouped-back" ? null : undo}
+          undoTestid={MAIN_TOAST_UNDO}
+          undoName={isRegrouped ? undoGrouping : t("web.toast.undo_action", "Undo the last action")}
+          isUndoing={toast.undoing}
+        />
+        {regrouped !== undefined && isKnownWay(grouping) && (
+          <ToastLine
+            message={regroupedText(regrouped, grouping, t, totals)}
+            note={null}
+            onUndo={goBack(regrouped)}
+            undoTestid={MAIN_TOAST_GROUPING_UNDO}
+            undoName={undoGrouping}
+            isUndoing={regrouped.undoing}
+          />
         )}
       </div>
+    </div>
+  );
+}
+
+interface ToastLineProps {
+  message: string;
+  note: string | null;
+  /** Null: there is nothing to take back. */
+  onUndo: (() => unknown) | null;
+  undoTestid: string;
+  /** Two buttons say "Undo": what this one takes back. */
+  undoName: string;
+  isUndoing: boolean;
+}
+
+/** One sentence, and the Undo of what it says. */
+function ToastLine({ message, note, onUndo, undoTestid, undoName, isUndoing }: ToastLineProps) {
+  const t = useT();
+  return (
+    <div className="flex items-center gap-2">
+      <span className="min-w-0 break-words">{message}</span>
+      {note !== null && (
+        <>
+          <span className="text-ink-hairline">·</span>
+          <span className="min-w-0 break-words text-ink-muted">{note}</span>
+        </>
+      )}
+      {onUndo !== null && (
+        <>
+          <span className="text-ink-hairline">·</span>
+          <button
+            type="button"
+            data-testid={undoTestid}
+            aria-label={undoName}
+            disabled={isUndoing}
+            onClick={() => void onUndo()}
+            className={[
+              "flex-shrink-0 rounded-[6px] px-2 py-0.5 font-semibold text-warm",
+              "hover:bg-panel-hover disabled:opacity-50",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warm",
+            ].join(" ")}
+          >
+            {t("web.toast.undo", "Undo")}
+          </button>
+        </>
+      )}
     </div>
   );
 }

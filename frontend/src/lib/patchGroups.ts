@@ -3,6 +3,7 @@
 import type { FileRow, Group, RowState } from "../api/types";
 import { chosenFiles, clipMarkOf, clipsAlong, clipsOf, groupsWithLive } from "./clipsInList";
 import { onePerFile, rowsAfter, type GroupState } from "./groupState";
+import { isListed } from "./listed";
 
 /** Gives the list with one change in it. */
 export type Change = (groups: Group[]) => Group[];
@@ -64,6 +65,7 @@ function groupedByFirstFile(groups: readonly Group[]): Map<string, Group[]> {
 const withoutSuggestion = (group: Group): Group => ({
   ...group,
   isSuggestionOld: true,
+  suggestion_settles: false,
   items: group.items.map((row) => ({ ...row, suggestion: null })),
 });
 
@@ -302,7 +304,8 @@ export function withoutDeletes(groups: Group[]): Group[] {
   return markFiles(marked, "")(groups);
 }
 
-/** These files have left the review, and with them a group that has one file left. */
+/** These files have left the review, and with them a group that has one file left. A file
+ *  that was in no group of the list was alone before, and stays. */
 export function withoutFiles(paths: readonly string[]): Change {
   const gone = new Set(paths);
   return (groups) => {
@@ -310,18 +313,21 @@ export function withoutFiles(paths: readonly string[]): Change {
       const items = group.items.filter((row) => !gone.has(row.file_path));
       return { ...group, items, member_count: items.length };
     });
-    return next === groups ? groups : next.filter((group) => group.items.length > 1);
+    if (next === groups) return groups;
+    return next.filter(({ items, ...group }) => items.length > (isListed(group) ? 1 : 0));
   };
 }
 
-/** What POST /api/action/decide-group does to the group of `filePath`. */
-export function decideGroupOf(
-  filePath: string,
-  wanted: GroupState,
+/** What POST /api/action/decide-group(s) does to the group of each `filePath`. */
+export function decideGroupsOf(
+  choices: readonly { filePath: string; wanted: GroupState }[],
   confirmedLocked: readonly string[]
 ): Change {
+  const wantedAt = new Map(choices.map(({ filePath, wanted }) => [filePath, wanted]));
   return (groups) =>
-    patchGroups(groups, new Set([filePath]), (group) => {
+    patchGroups(groups, wantedAt, (group) => {
+      const found = group.items.find((row) => wantedAt.has(row.file_path));
+      const wanted = wantedAt.get(found!.file_path)!;
       const rows = rowsAfter(onePerFile(group.items), wanted, confirmedLocked);
       return withHandled(setRows(rows)([group])[0], true);
     });
@@ -350,5 +356,12 @@ function sameGroup(a: Group, b: Group): boolean {
 
 function sameFields<T extends object>(a: T, b: T): boolean {
   const keys = Object.keys(a) as (keyof T)[];
-  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
+  return keys.length === Object.keys(b).length && keys.every((key) => isSame(a[key], b[key]));
+}
+
+/** The similarity of a file is an object, and every answer brings a new one. */
+function isSame(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  const areObjects = typeof a === "object" && typeof b === "object" && a !== null && b !== null;
+  return areObjects && sameFields(a, b);
 }

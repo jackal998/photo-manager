@@ -20,6 +20,9 @@ here with their scan roots narrowed to the surviving trees:
 * every `ScanProgressBus` method implemented by `SseScanBus` (T7)
 * translation VALUE sweeps — English passthroughs and legacy MOVE wording
 
+Added since: every part of the app opens a list file through
+`infrastructure/list_file.py` (#1029).
+
 What did NOT come back, and why, is recorded in #646 PR A's body: nine of the
 dropped probes read a module under `app/views/` that no longer exists. The
 other two — `image_service_has_zero_pyside6_references` and
@@ -421,13 +424,11 @@ def _yaml_values_with_path(node, path: tuple[str, ...] = ()):
 # that are not localized. Keep this tiny; a new entry needs its reason in the
 # PR description.
 _TRANSLATION_EXEMPT_KEYS: frozenset[str] = frozenset({
-    "main_window.title",  # "Photo Manager" — product name, untranslated by design
     # `{field} {op} {value}` is placeholders plus a mathematical operator, with
     # nothing language-specific to translate. The other three pattern_summary
     # keys ARE translated (Simple / Regex / TopN have natural-language structure
     # that differs by locale); this is the format-template degenerate case.
-    "action_dialog.pattern_summary_numeric_threshold",
-    "web.action_dialog.pattern_summary_numeric_threshold",  # web analog (#741)
+    "web.action_dialog.pattern_summary_numeric_threshold",
     # Language autonyms in the View → Language switcher: each language is shown
     # in its own name in every locale (standard i18n practice), so "English"
     # stays "English" in zh_TW. The zh entry "中文 (繁體)" passes via the CJK check.
@@ -463,6 +464,8 @@ _TRANSLATION_MOVE_ALLOWLIST: dict[str, str] = {
     # send2trash wording this probe's own comment permits — the passive form
     # is the design's, not a resurrection of the folder-MOVE action.
     "web.delete_confirm.recycle_note": "send2trash wording fixed by design REPLY Q6 (#917)",
+    "web.grouping.look_alikes_and_bursts_help": "says that the camera moved between two shots, not a file",
+    "web.scan.burst_grouping_camera_run_help": "the same sentence, in the scan setting",
 }
 
 
@@ -553,7 +556,7 @@ def test_probe_no_legacy_move_wording_in_user_facing_translations():
 # be on _PLAIN_TRANSPORT_ALLOWLIST. A write that answers 409 locked_paths has to
 # go through the …OrConflict transport, or the lock-confirm dialog never opens
 # and the user sees a raw "HTTP 409" string (#1000). The allow-list holds only
-# the seven writers that touch no decision, outcome or lock row, each pinned to
+# the writers that never have to ask about a locked file, each pinned to
 # the one path it may use. Boundaries come from the token stream (brace and
 # paren depth on comment- and string-masked source), not from line ranges, so
 # one declaration cannot be absorbed into another.
@@ -573,7 +576,25 @@ _PLAIN_TRANSPORT_ALLOWLIST: dict[str, tuple[str, str]] = {
         "/api/save",
         "checkpoints the WAL and copies the file; writes no decision, outcome or lock",
     ),
+    "postExecuteQuestion": (
+        "/api/execute/question",
+        "only looks where the files would go; the POST carries the chosen paths",
+    ),
     "postReveal": ("/api/reveal", "opens the file manager; writes nothing"),
+    "postGrouping": (
+        "/api/grouping",
+        "stores the way the list is grouped in; writes no decision, outcome or lock",
+    ),
+    "keepCopy": (
+        "/api/cleaning/keep",
+        "takes the mark away and locks; a locked file is never refused there",
+    ),
+    "startClearing": (
+        "/api/cleaning/clear",
+        "starts the clearing, which leaves locked files alone; its 409 means that it runs already",
+    ),
+    "stopClearing": ("/api/cleaning/stop", "stops the clearing; writes nothing"),
+    "openRecycleBin": ("/api/cleaning/open-bin", "opens the Recycle Bin window; writes nothing"),
 }
 _TRANSPORT_PRIMITIVES = frozenset({"postJson", "patchJson"})
 _TOP_KEYWORD_RE = re.compile(
@@ -861,6 +882,7 @@ _CONFIRMED_ALLOWLIST: dict[str, str] = {
     "api/client.ts": "the decision PATCH builder, the one place the wire key is set",
     "store/types.ts": "the setDecisions contract (opts.confirmedLocked)",
     "store/groupDecision.ts": "a group decision and its Undo name their confirmed rows",
+    "store/sendDecision.ts": "sends a group decision on with the rows its caller names",
     "store/decideView.ts": "the answer to the lock question of the view names the rows shown",
     "components/decide/viewFixture.tsx": "test helper: a server that refuses an unnamed locked row",
     "lib/groupState.ts": "a confirmed row loses its lock on the screen as on the server",
@@ -1161,6 +1183,8 @@ _ALLOWED_SQL_CONSTANTS = frozenset({
     ("infrastructure.manifest_repository", "_RECONCILE_DISMISS_SQL"),  # R-LOCK-6 system write
     ("infrastructure.manifest_repository", "_UPDATE_LOCK_SQL"),      # lock verb
     ("scanner.manifest", "_UPDATE_DECISION_SQL"),                    # fresh temp DB (moved by A5)
+    # The same fresh DB: takes the mark off files the user kept before, and locks them.
+    ("scanner.manifest", "_keep_again"),
 })
 
 # constant name -> (module, qualified function) allowed to reference it by name.
@@ -1653,3 +1677,51 @@ def test_probe_decision_log_bypass_must_fail(name):
 def test_probe_decision_log_bypass_must_pass(name):
     violations = _log_bypass_violations({"fixture.ok": _LOG_BYPASS_MUST_PASS_FIXTURES[name]})
     assert not violations, f"probe flagged the must-pass fixture {name!r}: {violations}"
+
+
+# ---------------------------------------------------------------------------
+# #1029 — one way to open a list file
+# ---------------------------------------------------------------------------
+# SQLite waits five seconds for another connection and then says "database is locked". A
+# network drive can need longer, so infrastructure/list_file.py waits longer. A connection
+# that is opened beside it would give up early again, and only on a slow drive.
+
+_OPENS_NO_LIST = {
+    "infrastructure/list_file.py": "it is the one way",
+    "infrastructure/two_shots_facts.py": "a file of its own in the app data folder",
+    "infrastructure/read_files.py": "a file of its own in the app data folder",
+}
+
+
+def test_probe_a_list_file_is_opened_in_one_place():
+    found = {
+        path.relative_to(REPO).as_posix()
+        for root in ("app", "core", "infrastructure")
+        for path in (REPO / root).rglob("*.py")
+        if re.search(r"sqlite3\.connect\([^)]|from sqlite3 import .*connect", path.read_text(encoding="utf-8"))
+    }
+    assert found == set(_OPENS_NO_LIST), (
+        "Open a list file with infrastructure/list_file.py, or name here why the file is no list: "
+        f"{sorted(found ^ set(_OPENS_NO_LIST))}"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Probe — Execute gives a code for each file it left, and the page has the words (#1025)
+# ---------------------------------------------------------------------------
+
+
+def test_probe_page_has_words_for_every_reason_execute_leaves_a_file():
+    """A code without words is shown to the user as it is: ``locked_meanwhile``."""
+    from core.app_service import bin_room, execute_service, live_clips, read_again
+
+    codes = set(bin_room.REASONS) | {
+        value
+        for module in (execute_service, live_clips)
+        for name, value in vars(module).items()
+        if name.startswith(("ROW_", "CLIP_"))
+    } | {read_again.FILE_CHANGED, read_again.STAYING_FILE_GONE}
+    assert len(codes) >= 14, f"The probe finds the codes by their names, and found only {codes}"
+    page = (REPO / "frontend/src/components/execute/ExecuteResultSummary.tsx").read_text("utf-8")
+    without_words = sorted(code for code in codes if f'case "{code}":' not in page)
+    assert not without_words, f"ExecuteResultSummary.tsx has no words for {without_words}"

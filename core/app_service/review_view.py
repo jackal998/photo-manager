@@ -19,6 +19,14 @@ from datetime import datetime
 from typing import Any
 
 from core.services.auto_select import best_copy_plan, row_confidence_level
+from core.services import group_question
+from core.services.group_question import (
+    has_other_moments,
+    is_recording,
+    is_settled_by,
+    least_sure,
+    open_files,
+)
 from scanner.dedup import BURST_PREFIX
 from scanner.media import is_video as _is_video
 from scanner.phash_distance import hamming_distance as _phash_hamming
@@ -157,17 +165,26 @@ def _datetime_to_iso(dt: datetime | None) -> str | None:
     return dt.isoformat()
 
 
+def _name_of(path: str) -> str:
+    """os.path.basename does the same; for 25,000 files it takes five times as long."""
+    return path[max(path.rfind("/"), path.rfind(os.sep)) + 1 :]
+
+
 @functools.lru_cache(maxsize=4096)
 def _quoted(folder: str) -> str:
     return urllib.parse.quote(folder, safe="")
 
 
-def _thumbnail_url(folder: str, name: str) -> str:
-    """Build the /api/image thumbnail URL for the file ``folder + name``.
+def _thumbnail_url(path: str) -> str:
+    """Build the /api/image thumbnail URL for a file.
 
-    The two parts are quoted apart, so that a folder is quoted once for all its files.
+    Folder and name are quoted apart, so that a folder is quoted once for all its files.
+    A video has another address than before it had a picture: the browser keeps an answer for a
+    day, and that was an icon.
     """
-    return f"/api/image?path={_quoted(folder)}{urllib.parse.quote(name, safe='')}&size=512"
+    name = _name_of(path)
+    folder = path[: len(path) - len(name)]
+    return f"/api/image?path={_quoted(folder)}{urllib.parse.quote(name, safe='')}&size=512{'&still=1' if _is_video(name) else ''}"
 
 
 def _build_file_row(
@@ -181,15 +198,16 @@ def _build_file_row(
     suggestion: str | None = None,
     live_capture: str | None = None,
     photo_skipped: bool = False,
-    ref_is_plain_video: bool = False,
+    ref_is_recording: bool = False,
+    still: str | None = None,
 ) -> dict[str, Any]:
-    """Build a FileRow dict for one PhotoRecord."""
+    """Build a FileRow dict for one PhotoRecord. ``still``: the photo of the Live Photo whose
+    clip this is; its small picture is there at once, and one of the clip has to be made."""
     action = record.action or ""
     raw_decision = record.user_decision or ""
     file_path = record.file_path
     reason = record.reason or ""
-    # os.path.basename does the same; for 25,000 files it takes five times as long.
-    name = file_path[max(file_path.rfind("/"), file_path.rfind(os.sep)) + 1 :]
+    name = _name_of(file_path)
     video = _is_video(name)
     # The verdict of a row that a burst put next to another picture's Ref is about a
     # copy of its own picture. Its relation to the Ref is only the group, so it must
@@ -200,10 +218,12 @@ def _build_file_row(
         if measured
         else compute_similarity(ref_action, record, is_ref_winner, ref_phash)
     )
-    if ref_is_plain_video and other_picture and video and not record.content_identifier:
+    level = row_confidence_level(record)
+    if ref_is_recording and other_picture and is_recording(record):
         # Only the look of the recording joins two videos that are no clips of a Live Photo
-        # (GROUPING 24). No number says how alike they are.
+        # (GROUPING 26). No number says how alike they are.
         similarity = {"kind": "near_dup", "percent": None}
+        level = level or "medium"  # the user decides which one stays
 
     return {
         "file_path": file_path,
@@ -236,7 +256,7 @@ def _build_file_row(
         "creation_date": _datetime_to_iso(record.creation_date),
         "phash": record.phash,
         "hamming_distance": record.hamming_distance,
-        "thumbnail_url": _thumbnail_url(file_path[: len(file_path) - len(name)], name),
+        "thumbnail_url": _thumbnail_url(still or file_path),
         "media_type": "video" if video else "image",
         # #1047 — why the row is grouped and how sure the classifier is. The
         # burst flag is derived here from the scanner's own prefix so the web
@@ -245,7 +265,7 @@ def _build_file_row(
         "match_confidence": record.match_confidence,
         # PR-3 — the threshold level ("high" | "medium" | "low" | None), which
         # adds the classifier-action medium tier that match_confidence lacks.
-        "confidence_level": row_confidence_level(record),
+        "confidence_level": level,
         "keep_all": reason.startswith(BURST_PREFIX),
         # GROUPING 20. A video is never a burst frame: a Live clip came with its still.
         "burst_joined": other_picture and not video,
@@ -270,8 +290,8 @@ def _same_file(record: Any, ref: Any | None) -> bool:
 
 def _other_picture(record: Any, ref: Any | None) -> bool:
     """True for a row that is another picture than the Ref, in a group that a
-    burst, a moved camera or one recording joined (GROUPING 20 to 22 and 24). ``content_group_id`` is set only in such a group, and
-    copies of one picture share it. Without a Ref there is nothing to differ
+    burst, a moved camera or one recording joined (GROUPING 20 to 22 and 26).
+    ``content_group_id`` is set only in such a group, and copies of one picture share it. Without a Ref there is nothing to differ
     from, so no row is marked."""
     picture = getattr(record, "content_group_id", None)
     return (
@@ -283,13 +303,22 @@ def _other_picture(record: Any, ref: Any | None) -> bool:
 
 def _suggestions(items: list[Any]) -> dict[str, str]:
     """What "Keep best" would do to this group: path to "keep" or "delete". A file it
-    leaves alone is absent."""
+    leaves alone is absent.
+
+    So is a file that the user kept when it was in a group of its own, in a stricter way
+    of grouping: that answer stands as long as the whole has not been decided.
+    """
     keepers, deletes = best_copy_plan(items)
     plan = {**dict.fromkeys(deletes, "delete"), **dict.fromkeys(keepers, "keep")}
     for record in items:
         # Its photo stays on the disk, and must not lose its clip (R-REVIEW-7).
         if getattr(record, "photo_skipped", False) and plan.get(record.file_path) == "delete":
             del plan[record.file_path]
+    if any(not getattr(record, "group_handled", False) for record in items):
+        for record in items:
+            is_kept = getattr(record, "group_handled", False) and record.user_decision != "delete"
+            if is_kept and plan.get(record.file_path) == "delete":
+                del plan[record.file_path]
     return plan
 
 
@@ -301,6 +330,30 @@ def _live_captures(items: list[Any]) -> set[str]:
         return set()
     kinds = {(record.content_identifier, _is_video(record.file_path)) for record in named}
     return {capture for capture, video in kinds if video and (capture, False) in kinds}
+
+
+def _live_clips(items: list[Any], captures: set[str]) -> set[str]:
+    """The videos of these Live Photos. They go with their photo."""
+    return {
+        record.file_path
+        for record in (items if captures else ())
+        if record.content_identifier in captures and _is_video(record.file_path)
+    }
+
+
+def _stills(items: list[Any]) -> dict[str, str]:
+    """A photo for each capture."""
+    return {
+        record.content_identifier: record.file_path
+        for record in items
+        if record.content_identifier and not _is_video(record.file_path)
+    }
+
+
+def pairs_in_question(items: list[Any]) -> list[tuple[Any, Any]]:
+    """``group_question.pairs_in_question`` for a group as the review shows it."""
+    deletes = {path for path, what in _suggestions(items).items() if what == "delete"}
+    return group_question.pairs_in_question(items, deletes, _live_clips(items, _live_captures(items)))
 
 
 def file_state(record: Any) -> dict[str, Any]:
@@ -320,8 +373,7 @@ def list_state(groups: list[Any]) -> int:
     """
     lines: list[str] = []
     for group in groups:
-        handled = any(getattr(item, "group_handled", False) for item in group.items)
-        lines.append(f"{group.group_number}\t{int(handled)}")
+        lines.append(f"{group.group_number}\t{int(group.is_handled)}")
         lines += [
             f"{item.file_path}\t{_normalize_decision(item.user_decision or '')}\t{int(item.is_locked)}"
             for item in group.items
@@ -334,6 +386,10 @@ def serialize_groups(groups: list[Any]) -> list[dict[str, Any]]:
 
     Preserves item order as given — MainVM already produces correctly
     ordered groups (score-DESC within each group).
+
+    A file that is in no group of the list (PhotoGroup.is_listed) comes too, as a group
+    of one with a number below zero: the window counts and names it with the others that
+    Execute deletes.
     """
     result: list[dict[str, Any]] = []
     # In a pass of its own: between the large rows below it takes twice as long.
@@ -351,6 +407,9 @@ def serialize_groups(groups: list[Any]) -> list[dict[str, Any]]:
         measured = any(getattr(r, "similarity", None) is not None for r in items_list)
         ref_gone = _measured_ref_gone(ref)
         live_captures = _live_captures(items_list)
+        deletes = {path for path, what in suggestions.items() if what == "delete"}
+        live_clips = _live_clips(items_list, live_captures)
+        stills = _stills(items_list) if live_clips else {}
 
         file_rows = [
             _build_file_row(
@@ -359,15 +418,20 @@ def serialize_groups(groups: list[Any]) -> list[dict[str, Any]]:
                 suggestions.get(record.file_path),
                 record.content_identifier if live_captures and record.content_identifier in live_captures else None,
                 getattr(record, "photo_skipped", False),
-                ref is not None and _is_video(ref.file_path) and not ref.content_identifier,
+                ref is not None and is_recording(ref),
+                stills.get(record.content_identifier) if record.file_path in live_clips else None,
             )
             for record in items_list
         ]
 
+        open_levels = open_files(items_list, deletes, live_clips)
         result.append({
             "group_number": group_number,
             "member_count": len(items_list),
-            "handled": any(getattr(record, "group_handled", False) for record in items_list),
+            "handled": group.is_handled,
+            "question": least_sure(open_levels),
+            "suggestion_settles": is_settled_by(deletes, open_levels),
+            "other_moments": has_other_moments(items_list, deletes, live_clips),
             "items": file_rows,
         })
 

@@ -21,6 +21,9 @@ class PhotoRecord:
     # New canonical dates
     creation_date: datetime | None = None
     shot_date: datetime | None = None
+    # The digits of ``shot_date`` below a second, as the camera wrote them. Text: "05"
+    # is not "5". None when it wrote none, and in lists made before #820.
+    shot_subsec: str | None = None
     gps_latitude: float | None = None
     gps_longitude: float | None = None
     pixel_height: int | None = None
@@ -75,6 +78,9 @@ class PhotoRecord:
     content_group_id: str | None = None
     # SHA-256 of the file's bytes; None when the scan could not read the file.
     source_hash: str | None = None
+    # The ``source_hash`` of every photo that this one is another shot than, as a comparison
+    # of the pictures found (scanner/two_shots.py).
+    other_shots: frozenset[str] = frozenset()
     # Apple ContentIdentifier: a Live Photo's still and video carry the same one.
     content_identifier: str | None = None
     # A video whose photo (same folder, same ContentIdentifier) was skipped: the photo
@@ -95,3 +101,15 @@ class PhotoGroup:
     group_number: int
     items: list[PhotoRecord] = field(default_factory=list)
     is_expanded: bool = False
+
+    @property
+    def is_listed(self) -> bool:
+        """False: one marked file that the way of grouping in use leaves alone. Execute
+        runs its mark, so it is counted and named, but it is in no group of the list."""
+        return self.group_number >= 0
+
+    @property
+    def is_handled(self) -> bool:
+        """The user has decided the whole group. A wide group is handled when each of its
+        parts is: a part can be answered by itself, in a stricter way of grouping."""
+        return bool(self.items) and all(item.group_handled for item in self.items)

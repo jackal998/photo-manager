@@ -12,8 +12,6 @@ import { cn } from "./lib/utils";
 import { visibleSelection } from "./lib/rowFilter";
 import { stageLabel } from "./lib/scanProgress";
 import { useAppStore } from "./store/useAppStore";
-import { useScanSSE } from "./hooks/useScanSSE";
-import { useBeforeUnloadGuard } from "./hooks/useBeforeUnloadGuard";
 import { useClickKeepsFocus } from "./hooks/useClickKeepsFocus";
 import { useDecisionShortcuts } from "./hooks/useDecisionShortcuts";
 import { useI18nStore } from "./i18n/useI18nStore";
@@ -22,6 +20,7 @@ import { useT } from "./i18n/useT";
 import { ScanDialog } from "./components/ScanDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { ResultTree } from "./components/ResultTree";
+import { SimilarNote } from "./components/result/SimilarNote";
 import type { ContextMenuTarget, GroupContextMenuTarget } from "./components/ResultTree";
 import { findGroup, onePerFile } from "./lib/groupState";
 import type { PressedGroup } from "./store/types";
@@ -31,6 +30,9 @@ import { ExecuteDialog } from "./components/execute/ExecuteDialog";
 import { ActionDialog } from "./components/action/ActionDialog";
 import { ContextMenu } from "./components/ContextMenu";
 import { DecideView } from "./components/decide/DecideView";
+import { DecideManyView } from "./components/decideMany/DecideManyView";
+import { ManyNote } from "./components/decideMany/ManyNote";
+import { useDecideMany } from "./store/decideMany";
 import { useDecideView } from "./store/decideView";
 import { LockConfirmDialog } from "./components/dialogs/LockConfirmDialog";
 import { PruneConfirmDialog } from "./components/dialogs/PruneConfirmDialog";
@@ -88,19 +90,11 @@ function groupAsShown(groupNumber: number): PressedGroup {
 }
 
 export default function App() {
-  // ---------------------------------------------------------------------------
-  // i18n — initialise once on boot
-  // ---------------------------------------------------------------------------
-
-  const initI18n = useI18nStore((s) => s.initI18n);
+  // Root.tsx starts the texts, follows the scan and guards the closing of the
+  // window: these go on while the simple way is shown.
   const setLocale = useI18nStore((s) => s.setLocale);
   const locale = useI18nStore((s) => s.locale);
   const t = useT();
-
-  useEffect(() => {
-    void initI18n();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   // ---------------------------------------------------------------------------
   // Dialog open states
@@ -289,16 +283,6 @@ export default function App() {
     [loadManifest]
   );
 
-  // ---------------------------------------------------------------------------
-  // SSE subscription — single mount at App level
-  // ---------------------------------------------------------------------------
-
-  const taskId = useAppStore((s) => s.scan.taskId);
-  useScanSSE(taskId);
-
-  // Warn before the tab unloads while a scan is running (Qt close-guard #468).
-  useBeforeUnloadGuard();
-
   // Bare 'd' / 'k' decision shortcuts over the main-tree selection (#615 parity).
   useDecisionShortcuts();
 
@@ -309,7 +293,9 @@ export default function App() {
   // Status bar text
   // ---------------------------------------------------------------------------
 
-  const isDeciding = useDecideView((s) => s.session.isOpen);
+  const isOneOpen = useDecideView((s) => s.session.isOpen);
+  const isManyOpen = useDecideMany((s) => s.session.isOpen);
+  const isDeciding = isOneOpen || isManyOpen;
   const scan = useAppStore((s) => s.scan);
   // Only what the sentence says: a decision changes the groups, and rendering
   // the whole app for it would hold up the next key in "Decide one by one".
@@ -480,10 +466,16 @@ export default function App() {
               </div>
             </div>
           ) : (
-            <ResultTree
-              onContextMenu={handleContextMenu}
-              onGroupContextMenu={handleGroupContextMenu}
-            />
+            <div className="flex h-full flex-col">
+              <SimilarNote />
+              <ManyNote />
+              <div className="min-h-0 flex-1">
+                <ResultTree
+                  onContextMenu={handleContextMenu}
+                  onGroupContextMenu={handleGroupContextMenu}
+                />
+              </div>
+            </div>
           )}
         </div>
         {/* Drag handle — resizable tree/preview boundary (#739, was fixed w-72).
@@ -515,6 +507,7 @@ export default function App() {
       </Activity>
 
       <DecideView />
+      <DecideManyView />
 
       {/* ------------------------------------------------------------------ */}
       {/* Dialogs                                                              */}

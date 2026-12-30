@@ -21,6 +21,9 @@ Web slice:
   4. Right-click each of the 5 file rows → CTX_SET_ACTION_DELETE via context menu.
   5. GET /api/manifest → assert every item has user_decision == 'delete'.
   6. open_execute_dialog(page) → wait EXECUTE_DIALOG visible.
+  6b. Drives without a Recycle Bin or without an answer, and files that do not fit (R-EXEC-5), with a faked
+      answer of the server: nothing goes without the tick, Cancel forgets it, and the
+      request names the ticked drive. No file is touched.
   7. Click EXECUTE_BTN_EXECUTE → all-delete safety gate fires:
      wait EXECUTE_ALL_DELETE_CONFIRM visible.
   8. (Optional) Assert the confirm sheet body contains a digit (row count sanity).
@@ -112,6 +115,9 @@ MIXED-MANIFEST phase (#733 — the regression the OLD gate missed):
        (outcome='ignored' drops it from WHERE outcome='' — the same
        absence-based contract as the primary phase above, s54's precedent).
 
+       In this step the list cannot be read after Execute (#1029): the dialog says so,
+       no file is listed as failed, and group B stays on the screen.
+
   Qt divergences (mixed-manifest phase):
     - Qt's ``_complete_delete_groups`` gate was unit-level on the desktop side;
       this phase is the web's layer-3 proof that ``completeDeleteGroupIds``
@@ -164,6 +170,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from playwright.sync_api import expect
+
 from qa.web._pw import PWContext
 from qa.web._invariants import (
     await_execute,
@@ -189,6 +197,9 @@ from qa.web.testid_constants import (
     EXECUTE_RESULT_MISSING,
     EXECUTE_RESULT_FAILED,
     MAIN_LANG_TOGGLE,
+    SIMPLE_AWAY,
+    SIMPLE_GONE_TICK,
+    SIMPLE_NO_ROOM,
     row_file_testid,
     row_decision_testid,
 )
@@ -277,6 +288,32 @@ def _ensure_execute_dialog_open(page):
     execute_btn = page.get_by_test_id(EXECUTE_BTN_EXECUTE)
     execute_btn.wait_for(state="visible", timeout=10_000)
     return execute_btn
+
+
+def _hide_the_list(page) -> None:
+    """From here on the list cannot be read, neither by the server after Execute (then its
+    answer has no groups, #1029) nor by the page."""
+
+    def without_groups(route) -> None:
+        response = route.fetch()
+        route.fulfill(response=response, json={**response.json(), "groups": None})
+
+    page.route("**/api/execute", without_groups)
+    page.route("**/api/manifest?*", lambda route: route.abort())
+
+
+def _assert_no_failure_and_the_rest_stays(page, gone_group, gone, kept_group, kept) -> None:
+    """The files that went leave the screen and the other group stays. The dialog says that the
+    list could not be read again, and not that a file failed."""
+    for name in gone:
+        page.get_by_test_id(row_file_testid(gone_group, name)).wait_for(state="detached", timeout=5_000)
+    for name in kept:
+        rows = page.get_by_test_id(row_file_testid(kept_group, name)).count()
+        assert rows == 1, f"{name!r} was not executed, but it is on the screen {rows} times"
+    told = page.get_by_test_id(EXECUTE_DIALOG).get_by_role("alert").inner_text()
+    assert told.startswith("Execute has ended, but the list could not be read again."), told
+    failed = page.get_by_test_id(EXECUTE_RESULT_FAILED).count()
+    assert failed == 0, "Execute worked, but the dialog shows files that failed"
 
 
 def _patch_locale(base_url: str, locale: str) -> None:
@@ -545,6 +582,7 @@ def _run_full_delete_phase(base_url: str) -> None:
             # EXECUTE_ALL_DELETE_CONFIRM sheet before proceeding.
             execute_btn = page.get_by_test_id(EXECUTE_BTN_EXECUTE)
             execute_btn.wait_for(state="visible", timeout=10_000)
+            _check_places(page, execute_btn, copied_paths)
             execute_btn.click()
 
             # ── Step 7: wait for the all-delete confirmation sheet ────────────
@@ -609,6 +647,57 @@ def _run_full_delete_phase(base_url: str) -> None:
         # (e.g. if the test failed before Execute) are removed here so the
         # machine's filesystem stays tidy across repeated runs.
         shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def _check_places(page, execute_btn, paths: list[str]) -> None:
+    """Drives where files do not simply go to the Recycle Bin (R-EXEC-5). This computer has
+    none, so the page gets the answer of one that has."""
+    nothing = {"files": 0, "bytes": 0, "waiting_files": 0, "waiting_bytes": 0,
+               "large_files": 0, "large_bytes": 0, "is_known": True}
+    drives = {
+        "C:": nothing | {"kind": "bin", "waiting_files": 3, "waiting_bytes": 9_000_000},
+        "D:": nothing | {"kind": "gone", "files": 2, "bytes": 5_000_000},
+        "E:": nothing | {"kind": "bin", "large_files": 1, "large_bytes": 7_000_000_000},
+        "N:": nothing | {"kind": "away", "files": 4, "bytes": 8_000_000},
+    }
+    page.route(re.compile(r"/api/execute/question$"), lambda route: route.fulfill(json={"drives": drives}))
+    sent: list[dict] = []
+
+    def not_really(route) -> None:
+        sent.append(route.request.post_data_json)
+        route.fulfill(status=409, json={"detail": {"code": "execute_already_running"}})
+
+    page.route(re.compile(r"/api/execute$"), not_really)
+
+    execute_btn.click()
+    sheet = page.get_by_test_id(EXECUTE_ALL_DELETE_CONFIRM)
+    yes = page.get_by_test_id(EXECUTE_ALL_DELETE_CONFIRM_YES)
+    no_room, too_large = page.get_by_test_id(SIMPLE_NO_ROOM).nth(0), page.get_by_test_id(SIMPLE_NO_ROOM).nth(1)
+    expect(no_room).to_contain_text("3 files do not fit")
+    expect(no_room.get_by_role("button")).to_be_visible()
+    expect(too_large).to_contain_text("1 file is larger than the Recycle Bin")
+    expect(too_large.get_by_role("button")).to_be_hidden()  # to empty the bin does not help
+    expect(page.get_by_test_id(SIMPLE_AWAY)).to_contain_text("4 files are on a drive that does not answer")
+    expect(page.get_by_test_id(SIMPLE_GONE_TICK)).to_have_count(1)
+    expect(sheet).to_contain_text("has no recycle bin")
+    expect(sheet).not_to_contain_text("can be restored")
+    expect(yes).to_be_disabled()
+    page.get_by_test_id(SIMPLE_GONE_TICK).check()
+    expect(yes).to_have_text("Delete 2 files for good")
+    expect(yes).to_be_in_viewport()
+
+    # Cancel forgets the tick.
+    page.get_by_test_id(EXECUTE_ALL_DELETE_CONFIRM_NO).click()
+    execute_btn.click()
+    expect(page.get_by_test_id(SIMPLE_GONE_TICK)).not_to_be_checked()
+    page.get_by_test_id(SIMPLE_GONE_TICK).check()
+    with await_execute(page):
+        yes.click()
+    print(f"probe_status: s13 places sent for_good={[body['for_good'] for body in sent]}")
+    assert [body["for_good"] for body in sent] == [["D:"]], sent
+    assert all(os.path.exists(path) for path in paths), "a file is gone"
+    page.unroute(re.compile(r"/api/execute/question$"))
+    page.unroute(re.compile(r"/api/execute$"))
 
 
 # ---------------------------------------------------------------------------
@@ -888,8 +977,12 @@ def _run_mixed_manifest_phase(base_url: str) -> None:
             confirm_sheet.wait_for(state="visible", timeout=10_000)
             confirm_yes = page.get_by_test_id(EXECUTE_ALL_DELETE_CONFIRM_YES)
             confirm_yes.wait_for(state="visible", timeout=5_000)
+            _hide_the_list(page)
             with await_execute(page):
                 confirm_yes.click()
+            _assert_no_failure_and_the_rest_stays(
+                page, group_a_id, _MIXED_GROUP_A_BASENAMES, group_b_id, undecided_b_basenames
+            )
 
             # Unscoped commit (scope_paths=null) applies to EVERY decided row —
             # group A's 2 deletes AND group B's 1 ignore row. Poll until BOTH

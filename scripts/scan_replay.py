@@ -23,9 +23,9 @@ A replay sees a change in grouping, scoring and marking (``decide_and_write`` in
 ``core/app_service/scan_runner.py``). It does not see one in reading, hashing or
 EXIF: that needs a new export. Which videos show one recording is part of the facts;
 ``replay --read-videos`` finds it again, also for facts from before that comparison
-(ffmpeg reads the videos, no photo is opened). Two things are left out because they need the photos:
-the ``similarity`` number, and the hint on a small copy, which ``compare`` counts
-apart. Neither marks a file.
+(ffmpeg reads the videos, no photo is opened). Three things are left out because they need
+the photos: the similarity numbers, the hint on a small copy, and the check for the very same
+picture. ``compare`` counts the last two apart. None of them marks a file.
 """
 from __future__ import annotations
 
@@ -41,7 +41,6 @@ import time
 import traceback
 from collections import Counter, defaultdict
 from collections.abc import Iterator
-from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import NoReturn
@@ -58,10 +57,12 @@ from core.app_service.dtos import ScanConfig  # noqa: E402
 from core.app_service.scan_runner import compare_videos, decide_and_write, run_pipeline  # noqa: E402
 from core.app_service.small_copy_pass import REASON as SMALL_COPY_REASON  # noqa: E402
 from core.app_service.video_pass import SameVideos  # noqa: E402
-from core.services.auto_select import best_copy_plan  # noqa: E402
+from core.services.auto_select import SAME_PIXELS_REASON, best_copy_plan  # noqa: E402
 from core.services.auto_select_rules import RuleToggles  # noqa: E402
+from infrastructure.list_settings import read_grouping  # noqa: E402
 from infrastructure.video_look_cache import VideoLookCache  # noqa: E402
 from scanner.dedup import GROUPING_STRATEGY_VERSION, HashResult  # noqa: E402
+from scanner.fact_codec import FactCodec  # noqa: E402
 from scanner.facts import Fingerprint  # noqa: E402
 from scanner.grey_store import GreySigStore, StoredGreySig  # noqa: E402
 from scanner.hasher import HASH_RECIPE_VERSION  # noqa: E402
@@ -76,7 +77,8 @@ _SETTINGS = (
     "auto_select_enabled", "auto_select_aggressive_delete", "auto_select_confirm_below",
     "auto_select_rules", "burst_grouping",
 )
-_CLASSES = {c.__name__: c for c in (HashResult, FileRecord, MediaExtract, RuleToggles)}
+_CODEC = FactCodec(HashResult, FileRecord, MediaExtract, RuleToggles)
+_plain, _real = _CODEC.plain, _CODEC.real
 # Pictures are kept as they are, beside the text; a thumbnail is not kept.
 _APART = {"rgb32": None, "grey128": None, "thumb": None}
 
@@ -88,65 +90,16 @@ class ReplayError(Exception):
 # --- The facts file ---------------------------------------------------------------
 
 
-def _plain(value: object) -> object:
-    """``value`` as JSON can hold it; everything but text, numbers and lists is named."""
-    if value is None or isinstance(value, (bool, int, float, str)):
-        return value
-    if isinstance(value, list):
-        return [_plain(v) for v in value]
-    if isinstance(value, datetime):
-        return {"datetime": value.isoformat()}
-    if isinstance(value, Path):
-        return {"path": str(value)}
-    if isinstance(value, bytes):
-        return {"bytes": value.hex()}
-    if isinstance(value, Fingerprint):
-        return {"fingerprint": [_plain(v) for v in value]}
-    if isinstance(value, tuple):
-        return {"tuple": [_plain(v) for v in value]}
-    if isinstance(value, (set, frozenset)):
-        return {type(value).__name__: [_plain(v) for v in sorted(value, key=repr)]}
-    if isinstance(value, dict):
-        return {"dict": [[_plain(k), _plain(v)] for k, v in value.items()]}
-    if type(value) in _CLASSES.values():
-        fields = {f.name: _plain(getattr(value, f.name)) for f in dataclasses.fields(value)}
-        return {type(value).__name__: fields}
-    raise ReplayError(f"a fact of type {type(value).__name__} cannot be kept")
-
-
-_READ = {
-    "datetime": datetime.fromisoformat,
-    "path": Path,
-    "bytes": bytes.fromhex,
-    "fingerprint": lambda v: Fingerprint(*map(_real, v)),
-    "tuple": lambda v: tuple(map(_real, v)),
-    "set": lambda v: set(map(_real, v)),
-    "frozenset": lambda v: frozenset(map(_real, v)),
-    "dict": lambda v: {_real(key): _real(value) for key, value in v},
-}
-
-
-def _real(value: object) -> object:
-    """The opposite of :func:`_plain`."""
-    if isinstance(value, list):
-        return [_real(v) for v in value]
-    if not isinstance(value, dict):
-        return value
-    ((kind, content),) = value.items()
-    if kind in _CLASSES:
-        return _CLASSES[kind](**{name: _real(v) for name, v in content.items()})
-    return _READ[kind](content)
-
-
 def _shape() -> dict:
     """What a facts file must match: a field added since would silently be empty."""
     return {
         "format": FORMAT,
         "hash_recipe": HASH_RECIPE_VERSION,
-        "fields": {name: [f.name for f in dataclasses.fields(c)] for name, c in _CLASSES.items()},
+        "fields": _CODEC.fields(),
         "fingerprint": list(Fingerprint._fields),
-        # Every setting, so that one the second half starts to read is noticed.
-        "settings": [f.name for f in dataclasses.fields(ScanConfig)],
+        # Every setting, so that one the second half starts to read is noticed. Not the
+        # language, which only words the log, nor what says how the facts were come by.
+        "settings": [f.name for f in dataclasses.fields(ScanConfig) if f.name not in ("locale", "read_every_file")],
     }
 
 
@@ -348,7 +301,21 @@ def replay(facts: Path, out: Path, cancel: _CancelToken, read_videos: bool = Fal
 # --- Compare ----------------------------------------------------------------------
 
 # Read from the photos, which a replay does not open.
-_NOT_COMPARED = frozenset({"similarity"})
+_NOT_COMPARED = frozenset({"similarity", "look_alike_similarity"})
+_SAME_PIXELS_WRITES = frozenset({"action", "reason", "match_confidence"})
+
+
+def _is_from_that_check(old: sqlite3.Row, new: sqlite3.Row) -> bool:
+    """The file that was named in one of the lists, or the kept one beside it, which is in
+    doubt in the other list."""
+    return SAME_PIXELS_REASON in (old["reason"], new["reason"]) or {
+        old["match_confidence"], new["match_confidence"]
+    } == {"low", None}
+
+
+def _way(path: Path) -> str:
+    with _reading(path) as db:
+        return read_grouping(db)
 
 
 def _list(path: Path) -> dict[str, dict]:
@@ -409,7 +376,10 @@ def compare(before: Path, after: Path, same: bool = False) -> int:
     best_added = len(new_best - old_best)
     whole = sum(1 for g in new_groups if g <= new_marks)
 
+    old_way, new_way = _way(before), _way(after)
     print(f"Files: {len(old_list):,} -> {len(new_list):,} ({missing:,} missing, {extra:,} new)")
+    if old_way != new_way:
+        print(f"Opens grouped by: {old_way} -> {new_way}")
     print(f"Groups: {len(old_groups):,} -> {len(new_groups):,}"
           f" ({split:,} split, {joined:,} new or grown)")
     print(f"Files in groups: {sum(map(len, old_groups)):,} -> {sum(map(len, new_groups)):,}")
@@ -436,6 +406,11 @@ def compare(before: Path, after: Path, same: bool = False) -> int:
     other_columns = old_columns ^ new_columns
     differs: Counter[str] = Counter()
     hints = 0
+    # That check may also change the kept file.
+    checked = {
+        row["group_id"] for listed in (old_list, new_list) for row in listed.values()
+        if row["reason"] == SAME_PIXELS_REASON
+    }
     for path in both:
         old, new = old_list[path], new_list[path]
         for column in (old_columns & new_columns) - _NOT_COMPARED:
@@ -443,16 +418,23 @@ def compare(before: Path, after: Path, same: bool = False) -> int:
                 continue
             if column == "reason" and SMALL_COPY_REASON in (old[column], new[column]):
                 hints += 1
+            elif (
+                column in _SAME_PIXELS_WRITES
+                and {old["group_id"], new["group_id"]} & checked
+                and _is_from_that_check(old, new)
+            ):
+                pass
             else:
                 differs[column] += 1
     for column, count in sorted(differs.items()):
         print(f"Column {column}: {count:,} files differ")
     if other_columns:
         print(f"Columns only in one list: {', '.join(sorted(other_columns))}")
-    print(f"Not compared: similarity, and the small-copy hint of {hints:,} files")
+    print(f"Not compared: similarity, and the small-copy hint of {hints:,} files,"
+          f" and the check for the very same picture in {len(checked):,} groups")
 
     if same:
-        good = not (missing or extra or differs or other_columns)
+        good = not (missing or extra or differs or other_columns or old_way != new_way)
         print("RESULT: the same" if good else "RESULT: NOT the same")
     else:
         against = [text for count, text in (

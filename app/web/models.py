@@ -34,12 +34,21 @@ from core.services.auto_select_rules import DEFAULT_RULES, RuleToggles, resolve_
 # ---------------------------------------------------------------------------
 
 
+class ExecuteQuestionRequest(BaseModel):
+    """Body for POST /api/execute/question."""
+
+    manifest_path: str
+    scope_paths: list[str] | None = None
+
+
 class ExecuteRequest(BaseModel):
     """Body for POST /api/execute."""
 
     manifest_path: str
     scope_paths: list[str] | None = None
-    recycle: bool = True
+    # The drives without a recycle bin that the user ticked. On any other drive a file goes
+    # only into a bin, or stays.
+    for_good: list[str] = []
     # A8: the locked rows the user confirmed by name (no boolean force). A
     # locked row in scope that is not named answers 409 locked_paths.
     confirmed_locked: list[str] = []
@@ -120,25 +129,33 @@ class ExecuteResult(BaseModel):
     ignored: list[str]
     missing: list[str]
     log_path: str | None = None
-    groups: list[Any]
+    # None: the list could not be read again.
+    groups: list[Any] | None
     # Paths where the file was deleted from disk but the DB outcome write
     # failed.  The deletion succeeded (file is gone); the manifest row was
     # not updated.  These paths also appear in success_paths.
     db_write_failed: list[str] = []
+    # Of success_paths too: gone, although the delete reported an error.
+    gone_with_error: list[str] = []
+    # The one of them that was to go to the Recycle Bin, and is gone for good.
+    past_bin: str | None = None
+    # The deletes ended early because of an error.
+    stopped: bool = False
 
 
 class RemoveResult(BaseModel):
     """Response for POST /api/remove."""
 
     removed: int
-    groups: list[Any]
+    # None: the list could not be read again.
+    groups: list[Any] | None
 
 
 class RestoreResult(BaseModel):
     """Response for POST /api/restore."""
 
     restored: int
-    groups: list[Any]
+    groups: list[Any] | None
 
 
 class PruneResult(BaseModel):
@@ -146,7 +163,7 @@ class PruneResult(BaseModel):
 
     pruned: list[str]
     locked_skipped: list[str]
-    groups: list[Any]
+    groups: list[Any] | None
 
 
 class PruneCandidatesRequest(BaseModel):
@@ -197,7 +214,7 @@ class DecisionItem(BaseModel):
 
 
 class HandledUpdate(BaseModel):
-    """Whether the user has decided the whole groups these files belong to."""
+    """Whether the user has decided the groups of these files, for these files alone."""
 
     file_paths: list[str]
     value: bool
@@ -252,6 +269,8 @@ class BulkDecideRequest(BaseModel):
     preview: bool = False
     # What the window shows, see core.app_service.review_view.list_state.
     shown_state: int | None = None
+    # The way of grouping the window shows. Another one in the list: 409 list_changed.
+    grouping: str | None = None
 
 
 class GroupFileState(BaseModel):
@@ -276,6 +295,13 @@ class BulkDecideResult(BaseModel):
     changed: list[GroupFileState] | None = None
 
 
+class GroupingUpdate(BaseModel):
+    """Body for POST /api/grouping: read the list in this way of grouping from now on."""
+
+    manifest_path: str
+    grouping: str
+
+
 class DecideGroupRequest(BaseModel):
     """Body for POST /api/action/decide-group: the decision for one whole group."""
 
@@ -294,6 +320,30 @@ class DecideGroupResult(BaseModel):
     before: list[GroupFileState]
     after: list[GroupFileState]
     handled_before: bool
+    # What an Undo opens again: the files that were not handled before.
+    opened_by_undo: list[str]
+
+
+class GroupChoiceModel(BaseModel):
+    """What the user wants for one group, as in DecideGroupRequest."""
+
+    file_paths: list[str] = Field(min_length=2)
+    delete_paths: list[str] = []
+    lock_paths: list[str] = []
+
+
+class DecideGroupsRequest(BaseModel):
+    """Body for POST /api/action/decide-groups: one page of groups, all or nothing."""
+
+    manifest_path: str
+    # A page shows 12 at most (frontend/src/lib/decideMany/layout.ts).
+    groups: list[GroupChoiceModel] = Field(min_length=1, max_length=50)
+
+
+class DecideGroupsResult(BaseModel):
+    """Response for POST /api/action/decide-groups, in the order of the request."""
+
+    groups: list[DecideGroupResult]
 
 
 class WebScanRequest(BaseModel):
@@ -349,6 +399,10 @@ class WebScanRequest(BaseModel):
     burst_grouping: Literal["camera_run", "content"] | None = None
     autotune_read_knee: bool = False
     autotune_knees: dict = {}
+    # Also the files that have not changed since an earlier scan read them.
+    read_every_file: bool = False
+    # The language the page shows. The settings do not know it while nobody has chosen one.
+    locale: str = "en"
 
     def resolved_with(self, settings) -> "WebScanRequest":
         """Return a NEW WebScanRequest with calibration fields read back from settings.
@@ -448,6 +502,8 @@ class WebScanRequest(BaseModel):
             burst_grouping=self.burst_grouping or DEFAULT_BURST_GROUPING,
             autotune_read_knee=self.autotune_read_knee,
             autotune_knees=dict(self.autotune_knees),
+            read_every_file=self.read_every_file,
+            locale=self.locale,
         )
 
 

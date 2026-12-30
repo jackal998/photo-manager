@@ -112,6 +112,10 @@ describe("visibleSelectedPaths", () => {
     expect(visibleSelectedPaths(GROUPS, "  ", ALL)).toBe(ALL);
   });
 
+  it("drops selected rows that are not in the list any more", () => {
+    expect(visibleSelectedPaths(GROUPS, "", [...ALL, "/gone.jpg"])).toEqual(ALL);
+  });
+
   it("drops selected rows the filter is hiding", () => {
     // The bug this closes: the selection SURVIVES the filter (typing must not
     // destroy the user's picks), so without this the toolbar counted 4 and the

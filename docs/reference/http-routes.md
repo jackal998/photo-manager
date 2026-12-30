@@ -10,9 +10,21 @@ Every operation in the OpenAPI document, sorted by path then method. Generated a
 |---|---|---|
 | POST | /api/action/bulk-decide | Post Bulk Decide |
 | POST | /api/action/decide-group | Post Decide Group |
+| POST | /api/action/decide-groups | Post Decide Groups |
+| GET | /api/cleaning | Get Overview |
+| POST | /api/cleaning/clear | Post Clear |
+| POST | /api/cleaning/keep | Post Keep |
+| POST | /api/cleaning/open-bin | Post Open Bin |
+| GET | /api/cleaning/places | Get Places |
+| GET | /api/cleaning/progress | Get Progress |
+| GET | /api/cleaning/room | Get Room |
+| POST | /api/cleaning/stop | Post Stop |
 | PATCH | /api/decision | Patch Decision |
 | POST | /api/execute | Post Execute |
+| POST | /api/execute/question | Post Execute Question |
 | GET | /api/fs/browse | Fs Browse |
+| GET | /api/grouping | Get Grouping |
+| POST | /api/grouping | Post Grouping |
 | GET | /api/health | Health |
 | GET | /api/i18n/{locale} | Get I18N |
 | GET | /api/image | Get Image |

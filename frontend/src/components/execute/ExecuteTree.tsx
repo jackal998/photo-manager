@@ -14,6 +14,7 @@ import {
   useImperativeHandle,
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { StillImage } from "@/components/StillImage";
 import { EXECUTE_TREE, executeRowTestid } from "@/testids";
 import { useT } from "@/i18n/useT";
 import type { Group } from "@/api/types";
@@ -252,7 +253,11 @@ function GroupHeaderRow({
   const t = useT();
   return (
     <div className="flex items-center gap-2 px-3 py-1.5 bg-group-band border-b border-group-line text-xs font-semibold text-ink-muted select-none">
-      <span>Group {groupId}</span>
+      <span>
+        {Number(groupId) >= 0
+          ? `Group ${groupId}`
+          : t("web.delete_confirm.reason_not_in_list", "Marked in another grouping.")}
+      </span>
       <span className="text-ink-muted font-normal">
         {memberCount}{" "}
         {memberCount === 1
@@ -311,7 +316,7 @@ function ExecuteFileRow({
     >
       {/* Thumbnail */}
       <div className="flex-shrink-0 w-10 h-10 bg-subtle rounded overflow-hidden flex items-center justify-center">
-        <img
+        <StillImage
           loading="lazy"
           src={vrow.thumbnailUrl}
           width={40}

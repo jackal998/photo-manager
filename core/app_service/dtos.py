@@ -62,6 +62,9 @@ class ScanConfig:
     # Walker per-source file-count cap; None = unlimited.
     limit: int | None = None
 
+    # Read also the files that an earlier scan read and that have not changed since.
+    read_every_file: bool = False
+
     # Hash-stage executor sizing.
     workers: int = 4
     # Number of parallel ExiftoolProcess instances.  Clamped by __post_init__
@@ -85,13 +88,18 @@ class ScanConfig:
     # PR-4a: B5/B7 act at classify in every mode; B3/B4/B8 narrow aggressive deletes.
     # PR-4b: B6 adds Live-video followers to aggressive deletes.
     auto_select_rules: RuleToggles = DEFAULT_RULES
-    # GROUPING 20: "camera_run" groups a whole burst, "content" ignores bursts.
+    # GROUPING 20: how the new list opens, "camera_run" with bursts, "content" without.
+    # The scan stores both ways, whatever this says.
     burst_grouping: str = DEFAULT_BURST_GROUPING
 
     # Read-knee autotune (#551): ramp per-device read concurrency to a measured knee.
     autotune_read_knee: bool = False
     # Pre-cached per-device knees {device_key: {"knee": int, "recipe": str}}.
     autotune_knees: dict = field(default_factory=dict)
+
+    # The language of the summary in the log. It belongs to this scan: a language that is
+    # chosen later, or in another window, changes nothing in it.
+    locale: str = "en"
 
     def __post_init__(self) -> None:
         # Clamp exif_workers at the dataclass boundary so every caller —

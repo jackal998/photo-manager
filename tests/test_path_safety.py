@@ -113,6 +113,32 @@ def test_a_picture_outside_every_folder_is_still_refused(tmp_path):
         assert not path_safety.is_under_roots(str(path), [str(inside)])
 
 
+@pytest.mark.parametrize("path", ["\\\\evil\\share\\a.jpg", "//evil/share/a.jpg", "\\\\?\\UNC\\evil\\share\\a.jpg"])
+def test_a_share_that_is_no_folder_of_the_list_is_refused_without_a_look(tmp_path, monkeypatch, path):
+    """Catches: a list from somewhere else makes Windows sign in at a server of its choice."""
+    from fastapi import HTTPException
+
+    from app.web.routes._path_guard import validate_under_roots
+
+    seen = _count_resolves(monkeypatch)
+    for name in ("stat", "lstat"):
+        real = getattr(os, name)
+        monkeypatch.setattr(os, name, lambda one, *more, _real=real, **named: seen.append(str(one)) or _real(one, *more, **named))
+    assert not path_safety.is_under_roots(path, [str(tmp_path)])
+    with pytest.raises(HTTPException) as refused:
+        validate_under_roots(path, [tmp_path])
+    assert refused.value.status_code == 403
+    assert not [one for one in seen if "evil" in one]
+
+
+@pytest.mark.parametrize(("path", "is_one"), [
+    ("\\\\nas\\photo\\a.jpg", True), ("//nas/photo/a.jpg", True), ("\\\\?\\UNC\\nas\\photo", True),
+    ("\\\\?\\C:\\a.jpg", False), ("C:\\a.jpg", False), ("/home/a.jpg", False),
+])
+def test_a_share_is_known_by_its_name(path, is_one):
+    assert path_safety.is_share(path) is is_one
+
+
 def test_a_link_out_of_a_folder_is_refused_although_its_name_matches(tmp_path):
     inside, outside = tmp_path / "in", tmp_path / "out"
     inside.mkdir()

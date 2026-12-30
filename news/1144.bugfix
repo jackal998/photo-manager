@@ -1,0 +1,1 @@
+A scan leaves out `@eaDir`, the folder where a Synology NAS keeps the thumbnails it makes, so they are not listed as smaller copies of the photos. (#1144)

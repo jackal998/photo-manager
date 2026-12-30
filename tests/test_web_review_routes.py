@@ -179,6 +179,9 @@ class TestGetManifest:
         body = resp.json()
         assert body["total_groups"] == 1
         assert body["total_files"] == 2
+        # The browser compares the open question of a group with the user's threshold.
+        assert body["confirm_below"] == "high"
+        assert {"question", "other_moments"} <= body["groups"][0].keys()
         assert len(body["groups"]) == 1
 
     def test_empty_path_returns_400(self, client):

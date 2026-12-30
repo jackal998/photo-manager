@@ -26,7 +26,9 @@ from typing import Mapping
 # same picture (auto_select.identical_to_keeper).
 # v5: a copy is marked only when a file with the same picture data stays
 # (auto_select.doubt_unproven_copies).
-RULES_VERSION = "v5"
+# v6: two copies that equal each other and no file that stays: the better one stays and
+# proves the other. What follows a JPEG picture counts one way (scanner.picture_digest).
+RULES_VERSION = "v6"
 RULE_IDS: tuple[str, ...] = ("B3", "B4", "B5", "B6", "B7", "B8")
 
 

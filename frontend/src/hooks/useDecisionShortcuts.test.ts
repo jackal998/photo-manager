@@ -91,6 +91,7 @@ describe("useDecisionShortcuts — d/k decision shortcuts (#615)", () => {
 
   it("sets 'delete' on the selection when 'd' is pressed (and preventDefaults)", () => {
     renderHook(() => useDecisionShortcuts());
+    seedRows("");
     seedSelection(["/photos/a.jpg", "/photos/b.jpg"]);
     const prevented = pressKey("d");
     expect(decideSpy).toHaveBeenCalledTimes(1);
@@ -117,6 +118,7 @@ describe("useDecisionShortcuts — d/k decision shortcuts (#615)", () => {
 
   it("clears the decision ('') on the selection when 'k' is pressed", () => {
     renderHook(() => useDecisionShortcuts());
+    seedRows("");
     seedSelection(["/photos/a.jpg"]);
     pressKey("k");
     expect(decideSpy).toHaveBeenCalledTimes(1);

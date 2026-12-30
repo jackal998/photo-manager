@@ -9,6 +9,7 @@ export const MAIN_STATUS_ERROR = "main-status-error";
 export const MAIN_EXECUTE_ERROR = "main-execute-error";
 export const MAIN_TOAST = "main-toast";
 export const MAIN_TOAST_UNDO = "main-toast-undo";
+export const MAIN_TOAST_GROUPING_UNDO = "main-toast-grouping-undo";
 export const MAIN_SCAN_BUTTON = "main-scan-button";
 export const MAIN_EXECUTE_BUTTON = "main-execute-button";
 export const MAIN_LANG_TOGGLE = "main-lang-toggle";
@@ -33,8 +34,16 @@ export const MAIN_OVERFLOW_SETTINGS = "main-overflow-settings";
 export const MAIN_STATUS_STRIP = "main-status-strip";
 export const MAIN_STATUS_DELETE_COUNT = "main-status-delete-count";
 export const MAIN_STATUS_RECLAIM = "main-status-reclaim";
+export const MAIN_GROUPING_BUTTON = "main-grouping-button";
+export const MAIN_GROUPING_PANEL = "main-grouping-panel";
+export const MAIN_GROUPING_LOOK_ALIKES = "main-grouping-look-alikes";
+export const MAIN_GROUPING_LOOK_ALIKES_AND_BURSTS = "main-grouping-look-alikes-and-bursts";
 export const MAIN_STATUS_NEEDS_LOOK = "main-status-needs-look";
 export const MAIN_STATUS_HANDLED = "main-status-handled";
+export const MAIN_STATUS_SIMILAR = "main-status-similar";
+export const MAIN_SIMILAR_NOTE = "main-similar-note";
+export const MAIN_MANY_NOTE = "main-many-note";
+export const MAIN_MANY_OPEN = "main-many-open";
 export const MAIN_STATUS_DECIDE = "main-status-decide";
 export const DECIDE_VIEW = "decide-view";
 export const DECIDE_BACK = "decide-back";
@@ -59,7 +68,31 @@ export const DECIDE_KEYS_START = "decide-keys-start";
 export const DECIDE_SUMMARY = "decide-summary";
 export const DECIDE_SUMMARY_BACK = "decide-summary-back";
 export const DECIDE_SUMMARY_HANDLED = "decide-summary-handled";
+export const DECIDE_SUMMARY_GO_ON = "decide-summary-go-on";
+export const DECIDE_SIMILAR_NOT_COUNTED = "decide-similar-not-counted";
+export const MANY_VIEW = "many-view";
+export const MANY_BACK = "many-back";
+export const MANY_COUNTS = "many-counts";
+export const MANY_HANDLED = "many-handled";
+export const MANY_ACCEPT = "many-accept";
+export const MANY_TAKEN_OUT = "many-taken-out";
+export const MANY_UNDO = "many-undo";
+export const MANY_CLOSER_BTN = "many-closer-btn";
+export const MANY_PREVIOUS = "many-previous";
+export const MANY_PAGE = "many-page";
+export const MANY_NEXT = "many-next";
+export const MANY_KEYS_BTN = "many-keys-btn";
+export const MANY_CLOSER = "many-closer";
+export const MANY_CLOSER_TOGGLE = "many-closer-toggle";
+export const MANY_CLOSER_BACK = "many-closer-back";
+export const MANY_SUMMARY = "many-summary";
+export const MANY_SUMMARY_BACK = "many-summary-back";
+export const MANY_SUMMARY_GO_ON = "many-summary-go-on";
+export const MANY_SUMMARY_HANDLED = "many-summary-handled";
 export const MAIN_LIST_EMPTY = "main-list-empty";
+export const MAIN_GO_ON = "main-go-on";
+export const MAIN_GROUP_WIDER = "main-group-wider";
+export const MAIN_SIMILAR_NOT_COUNTED = "main-similar-not-counted";
 export const MAIN_DENSITY_TOGGLE = "main-density-toggle";
 export const MAIN_DENSITY_COMFORTABLE = "main-density-comfortable";
 export const MAIN_DENSITY_COMPACT = "main-density-compact";
@@ -79,6 +112,7 @@ export const MENU_VIEW_LANG_EN = "menu-view-lang-en";
 export const MENU_VIEW_LANG_ZH = "menu-view-lang-zh";
 export const MENU_VIEW_SORT_KEEP_FIRST = "menu-view-sort-keep-first";
 export const MENU_VIEW_SORT_DELETE_FIRST = "menu-view-sort-delete-first";
+export const MENU_VIEW_DECIDE_MANY = "menu-view-decide-many";
 export const MENU_VIEW_SORT_CLEAR = "menu-view-sort-clear";
 export const FS_BROWSER = "fs-browser";
 export const FS_BROWSER_UP = "fs-browser-up";
@@ -110,6 +144,7 @@ export const SCAN_BURST_GROUPING_CAMERA_RUN = "scan-burst-grouping-camera-run";
 export const SCAN_BURST_GROUPING_CONTENT = "scan-burst-grouping-content";
 export const SCAN_BURST_GROUPING_ERROR = "scan-burst-grouping-error";
 export const SCAN_AUTOTUNE = "scan-autotune";
+export const SCAN_READ_EVERY_FILE = "scan-read-every-file";
 export const SCAN_CLOUD_ANALYSIS_OPT_IN = "scan-cloud-analysis-opt-in";
 export const SCAN_RULES = "scan-rules";
 export const SCAN_RULE_B3 = "scan-rule-b3";
@@ -149,6 +184,8 @@ export const EXECUTE_REMOVE_CONFIRM_YES = "execute-remove-confirm-yes";
 export const EXECUTE_REMOVE_CONFIRM_NO = "execute-remove-confirm-no";
 export const EXECUTE_RESULT_MISSING = "execute-result-missing";
 export const EXECUTE_RESULT_FAILED = "execute-result-failed";
+export const EXECUTE_RESULT_KEPT = "execute-result-kept";
+export const EXECUTE_RESULT_GONE = "execute-result-gone";
 export const LOCK_CONFIRM_DIALOG = "lock-confirm-dialog";
 export const LOCK_CONFIRM_BTN_UNLOCK_APPLY = "lock-confirm-btn-unlock-apply";
 export const LOCK_CONFIRM_BTN_UNLOCKED_ONLY = "lock-confirm-btn-unlocked-only";
@@ -175,6 +212,7 @@ export const PREVIEW_HEVC_HINT_NEVER = "preview-hevc-hint-never";
 export const PREVIEW_RESIZE_HANDLE = "preview-resize-handle";
 export const FULLRES_DIALOG = "fullres-dialog";
 export const FULLRES_IMAGE = "fullres-image";
+export const FULLRES_SMALL = "fullres-small";
 export const FULLRES_TITLE_BAR = "fullres-title-bar";
 export const FULLRES_RESIZE_HANDLE = "fullres-resize-handle";
 export const CONTEXT_MENU = "context-menu";
@@ -234,6 +272,42 @@ export const GMC_CURRENT_TIME = "gmc-current-time";
 export const GMC_DURATION = "gmc-duration";
 export const GMC_MUTE_BUTTON = "gmc-mute-button";
 export const GMC_VOLUME_SLIDER = "gmc-volume-slider";
+export const MENU_SIMPLE = "menu-simple";
+export const SIMPLE_VIEW = "simple-view";
+export const SIMPLE_ALL_TOOLS = "simple-all-tools";
+export const SIMPLE_HEADING = "simple-heading";
+export const SIMPLE_NOTE = "simple-note";
+export const SIMPLE_BACK = "simple-back";
+export const SIMPLE_PLACE = "simple-place";
+export const SIMPLE_PLACE_ADD = "simple-place-add";
+export const SIMPLE_START = "simple-start";
+export const SIMPLE_BAR = "simple-bar";
+export const SIMPLE_STOP = "simple-stop";
+export const SIMPLE_STOP_NO = "simple-stop-no";
+export const SIMPLE_STOP_YES = "simple-stop-yes";
+export const SIMPLE_CLEAR = "simple-clear";
+export const SIMPLE_SEE = "simple-see";
+export const SIMPLE_KIND = "simple-kind";
+export const SIMPLE_AGAIN = "simple-again";
+export const SIMPLE_OTHER = "simple-other";
+export const SIMPLE_TAB = "simple-tab";
+export const SIMPLE_PAIR = "simple-pair";
+export const SIMPLE_KEEP = "simple-keep";
+export const SIMPLE_KEPT = "simple-kept";
+export const SIMPLE_PREVIOUS = "simple-previous";
+export const SIMPLE_NEXT = "simple-next";
+export const SIMPLE_SUM = "simple-sum";
+export const SIMPLE_LARGE = "simple-large";
+export const SIMPLE_LARGE_KEEP = "simple-large-keep";
+export const SIMPLE_QUESTION = "simple-question";
+export const SIMPLE_NOT_NOW = "simple-not-now";
+export const SIMPLE_YES = "simple-yes";
+export const SIMPLE_NO_ROOM = "simple-no-room";
+export const SIMPLE_AWAY = "simple-away";
+export const SIMPLE_GONE_TICK = "simple-gone-tick";
+export const SIMPLE_GO_ON = "simple-go-on";
+export const SIMPLE_OPEN_BIN = "simple-open-bin";
+export const SIMPLE_SIMILAR = "simple-similar";
 
 export function rowFileTestid(groupId: string, basename: string): string {
   return `row-file-${groupId}-${basename}`;
@@ -255,6 +329,14 @@ export function groupHandledTestid(groupId: string): string {
   return `group-handled-${groupId}`;
 }
 
+export function groupSimilarTestid(groupId: string): string {
+  return `group-similar-${groupId}`;
+}
+
+export function groupUnmarkTestid(groupId: string): string {
+  return `group-unmark-${groupId}`;
+}
+
 export function decidePictureTestid(number: number): string {
   return `decide-picture-${number}`;
 }
@@ -265,6 +347,18 @@ export function decideBandTestid(number: number): string {
 
 export function decideStripTestid(number: number): string {
   return `decide-strip-${number}`;
+}
+
+export function manyGroupTestid(place: number): string {
+  return `many-group-${place}`;
+}
+
+export function manyToggleTestid(place: number): string {
+  return `many-toggle-${place}`;
+}
+
+export function manyPicturesTestid(place: number): string {
+  return `many-pictures-${place}`;
 }
 
 export function rowDecisionTestid(groupId: string, basename: string): string {

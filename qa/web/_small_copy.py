@@ -2,7 +2,8 @@
 
 With ``changed`` the copy shows another amount in the pale small print: one digit
 differs, and every
-perceptual check still calls the two alike. Used by ``tests/test_small_copy.py``,
+perceptual check still calls the two alike. :func:`write_same_pixels` writes a
+file with the same picture instead. Used by ``tests/test_small_copy.py``,
 ``tests/test_scan_runner.py`` and web scenario s57.
 """
 from __future__ import annotations
@@ -44,3 +45,15 @@ def write_small_copy(folder: Path, *, changed: bool = False) -> tuple[Path, Path
     sent = receipt("1,800" if changed else "1,300").resize((960, 1280), Image.Resampling.LANCZOS)
     sent.save(copy, "JPEG", quality=78)
     return photo, copy
+
+
+def write_same_pixels(folder: Path, *, changed: bool = False) -> tuple[Path, Path]:
+    """Write a photo and what an online album makes of it: the same picture, packed in
+    another way, with the date but without the camera. Return ``(photo, saved)``."""
+    photo, saved = folder / "a_photo.jpg", folder / "b_saved.jpg"
+    receipt().save(photo, "JPEG", quality=95, exif=camera_exif().tobytes())
+    exif = Image.Exif()
+    exif.get_ifd(0x8769)[0x9003] = _DATE
+    # Pillow cannot repack a JPEG without compressing it again, so both come from one picture.
+    receipt("1,800" if changed else "1,300").save(saved, "JPEG", quality=95, exif=exif.tobytes(), optimize=True)
+    return photo, saved

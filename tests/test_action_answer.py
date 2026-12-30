@@ -13,6 +13,7 @@ from core.app_service.action_service import bulk_decide
 from core.app_service.group_decision import decide_group
 from core.app_service.review_service import load_review
 from core.app_service.review_view import list_state
+from core.models import PhotoGroup
 from infrastructure.manifest_repository import ManifestRepository
 from scanner.dedup import ManifestRow
 from scanner.manifest import write_manifest
@@ -54,7 +55,7 @@ def _shown(before, answer):
 def _state(groups):
     """The number a window sends for the list it shows."""
     return list_state([
-        SimpleNamespace(
+        PhotoGroup(
             group_number=group["group_number"],
             items=[SimpleNamespace(**row, group_handled=group["handled"]) for row in group["items"]],
         )
@@ -146,8 +147,8 @@ def test_the_number_of_a_list_is_the_one_the_window_computes():
         return SimpleNamespace(file_path=path, user_decision=decision, is_locked=locked, group_handled=handled)
 
     assert list_state([
-        SimpleNamespace(group_number=1, items=[row("C:\\照片\\a.jpg", "delete", True), row("C:\\b.jpg", "", False)]),
-        SimpleNamespace(group_number=2, items=[row("C:\\c.jpg", "ignore", False, handled=True)]),
+        PhotoGroup(group_number=1, items=[row("C:\\照片\\a.jpg", "delete", True), row("C:\\b.jpg", "", False)]),
+        PhotoGroup(group_number=2, items=[row("C:\\c.jpg", "ignore", False, handled=True)]),
     ]) == 2814402409
 
 
@@ -259,6 +260,6 @@ def test_the_list_is_built_once_per_action(manifest, monkeypatch):
     _change(manifest, "UPDATE migration_manifest SET outcome = 'deleted' WHERE source_path LIKE '%b2.jpg'")
     loads = []
     real = action_service._load_vm
-    monkeypatch.setattr(action_service, "_load_vm", lambda path: loads.append(path) or real(path))
+    monkeypatch.setattr(action_service, "_load_vm", lambda *args: loads.append(args) or real(*args))
     bulk_decide(manifest, "File Name", "a2", "delete")
     assert len(loads) == 1

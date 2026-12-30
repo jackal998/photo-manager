@@ -17,6 +17,7 @@ import type { Group } from "../api/types";
 import { filesNotSaved } from "../lib/apiErrorText";
 import { clipsLeftWith } from "../lib/clipsInList";
 import { accumulateConfirmed } from "../lib/confirmedLocks";
+import { isGroupToast } from "./decidedGroup";
 import { NOT_LOADED, textOf, type ListOnScreen, type ListWrite } from "./listOnScreen";
 import { areIn, foundIn, type Found } from "./pressInList";
 import { createPressMessages, type PressMessage } from "./pressMessages";
@@ -38,6 +39,8 @@ export interface Press<T> extends ListWrite<T> {
   ask?: (refusal: ApiConflictError) => boolean;
   /** Store changes as soon as it is known that it was not saved. */
   failed?: (state: AppStore) => void;
+  /** It marks `files`. The way of grouping can have changed since the user saw them. */
+  isMark?: boolean;
   /** It was saved, and only its answer got lost. */
   landed?: (state: AppStore) => void;
   /** Tells it somewhere else; false: it could not. */
@@ -46,6 +49,8 @@ export interface Press<T> extends ListWrite<T> {
   isTail?: boolean;
   /** The message that will offer its Undo. */
   undoId?: number;
+  /** Reads what `send` has to know besides the list. When that fails nothing goes out. */
+  readsFirst?: (groups: Group[]) => Promise<void>;
   /** It is a decision for the whole group of `files`. */
   isDecision?: boolean;
   /** It takes a press back, so it is none itself for a later Undo (touches.ts). */
@@ -127,15 +132,15 @@ export const aboutFiles = (
  * stays, so a clip that was marked with it is left out too.
  */
 export function answeredExecute(
-  { paths: locked, originalPaths, agreed }: LockConflict,
+  { paths: locked, originalPaths, agreed, forGood }: LockConflict,
   isUnlocking: boolean,
   groups: readonly Group[]
 ) {
   const scope = originalPaths ?? [];
-  if (isUnlocking) return { scopePaths: scope, confirmedLocked: locked, agreed };
+  if (isUnlocking) return { scopePaths: scope, confirmedLocked: locked, agreed, forGood };
   const lockedOnes = new Set(locked);
   const left = new Set([...locked, ...clipsLeftWith(groups, lockedOnes)]);
-  return { scopePaths: scope.filter((path) => !left.has(path)), agreed };
+  return { scopePaths: scope.filter((path) => !left.has(path)), agreed, forGood };
 }
 
 /**
@@ -174,7 +179,7 @@ export function stillStands(question: LockConflict, state: AppStore): boolean {
  *  pressed again. */
 function toastOf({ toast, groupDecision }: AppStore, undoId?: number): UndoToast | null {
   if (toast === null || undoId === undefined || toast.kind === "undone") return null;
-  const isAboutGroup = toast.groupNumber !== null && groupDecision?.id === undoId;
+  const isAboutGroup = isGroupToast(toast) && groupDecision?.id === undoId;
   return toast.id === undoId || isAboutGroup ? toast : null;
 }
 
@@ -373,6 +378,15 @@ export function createPresses(set: ImmerSetFn, listOnScreen: ListOnScreen): Pres
     return { is: "failed", error, isLast: own.isLast };
   }
 
+  function isAnyNotShown(files: readonly string[]): boolean {
+    const missing = new Set(files);
+    for (const { items } of listOnScreen.shown()) {
+      for (const row of items) missing.delete(row.file_path);
+      if (missing.size === 0) return false;
+    }
+    return missing.size > 0;
+  }
+
   async function send<T>(args: Press<T>): Promise<Outcome> {
     const mine = next();
     const { list, files, sets = () => [], ask, failed, pressed, isTail = false } = args;
@@ -400,7 +414,8 @@ export function createPresses(set: ImmerSetFn, listOnScreen: ListOnScreen): Pres
     try {
       const answer = await listOnScreen.write({
         ...args,
-        send: (groups, ...undo) => {
+        send: async (groups, ...undo) => {
+          if (args.readsFirst) await args.readsFirst(groups);
           own.sentTo = groups;
           return args.send(groups, ...undo);
         },
@@ -410,6 +425,8 @@ export function createPresses(set: ImmerSetFn, listOnScreen: ListOnScreen): Pres
         },
       });
       answered(own, sets(answer));
+      // The list has a marked file also when it is in no group, but it has to be read for it.
+      if (args.isMark && isAnyNotShown(files)) void listOnScreen.reread(list);
       return { is: "saved" };
     } catch (error) {
       // Only a refusal is sure to have saved nothing; for the others see `lookFor`.

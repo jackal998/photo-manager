@@ -28,14 +28,17 @@ UI and the automatic version triggered here:
 from __future__ import annotations
 
 from collections import defaultdict
-from itertools import groupby
+from dataclasses import replace
+from itertools import groupby, pairwise
+import math
 import os
 from types import SimpleNamespace
-from typing import Collection, Iterable
+from typing import Callable, Collection, Iterable
 
 from core.services.auto_select_rules import LEGACY_RULES, RuleToggles
 from core.services.live_photo import content_identifier, live_photo_stills
-from scanner.facts import held_by
+from infrastructure.copies_facts import SAME_FILE, SAME_PHOTO, SMALLER, Copy
+from scanner.facts import adds_a_text, held_by
 from scanner.media import RAW_EXTENSIONS, is_video
 
 # #824 — extensions the scanner types as ``raw``. This is
@@ -211,6 +214,14 @@ def top_score_path_per_group(rows: Iterable) -> set[str]:
 # excluded by default — fail-safe.
 _DUPLICATE_ACTIONS = frozenset({"EXACT", "REVIEW_DUPLICATE"})
 
+# The reason of a REVIEW_DUPLICATE that was compared with the kept file in full detail
+# and looks like it, only smaller (core/app_service/small_copy_pass.py).
+SMALLER_COPY_REASON = "looks like a smaller copy of the kept picture"
+# The reason of a REVIEW_DUPLICATE that was decoded in full and equals the kept file in
+# every pixel (core/app_service/same_pixels_pass.py).
+SAME_PIXELS_REASON = "the very same picture as the kept file"
+_LOOKED_AT_REASONS = frozenset({SMALLER_COPY_REASON, SAME_PIXELS_REASON})
+
 # PR-3 — the confidence threshold ("confirm below"). The setting names the
 # lowest level auto-select decides on alone: a group with any row below it
 # is "needs your look" and gets no keeper stamp. ``"high"`` is the default
@@ -366,7 +377,7 @@ def _same_picture(row: object, keeper: object) -> bool:
 
     Either the two files have the same bytes, or everything in them except their
     metadata is the same (``picture_digest``), the metadata of ``row`` was read,
-    every date and place in it is in ``keeper`` too, and ``row`` is not notably
+    every date and place in it and all that people wrote is in ``keeper`` too, and ``row`` is not notably
     larger. "Has a place" would not do: some apps hand out a file with place 0, 0.
     Without an ``exif_tag_count`` nothing was read (no exiftool, or it failed on
     this file), so "no date, no place" would be a guess. Two videos may name their
@@ -379,17 +390,178 @@ def _same_picture(row: object, keeper: object) -> bool:
     kept_one = getattr(keeper, "picture_digest", None)
     if going is None or kept_one is None or going.content != kept_one.content:
         return False
-    if not held_by(kept_one.facts, going.facts):
-        return False
-    if getattr(row, "exif_tag_count", None) is None:
-        return False
     if row.shot_date and row.shot_date != keeper.shot_date:
         if not (keeper.shot_date and is_video(row.source_path)):
             return False
+    return _loses_no_fact(row, keeper)
+
+
+def _holds_all_of(keeper: object, row: object) -> bool:
+    """True when both files could be read, and every date and place in ``row`` and all that
+    people wrote into it (ratings, keywords, names, captions) is in ``keeper`` too."""
+    going = getattr(row, "picture_digest", None)
+    kept_one = getattr(keeper, "picture_digest", None)
+    return going is not None and kept_one is not None and held_by(kept_one.facts, going.facts)
+
+
+def _loses_no_fact(row: object, keeper: object) -> bool:
+    """True when the metadata of ``row`` was read, ``keeper`` holds all of it that must not
+    be lost, and ``row`` is not notably larger."""
+    if not _holds_all_of(keeper, row):
+        return False
+    if getattr(row, "exif_tag_count", None) is None:
+        return False
+    if row.shot_date and not keeper.shot_date:
+        return False
     if getattr(row, "gps_present", 0) and not getattr(keeper, "gps_present", 0):
         return False
     size, kept = row.file_size_bytes, keeper.file_size_bytes
     return size is not None and kept is not None and size <= kept + TWIN_EXTRA_BYTES_MAX
+
+
+def prefer_what_people_wrote(rows: list) -> int:
+    """Among files with the same picture data, let one that holds more of what people wrote
+    take the place of the best one, when it also holds everything that one holds. Return
+    how many did.
+
+    Then the copy without the stars goes, instead of both staying. It is done to the score,
+    once and before anything reads it: the scan, "Keep best" and the list all name the file
+    with the highest one. A best one that the scan had called the original becomes the copy.
+    Files of different pictures or qualities keep their order. When each of the two holds
+    something that the other lacks, nothing changes. The clip of a Live Photo counts like a
+    text: a photo that has it beside it comes before one without, and none comes first that
+    lacks the clip of another one: that clip would be left without its photo."""
+    groups: dict[str, list] = defaultdict(list)
+    for row in rows:
+        if row.group_id is not None and row.score is not None:
+            groups[row.group_id].append(row)
+    clips = _clips_beside(rows)
+    changed = 0
+    for group in groups.values():
+        order = sorted(group, key=lambda row: (-row.score, row.source_path))
+        alike: dict[tuple, list] = defaultdict(list)
+        for row in order:
+            if row.picture_digest is not None:
+                kind = _is_raw_path(row.source_path)  # a RAW that stays protects a JPEG (#824)
+                alike[row.content_group_id, kind, row.picture_digest.content].append(row)
+        better = {}  # by the path of the file that gives way
+        for files in alike.values():
+            best = _fullest(files, clips)
+            if best is not files[0]:
+                better[files[0].source_path] = best
+                _take_over(best, files[0])
+        if better:
+            for row in group:
+                if row.duplicate_of in better and row is not better[row.duplicate_of]:
+                    row.duplicate_of = better[row.duplicate_of].source_path
+            moved = {row.source_path for row in better.values()}
+            _score_in_order([
+                one
+                for row in order if row.source_path not in moved
+                for one in ([better[row.source_path], row] if row.source_path in better else [row])
+            ])
+        changed += len(better)
+    return changed
+
+
+def _fullest(files: list, clips: dict[str, list]) -> object:
+    """The one of ``files`` that is to stay; they show one picture, the best comes first."""
+    first = best = files[0]
+    needed = [clip for row in files for clip in clips.get(row.source_path, ())]
+    if not needed and len({row.picture_digest.facts for row in files}) < 2:
+        return first
+    for row in files:
+        if (
+            (
+                adds_a_text(row.picture_digest.facts, best.picture_digest.facts)
+                or not _has_the_clips(row, best, clips, ())
+            )
+            and _same_picture(best, row)
+            and _same_picture(first, row)
+            and all(
+                any(_same_picture(clip, own) for own in clips.get(row.source_path, ()))
+                for clip in needed
+            )
+        ):
+            best = row
+    return best
+
+
+def _clips_beside(rows: list) -> dict[str, list]:
+    """The clips of each photo that is in a group, by its path: the videos with its content
+    identifier in its folder, in any group or none. A video without such a photo goes by its
+    name, when one of the two has no identifier. That is a guess, and good enough here, where
+    it only makes files stay."""
+    by_live: dict[tuple, list] = defaultdict(list)
+    by_name: dict[str, list] = defaultdict(list)
+    for row in rows:
+        if is_video(row.source_path):
+            by_live[os.path.dirname(row.source_path), content_identifier(row)].append(row)
+            by_name[_path_without_suffix(row)].append(row)
+    clips: dict[str, list] = defaultdict(list)
+    if not by_name:
+        return clips
+    photos = [row for row in rows if not is_video(row.source_path)]
+    paired = set()
+    for photo in photos:
+        key = os.path.dirname(photo.source_path), content_identifier(photo)
+        if key[1] and key in by_live:
+            paired.update(video.source_path for video in by_live[key])
+            if photo.group_id is not None:
+                clips[photo.source_path] += by_live[key]
+    for photo in photos:
+        for video in by_name.get(_path_without_suffix(photo), ()) if photo.group_id is not None else ():
+            if video.source_path not in paired and not (content_identifier(photo) and content_identifier(video)):
+                clips[photo.source_path].append(video)
+    return clips
+
+
+def _clips_of_staying(clips: dict[str, list], deletes: Collection[str]) -> set[str]:
+    """The clips in ``deletes`` that are beside a photo that stays."""
+    return {
+        clip.source_path
+        for photo, own in clips.items() if photo not in deletes
+        for clip in own if clip.source_path in deletes
+    }
+
+
+def _path_without_suffix(row: object) -> str:
+    return os.path.splitext(row.source_path)[0].casefold()
+
+
+def _has_the_clips(row: object, keeper: object, clips: dict[str, list], deletes: Collection[str]) -> bool:
+    """True when every clip of ``row`` is also beside ``keeper``, and stays there."""
+    return all(
+        any(
+            _same_picture(clip, own)
+            for own in clips.get(keeper.source_path, ()) if own.source_path not in deletes
+        )
+        for clip in clips.get(row.source_path, ())
+    )
+
+
+# What the scan said about a file as a copy of another one.
+_VERDICT = ("action", "reason", "match_confidence", "hamming_distance", "duplicate_of", "other_shot")
+
+
+def _take_over(best: object, first: object) -> None:
+    """When ``best`` was a copy and ``first`` an original, exchange what the scan said about
+    them: they show one picture, and now ``first`` is the copy. An original without a date
+    stays one, as it goes only for the same bytes (:func:`_dated_or_same_bytes`)."""
+    if best.action != "EXACT" or first.action in _DUPLICATE_ACTIONS or not first.shot_date:
+        return
+    for name in _VERDICT:
+        one, other = getattr(best, name), getattr(first, name)
+        setattr(best, name, other)
+        setattr(first, name, one)
+    first.reason = f"the same picture as {os.path.basename(best.source_path)}, which holds more"
+
+
+def _score_in_order(order: list) -> None:
+    """Raise scores by next to nothing until they rank the files as ``order`` does."""
+    for row, after in reversed(list(pairwise(order))):
+        if (-row.score, row.source_path) > (-after.score, after.source_path):
+            row.score = math.nextafter(after.score, math.inf)
 
 
 def _dated_or_same_bytes(row: object, keeper: object) -> bool:
@@ -397,8 +569,11 @@ def _dated_or_same_bytes(row: object, keeper: object) -> bool:
     return bool(getattr(row, "shot_date", None)) or row.source_hash == keeper.source_hash
 
 
-def _without_a_twin(rows: list, deletes: set[str]) -> set[str]:
-    """Paths in ``deletes`` that no file staying in their group equals.
+def _without_a_twin(
+    rows: list, deletes: set[str], clips: dict[str, list] | None = None, is_same: Callable = _same_picture
+) -> set[str]:
+    """Paths in ``deletes`` that no file staying in their group equals. With ``clips`` a
+    photo needs its clips beside that file too.
 
     Taking them out only adds files that stay, so what is left keeps its twin."""
     staying: dict[str, list] = defaultdict(list)
@@ -409,8 +584,29 @@ def _without_a_twin(rows: list, deletes: set[str]) -> set[str]:
         row.source_path
         for row in rows
         if row.source_path in deletes
-        and not any(_same_picture(row, kept) for kept in staying[row.group_id])
+        and not any(
+            is_same(row, kept) and _has_the_clips(row, kept, clips or {}, deletes)
+            for kept in staying[row.group_id]
+        )
     }
+
+
+def _one_of_each_picture(rows: list, unproven: set[str], clips: dict[str, list], is_same: Callable) -> set[str]:
+    """Paths in ``unproven`` without those that equal another one of them.
+
+    None equals a file that stays, so all would stay, also two with the same bytes.
+    The better one is enough; it proves the other."""
+    staying: dict[str, list] = defaultdict(list)
+    for row in sorted(
+        (row for row in rows if row.source_path in unproven),
+        key=lambda row: (not row.shot_date, -row.score, row.source_path),
+    ):
+        if not any(
+            is_same(row, kept) and _has_the_clips(row, kept, clips, ())
+            for kept in staying[row.group_id]
+        ):
+            staying[row.group_id].append(row)
+    return {row.source_path for group in staying.values() for row in group}
 
 
 def doubt_unproven_copies(
@@ -422,20 +618,33 @@ def doubt_unproven_copies(
 
     ``EXACT`` rests on reduced grey pictures and mean colours. Two colourings of
     one old photo pass that, and so does a file saved again at a lower quality:
-    the kept one may be the worse. At ``"low"`` a row is never marked and its group
-    is one that needs a look. Nothing is doubted when the user lets similar photos be
-    marked (B8 off at "medium"): an unproven copy is at least a similar photo."""
-    if not rules.b8 and confirm_below == "medium":
-        return set()
+    the kept one may be the worse. A Live Photo whose clip is not also beside the file
+    that stays is not proven either, same bytes or not: the clip would be lost, or left
+    without its photo. At ``"low"`` a row is never marked and its group
+    is one that needs a look. When the user lets similar photos be marked (B8 off at
+    "medium"), only the clips are asked about: an unproven copy is at least a similar photo.
+    A clip that would go while a photo beside it stays is doubted always."""
+    similar_may_go = not rules.b8 and confirm_below == "medium"
+    is_same = (lambda row, kept: True) if similar_may_go else _same_picture
     keepers = top_score_path_per_group(rows)
+    # "Keep best" offers exact copies also when the scan may mark none (B3 off).
+    rules = replace(rules, b3=True)
     base, _ = _aggressive_sets(rows, keepers, confirm_below=confirm_below, rules=rules)
-    unproven = _without_a_twin(rows, base)
-    originals = {row.source_path: row for row in rows if row.source_path not in base}
+    clips = _clips_beside(rows)
+    left = _clips_of_staying(clips, base)
+    going = base - left
+    unproven = _one_of_each_picture(rows, _without_a_twin(rows, going, clips, is_same), clips, is_same)
+    unproven |= left | _clips_of_staying(clips, going - unproven)
+    originals = {} if similar_may_go else {
+        row.source_path: row for row in rows if row.source_path not in base
+    }
     for row in rows:
         original = originals.get(getattr(row, "duplicate_of", None))
-        if row.source_path in keepers and original and not _same_picture(original, row):
+        if row.source_path in keepers and original and not (
+            _same_picture(original, row) and _has_the_clips(original, row, clips, base)
+        ):
             unproven.add(row.source_path)
-    doubted = [r for r in rows if r.source_path in unproven and r.action == "EXACT"]
+    doubted = [r for r in rows if r.source_path in unproven and r.action in _DUPLICATE_ACTIONS]
     for row in doubted:
         row.match_confidence = "low"
     return {row.source_path for row in doubted}
@@ -445,11 +654,9 @@ def call_other_shots_similar(rows: list, deletes: Collection[str]) -> int:
     """GROUPING 23: turn every ``EXACT`` row that is another shot than its original
     (``other_shot``) into a ``REVIEW_DUPLICATE``. Return how many.
 
-    Runs last and leaves ``match_confidence`` alone, so no mark and no "Keep best" can
-    change: before auto-select, a shot that stays for its new name would prove its own
-    byte copy, which was never marked before, and that copy would go. A row that is
-    marked because a file that stays is the same picture remains ``EXACT``: it is a
-    copy of that one."""
+    Runs last and leaves ``match_confidence`` alone, so no mark can change; "Keep best"
+    lets such a shot stay. A row that is marked because a file that stays is the same
+    picture remains ``EXACT``: it is a copy of that one."""
     marked = set(deletes)
     copies = marked - _without_a_twin(rows, marked)
     changed = [
@@ -473,7 +680,8 @@ def identical_to_keeper(
 
     ``keepers`` includes the keeper of every picture in a burst. A group that
     needs a look is left out: its original is the file the review compares
-    against. So is a Live video beside its photo, which only B6 may decide."""
+    against. So is a Live video beside its photo, which only B6 may decide, and a photo
+    whose clip is not also beside the file that stays."""
     originals = [
         row
         for row in rows
@@ -483,6 +691,7 @@ def identical_to_keeper(
         return set()
     needs_look = groups_needing_look(rows, confirm_below)
     live_videos = live_photo_stills(rows)
+    clips = _clips_beside(rows)
     kept_by_group: dict[str, list] = defaultdict(list)
     for row in rows:
         if row.group_id is not None and row.source_path in keepers:
@@ -493,7 +702,9 @@ def identical_to_keeper(
         if row.source_path not in live_videos
         and row.group_id not in needs_look
         and any(
-            _same_picture(row, kept) and _dated_or_same_bytes(row, kept)
+            _same_picture(row, kept)
+            and _dated_or_same_bytes(row, kept)
+            and _has_the_clips(row, kept, clips, ())
             for kept in kept_by_group.get(row.group_id, ())
         )
     }
@@ -511,7 +722,7 @@ def reduced_copy_candidates(rows: list) -> list[tuple]:
     Left out are videos, RAW files, and a photo with its own Live video, whose
     motion the kept file may lack."""
     keepers, _ = _protected_rows(rows, top_score_path_per_group(rows))
-    live_photos = {photo for photos in live_photo_stills(rows).values() for photo in photos}
+    live_photos = _clips_beside(rows)
     kept_by_group: dict[str, list] = defaultdict(list)
     for row in rows:
         if (
@@ -538,13 +749,98 @@ def reduced_copy_candidates(rows: list) -> list[tuple]:
             for kept in kept_by_group.get(row.group_id, ())
             if _area(kept) > _area(row) > 0
             and (kept.file_size_bytes or 0) > (row.file_size_bytes or 0) > 0
+            and _holds_all_of(kept, row)
         ]
-        # In a burst the content group names the picture the copy belongs to.
+        # In a burst the content group names the picture the copy belongs to. A larger
+        # file of another shot proves nothing: the copy would go as the last one of its own.
         content = getattr(row, "content_group_id", None)
-        same_picture = [kept for kept in larger if content and kept.content_group_id == content]
-        if same_picture or larger:
-            pairs.append((row, (same_picture or larger)[0]))
+        if content:
+            larger = [kept for kept in larger if kept.content_group_id == content]
+        if larger:
+            pairs.append((row, larger[0]))
     return pairs
+
+
+def _is_doubted(row: object) -> bool:
+    return row.action == "EXACT" and row.match_confidence == "low"
+
+
+def same_pixels_candidates(rows: list, *, confirm_below: str) -> list[tuple]:
+    """Return ``(copy, kept)`` for every photo that may show the very same picture as the
+    best file: a doubted copy (:func:`doubt_unproven_copies` runs before this) of the same
+    size in pixels, with no date, place or maker note of its own. Only a look at both
+    pictures can confirm it.
+
+    The best file may itself be the doubted one. Then the other one is the scan's
+    "original", and it is asked about too. A photo that is merely similar is not. A
+    photo with its own Live video is left out: the kept file may lack its motion. Nothing
+    is asked when the scan may decide on files of "medium" confidence: the answer would
+    let it mark files of a group that it leaves to the user without."""
+    if confirm_below != "high":
+        return []
+    live_photos = _clips_beside(rows)
+    pictures: dict[str, list] = defaultdict(list)
+    for row in rows:
+        if row.group_id is not None and row.score is not None:
+            pictures[getattr(row, "content_group_id", None) or row.group_id].append(row)
+    pairs = []
+    for files in pictures.values():
+        kept = min(files, key=lambda row: (-row.score, row.source_path))
+        if is_video(kept.source_path) or _is_raw_path(kept.source_path):
+            continue
+        pairs += [
+            (row, kept)
+            for row in files
+            if row is not kept
+            and (_is_doubted(row) or (row.action not in _DUPLICATE_ACTIONS and _is_doubted(kept)))
+            and row.source_path not in live_photos
+            and _area(row) > 0
+            and (row.pixel_width, row.pixel_height) == (kept.pixel_width, kept.pixel_height)
+            and _loses_no_fact(row, kept)
+        ]
+    return pairs
+
+
+def call_same_pixels(copy: object, kept: object) -> None:
+    """Write down that ``copy`` shows the same picture as ``kept``.
+
+    ``copy`` becomes a similar photo with that reason: the scan never marks it, and
+    "Keep best" offers to delete it. When the scan had taken it for the original of
+    ``kept``, the two change places, so no later order of the files can offer ``kept``
+    as the copy."""
+    if copy.action not in _DUPLICATE_ACTIONS:
+        kept.action = "" if kept.shot_date else copy.action
+        kept.reason, kept.match_confidence = "", None
+    copy.action, copy.reason, copy.match_confidence = "REVIEW_DUPLICATE", SAME_PIXELS_REASON, "medium"
+    copy.copy_of = kept.source_path
+
+
+def copies_of_kept(rows: list, deletes: Collection[str]) -> list[Copy]:
+    """Each file that is a sure copy, with the file that it is one of.
+
+    That is every file in ``deletes`` that equals one that stays, and every file that a
+    look at both pictures named (``copy_of``), which the scan only suggests."""
+    staying: dict[str, list] = defaultdict(list)
+    for row in rows:
+        if row.group_id is not None and row.source_path not in deletes:
+            staying[row.group_id].append(row)
+    found = []
+    for row in rows:
+        if row.source_path in deletes:
+            twins = [kept for kept in staying[row.group_id] if _same_picture(row, kept)]
+            if twins:
+                kept = min(twins, key=lambda one: _twin_order(row, one))
+                same = row.source_hash and row.source_hash == kept.source_hash
+                found.append(Copy(row.source_path, kept.source_path, SAME_FILE if same else SAME_PHOTO))
+        elif row.copy_of and row.reason in _LOOKED_AT_REASONS:
+            why = SMALLER if row.reason == SMALLER_COPY_REASON else SAME_PHOTO
+            found.append(Copy(row.source_path, row.copy_of, why, is_marked=False))
+    return found
+
+
+def _twin_order(row: object, kept: object) -> tuple:
+    """The same bytes first, then a file that is not itself suggested to go, then the best."""
+    return (kept.source_hash != row.source_hash, bool(kept.copy_of), -(kept.score or 0), kept.source_path)
 
 
 def _delete_blocker(
@@ -646,7 +942,8 @@ def _aggressive_sets(
 
     ``base`` is the rule chain of :func:`_delete_blocker` alone. ``followers``
     is empty unless ``rules.b6`` is on, so with B6 off the delete set is v1's.
-    With ``same_clip_only`` (the scan) a video follows only when the same clip stays.
+    With ``same_clip_only`` (the scan) a video follows only when the same clip stays, and
+    no clip goes while a photo beside it stays.
     """
     keepers, raw_protected = _protected_rows(rows, keepers)
     twins = identical_to_keeper(rows, keepers, confirm_below=confirm_below)
@@ -660,6 +957,7 @@ def _aggressive_sets(
     if rules.b6:
         followers = _live_video_followers(rows, base, keepers, rules=rules)
     if same_clip_only:
+        base -= _clips_of_staying(_clips_beside(rows), base)
         followers -= _without_a_twin(rows, base | followers)
     return base, followers
 
@@ -736,6 +1034,14 @@ def non_keepers_for_aggressive_delete(
     return base | followers
 
 
+def _is_copy(record: object) -> bool:
+    """What "Keep best" may offer to delete: see :func:`best_copy_plan`."""
+    action = getattr(record, "action", "")
+    return action == "EXACT" or (
+        action == "REVIEW_DUPLICATE" and getattr(record, "reason", "") in _LOOKED_AT_REASONS
+    )
+
+
 def best_copy_plan(records: Iterable) -> tuple[set[str], set[str]]:
     """Return ``(keepers, deletes)``: what "Keep best" does to ONE group.
 
@@ -743,9 +1049,13 @@ def best_copy_plan(records: Iterable) -> tuple[set[str], set[str]]:
     it from there, so the two can never differ. Every other row is left alone. Without
     a scored row there is nothing to keep and both sets are empty.
 
-    PR-3: a user-invoked best-copy keeps #517 semantics (threshold "medium"); the
-    user is already looking at this group. PR-4a: the rule toggles are engine rules
-    and do not apply here (decision 3 in
+    Only a copy goes: an ``EXACT`` row, or one that was compared with the kept file in
+    full detail (:data:`SMALLER_COPY_REASON`, :data:`SAME_PIXELS_REASON`). A photo that
+    is merely similar stays. Of
+    284 such photos without a date that this once offered to delete, 193 showed something
+    else than the kept one, and so did 86 of 89 taken in the same second.
+
+    The rule toggles are engine rules and do not apply here (decision 3 in
     docs/audits/auto-select-prd-2026-11/pr4-design.md).
 
     Args:
@@ -778,7 +1088,7 @@ def _plain_best_copy_plan(records: list) -> tuple[set[str], set[str]] | None:
         rec.file_path
         for rec in scored
         if rec.file_path != keeper
-        and getattr(rec, "action", "") in _DUPLICATE_ACTIONS
+        and _is_copy(rec)
         and getattr(rec, "match_confidence", None) != "low"
     }
 
@@ -790,7 +1100,7 @@ def _full_best_copy_plan(records: list) -> tuple[set[str], set[str]]:
             group_id="g",
             source_path=rec.file_path,
             score=rec.score,
-            action=getattr(rec, "action", ""),
+            action=rec.action if _is_copy(rec) else "",
             match_confidence=getattr(rec, "match_confidence", None),
             content_group_id=getattr(rec, "content_group_id", None),
         )

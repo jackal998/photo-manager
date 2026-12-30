@@ -14,7 +14,8 @@ interface CaptionProps {
   isBeside: boolean;
 }
 
-function Relation({ row }: { row: DecideRow }) {
+/** How the file stands to the Ref. */
+export function Relation({ row }: { row: DecideRow }) {
   const t = useT();
   return similarityBadgeState(row) === "ref" ? (
     <span className="flex-shrink-0 text-[12px] font-semibold leading-[18px] text-warm">

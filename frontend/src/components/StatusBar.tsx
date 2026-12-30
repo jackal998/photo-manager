@@ -26,6 +26,7 @@ import { formatBytes } from "@/lib/format";
 import { deleteTotals } from "@/lib/deleteTotals";
 import { countLook } from "@/lib/needsLook";
 import { OpenButton } from "@/components/decide/OpenButton";
+import { GroupingButton } from "@/components/grouping/GroupingButton";
 import type { Density } from "@/lib/density";
 import {
   MAIN_DENSITY_COMFORTABLE,
@@ -36,6 +37,7 @@ import {
   MAIN_STATUS_ERROR,
   MAIN_STATUS_DELETE_COUNT,
   MAIN_STATUS_HANDLED,
+  MAIN_STATUS_SIMILAR,
   MAIN_STATUS_NEEDS_LOOK,
   MAIN_STATUS_RECLAIM,
   MAIN_STATUS_STRIP,
@@ -137,13 +139,15 @@ export function StatusBar({ statusText }: StatusBarProps) {
   const manifest = useAppStore((s) => s.manifest);
   const executeError = useAppStore((s) => s.execute.executeError);
   const executeOpen = useAppStore((s) => s.execute.executeOpen);
-  const { count: deleteCount, bytes: deleteBytes } = deleteTotals(manifest.groups);
-  // PR-3 — both switches count groups over the whole manifest, like the delete
+  const { count: deleteCount, bytes: deleteBytes, notInList } = deleteTotals(manifest.groups);
+  // PR-3 — the switches count groups over the whole manifest, like the delete
   // counter, so they read the same with a filter on or off.
   const needsLookOnly = useAppStore((s) => s.resultView.needsLookOnly ?? false);
   const setNeedsLookOnly = useAppStore((s) => s.setNeedsLookOnly);
   const handledOnly = useAppStore((s) => s.resultView.handledOnly ?? false);
   const setHandledOnly = useAppStore((s) => s.setHandledOnly);
+  const similarOnly = useAppStore((s) => s.resultView.similarOnly ?? false);
+  const setSimilarOnly = useAppStore((s) => s.setSimilarOnly);
   const { groups, confirmBelow } = manifest;
   const look = useMemo(
     () => countLook(groups, confirmBelow ?? "high"),
@@ -157,12 +161,15 @@ export function StatusBar({ statusText }: StatusBarProps) {
 
   return (
     <footer className="shrink-0 border-t border-hairline bg-titlebar">
-      {/* «height 30px, padding 0 16px, gap 14px, font 11.5px, colour #6b6358» */}
+      {/* «height 30px, padding 0 16px, gap 14px, font 11.5px, colour #6b6358».
+          Room at 1280: first the size goes, then the key on "Decide one by one", then the
+          files. The grouping button, the number to delete and the three switches never do. */}
       <div
         data-testid={MAIN_STATUS_STRIP}
-        className="flex h-[30px] items-center gap-[14px] px-4 text-[11.5px] text-ink-muted"
+        className="flex h-[30px] items-center gap-[14px] px-4 text-[11.5px] text-ink-muted max-[960px]:gap-1.5"
       >
-        <p data-testid={MAIN_STATUS_BAR} className="truncate">
+        {showTotals && <GroupingButton className={`${SWITCH_BTN} bg-panel hover:bg-panel-hover`} />}
+        <p data-testid={MAIN_STATUS_BAR} className="min-w-[5rem] truncate max-[1400px]:min-w-0">
           {statusText}
         </p>
         {showTotals && (
@@ -171,11 +178,19 @@ export function StatusBar({ statusText }: StatusBarProps) {
               data-testid={MAIN_STATUS_DELETE_COUNT}
               className="whitespace-nowrap font-semibold text-danger-warm"
             >
-              {t("web.status.marked_to_delete", "⊗ {count} marked to delete", {
-                count: deleteCount,
-              })}
+              {notInList === 0
+                ? t("web.status.marked_to_delete", "⊗ {count} marked to delete", {
+                    count: deleteCount,
+                  })
+                : t("web.status.marked_not_in_list", "⊗ {n} to delete ({m} not in this list)", {
+                    n: deleteCount,
+                    m: notInList,
+                  })}
             </span>
-            <span data-testid={MAIN_STATUS_RECLAIM} className="whitespace-nowrap">
+            <span
+              data-testid={MAIN_STATUS_RECLAIM}
+              className="whitespace-nowrap max-[1500px]:hidden"
+            >
               {t("web.status.reclaims", "↺ reclaims {size}", {
                 size: formatBytes(deleteBytes),
               })}
@@ -213,13 +228,31 @@ export function StatusBar({ statusText }: StatusBarProps) {
         >
           {t("web.status.handled", "✓ Handled · {count}", { count: look.handled })}
         </button>
-        <OpenButton disabled={look.left + look.handled === 0} />
+        <button
+          type="button"
+          aria-pressed={similarOnly}
+          data-testid={MAIN_STATUS_SIMILAR}
+          title={t(
+            "web.status.similar_tip",
+            "Show only the groups of photos taken at different moments. The app suggests to keep them all. Click again to show all."
+          )}
+          disabled={!showTotals && !similarOnly}
+          onClick={() => setSimilarOnly(!similarOnly)}
+          className={`${SWITCH_BTN} ${switchTone(similarOnly)}`}
+        >
+          {t("web.status.similar", "◷ Similar photos · {count}", { count: look.similar })}
+        </button>
+        <OpenButton
+          disabled={similarOnly ? look.similar === 0 : look.left + look.handled === 0}
+        />
         {/* «Right-aligned, because it is a view preference and belongs
             furthest from the data.» */}
-        <span className="whitespace-nowrap text-ink-hairline">
+        <span className="whitespace-nowrap text-ink-hairline max-[1580px]:hidden">
           {t("web.density.label", "Density")}
         </span>
-        <DensityToggle />
+        <div className="contents max-[1240px]:hidden">
+          <DensityToggle />
+        </div>
       </div>
 
       {/* Additive error line (#712): manifest.error is written by ~9 store

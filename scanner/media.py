@@ -50,6 +50,10 @@ SKIP_FILENAMES = {"thumbs.db", "desktop.ini", "failed_inserting_exif.txt", ".ds_
 #     already-deleted files. Same "already deleted" semantics as
 #     ``$RECYCLE.BIN``; named in #821 as the folder the walker was
 #     believed to already skip.
+#   - ``@eaDir`` — where a Synology NAS keeps the thumbnails it makes
+#     itself, beside the photos. A share hides it, but a copy of the
+#     folder made on the NAS brings it along. The NAS makes them again,
+#     so they are nobody's photos and no copies to clear.
 #
 # This set is the single definition of the skip-prefix rule. Both the
 # walker (new rows) and the manifest reconcile (#821, existing rows)
@@ -61,9 +65,10 @@ SKIP_DIRECTORIES = {
     ".trashes",
     ".trash",
     "#recycle",
+    "@eadir",
 }
 
-# Google Takeout: "IMG_9556(1).HEIC" → base="IMG_9556", number=1
+# Google Takeout: "IMG_0107(1).HEIC" → base="IMG_0107", number=1
 DUPE_RE = re.compile(r"^(.*)\((\d+)\)$")
 
 # Edited-photo suffixes to strip when matching Live Photo pairs
@@ -109,7 +114,8 @@ def _magic_type(path: Path) -> Optional[str]:
 
 def is_video(path: str) -> bool:
     """True if the path's extension is a walked video format."""
-    return os.path.splitext(path)[1].lower() in VIDEO_EXTENSIONS
+    # For a list of 40,000 files: only a name that ends like a video is taken apart.
+    return path[path.rfind(".") :].lower() in VIDEO_EXTENSIONS and os.path.splitext(path)[1] != ""
 
 
 def get_file_type(path: Path) -> tuple[str, bool]:
@@ -169,7 +175,7 @@ class MediaFile:
 def parse_media_filename(path: Path) -> MediaFile:
     """Decompose a media filename into its parts.
 
-    Handles Google Takeout duplicate numbering (IMG_9556(1).HEIC)
+    Handles Google Takeout duplicate numbering (IMG_0107(1).HEIC)
     and edited suffixes (-已編輯, -edited, …).
     """
     stem = path.stem

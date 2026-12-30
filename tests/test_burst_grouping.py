@@ -1,8 +1,8 @@
-"""GROUPING_STRATEGY_VERSION "20" — burst grouping, a user preference.
+"""GROUPING_STRATEGY_VERSION "20" — burst grouping.
 
-Default mode ("camera_run"): shots of one camera (make and model) with gaps of at
-most 2 s are one group, even when the pictures differ. The other mode ("content")
-groups on what the pictures show and nothing else.
+Shots of one camera (make and model) with gaps of at most 2 s are one group, even when
+the pictures differ. The setting ("camera_run" or "content") only says whether a new
+list opens with these groups, or with the look-alikes inside them.
 
 The burst only joins groups. It never makes a file a duplicate, so it can never
 make one a delete candidate, and the best copy of every picture inside a burst
@@ -22,12 +22,14 @@ from pathlib import Path
 import pytest
 from PIL import Image, ImageDraw
 
+from core.app_service.review_service import load_review
 from core.services.auto_select import (
     non_keepers_for_aggressive_delete,
     plan_auto_select,
     top_score_path_per_group,
 )
 from core.services.auto_select_rules import DEFAULT_RULES, LEGACY_RULES
+from infrastructure.list_settings import LOOK_ALIKES, LOOK_ALIKES_AND_BURSTS, read_grouping
 from scanner.dedup import BURST_JOIN_REASON, BURST_PREFIX, HashResult, classify
 from scanner.exif import _record_to_extract, camera_text, extract_pil_scoring_signals
 from scanner.scoring import apply_scoring_to_rows
@@ -61,12 +63,14 @@ class TestWhichShotsJoin:
         assert rows["a.jpg"].group_id == rows["b.jpg"].group_id
         assert {r.reason for r in rows.values()} == {BURST_JOIN_REASON}
 
-    def test_run_is_chained_shot_by_shot(self):
-        """Gaps are between neighbours: a long run is one group end to end."""
-        rows = _classified([
-            _shot("a.jpg", LEFT, 0), _shot("b.jpg", RIGHT, 2), _shot("c.jpg", THIRD, 4),
-        ])
-        assert len({r.group_id for r in rows.values()}) == 1
+    @pytest.mark.parametrize(("shots", "together"), [(4, True), (5, False)])
+    def test_a_short_burst_is_one_group_and_a_long_one_must_show_one_scene(self, shots, together):
+        """GROUPING 24. These pictures have nothing in common (tests/test_one_scene.py has
+        some that do), so a longer run falls into pairs of neighbours."""
+        hashes = [f"{digit}{other}" * 8 for digit, other in ("0f", "f0", "3c", "c3", "a5")]
+        rows = _classified([_shot(f"{n}.jpg", hashes[n], 2 * n) for n in range(shots)])
+        groups = {r.group_id for r in rows.values()}
+        assert (len(groups) == 1 and None not in groups) == together
 
     @pytest.mark.parametrize("second", [
         pytest.param(_shot("b.jpg", RIGHT, 3), id="three-seconds-apart"),
@@ -125,7 +129,7 @@ class TestWhichShotsJoin:
             assert _classified(shuffled) == expected
 
 
-class TestContentMode:
+class TestWithoutBursts:
     def test_different_pictures_of_one_burst_stay_apart(self):
         rows = _classified(
             [_shot("a.jpg", LEFT, 0), _shot("b.jpg", RIGHT, 1)], group_bursts=False
@@ -317,7 +321,8 @@ class TestThroughTheScan:
     """Files on disk to the written manifest, then Keep best on the result."""
 
     def _scan(
-        self, tmp_path: Path, mode: str, seconds: tuple[int, ...] = (0, 1, 10), copy: bool = False
+        self, tmp_path: Path, mode: str, seconds: tuple[int, ...] = (0, 1, 10), copy: bool = False,
+        **settings: bool,
     ) -> Path:
         from core.app_service.cancel_token import _CancelToken
         from core.app_service.dtos import ScanConfig
@@ -332,7 +337,7 @@ class TestThroughTheScan:
             _photo(src / "0copy.jpg", seed=0, second=seconds[0], software="two")
         out = tmp_path / "manifest.sqlite"
         run_pipeline(
-            ScanConfig(sources={"src": src}, output_path=out, burst_grouping=mode),
+            ScanConfig(sources={"src": src}, output_path=out, burst_grouping=mode, **settings),
             _CancelToken(), _SpyBus(),
         )
         return out
@@ -427,9 +432,35 @@ class TestThroughTheScan:
         keep_best(manifest)
         assert "delete" not in {r[3] for r in self._rows(manifest).values()}
 
-    def test_content_mode_leaves_the_burst_apart(self, tmp_path):
-        rows = self._rows(self._scan(tmp_path, "content"))
-        assert {r[0] for r in rows.values()} == {None}
+    def test_the_setting_changes_the_way_the_list_opens_and_nothing_else(self, tmp_path):
+        """A scan for "look-alikes" once left the burst out of the file, so nobody could
+        go on with the bursts without another scan."""
+        lists = {}
+        for mode, way in (("camera_run", LOOK_ALIKES_AND_BURSTS), ("content", LOOK_ALIKES)):
+            (tmp_path / mode).mkdir()
+            manifest = self._scan(
+                tmp_path / mode, mode, copy=True,
+                auto_select_enabled=True, auto_select_aggressive_delete=True,
+            )
+            with sqlite3.connect(manifest) as conn:
+                assert read_grouping(conn) == way
+                judged = {
+                    Path(path).name: rest
+                    for path, *rest in conn.execute(
+                        "SELECT source_path, action, score, user_decision FROM migration_manifest"
+                    )
+                }
+            assert "delete" in {decision for _, _, decision in judged.values()}
+            shown = load_review(str(manifest))
+            assert shown["grouping"] == way
+            files = [{i["basename"] for i in g["items"]} for g in shown["groups"]]
+            assert files == ([{"0.jpg", "0copy.jpg", "1.jpg"}] if way != LOOK_ALIKES else [{"0.jpg", "0copy.jpg"}])
+            # Two folders, so the groups have other names; what they hold is the same.
+            lists[mode] = {
+                name: (Path(group).name if group else group, *rest, judged[name])
+                for name, (group, _, *rest) in self._rows(manifest).items()
+            }
+        assert lists["camera_run"] == lists["content"]
 
 
 class TestSetting:

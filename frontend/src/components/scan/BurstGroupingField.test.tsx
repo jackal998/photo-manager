@@ -29,7 +29,7 @@ describe("BurstGroupingField", () => {
     render(<Field />);
     expect(screen.getByTestId(SCAN_BURST_GROUPING_CAMERA_RUN)).toBeChecked();
 
-    await userEvent.setup().click(screen.getByLabelText("Only photos that look alike"));
+    await userEvent.setup().click(screen.getByLabelText("Look-alikes"));
 
     expect(mockPatch).toHaveBeenCalledWith({ "scan.burst_grouping": "content" });
     expect(screen.getByTestId(SCAN_BURST_GROUPING_CONTENT)).toBeChecked();

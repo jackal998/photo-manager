@@ -6,11 +6,14 @@ import { cn } from "@/lib/utils";
 import { ChevronRight, ChevronDown } from "lucide-react";
 import { useT } from "@/i18n/useT";
 import { formatBytes } from "@/lib/format";
-import { groupFolderSuffix, groupSizeTotal } from "@/lib/groupSummary";
+import { groupFolderSuffix, groupMoments, groupSizeTotal } from "@/lib/groupSummary";
+import { hasCopyToMark } from "@/lib/needsLook";
 import {
   groupDoneTestid,
   groupHandledTestid,
   groupKeepBestTestid,
+  groupSimilarTestid,
+  groupUnmarkTestid,
   rowGroupTestid,
 } from "@/testids";
 import type { FileRow } from "@/api/types";
@@ -31,8 +34,12 @@ interface GroupRowProps {
   onKeepBest?: () => void;
   /** "Keep all" / "Done, as marked" — only for a group that needs a look. */
   onDone?: () => void;
+  /** "Keep all, unmark n", beside "Done, as marked" on a group of similar photos. */
+  onUnmark?: () => void;
   /** The user has decided this group: show the chip. */
   isHandled?: boolean;
+  /** Photos of different moments, with nothing to do: say so, and say when. */
+  isSimilar?: boolean;
   /** True while the toolbar filter is narrowing the list. Both buttons decide
    *  the WHOLE group, so they would reach rows the filter is hiding while this
    *  header shows the FILTERED count — a bulk delete whose extent disagrees
@@ -69,7 +76,9 @@ export function GroupRow({
   onOpen,
   onKeepBest,
   onDone,
+  onUnmark,
   isHandled = false,
+  isSimilar = false,
   isFiltered = false,
   onContextMenu,
 }: GroupRowProps) {
@@ -82,7 +91,12 @@ export function GroupRow({
   const sizeTotal = useMemo(() => groupSizeTotal(items), [items]);
   const folderSuffix = useMemo(() => groupFolderSuffix(items), [items]);
   // "Keep all" would be a lie on a group with a delete mark, and it never clears one.
-  const hasMark = items.some((item) => item.user_decision === "delete");
+  const marks = items.filter((item) => item.user_decision === "delete").length;
+  const hasMark = marks > 0;
+  const moments = useMemo(() => (isSimilar ? groupMoments(items) : null), [isSimilar, items]);
+  // Photos of different moments all stay, so there is no best one to keep. Only a copy
+  // that nobody has marked yet is left for the button.
+  const isCopyLeft = hasCopyToMark(items);
 
   // A role="button" with no accessible NAME of its own is named by its whole
   // subtree, so a screen reader announced this row as "Group 1 · 5 files ·
@@ -198,6 +212,19 @@ export function GroupRow({
           </span>
         )}
       </span>
+      {moments !== null && (
+        <span className="flex-shrink-0 whitespace-nowrap font-mono text-[11px] text-ink-muted">
+          {t("web.tree.moments", "{a} to {b}", { a: moments.first, b: moments.last })}
+        </span>
+      )}
+      {isSimilar && (
+        <span
+          data-testid={groupSimilarTestid(String(groupNumber))}
+          className="flex-shrink-0 rounded-[5px] border border-hairline-input bg-panel px-[7px] py-px text-[11px] font-semibold text-ink-muted"
+        >
+          {t("web.tree.similar", "◷ Similar photos")}
+        </span>
+      )}
       {isHandled && (
         <span
           data-testid={groupHandledTestid(String(groupNumber))}
@@ -207,7 +234,7 @@ export function GroupRow({
         </span>
       )}
       <span className="flex-1" />
-      {onKeepBest !== undefined && (
+      {onKeepBest !== undefined && (!isSimilar || isCopyLeft) && (
         // Q5: «Promote it to the group header … it is the fast path through
         // the entire screen and a right-click action is invisible to the users
         // who most need it». The ml-4 is load-bearing, not spacing taste —
@@ -256,6 +283,20 @@ export function GroupRow({
           {hasMark
             ? t("web.tree.done_as_marked", "Done, as marked")
             : t("web.tree.keep_all", "Keep all")}
+        </button>
+      )}
+      {isSimilar && hasMark && onUnmark !== undefined && (
+        <button
+          type="button"
+          data-testid={groupUnmarkTestid(String(groupNumber))}
+          disabled={isFiltered}
+          onClick={(e) => {
+            e.stopPropagation();
+            onUnmark();
+          }}
+          className={GROUP_BTN}
+        >
+          {t("web.tree.keep_all_unmark", "Keep all, unmark {n}", { n: marks })}
         </button>
       )}
     </div>

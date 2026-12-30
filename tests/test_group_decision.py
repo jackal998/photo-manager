@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import closing
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,6 +12,7 @@ from app.web.main import create_app
 from core.app_service import action_service
 from core.app_service.action_service import bulk_decide
 from core.app_service.review_service import load_review
+from core.services.auto_select import SMALLER_COPY_REASON
 from infrastructure.manifest_repository import ManifestRepository
 from scanner.dedup import ManifestRow
 from scanner.manifest import write_manifest
@@ -19,9 +21,9 @@ from tests.keep_best import keep_best
 FILES = ("a1", "a2", "a3", "a4", "b1", "b2")
 
 
-def _row(path, action="", group="g1", score=0.5, **more):
+def _row(path, action="", group="g1", score=0.5, reason="", **more):
     return ManifestRow(source_path=str(path), source_label="s", action=action, source_hash=str(path), phash=None,
-                       hamming_distance=None, duplicate_of=None, reason="", group_id=group, score=score,
+                       hamming_distance=None, duplicate_of=None, reason=reason, group_id=group, score=score,
                        file_size_bytes=1, **more)
 
 
@@ -68,11 +70,11 @@ class _Library:
             "lock_paths": self.paths(lock), "confirmed_locked": self.paths(confirmed),
         })
 
-    def undo(self, before, handled_before, **more):
+    def undo(self, before, opened, **more):
         return self.client.patch("/api/decision", json={
             "manifest_path": self.manifest,
             "decisions": before,
-            "handled": {"file_paths": self.paths("a1 a2 a3"), "value": handled_before},
+            "handled": {"file_paths": opened, "value": False},
             **more,
         })
 
@@ -118,6 +120,8 @@ def test_the_answer_says_how_the_files_were_and_are(lib):
         "before": [state("a3", "", False), state("a1", "delete", False), state("a2", "", False)],
         "after": [state("a3", "", False), state("a1", "", True), state("a2", "delete", False)],
         "handled_before": False,
+        # a4 too, which has left the review: back in it, it must not be half decided.
+        "opened_by_undo": lib.paths("a1 a2 a3 a4"),
     }
 
 
@@ -214,6 +218,56 @@ def test_the_decision_is_in_the_decision_history(lib):
     assert (entry.verb, entry.source_path, entry.new_decision) == ("decide_group", lib.path("a2"), "delete")
 
 
+# --------------------------------------------------------------- decide-groups
+
+
+def _page(lib, *groups):
+    """``(files, delete, lock)`` for each group, as names."""
+    return lib.client.post("/api/action/decide-groups", json={
+        "manifest_path": lib.manifest,
+        "groups": [
+            {"file_paths": lib.paths(files), "delete_paths": lib.paths(delete), "lock_paths": lib.paths(lock)}
+            for files, delete, lock in groups
+        ],
+    })
+
+
+def test_a_page_saves_each_group_like_a_decision_of_its_own(lib):
+    answer = _page(lib, ("a1 a2 a3", "a2", "a1"), ("b1 b2", "b2", "b1"))
+    assert answer.status_code == 200
+    page = lib.stored()
+    for name in FILES:
+        lib.set(name, user_decision="", is_locked=0, group_handled=0)
+    alone = [lib.decide(delete="a2", lock="a1").json(), lib.decide("b1 b2", delete="b2", lock="b1").json()]
+    assert answer.json() == {"groups": alone}
+    assert lib.stored() == page
+
+
+def test_undo_of_a_page_is_one_request_and_brings_back_all_of_it(lib):
+    lib.set("a3", user_decision="ignore")
+    before = lib.stored()
+    groups = _page(lib, ("a1 a2 a3", "a2", "a1"), ("b1 b2", "b2", "b1")).json()["groups"]
+    assert lib.stored() != before
+    rows = [row for group in groups for row in group["before"]]
+    opened = [path for group in groups for path in group["opened_by_undo"]]
+    assert lib.undo(rows, opened, confirmed_locked=lib.paths("a1 b1")).status_code == 200
+    assert lib.stored() == before
+
+
+@pytest.mark.parametrize(
+    "second, code",
+    [(("b1", "", ""), 422), (("b1 x1", "", ""), 409), (("b1 b2", "b2", "b1"), 409), (("a1 a2 a3", "", ""), 422)],
+    ids=["one file", "another group now", "a lock the window did not know", "a group twice"],
+)
+def test_one_refused_group_keeps_the_whole_page_from_being_saved(lib, second, code):
+    """Half a page saved, and the window would show neither the half nor the rest."""
+    lib.set("b2", is_locked=1)
+    before = lib.stored()
+    assert _page(lib, ("a1 a2 a3", "a2", "a1"), second).status_code == code
+    assert lib.stored() == before
+    assert ManifestRepository().decision_log(lib.manifest) == []
+
+
 # ----------------------------------------------------------------------- undo
 
 
@@ -228,20 +282,20 @@ def test_undo_brings_back_exactly_what_was(lib, handled_before):
     answer = lib.decide(delete="a3", lock="a1 a2", confirmed="a3").json()
     assert lib.stored() != before
     locked_now = [row["file_path"] for row in answer["after"] if row["locked"]]
-    assert lib.undo(answer["before"], answer["handled_before"], confirmed_locked=locked_now).status_code == 200
+    assert lib.undo(answer["before"], answer["opened_by_undo"], confirmed_locked=locked_now).status_code == 200
     assert lib.stored() == before
 
 
 def test_undo_of_keeping_all_only_takes_the_mark_off(lib):
-    lib.decide()
-    assert lib.undo([], False).json() == {"updated": 0}
+    opened = lib.decide().json()["opened_by_undo"]
+    assert lib.undo([], opened).json() == {"updated": 0}
     assert {state[2] for state in lib.stored().values()} == {0}
 
 
 def test_a_refused_undo_leaves_the_group_handled(lib):
     answer = lib.decide(delete="a2", lock="a1").json()
     after = lib.stored()
-    assert lib.undo(answer["before"], False).status_code == 409  # a1 is locked now and not named
+    assert lib.undo(answer["before"], answer["opened_by_undo"]).status_code == 409  # a1 is locked now and not named
     assert lib.stored() == after
 
 
@@ -275,7 +329,12 @@ def test_the_other_actions_answer_with_the_mark(lib, monkeypatch):
 GROUPS = {
     "a byte copy and a near one": (
         [_row("a.jpg", score=0.9), _row("b.jpg", "EXACT", score=0.5), _row("c.jpg", "REVIEW_DUPLICATE", score=0.4)],
-        ["keep", "delete", "delete"]),
+        ["keep", "delete", None]),
+    "a near one that is only smaller": (
+        [_row("a.jpg", score=0.9), _row("b.jpg", "REVIEW_DUPLICATE", score=0.5, reason=SMALLER_COPY_REASON)],
+        ["keep", "delete"]),
+    "shots that look alike": (
+        [_row("a.jpg", score=0.9), _row("b.jpg", "REVIEW_DUPLICATE", score=0.5)], ["keep", None]),
     "the copy scores best": ([_row("a.jpg", score=0.5), _row("b.jpg", "EXACT", score=0.9)], [None, "keep"]),
     "an unsure match": (
         [_row("a.jpg", score=0.9), _row("b.jpg", "REVIEW_DUPLICATE", score=0.5, match_confidence="low"),
@@ -323,3 +382,17 @@ def test_the_files_of_one_live_photo_carry_its_identifier(tmp_path):
              for group in load_review(str(path))["groups"] for row in group["items"]}
     assert len(shown) == 9
     assert {name: capture for name, capture in shown.items() if capture} == {"x/1.heic": "LIVE", "y/1.mov": "LIVE"}
+
+
+def test_the_clip_of_a_live_photo_shows_its_photo(tmp_path):
+    """The small picture of the photo is there at once. That of a clip is read from the video."""
+    path = tmp_path / "m.sqlite"
+    write_manifest([
+        _row("x/1.heic", content_identifier="LIVE"), _row("x/1.mov", content_identifier="LIVE"),
+        _row("x/2.mov", content_identifier="VIDEO ONLY"), _row("x/3.mov"),
+    ], path)
+    [group] = load_review(str(path))["groups"]
+    shown = {row["file_path"]: parse_qs(urlsplit(row["thumbnail_url"]).query)["path"] for row in group["items"]}
+    # Chrome shows an address it has seen for a day without asking: videos had an icon there.
+    assert ["&still=1" in row["thumbnail_url"] for row in group["items"] if row["file_path"][2:] in ("1.mov", "2.mov")] == [False, True]
+    assert shown == {"x/1.heic": ["x/1.heic"], "x/1.mov": ["x/1.heic"], "x/2.mov": ["x/2.mov"], "x/3.mov": ["x/3.mov"]}

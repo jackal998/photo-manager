@@ -28,6 +28,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from infrastructure.list_file import connect
+
 SOURCES = frozenset({"user", "auto_select", "system"})
 
 VERBS = frozenset({
@@ -42,6 +44,7 @@ VERBS = frozenset({
     "skip_now",
     "restore",
     "prune",
+    "not_a_copy_any_more",
     "scan_auto_select",
     "reconcile_skip_directory",
 })
@@ -284,7 +287,7 @@ def read_carried_rows(manifest: Path) -> list[tuple]:
     # ("invalid uri authority") — every rescan of a NAS manifest would fail
     # after the whole hash pass. ``exists()`` above keeps this from creating a
     # file; ``query_only`` makes the read-only intent explicit.
-    conn = sqlite3.connect(str(manifest))
+    conn = connect(str(manifest))
     try:
         conn.execute("PRAGMA query_only = 1")
         if conn.execute(_TABLE_EXISTS_SQL).fetchone() is None:

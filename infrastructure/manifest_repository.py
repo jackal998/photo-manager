@@ -30,14 +30,17 @@ Decision flow:
 
 from __future__ import annotations
 
+import itertools
 import os
 import sqlite3
 import threading
+from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 
 from loguru import logger
 
@@ -54,26 +57,32 @@ from infrastructure.decision_log import (
     snapshot_paths,
 )
 from infrastructure.decision_log import read as read_decision_log
+from infrastructure.list_file import open_list
+from infrastructure.list_settings import (
+    GROUPING_WAYS,
+    LOOK_ALIKES,
+    ensure_list_settings,
+    group_key,
+    read_grouping,
+    similarity_column,
+    write_grouping,
+)
+from infrastructure.two_shots_facts import read_two_shots
 from infrastructure.utils import get_exif_datetime_original, get_filesystem_creation_datetime
+from scanner.look_alikes import ALONE, Member, look_alike_groups
 from scanner.media import SKIP_DIRECTORIES, is_video
 
 
-def _connect(path: str) -> sqlite3.Connection:
-    """Open a SQLite connection with performance pragmas.
-
-    WAL mode is persisted in the DB file after the first write connection.
-    synchronous=NORMAL is session-level (safe for local desktop use —
-    survives OS crashes but not power loss mid-write, which is acceptable here).
-    """
-    conn = sqlite3.connect(path)
-    conn.execute("PRAGMA journal_mode = WAL")
-    conn.execute("PRAGMA synchronous = NORMAL")
-    conn.execute("PRAGMA cache_size = -32000")   # 32 MB page cache
-    conn.execute("PRAGMA temp_store = MEMORY")
-    return conn
-
 _REVIEW_STATE_SQL = """
-SELECT source_path, group_id, user_decision, is_locked, group_handled
+SELECT source_path, group_id, {key}, user_decision, is_locked, group_handled
+FROM   migration_manifest
+WHERE  outcome = '' AND group_id <> ''
+"""
+
+# Which groups are there, in every way of grouping, without what is in them.
+_GROUP_KEYS_SQL = """
+SELECT source_path, group_id, {key}, user_decision, {parts},
+       look_alike_similarity IS NOT NULL
 FROM   migration_manifest
 WHERE  outcome = '' AND group_id <> ''
 """
@@ -89,45 +98,21 @@ WHERE  outcome = 'ignored' AND group_id <> '' AND content_identifier <> ''
 _GROUP_ROWS_SQL = """
 SELECT source_path, user_decision, is_locked, group_handled
 FROM   migration_manifest
-WHERE  group_id = ? AND outcome = ''
+WHERE  {key} = ? AND outcome = ''
 """
 
-_SET_HANDLED_SQL = """
-UPDATE migration_manifest SET group_handled = ? WHERE group_id = ?
+_SET_GROUP_HANDLED_SQL = """
+UPDATE migration_manifest SET group_handled = 1 WHERE {key} = ?
 """
+
+# The marks that Execute runs.
+_EXECUTED = ("delete", "ignore")
 
 # Paths per query: SQLite before 3.32 takes at most 999 variables.
 _PATH_CHUNK = 900
 
-_LOAD_ALL_SQL = """
-SELECT id, source_path, source_label, group_id, hamming_distance, reason,
-       action, executed, user_decision, is_locked,
-       file_size_bytes, shot_date, creation_date, mtime,
-       pixel_width, pixel_height,
-       phash,
-       score,
-       -- #680 — the raw per-dimension inputs behind ``score``. Selected
-       -- (not derived) so GET /api/manifest can serialise them; a column
-       -- missing here silently becomes the PhotoRecord default, which is
-       -- indistinguishable from a genuine "no GPS" reading.
-       exif_tag_count, gps_present, xmp_derived,
-       -- #517 — persisted scan-time confidence ('high' / 'low' / NULL).
-       -- "Keep best" reads it to honour the aggressive-delete gate.
-       match_confidence,
-       -- How alike the row and its group's Ref look (0-100), measured at the
-       -- end of the scan; NULL in older manifests and for unmeasured rows.
-       similarity,
-       -- GROUPING 20: which rows of a burst-joined group are one picture's copies.
-       content_group_id,
-       -- SHA-256 of the file: which rows are the same file as the group's Ref.
-       source_hash,
-       -- Which files are the still and the video of one Live Photo.
-       content_identifier,
-       -- 1 = the user decided this row's whole group.
-       group_handled
-FROM   migration_manifest
-WHERE  outcome = '' AND group_id IS NOT NULL
-ORDER  BY
+# The order of the review.
+_REVIEW_ORDER_SQL = """ORDER  BY
     group_id,
     -- "Ref tier" first (KEEP / UNDATED / unset all render as "Ref"
     -- per core/app_service/review_view.compute_similarity), then
@@ -146,6 +131,52 @@ ORDER  BY
         ELSE 4
     END,
     id
+"""
+
+_LOAD_ALL_SQL = """
+SELECT id, source_path, source_label, group_id, hamming_distance, reason,
+       action, executed, user_decision, is_locked,
+       file_size_bytes, shot_date, creation_date, mtime,
+       pixel_width, pixel_height,
+       phash,
+       score,
+       -- #680 — the raw per-dimension inputs behind ``score``. Selected
+       -- (not derived) so GET /api/manifest can serialise them; a column
+       -- missing here silently becomes the PhotoRecord default, which is
+       -- indistinguishable from a genuine "no GPS" reading.
+       exif_tag_count, gps_present, xmp_derived,
+       -- #517 — persisted scan-time confidence ('high' / 'low' / NULL).
+       -- "Keep best" reads it to honour the aggressive-delete gate.
+       match_confidence,
+       -- How alike the row and its group's Ref look (0-100), measured at the
+       -- end of the scan; NULL in older manifests and for unmeasured rows.
+       {similarity},
+       -- GROUPING 20: which rows of a burst-joined group are one picture's copies.
+       content_group_id,
+       -- SHA-256 of the file: which rows are the same file as the group's Ref.
+       source_hash,
+       -- Which files are the still and the video of one Live Photo.
+       content_identifier,
+       -- The part of shot_date below a second: tells two shots of one second apart.
+       subsec_time_original,
+       -- 1 = the user decided this row's whole group.
+       group_handled,
+       -- The row's group in the way in use; taken off before the row is read.
+       {key}
+FROM   migration_manifest
+WHERE  outcome = '' AND group_id IS NOT NULL {only}
+{order}"""
+
+# The fields of ListedFile, in its order. In one pass over the table: with 40,000 files each
+# pass takes a tenth of the time that the page has.
+_LISTED_SQL = """
+SELECT id, source_path, group_id, file_size_bytes, content_identifier,
+       -- Not "NOT is_locked": a "yes" that another program wrote is a lock as well.
+       COALESCE(user_decision = 'delete' AND (is_locked IS NULL OR is_locked IN (0, '')), 0),
+       COALESCE(action = 'EXACT' AND match_confidence = 'low', 0),
+       outcome
+FROM   migration_manifest
+WHERE  outcome <> '' OR group_id <> '' OR content_identifier <> ''
 """
 
 # Migration list: (column_name, DDL_snippet)
@@ -204,6 +235,9 @@ _MIGRATIONS = [
     # 1 = the user decided the whole group. Set on every row of the group, hidden
     # ones too. An older manifest and a new scan start with no group decided.
     ("group_handled", "INTEGER NOT NULL DEFAULT 0"),
+    # ``similarity`` for the look-alike group of the row, where that has another Ref.
+    # Nullable, no DEFAULT: an older manifest has the number of the whole group only.
+    ("look_alike_similarity", "INTEGER"),
 ]
 
 # #433 — drop the legacy ``dest_path`` column and migrate ``action='MOVE'``
@@ -253,6 +287,10 @@ _POST_DROP_COLUMNS = (
     "content_group_id",
     # Same trap as #820. Keep in step with _MIGRATIONS.
     "group_handled",
+    # Same trap as #820. Added by _add_look_alike_groups.
+    "look_alike_group_id",
+    # Same trap as #820. Keep in step with _MIGRATIONS.
+    "look_alike_similarity",
 )
 
 _UPDATE_LOCK_SQL = f"""
@@ -415,6 +453,8 @@ def _drop_move_dest_path(conn: sqlite3.Connection) -> None:
             similarity       INTEGER,
             content_group_id TEXT,
             group_handled    INTEGER NOT NULL DEFAULT 0,
+            look_alike_group_id TEXT,
+            look_alike_similarity INTEGER,
             is_locked        INTEGER NOT NULL DEFAULT 0,
             outcome          TEXT    NOT NULL DEFAULT ''
         );
@@ -429,6 +469,40 @@ def _drop_move_dest_path(conn: sqlite3.Connection) -> None:
         COMMIT;
         """
     )
+
+
+def _add_look_alike_groups(conn: sqlite3.Connection) -> None:
+    """Give a list of an older version its stricter groups.
+
+    Not in _MIGRATIONS, because the column and what is in it belong in one transaction:
+    a column that stayed empty would take the clips of Live Photos away from them.
+    """
+    names = {row[1] for row in conn.execute("PRAGMA table_info(migration_manifest)")}
+    if "look_alike_group_id" in names:
+        return
+    is_ours = not conn.in_transaction
+    if is_ours:
+        conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute("ALTER TABLE migration_manifest ADD COLUMN look_alike_group_id TEXT")
+        rows = conn.execute(
+            "SELECT id, source_path, group_id, content_group_id, content_identifier "
+            "FROM migration_manifest WHERE content_group_id <> ''"
+        ).fetchall()
+        # By id: source_path has no index, and each row would read the whole table.
+        conn.executemany(
+            "UPDATE migration_manifest SET look_alike_group_id = ? WHERE id = ?",
+            [(group, row) for row, group in look_alike_groups(map(Member._make, rows)).items()],
+        )
+    except BaseException as exc:
+        if is_ours:
+            conn.rollback()
+        # Another reader of the same list was first, and has filled it too.
+        if "duplicate column name" not in str(exc).lower():
+            raise
+        return
+    if is_ours:
+        conn.commit()
 
 
 def migrate_manifest_schema(conn: sqlite3.Connection) -> None:
@@ -475,8 +549,10 @@ def migrate_manifest_schema(conn: sqlite3.Connection) -> None:
             # that fails far from the cause. Re-raise everything else.
             if "duplicate column name" not in str(exc).lower():
                 raise
+    _add_look_alike_groups(conn)
     _drop_move_dest_path(conn)
     ensure_decision_log(conn)
+    ensure_list_settings(conn)
 
 
 _FOLDER_STRINGS: dict[str, str] = {}
@@ -506,6 +582,161 @@ def _live_photos(rows: Iterable[tuple[str, str, str]]) -> set[tuple[str, str, st
     }
 
 
+class _Row(NamedTuple):
+    """What decides in which group of the review a row is."""
+
+    wide: str  # its group in the widest way
+    key: str  # its group in the way in use
+    decision: str
+    row: tuple
+
+
+def _shown_groups(rows: Iterable[_Row]) -> Iterator[tuple[bool, list[tuple]]]:
+    """``(is_listed, rows)`` of every group of the review.
+
+    Listed are the groups of two files and more. The rows of one shot group follow each
+    other, whatever the way in use.
+
+    A stricter way can leave a file alone that a wider one shows in a group. If that file
+    is marked, Execute runs its mark, for Execute reads the marks and not the way. Such a
+    file comes alone with ``is_listed`` False: it is counted and named like every other
+    one that goes, and is in no group of the list. A Live Photo that is left alone comes
+    whole, so that its clip still follows it.
+    """
+    by_shot: dict[str, dict[str, list[_Row]]] = defaultdict(lambda: defaultdict(list))
+    for row in rows:
+        by_shot[row.wide][row.key].append(row)
+    for wide in sorted(by_shot):
+        parts = by_shot[wide]
+        for key in sorted(parts):
+            part = [one.row for one in parts[key]]
+            is_alone = len(parts) > 1 and (len(part) == 1 or key.startswith(ALONE))
+            if is_alone:
+                if any(one.decision in _EXECUTED for one in parts[key]):
+                    yield False, part
+            elif len(part) > 1:
+                yield True, part
+
+
+class Regrouped(NamedTuple):
+    """What another way of grouping changes in the list."""
+
+    records: list[PhotoRecord]  # the groups that are new, numbered as in the whole list
+    replaced: list[str]  # the files of every group that is not the same in all ways
+    total_groups: int
+    total_files: int
+
+
+def _records(
+    all_rows: Iterable[tuple],
+    skipped_photos: set[tuple[str, str, str]],
+    two_shots: Mapping[str, frozenset[str]],
+    numbers: Iterator[int] | None = None,
+) -> Iterator[PhotoRecord]:
+    """The records of the rows of _LOAD_ALL_SQL, with the number of their group.
+
+    ``numbers`` gives the number of each listed group when these are not all rows.
+    """
+    in_groups = (_Row(row[3], row[-1], row[8], row[:-1]) for row in all_rows if row[3])
+    numbers = numbers or itertools.count(1)
+    for is_listed, db_rows in _shown_groups(in_groups):
+        number = next(numbers) if is_listed else 0
+        for row in db_rows:
+            try:
+                # A row's own id: it stays the same when another group goes.
+                record = _photo_record(row, number if is_listed else -db_rows[0][0])
+                if two_shots:
+                    record.other_shots = two_shots.get(record.source_hash, frozenset())
+                if skipped_photos and is_video(record.file_path):
+                    # In the widest way, whatever the one in use: a clip must not
+                    # lose the photo that keeps it.
+                    photo = (row[3], record.folder_path, record.content_identifier)
+                    record.photo_skipped = photo in skipped_photos
+                yield record
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                logger.warning("Skipping {}: {}", row[1], exc)
+
+
+def _load_sql(way: str, only: str = "") -> str:
+    """_LOAD_ALL_SQL for one way of grouping."""
+    return _LOAD_ALL_SQL.format(
+        key=group_key(way), similarity=similarity_column(way), only=only, order=_REVIEW_ORDER_SQL
+    )
+
+
+class ListedFile(NamedTuple):
+    """A file of the list, with what the simple cleanup needs to find its pairs. Whole
+    records of 25,000 files take half a second; ``details_of`` has the rest, for a few."""
+
+    row: int
+    file_path: str
+    group_id: str | None
+    file_size_bytes: int
+    content_identifier: str | None
+    is_leaving: int  # it has a delete mark that no lock holds back
+    is_unsure: int  # an exact duplicate by its content, but with low confidence
+    outcome: str
+
+    @property
+    def folder_path(self) -> str:
+        return _folder_of(self.file_path)
+
+
+class Details(NamedTuple):
+    """What the scan read of a file."""
+
+    shot_date: str | None  # both as ISO text
+    modified_date: str | None
+    pixel_width: int | None
+    pixel_height: int | None
+    source_hash: str | None
+
+
+def listed_files(conn: sqlite3.Connection) -> tuple[list[ListedFile], list[ListedFile]]:
+    """The files that :meth:`ManifestRepository.load` gives in the widest way of grouping, and
+    the others: those with an outcome, and those of a Live Photo that are in no group.
+
+    Changes nothing: the caller sees to the schema and to the skip directories."""
+    rows = conn.execute(_LISTED_SQL).fetchall()
+    if len({row[1] for row in rows}) < len(rows):  # a damaged list: the last one counts, as there
+        rows = conn.execute(_LISTED_SQL + _REVIEW_ORDER_SQL).fetchall()
+    files = list(map(ListedFile._make, rows))
+    files_of_group = Counter([file.group_id for file in files if not file.outcome])
+    shown, others = [], []
+    for file in files:
+        is_shown = not file.outcome and file.group_id and files_of_group[file.group_id] > 1
+        if is_shown and file.file_size_bytes is None:  # an old list
+            file = file._replace(file_size_bytes=_size_on_disk(file.file_path))
+        (shown if is_shown else others).append(file)
+    return shown, others
+
+
+def may_hold_skip_directory(paths: Iterable[str]) -> bool:
+    """Whether ``reconcile_skip_directory_rows`` has something to look at in these paths. As
+    LIKE there, it ignores the case of ASCII letters only."""
+    text = "\n".join(paths).encode(errors="surrogatepass").lower()
+    return any(name.lower().encode() in text for name in SKIP_DIRECTORIES)
+
+
+def details_of(conn: sqlite3.Connection, files: Collection[ListedFile]) -> dict[str, Details] | None:
+    """By path. None when the list is another one than that of ``files``."""
+    sql = "SELECT id, source_path, shot_date, mtime, pixel_width, pixel_height, source_hash FROM migration_manifest"
+    rows = {file.row: file.file_path for file in files}
+    if len(rows) > _PATH_CHUNK:
+        found = conn.execute(sql)
+    else:
+        found = conn.execute(f"{sql} WHERE id IN ({', '.join('?' * len(rows))})", tuple(rows))
+    details = {path: Details._make(facts) for row, path, *facts in found if rows.get(row) == path}
+    return details if len(details) == len(set(rows.values())) else None
+
+
+def _size_on_disk(path: str) -> int:
+    try:
+        return int(os.path.getsize(path))
+    except OSError:
+        return 0
+
+
 def _photo_record(row: tuple, group_number: int) -> PhotoRecord:
     """Build a PhotoRecord from one row of _LOAD_ALL_SQL, preferring its metadata
     over filesystem reads.
@@ -518,7 +749,7 @@ def _photo_record(row: tuple, group_number: int) -> PhotoRecord:
     The file-existence check has been removed; missing files are handled at
     execute time instead (ExecuteActionDialog._delete_file).
     """
-    # Taken apart by place, in the order of _LOAD_ALL_SQL: looking up 27
+    # Taken apart by place, in the order of _LOAD_ALL_SQL: looking up 28
     # names in each of 25,000 rows took a fifth of the whole load.
     (
         _id, source_path, _label, _gid, hamming_distance, reason,
@@ -527,7 +758,7 @@ def _photo_record(row: tuple, group_number: int) -> PhotoRecord:
         pixel_width, pixel_height, phash, score,
         exif_tag_count, gps_present, xmp_derived,
         match_confidence, similarity, content_group_id, source_hash,
-        content_identifier, group_handled,
+        content_identifier, shot_subsec, group_handled,
     ) = row
     # A row that carries any scan metadata was already scanned;
     # NULL shot_date then means "no EXIF date found". Only old
@@ -540,13 +771,7 @@ def _photo_record(row: tuple, group_number: int) -> PhotoRecord:
     read_exif = action == "REVIEW_DUPLICATE" and not has_scan_meta
 
     # file_size_bytes — DB first, filesystem fallback
-    if file_size_bytes is not None:
-        size: int = file_size_bytes
-    else:
-        try:
-            size = int(os.path.getsize(source_path))
-        except OSError:
-            size = 0
+    size: int = file_size_bytes if file_size_bytes is not None else _size_on_disk(source_path)
 
     # shot_date — DB first, Pillow EXIF fallback (only for REVIEW_DUPLICATE)
     if shot_date is not None:
@@ -582,6 +807,7 @@ def _photo_record(row: tuple, group_number: int) -> PhotoRecord:
         file_size_bytes=size,
         creation_date=creation,
         shot_date=shot,
+        shot_subsec=shot_subsec,
         action=action,
         user_decision=user_decision or "",
         hamming_distance=hamming_distance,
@@ -655,6 +881,14 @@ class ManifestTxn:
     def __init__(self, conn: sqlite3.Connection, ctx: LogContext) -> None:
         self._conn = conn
         self._ctx = ctx
+        self._way: str | None = None
+
+    @property
+    def grouping(self) -> str:
+        """The way of grouping in use. No other window can change it meanwhile."""
+        if self._way is None:
+            self._way = read_grouping(self._conn)
+        return self._way
 
     def _query_locked(self, outcome: str | None) -> set[str]:
         sql = "SELECT source_path FROM migration_manifest WHERE is_locked = 1"
@@ -727,8 +961,8 @@ class ManifestTxn:
         append_changes(self._conn, self._ctx)
 
     def groups_of(self, paths: Iterable[str], *, in_review: bool = False) -> set[str]:
-        """The group ids of the rows with these paths; ``in_review``: only the
-        rows the review shows. source_path has no index, so each query reads the
+        """The groups of the rows with these paths, in the way in use; ``in_review``:
+        only the rows the review shows. source_path has no index, so each query reads the
         whole table: many paths go into one.
         """
         wanted = list(dict.fromkeys(paths))
@@ -736,7 +970,7 @@ class ManifestTxn:
         for start in range(0, len(wanted), _PATH_CHUNK):
             chunk = wanted[start:start + _PATH_CHUNK]
             sql = (
-                "SELECT DISTINCT group_id FROM migration_manifest "
+                f"SELECT DISTINCT {group_key(self.grouping)} FROM migration_manifest "
                 f"WHERE group_id <> '' AND source_path IN ({', '.join('?' * len(chunk))})"
             )
             if in_review:
@@ -760,21 +994,45 @@ class ManifestTxn:
 
     def group_rows(self, group_id: str) -> list[tuple[str, str, bool, bool]]:
         """``(path, decision, locked, handled)`` of the group's rows in the review."""
+        sql = _GROUP_ROWS_SQL.format(key=group_key(self.grouping))
         return [
             (path, decision or "", bool(locked), bool(handled))
-            for path, decision, locked, handled in self._conn.execute(_GROUP_ROWS_SQL, (group_id,))
+            for path, decision, locked, handled in self._conn.execute(sql, (group_id,))
         ]
 
-    def set_group_handled(self, group_ids: Iterable[str], value: bool) -> None:
-        """Remember (or forget) that the user decided these groups.
+    def set_group_handled(self, group_id: str) -> None:
+        """Remember that the user decided this group.
 
         On every row, whatever its outcome: a file restored to the review later
         must not find its group half decided. The decision log does not record it,
         because no file's decision, lock or outcome changes.
         """
-        self._conn.executemany(
-            _SET_HANDLED_SQL, [(int(value), group_id) for group_id in group_ids]
+        self._conn.execute(
+            _SET_GROUP_HANDLED_SQL.format(key=group_key(self.grouping)), (group_id,)
         )
+
+    def files_not_handled(self, group_id: str) -> list[str]:
+        """The files of this group that are not marked handled, whatever their outcome."""
+        sql = (
+            "SELECT source_path FROM migration_manifest "
+            f"WHERE {group_key(self.grouping)} = ? AND group_handled = 0"
+        )
+        return [path for (path,) in self._conn.execute(sql, (group_id,))]
+
+    def set_files_handled(self, paths: Iterable[str], value: bool) -> None:
+        """Remember (or forget) that the user decided the groups of these files.
+
+        By file and not by group: a decision can have been made in another way of
+        grouping, and its Undo must not open what another one has answered.
+        """
+        wanted = list(dict.fromkeys(paths))
+        for start in range(0, len(wanted), _PATH_CHUNK):
+            chunk = wanted[start:start + _PATH_CHUNK]
+            self._conn.execute(
+                "UPDATE migration_manifest SET group_handled = ? "
+                f"WHERE source_path IN ({', '.join('?' * len(chunk))})",
+                (int(value), *chunk),
+            )
 
     def transition(
         self,
@@ -858,10 +1116,12 @@ class DeleteSession:
         try:
             ensure_decision_log(self._conn)
             ManifestTxn(self._conn, ctx).record_deleted(path)
+            self._conn.commit()
         except BaseException:
+            # Also when the commit fails: left open, it would hold up every other write
+            # to the list, such as a lock, until Execute is done.
             self._conn.rollback()
             raise
-        self._conn.commit()
 
 
 def _dismiss_in_txn(conn: sqlite3.Connection, row_ids: list[int]) -> int:
@@ -916,7 +1176,7 @@ class ManifestRepository:
         path = Path(manifest_path)
         if not path.exists():
             raise FileNotFoundError(f"Manifest not found: {manifest_path}")
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         try:
             migrate_manifest_schema(conn)
         finally:
@@ -940,7 +1200,7 @@ class ManifestRepository:
         ctx = make_context(verb=verb, source=source)
         self.ensure_schema(manifest_path)
         key = _txn_key(manifest_path)
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         conn.isolation_level = None  # BEGIN is issued explicitly below
         _open_txn_paths().add(key)
         try:
@@ -969,7 +1229,7 @@ class ManifestRepository:
         """
         make_context(verb=verb)  # validate before the file is touched
         self.ensure_schema(manifest_path)
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         conn.isolation_level = None  # autocommit reads; BEGIN is explicit
         try:
             yield DeleteSession(conn, verb)
@@ -992,7 +1252,7 @@ class ManifestRepository:
             raise ValueError(f"limit must be between 1 and 10000, got {limit}")
         _guard_no_open_txn(manifest_path)
         self.ensure_schema(manifest_path)
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         try:
             return read_decision_log(conn, source_path=source_path, limit=limit)
         finally:
@@ -1045,7 +1305,7 @@ class ManifestRepository:
 
         _guard_no_open_txn(manifest_path)
         self.ensure_schema(manifest_path)
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         try:
             # The SQL only narrows: it also finds a file NAMED "#recycle.jpg".
             skipped = [
@@ -1108,7 +1368,7 @@ class ManifestRepository:
         if not row_ids:
             return 0
         try:
-            conn = _connect(manifest_path)
+            conn = open_list(manifest_path)
             try:
                 conn.isolation_level = None  # BEGIN is issued explicitly
                 dismissed = _dismiss_in_txn(conn, row_ids)
@@ -1136,26 +1396,51 @@ class ManifestRepository:
     # ------------------------------------------------------------------ load
 
     def review_state(self, manifest_path: str) -> list[tuple[str, str, str, bool, bool]]:
-        """``(path, group_id, decision, locked, handled)`` of every row :meth:`load` groups.
+        """``(path, group, decision, locked, handled)`` of every row :meth:`load` gives.
 
         What a decision write can change, for a caller that has just loaded the
         rest and does not want to build every record again.
         """
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         try:
-            rows = conn.execute(_REVIEW_STATE_SQL).fetchall()
+            sql = _REVIEW_STATE_SQL.format(key=group_key(read_grouping(conn)))
+            rows = conn.execute(sql).fetchall()
         finally:
             conn.close()
+        shown = _shown_groups(_Row(row[1], row[2], row[3], row) for row in rows)
         return [
-            (path, group_id, decision or "", bool(locked), bool(handled))
-            for path, group_id, decision, locked, handled in rows
+            (path, key, decision or "", bool(locked), bool(handled))
+            for _, part in shown
+            for path, _, key, decision, locked, handled in part
         ]
 
-    def load(self, manifest_path: str) -> Iterator[PhotoRecord]:
+    def grouping(self, manifest_path: str) -> str:
+        """The way of grouping in use."""
+        conn = open_list(manifest_path)
+        try:
+            return read_grouping(conn)
+        finally:
+            conn.close()
+
+    def set_grouping(self, manifest_path: str, way: str) -> None:
+        """Group the list in another way from now on. No row changes: no mark, no lock,
+        no handled group. So it is no decision, and the decision log does not have it."""
+        _guard_no_open_txn(manifest_path)
+        conn = open_list(manifest_path)
+        try:
+            with conn:
+                write_grouping(conn, way)
+        finally:
+            conn.close()
+
+    def load(self, manifest_path: str, grouping: str | None = None) -> Iterator[PhotoRecord]:
         """Yield PhotoRecords for every row in a similarity group (group_id IS NOT NULL).
 
-        Rows are grouped by group_id; each group is assigned a sequential
-        group_number.  Only rows with outcome='' (in-review) are considered —
+        Rows are grouped in the way ``grouping`` says, or else in the one the list
+        uses (infrastructure/list_settings.py); each group is assigned a sequential
+        group_number. A marked file that this way leaves alone comes too, with a
+        number below zero of its own: see _shown_groups.
+        Only rows with outcome='' (in-review) are considered —
         the WHERE clause in _LOAD_ALL_SQL is the single visibility predicate.
         Rows under a walker skip directory are dismissed to
         outcome='ignored' first, so they never reach the grouping below
@@ -1172,8 +1457,6 @@ class ManifestRepository:
         Reference / primary file sits at the top so users scanning a group
         top-down see the "winner" first, then strongest match (#55, #76).
         """
-        from collections import defaultdict
-
         path = Path(manifest_path)
         if not path.exists():
             raise FileNotFoundError(f"Manifest not found: {manifest_path}")
@@ -1194,40 +1477,62 @@ class ManifestRepository:
         # would be per-row I/O.
         # Fail-soft: a write failure logs a WARNING and leaves the rows.
         self.reconcile_skip_directory_rows(manifest_path)
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         try:
-            all_rows = conn.execute(_LOAD_ALL_SQL).fetchall()
+            all_rows = conn.execute(_load_sql(grouping or read_grouping(conn))).fetchall()
             skipped_photos = _live_photos(conn.execute(_SKIPPED_LIVE_SQL))
+            two_shots = read_two_shots(conn)
         finally:
             conn.close()
 
-        # Group rows by group_id; WHERE outcome='' already excludes ignored/deleted rows.
-        # Orphan-skip must remain here in Python (post-grouping survivor count).
-        by_group: dict[str, list] = defaultdict(list)
-        for row in all_rows:
-            gid = row[3]
-            if gid:
-                by_group[gid].append(row)
+        # WHERE outcome='' already excludes ignored/deleted rows. The orphan-skip
+        # must remain in Python (post-grouping survivor count).
+        yield from _records(all_rows, skipped_photos, two_shots)
 
-        # Assign sequential group_number over sorted group_ids; skip orphaned singles.
-        group_number = 0
-        for gid in sorted(by_group):
-            db_rows = by_group[gid]
-            if len(db_rows) < 2:
-                # Partner was ignored/deleted; skip the orphaned single.
-                # Must stay in Python — no per-row SQL WHERE can express
-                # a post-grouping survivor-count predicate.
-                continue
-            group_number += 1
-            for row in db_rows:
-                try:
-                    record = _photo_record(row, group_number)
-                    if skipped_photos and is_video(record.file_path):
-                        photo = (gid, record.folder_path, record.content_identifier)
-                        record.photo_skipped = photo in skipped_photos
-                    yield record
-                except Exception as exc:  # pylint: disable=broad-exception-caught
-                    logger.warning("Skipping {}: {}", row[1], exc)
+    def regrouped(self, manifest_path: str, way: str) -> Regrouped:
+        """What of :meth:`load` is different in another way of grouping.
+
+        Few groups are (739 of 7,440 in one real library), so a window that shows the
+        list needs only these, and has them in a fraction of the time.
+
+        Raises ValueError when no way has this name.
+        """
+        if way not in GROUPING_WAYS:
+            raise ValueError(f"Unknown way of grouping {way!r}. Known: {GROUPING_WAYS}")
+        conn = open_list(manifest_path)
+        try:
+            sql = _GROUP_KEYS_SQL.format(key=group_key(way), parts=group_key(LOOK_ALIKES))
+            rows = conn.execute(sql).fetchall()
+            parts: dict[str, set[str]] = defaultdict(set)
+            # One part can be all that is left of a group, and still have its own numbers.
+            split: set[str] = set()
+            for _, wide, _, _, part, has_own_number in rows:
+                parts[wide].add(part)
+                if has_own_number or len(parts[wide]) > 1:
+                    split.add(wide)
+            numbers: list[int] = []
+            total_groups = total_files = 0
+            keys = (_Row(row[1], row[2], row[3], row) for row in rows)
+            for is_listed, group in _shown_groups(keys):
+                if not is_listed:
+                    continue
+                total_groups += 1
+                total_files += len(group)
+                if group[0][1] in split:
+                    numbers.append(total_groups)
+            full: list[tuple] = []
+            names = sorted(split)
+            for start in range(0, len(names), _PATH_CHUNK):
+                some = names[start : start + _PATH_CHUNK]
+                only = f"AND group_id IN ({', '.join('?' * len(some))})"
+                full += conn.execute(_load_sql(way, only), some).fetchall()
+            skipped_photos = _live_photos(conn.execute(_SKIPPED_LIVE_SQL))
+            two_shots = read_two_shots(conn)
+        finally:
+            conn.close()
+        records = list(_records(full, skipped_photos, two_shots, iter(numbers)))
+        replaced = [row[0] for row in rows if row[1] in split]
+        return Regrouped(records, replaced, total_groups, total_files)
 
     def batch_update_lock_state(
         self, manifest_path: str, lock_states: dict[str, bool], *, verb: str
@@ -1268,6 +1573,10 @@ class ManifestRepository:
         (``group_id IS NULL``) are skipped — they have no peers to score
         against. Live Photo MOV passengers receive score=NULL by the
         scorer's own rule and that NULL is written back.
+
+        The scan ranks a file that holds more of what people wrote first among equal
+        pictures (``core.services.auto_select.prefer_what_people_wrote``). That needs the
+        fingerprints, which the list does not have, so this forgets it.
         """
         from collections import defaultdict
         from scanner.dedup import ManifestRow
@@ -1282,7 +1591,7 @@ class ManifestRepository:
         # source_hash, phash, hamming_distance, duplicate_of, reason —
         # those don't affect scoring but the dataclass demands them, so
         # we fill placeholders.
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         try:
             rows_data = conn.execute(
                 """
@@ -1338,7 +1647,7 @@ class ManifestRepository:
         if not updates:
             return 0
 
-        conn = _connect(manifest_path)
+        conn = open_list(manifest_path)
         try:
             conn.executemany(
                 "UPDATE migration_manifest SET score = ? WHERE source_path = ?",

@@ -91,6 +91,11 @@ MAIN_TOAST_UNDO = "main-toast-undo"
 """The toast's Undo button.  Restores the decision AND lock state of every row
 the keep-best write touched, then dismisses the toast."""
 
+MAIN_TOAST_GROUPING_UNDO = "main-toast-grouping-undo"
+"""The Undo of the change of the way of grouping, when the toast also has the
+Undo of the action before it (MAIN_TOAST_UNDO).  A toast about the change alone
+has MAIN_TOAST_UNDO only."""
+
 MAIN_SCAN_BUTTON = "main-scan-button"
 """'Scan' / 'Re-scan' button that opens the scan dialog."""
 
@@ -192,6 +197,20 @@ MAIN_STATUS_RECLAIM = "main-status-reclaim"
 """'↺ reclaims X MB' in the status strip (#906) — the byte sum of the
 delete-marked rows, through the same formatBytes the rest of the UI uses."""
 
+MAIN_GROUPING_BUTTON = "main-grouping-button"
+"""'Grouping: …' at the left end of the status strip: names the way of grouping
+in use and opens the panel to change it."""
+
+MAIN_GROUPING_PANEL = "main-grouping-panel"
+"""The panel with every way of grouping, from strict to wide."""
+
+MAIN_GROUPING_LOOK_ALIKES = "main-grouping-look-alikes"
+"""The stricter way in the panel; `data-left` and `data-similar` hold its two
+numbers, empty while they are not known."""
+
+MAIN_GROUPING_LOOK_ALIKES_AND_BURSTS = "main-grouping-look-alikes-and-bursts"
+"""The wider way in the panel, with the same two attributes."""
+
 MAIN_STATUS_NEEDS_LOOK = "main-status-needs-look"
 """'⚑ Needs your look · N' toggle in the status strip (PR-3). Counts the
 groups under the confirm threshold that are not handled yet, over the WHOLE
@@ -200,6 +219,19 @@ manifest; pressing it narrows the list to those groups."""
 MAIN_STATUS_HANDLED = "main-status-handled"
 """'✓ Handled · N' toggle next to it: the groups the user has decided. The two
 toggles exclude each other."""
+
+MAIN_STATUS_SIMILAR = "main-status-similar"
+"""'◷ Similar photos · N' toggle after them: groups with nothing to do. Only one
+of the three toggles can be on."""
+
+MAIN_SIMILAR_NOTE = "main-similar-note"
+"""The line above the list while that toggle is on."""
+
+MAIN_MANY_NOTE = "main-many-note"
+"""The line above the list while "Needs your look" is on: how many of these groups can
+be decided at once."""
+MAIN_MANY_OPEN = "main-many-open"
+"""There: "Decide many at once" opens the full-window screen."""
 
 MAIN_STATUS_DECIDE = "main-status-decide"
 """'Decide one by one' in the status strip: opens the full-window view."""
@@ -236,9 +268,41 @@ DECIDE_KEYS_START = "decide-keys-start"
 DECIDE_SUMMARY = "decide-summary"
 DECIDE_SUMMARY_BACK = "decide-summary-back"
 DECIDE_SUMMARY_HANDLED = "decide-summary-handled"
+DECIDE_SUMMARY_GO_ON = "decide-summary-go-on"
+"""On the summary: go on in a wider way of grouping, when that has groups to look at."""
+DECIDE_SIMILAR_NOT_COUNTED = "decide-similar-not-counted"
+
+MANY_VIEW = "many-view"
+"""Root of the screen "Decide many at once". ``data-page`` is the number of the open page,
+or "none" on the summary; ``data-accepts=true`` says that Enter counts now. The message
+and the keys panel are those of the view (DECIDE_MESSAGE, DECIDE_KEYS_PANEL)."""
+MANY_BACK = "many-back"
+MANY_COUNTS = "many-counts"
+MANY_HANDLED = "many-handled"
+MANY_ACCEPT = "many-accept"
+MANY_TAKEN_OUT = "many-taken-out"
+MANY_UNDO = "many-undo"
+MANY_CLOSER_BTN = "many-closer-btn"
+MANY_PREVIOUS = "many-previous"
+MANY_PAGE = "many-page"
+MANY_NEXT = "many-next"
+MANY_KEYS_BTN = "many-keys-btn"
+MANY_CLOSER = "many-closer"
+"""One group of the page, large; ``data-group`` is its number."""
+MANY_CLOSER_TOGGLE = "many-closer-toggle"
+MANY_CLOSER_BACK = "many-closer-back"
+MANY_SUMMARY = "many-summary"
+MANY_SUMMARY_BACK = "many-summary-back"
+MANY_SUMMARY_GO_ON = "many-summary-go-on"
+MANY_SUMMARY_HANDLED = "many-summary-handled"
 
 MAIN_LIST_EMPTY = "main-list-empty"
 """The sentence in the list when one of the two toggles leaves nothing to show."""
+MAIN_GO_ON = "main-go-on"
+"""There, with "Needs your look" on: the same button as DECIDE_SUMMARY_GO_ON."""
+MAIN_GROUP_WIDER = "main-group-wider"
+"""There, with "Similar photos" on: group in a wider way that has such groups."""
+MAIN_SIMILAR_NOT_COUNTED = "main-similar-not-counted"
 
 MAIN_DENSITY_TOGGLE = "main-density-toggle"
 """The segmented Comfortable/Compact control at the right end of the status
@@ -319,6 +383,9 @@ is the active one.  Re-picking it while the order is stale re-sorts."""
 MENU_VIEW_SORT_DELETE_FIRST = "menu-view-sort-delete-first"
 """View → Sort by action → Delete first (#923) — the descending order
 (Delete → Skip → Keep); ticked while active."""
+
+MENU_VIEW_DECIDE_MANY = "menu-view-decide-many"
+"""View → Decide many at once; off with fewer than two such groups."""
 
 MENU_VIEW_SORT_CLEAR = "menu-view-sort-clear"
 """View → Sort by action → Clear sort (#923).  Clears whatever sort is active
@@ -415,14 +482,14 @@ SCAN_CONFIRM_BELOW = "scan-confirm-below"
 'high' (default) or 'medium'. Saved on change to scan.auto_select.confirm_below."""
 
 SCAN_BURST_GROUPING = "scan-burst-grouping"
-"""GROUPING 20 — the 'Burst: how photos are grouped' radio group (Advanced
+"""GROUPING 20 — the 'How new lists are grouped' radio group (Advanced
 settings, above Rules). Saved on change to scan.burst_grouping."""
 
 SCAN_BURST_GROUPING_CAMERA_RUN = "scan-burst-grouping-camera-run"
-"""Its 'Whole burst in one group' radio (camera_run, the default)."""
+"""Its 'Look-alikes and bursts' radio (camera_run, the default)."""
 
 SCAN_BURST_GROUPING_CONTENT = "scan-burst-grouping-content"
-"""Its 'Only photos that look alike' radio (content)."""
+"""Its 'Look-alikes' radio (content)."""
 
 SCAN_BURST_GROUPING_ERROR = "scan-burst-grouping-error"
 """The line shown when the setting could not be saved."""
@@ -430,6 +497,10 @@ SCAN_BURST_GROUPING_ERROR = "scan-burst-grouping-error"
 SCAN_AUTOTUNE = "scan-autotune"
 """'Auto-tune reader concurrency' checkbox (Advanced settings) — default ON
 (opt-out, #551 Phase 4); never changes grouping."""
+
+SCAN_READ_EVERY_FILE = "scan-read-every-file"
+"""'Read every file again' checkbox (Advanced settings) — off each time the
+window opens; without it an unchanged file is not read again."""
 
 SCAN_CLOUD_ANALYSIS_OPT_IN = "scan-cloud-analysis-opt-in"
 """'Allow cloud analysis of thumbnails' checkbox (Advanced settings) — default
@@ -595,6 +666,15 @@ whose result carries a non-empty `failed` list (#742), each row showing the
 decoded winerror reason (infrastructure/winerror_reasons.py) when available —
 web parity with the desktop's execute_dialog.files_failed_* QMessageBox."""
 
+EXECUTE_RESULT_KEPT = "execute-result-kept"
+"""Files-Kept section after an Execute (#1025): the files of `failed` that stay on
+purpose (locked or decided otherwise while it ran, the clip of a photo that stays, no
+Recycle Bin that would take them), below the reason they share."""
+
+EXECUTE_RESULT_GONE = "execute-result-gone"
+"""Files that an Execute deleted, but not as it should be: the list could not be updated,
+or the delete reported an error although the file is gone."""
+
 # ---------------------------------------------------------------------------
 # Lock-conflict confirmation dialog
 # ---------------------------------------------------------------------------
@@ -727,6 +807,9 @@ FULLRES_DIALOG = "fullres-dialog"
 """Full-resolution image viewer dialog."""
 
 FULLRES_IMAGE = "fullres-image"
+
+# The small picture, until the full one is read.
+FULLRES_SMALL = "fullres-small"
 """The <img> element inside the full-res dialog."""
 
 FULLRES_TITLE_BAR = "fullres-title-bar"
@@ -1019,6 +1102,16 @@ def group_handled_testid(group_id: str) -> str:
     return f"group-handled-{group_id}"
 
 
+def group_similar_testid(group_id: str) -> str:
+    """The chip on a group that holds only photos of different moments."""
+    return f"group-similar-{group_id}"
+
+
+def group_unmark_testid(group_id: str) -> str:
+    """'Keep all, unmark n' on such a group when it holds a delete mark."""
+    return f"group-unmark-{group_id}"
+
+
 def decide_picture_testid(number: int) -> str:
     """``data-testid`` of a large picture in the view, by its number."""
     return f"decide-picture-{number}"
@@ -1032,6 +1125,21 @@ def decide_band_testid(number: int) -> str:
 def decide_strip_testid(number: int) -> str:
     """``data-testid`` of a file in the strip of a large group."""
     return f"decide-strip-{number}"
+
+
+def many_group_testid(place: int) -> str:
+    """``data-testid`` of a group on the page of "Decide many at once", by its place."""
+    return f"many-group-{place}"
+
+
+def many_toggle_testid(place: int) -> str:
+    """``data-testid`` of "Take out" / "Put back" of the group at that place."""
+    return f"many-toggle-{place}"
+
+
+def many_pictures_testid(place: int) -> str:
+    """``data-testid`` of the pictures of that group: a click opens it large."""
+    return f"many-pictures-{place}"
 
 
 def row_decision_testid(group_id: str, basename: str) -> str:
@@ -1321,6 +1429,60 @@ def grid_video_tile_testid(group_id: str, basename: str) -> str:
         ``"grid-video-tile-{group_id}-{basename}"``
     """
     return f"grid-video-tile-{group_id}-{basename}"
+
+
+# ---------------------------------------------------------------------------
+# The simple way (components/simple). A step is in ``data-step`` of SIMPLE_VIEW.
+# ---------------------------------------------------------------------------
+
+MENU_SIMPLE = "menu-simple"
+"""First in the menu bar of the full screen: back to the simple way."""
+
+SIMPLE_VIEW = "simple-view"
+SIMPLE_ALL_TOOLS = "simple-all-tools"
+SIMPLE_HEADING = "simple-heading"
+SIMPLE_NOTE = "simple-note"
+SIMPLE_BACK = "simple-back"
+
+SIMPLE_PLACE = "simple-place"
+"""One tile for each place, with its folder in ``data-path``."""
+SIMPLE_PLACE_ADD = "simple-place-add"
+SIMPLE_START = "simple-start"
+
+SIMPLE_BAR = "simple-bar"
+SIMPLE_STOP = "simple-stop"
+SIMPLE_STOP_NO = "simple-stop-no"
+SIMPLE_STOP_YES = "simple-stop-yes"
+
+SIMPLE_CLEAR = "simple-clear"
+SIMPLE_SEE = "simple-see"
+SIMPLE_KIND = "simple-kind"
+"""One box for each kind of copy, named in ``data-kind``."""
+SIMPLE_AGAIN = "simple-again"
+SIMPLE_OTHER = "simple-other"
+
+SIMPLE_TAB = "simple-tab"
+"""One for each tab, named in ``data-tab``."""
+SIMPLE_PAIR = "simple-pair"
+"""One card for each pair, with the file that would go in ``data-path``."""
+SIMPLE_KEEP = "simple-keep"
+SIMPLE_KEPT = "simple-kept"
+SIMPLE_PREVIOUS = "simple-previous"
+SIMPLE_NEXT = "simple-next"
+SIMPLE_SUM = "simple-sum"
+SIMPLE_LARGE = "simple-large"
+SIMPLE_LARGE_KEEP = "simple-large-keep"
+
+SIMPLE_QUESTION = "simple-question"
+SIMPLE_NOT_NOW = "simple-not-now"
+SIMPLE_YES = "simple-yes"
+SIMPLE_NO_ROOM = "simple-no-room"
+SIMPLE_AWAY = "simple-away"
+SIMPLE_GONE_TICK = "simple-gone-tick"
+
+SIMPLE_GO_ON = "simple-go-on"
+SIMPLE_OPEN_BIN = "simple-open-bin"
+SIMPLE_SIMILAR = "simple-similar"
 
 
 def grid_image_tile_testid(group_id: str, basename: str) -> str:

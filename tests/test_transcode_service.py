@@ -11,18 +11,21 @@ and by the transcode route tests in test_web_media_route.py (service mocked).
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
+from infrastructure import transcode_service
 from infrastructure.transcode_service import (
     TranscodeService,
     TranscodeError,
@@ -1065,3 +1068,50 @@ class TestEncodeCmdPerEncoder:
         assert cmd[cmd.index("-b:v") + 1] == "4M"
         # Still normalised for the browser, exactly as the libx264 path is.
         assert cmd[cmd.index("-pix_fmt") + 1] == "yuv420p"
+
+
+# ---------------------------------------------------------------------------
+# The picture of a video
+# ---------------------------------------------------------------------------
+
+def test_a_video_that_left_the_page_gives_its_place_in_the_queue_back(tmp_path, monkeypatch):
+    """Catches: scrolling past videos on a slow drive holds every thread of the server, and
+    nothing answers any more for a minute."""
+    drive_answers = threading.Event()
+    started = []
+
+    def slow_ffmpeg(command, **_):
+        started.append(command)
+        assert drive_answers.wait(10)
+        return MagicMock(stdout=b"")
+
+    svc = _make_service(tmp_path)
+    monkeypatch.setattr(subprocess, "run", slow_ffmpeg)
+    running = [threading.Thread(target=svc.first_frame, args=(f"{at}.mov", 512, lambda: True))
+               for at in range(transcode_service._FRAMES_AT_ONCE)]
+    for thread in running:
+        thread.start()
+    left = threading.Thread(target=svc.first_frame, args=("left.mov", 512, lambda: False))
+    left.start()
+    left.join(5)
+    assert not left.is_alive()
+    drive_answers.set()
+    for thread in running:
+        thread.join(10)
+    assert len(started) == len(running)
+
+
+def test_the_pictures_of_a_page_of_videos_are_made_side_by_side(tmp_path, monkeypatch):
+    """Catches: 30 videos on one page come two at a time, and the last after four seconds."""
+    at_once = min(4, max(2, os.cpu_count() or 2))
+    together = threading.Barrier(at_once)
+
+    def ffmpeg(command, **_):
+        together.wait(5)
+        return MagicMock(stdout=b"picture")
+
+    svc = _make_service(tmp_path)
+    monkeypatch.setattr(subprocess, "run", ffmpeg)
+    with ThreadPoolExecutor(at_once) as pool:
+        pictures = list(pool.map(lambda at: svc.first_frame(f"{at}.mov", 512, lambda: True), range(at_once)))
+    assert pictures == [b"picture"] * at_once

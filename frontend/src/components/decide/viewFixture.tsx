@@ -5,7 +5,13 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { vi } from "vitest";
 
-import type { DecideGroupRequest, FileRow, Group, RowState } from "@/api/types";
+import type {
+  DecideGroupRequest,
+  DecideGroupsRequest,
+  FileRow,
+  Group,
+  RowState,
+} from "@/api/types";
 import { LockConfirmDialog } from "@/components/dialogs/LockConfirmDialog";
 import { CLOSED } from "@/lib/decide/session";
 import { useDecideKeysPanel } from "@/store/decideKeysPanel";
@@ -71,6 +77,8 @@ interface Patch {
 let saved: Group[] = [];
 export const server = {
   decided: [] as DecideGroupRequest[],
+  /** Pages of "Decide many at once". */
+  pages: [] as DecideGroupsRequest[],
   /** Set: answers wait here until the test lets them through. */
   gates: null as (() => void)[] | null,
   refuseNext: null as Response | null,
@@ -125,7 +133,25 @@ function readList(route: string): Response {
   return json({ manifest_path: isOther ? OTHER_LIST : LIST, groups: saved });
 }
 
+function decideGroups(body: DecideGroupsRequest): Response {
+  const isOpen = ({ file_paths }: DecideGroupsRequest["groups"][number]) =>
+    saved.some((g) => !g.handled && g.items[0].file_path === file_paths[0]);
+  // All of them or none.
+  if (!body.groups.every(isOpen)) return json({ detail: { code: "group_changed" } }, 409);
+  const groups = body.groups.map((one) =>
+    decided({ manifest_path: body.manifest_path, confirmed_locked: [], ...one })
+  );
+  server.pages.push(body);
+  return json({ groups });
+}
+
 function decide(body: DecideGroupRequest): Response {
+  const result = decided(body);
+  server.decided.push(body);
+  return json(result);
+}
+
+function decided(body: DecideGroupRequest) {
   const target = saved.find((g) => g.items[0].file_path === body.file_paths[0])!;
   const state = (item: FileRow) =>
     ({ file_path: item.file_path, decision: item.user_decision, locked: item.is_locked }) as RowState;
@@ -149,8 +175,8 @@ function decide(body: DecideGroupRequest): Response {
     }
   }
   target.handled = true;
-  server.decided.push(body);
-  return json({ before, after: target.items.map(state), handled_before });
+  const opened_by_undo = handled_before ? [] : target.items.map((row) => row.file_path);
+  return { before, after: target.items.map(state), handled_before, opened_by_undo };
 }
 
 function patch(body: Patch): Response {
@@ -163,7 +189,7 @@ function patch(body: Patch): Response {
   const { handled } = body;
   if (handled) {
     const isNamed = (item: FileRow) => handled.file_paths.includes(item.file_path);
-    saved.find((g) => g.items.some(isNamed))!.handled = handled.value;
+    for (const g of saved) if (g.items.some(isNamed)) g.handled = handled.value;
   }
   return json({ updated: body.decisions.length });
 }
@@ -179,10 +205,12 @@ async function answer(...[input, init]: Parameters<typeof fetch>): Promise<Respo
   const body = init?.body ? JSON.parse(String(init.body)) : null;
   if (isLost) {
     if (route.endsWith("/api/action/decide-group")) decide(body);
+    if (route.endsWith("/api/action/decide-groups")) decideGroups(body);
     throw new TypeError("Failed to fetch");
   }
   if (server.isUnreadable && route.includes("/api/manifest")) throw new TypeError("Failed to fetch");
   if (route.endsWith("/api/action/decide-group")) return decide(body);
+  if (route.endsWith("/api/action/decide-groups")) return decideGroups(body);
   if (route.endsWith("/api/decision")) return patch(body);
   if (route.includes("/api/manifest")) return readList(route);
   // Without a catalogue the texts of the code are shown.
@@ -261,7 +289,7 @@ export function setUp(): void {
   });
   vi.stubGlobal("Image", FakeImage);
   vi.stubGlobal("fetch", vi.fn(answer));
-  Object.assign(server, { decided: [], gates: null, refuseNext: null, other: [] });
+  Object.assign(server, { decided: [], pages: [], gates: null, refuseNext: null, other: [] });
   Object.assign(server, { loseNext: false, isUnreadable: false });
   Object.assign(pictures, {
     slow: () => false,

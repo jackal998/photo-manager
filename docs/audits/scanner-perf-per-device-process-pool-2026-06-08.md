@@ -15,8 +15,8 @@ the measurement reproduced the predicted improvement.
 User pushed back after the #609 merge: "我現在實際跑起來 NAS 跟 CPU 就是在發呆"
 (NAS and CPU are both idle when I actually run it now). The previous
 "physical limit" framing didn't hold up. I had measured only D+J in the
-#609 analysis — the user's persistent sources are **D:\\Takeout-0508 +
-H:\\Photos\\MobileBackup + J:\\圖片** (per the #598 audit). H: was the
+#609 analysis — the user's persistent sources are **D:\\Takeout-sample +
+H:\\phone-backup + J:\\photo-library** (per the #598 audit). H: was the
 gap in my prior testing.
 
 ## Method

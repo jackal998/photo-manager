@@ -108,14 +108,14 @@ def test_mov_without_matching_cid_stays_ungrouped_when_still_is_high_near_dup():
 
 
 def test_two_lone_live_stills_with_only_a_hint_form_no_group():
-    still_a, mov_a = _pair("IMG_4359")
-    still_b, mov_b = _pair("IMG_4361", phash=PHASH_NEAR)
+    still_a, mov_a = _pair("IMG_0501")
+    still_b, mov_b = _pair("IMG_0503", phash=PHASH_NEAR)
     rows = _rows(classify([still_a, mov_a, still_b, mov_b]))
     # GROUPING 10: a pHash match with no dHash is a hint. Two lone stills
     # never group, and their MOVs have no pHash, so nothing groups at all.
     gids = {_gid(rows, p) for p in (
-        "/cam/IMG_4359.HEIC", "/cam/IMG_4359.MOV",
-        "/cam/IMG_4361.HEIC", "/cam/IMG_4361.MOV",
+        "/cam/IMG_0501.HEIC", "/cam/IMG_0501.MOV",
+        "/cam/IMG_0503.HEIC", "/cam/IMG_0503.MOV",
     )}
     assert gids == {None}
 

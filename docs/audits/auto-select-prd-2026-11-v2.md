@@ -82,7 +82,7 @@ POST /api/execute   the only path that moves or deletes a file
 - **Format duplicate EXACT, the [A4] defect.** `scanner/dedup.py:597-684`: two lossy files with pHash
   hamming 0 and different sha256 become EXACT "format duplicate of …" (`:679-684`). The only colour check
   is a mean-colour distance gate of 30 (`:601`, `:652-654`), loose enough for a colour grade. It also lets
-  consecutive shots through: on the test set, IMG_3788 vs IMG_3789 and P1011080 vs P1011083 are distinct
+  consecutive shots through: on the test set, IMG_0401 vs IMG_0402 and P0000001 vs P0000004 are distinct
   captures labelled EXACT, because pHash is 0 and the shot times agree within 2 s [measured, §10].
 - **RAW + lossy** stays undecided in one group (`scanner/dedup.py:615-624`, #824).
 - **Burst stack (#1042).** `scanner/dedup.py:1187` marks keep-all with prefix `burst stack (keep all): `
@@ -337,7 +337,7 @@ The test set holds 312 groups whose partition matched v6 under grouping 7 [measu
    - **Test set:** 65 of 85 format-duplicate pairs decoded to a 32×32 RGB signature (18 DNG files have no
      preview, 2 are unreadable): 50 identical-ish (16 with different dimensions), 6 honest re-encodes,
      9 pixel-different.
-   - **Pixel-different pairs include distinct captures.** IMG_3788 vs IMG_3789 and P1011080 vs P1011083
+   - **Pixel-different pairs include distinct captures.** IMG_0401 vs IMG_0402 and P0000001 vs P0000004
      are consecutive shots. They are labelled EXACT because pHash is 0 and the shot times agree within 2 s.
      So the defect is wider than colour grading: today EXACT can name another shot.
    - **The gate:** merged as #1048 (branch

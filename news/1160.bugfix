@@ -1,0 +1,1 @@
+Execute now says before it starts what becomes of the files on each drive. It deletes for good only where you tick it, and leaves files where they are when the Recycle Bin is full, missing or turned off, or when the drive does not answer.

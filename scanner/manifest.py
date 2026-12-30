@@ -4,16 +4,25 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import unicodedata
+from collections.abc import Collection
 from pathlib import Path
 
 from infrastructure import decision_log
+from infrastructure.list_settings import write_grouping
+from infrastructure.copies_facts import Copy, read_kept, write_copies
+from infrastructure.two_shots_facts import write_two_shots
+from infrastructure.unread_files import write_unread
 from scanner.dedup import ManifestRow
+from scanner.look_alikes import look_alike_groups_of_scan
 
 # Owned here since A5: the only user is the fresh temp DB write in
 # write_manifest, where nothing can be locked yet. Every other decision write
 # goes through ManifestTxn.write_decisions (infrastructure/manifest_repository.py).
-_UPDATE_DECISION_SQL = """
-UPDATE migration_manifest SET user_decision = ? WHERE source_path = ?
+# It runs after decision_log.snapshot_paths, as ROWS_OF_PATH needs: by source_path alone
+# each of 20,000 marks read all 40,000 rows, 200 s in a scan of that size.
+_UPDATE_DECISION_SQL = f"""
+UPDATE migration_manifest SET user_decision = :decision WHERE {decision_log.ROWS_OF_PATH}
 """
 
 _DDL = """
@@ -46,7 +55,9 @@ CREATE TABLE IF NOT EXISTS migration_manifest (
     content_identifier TEXT,
     similarity       INTEGER,
     content_group_id TEXT,
-    group_handled    INTEGER NOT NULL DEFAULT 0
+    group_handled    INTEGER NOT NULL DEFAULT 0,
+    look_alike_group_id TEXT,
+    look_alike_similarity INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_source_hash ON migration_manifest(source_hash);
 CREATE INDEX IF NOT EXISTS idx_phash       ON migration_manifest(phash);
@@ -62,8 +73,9 @@ INSERT INTO migration_manifest
      pixel_width, pixel_height,
      exif_tag_count, gps_present, xmp_derived, score,
      subsec_time_original, offset_time_original, match_confidence, phash_quality,
-     content_identifier, similarity, content_group_id)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?,  ?, ?, ?, ?, ?, ?,  ?, ?, ?, ?,  ?, ?, ?, ?,  ?, ?, ?)
+     content_identifier, similarity, content_group_id, look_alike_group_id,
+     look_alike_similarity)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?,  ?, ?, ?, ?, ?, ?,  ?, ?, ?, ?,  ?, ?, ?, ?,  ?, ?, ?, ?,  ?)
 """
 
 
@@ -73,6 +85,11 @@ def write_manifest(
     *,
     keepers: "set[str] | None" = None,
     non_keepers_for_delete: "set[str] | None" = None,
+    grouping: str | None = None,
+    two_shots: Collection[tuple[str, str]] = (),
+    copies: Collection[Copy] | None = None,
+    folders: Collection[str] = (),
+    unread: Collection[str] = (),
 ) -> None:
     """Create (or overwrite) the SQLite manifest at ``output``.
 
@@ -113,12 +130,22 @@ def write_manifest(
         non_keepers_for_delete: Paths receiving
             ``user_decision='delete'`` (the aggressive #393 path).
             Ignored when ``keepers`` is ``None``.
+        grouping: The way of grouping in which the list opens
+            (``infrastructure/list_settings.py``). ``None``: the default one.
+        two_shots: The pairs of photos that are two shots, by their SHA-256
+            (``infrastructure/two_shots_facts.py``).
+        copies: The files that are sure copies (``infrastructure/copies_facts.py``).
+            Those that the user kept in the list before this one are kept again.
+            None when the scan did not look for copies.
+        folders: Where the scan looked; written down with ``copies``.
+        unread: The files to read before one is deleted (``infrastructure/unread_files.py``).
     """
     output.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = output.with_name(output.name + ".tmp.sqlite")
     # WP-D — the decision log outlives a rescan. Read it from the existing
     # output BEFORE the sidecar sweep below, so uncommitted WAL rows are seen.
     carried_log = decision_log.read_carried_rows(output)
+    kept_copies = read_kept(output) if copies is not None else set()
     # Sweep both:
     #   1. Stale TEMP from a previously-killed run — would block sqlite3.connect
     #      on Windows (file lock) and corrupt the new write otherwise.
@@ -149,6 +176,7 @@ def write_manifest(
         conn.executescript(_DDL)
         conn.executescript(decision_log.DDL)
         decision_log.insert_carried(conn, carried_log)
+        look_alikes = look_alike_groups_of_scan(rows)
         conn.executemany(
             _INSERT,
             [
@@ -178,8 +206,10 @@ def write_manifest(
                     r.content_identifier,
                     r.similarity,
                     r.content_group_id,
+                    look_alikes.get(i),
+                    r.look_alike_similarity,
                 )
-                for r in rows
+                for i, r in enumerate(rows)
             ],
         )
 
@@ -210,7 +240,7 @@ def write_manifest(
             if decisions:
                 conn.executemany(
                     _UPDATE_DECISION_SQL,
-                    [(v, k) for k, v in decisions.items()],
+                    [{"decision": v, "path": k} for k, v in decisions.items()],
                 )
             if lock_states:
                 conn.executemany(
@@ -219,6 +249,16 @@ def write_manifest(
                 )
             decision_log.append_changes(conn, ctx)
 
+        if grouping is not None:
+            write_grouping(conn, grouping)
+        if unread:
+            write_unread(conn, unread)
+        if two_shots:
+            write_two_shots(conn, two_shots)
+        if copies is not None:
+            write_copies(conn, copies, kept_copies, folders)
+        if kept_copies:
+            _keep_again(conn, kept_copies)
         conn.commit()
         # Force WAL checkpoint so the temp DB has no live sidecars when
         # the connection closes — keeps the rename single-file atomic.
@@ -231,7 +271,24 @@ def write_manifest(
     os.replace(tmp_path, output)
 
 
-def print_summary(rows: list[ManifestRow], skipped: int = 0) -> None:
+def _keep_again(conn: sqlite3.Connection, paths: Collection[str]) -> None:
+    """No mark, and a lock: what the user said about these files before the new scan."""
+    from infrastructure.manifest_repository import migrate_manifest_schema
+
+    migrate_manifest_schema(conn)
+    conn.executemany(
+        "UPDATE migration_manifest SET user_decision = '', is_locked = 1 WHERE source_path = ?",
+        [(path,) for path in paths],
+    )
+
+
+def _pad(text: str, width: int, fill: str = " ") -> str:
+    """``ljust`` by columns: a Chinese character takes two."""
+    wide = sum(unicodedata.east_asian_width(c) in ("W", "F") for c in text)
+    return text.ljust(width - wide, fill)
+
+
+def print_summary(rows: list[ManifestRow], skipped: int = 0, locale: str = "en") -> None:
     """Print an action-count summary table to stdout.
 
     Args:
@@ -241,6 +298,7 @@ def print_summary(rows: list[ManifestRow], skipped: int = 0) -> None:
             ``Skipped (unreadable)`` line is printed so the headline number
             reconciles with the ``Skipped N unreadable file(s):`` line that
             scan_worker / scan.py emit earlier in the log (#87).
+        locale: The language of the labels; English for one the app does not have.
 
     The headline label is ``Indexed in manifest`` — accurately describing
     ``len(rows)``, which is the manifest row count, not a "files scanned"
@@ -248,7 +306,8 @@ def print_summary(rows: list[ManifestRow], skipped: int = 0) -> None:
     every file was decode-skipped (#87).
     """
     from collections import Counter
-    from infrastructure.i18n import t
+    from infrastructure.i18n import Translator
+    t = Translator(locale).t
     counts: Counter = Counter(r.action for r in rows)
     total = len(rows)
 
@@ -261,25 +320,28 @@ def print_summary(rows: list[ManifestRow], skipped: int = 0) -> None:
         ("UNDATED", "manifest_summary.undated"),
     )
 
-    print("\n── Migration Manifest Summary ──────────────────────")
-    print(f"  Indexed in manifest : {total:>7,}")
+    def heading(key: str) -> str:
+        return "\n" + _pad(f"── {t(key)} ", 52, "─")
+
+    print(heading("manifest_summary.title"))
+    print(f"  {_pad(t('manifest_summary.indexed'), 20)}: {total:>7,}")
     if skipped:
-        print(f"  Skipped (unreadable): {skipped:>7,}")
+        print(f"  {_pad(t('manifest_summary.skipped'), 20)}: {skipped:>7,}")
     for action, key in action_label_keys:
         label = t(key)
         n = counts.get(action, 0)
         pct = 100 * n / total if total else 0
-        print(f"  {label:<26}: {n:>7,}  ({pct:.1f}%)")
+        print(f"  {_pad(label, 26)}: {n:>7,}  ({pct:.1f}%)")
     other = total - sum(counts[a] for a, _ in action_label_keys)
     if other:
         other_label = t("manifest_summary.other")
-        print(f"  {other_label:<26}: {other:>7,}")
+        print(f"  {_pad(other_label, 26)}: {other:>7,}")
     print("────────────────────────────────────────────────────")
 
     n_groups = len({r.group_id for r in rows if r.group_id})
     n_grouped = sum(1 for r in rows if r.group_id)
-    print(f"\n── Group Summary ───────────────────────────────────")
-    print(f"  Groups (≥2 similar files) : {n_groups:>7,}")
-    print(f"  Files in groups           : {n_grouped:>7,}")
-    print(f"  Isolated (no match)       : {total - n_grouped:>7,}")
+    print(heading("manifest_summary.groups_title"))
+    print(f"  {_pad(t('manifest_summary.groups'), 26)}: {n_groups:>7,}")
+    print(f"  {_pad(t('manifest_summary.in_groups'), 26)}: {n_grouped:>7,}")
+    print(f"  {_pad(t('manifest_summary.isolated'), 26)}: {total - n_grouped:>7,}")
     print("────────────────────────────────────────────────────\n")

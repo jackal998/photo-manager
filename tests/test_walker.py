@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
+import itertools
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
@@ -111,20 +114,45 @@ class TestScanSources:
         fake_link = source / "fakelink.jpg"
         _write_jpeg(fake_link)
 
-        original_is_symlink = Path.is_symlink
+        class _Link(_Entry):
+            """As the listing has a link: a file only for who follows it."""
 
-        def mocked_is_symlink(self):
-            if self == fake_link:
-                return True
-            return original_is_symlink(self)
+            def __init__(self, inner):
+                super().__init__(inner, inner.path, 0)
+                self.is_dir = lambda *, follow_symlinks=True: False
+                self.is_file = lambda *, follow_symlinks=True: follow_symlinks
 
-        monkeypatch.setattr(Path, "is_symlink", mocked_is_symlink)
+        real = os.scandir
+
+        def listing(folder):
+            with real(folder) as found:
+                return contextlib.nullcontext([_Link(e) if e.name == fake_link.name else e for e in found])
+
+        monkeypatch.setattr("scanner.walker.os.scandir", listing)
 
         records = scan_sources({"test": source})
         names = [r.path.name for r in records]
 
         assert "kept.jpg" in names
         assert "fakelink.jpg" not in names
+
+    def test_a_file_costs_no_question_to_the_disk(self, tmp_path, monkeypatch):
+        """On a NAS each one is a trip there and back. The walk asked for the file and for
+        every folder above it, minutes for 7,000 files."""
+        from scanner.walker import scan_sources
+
+        deep = tmp_path / "a" / "b" / "c" / "d"
+        deep.mkdir(parents=True)
+        for number in range(20):
+            _write_jpeg(deep / f"{number}.jpg")
+        asked = []
+        for name in ("stat", "lstat"):
+            real = getattr(os, name)
+            monkeypatch.setattr(os, name, lambda path, *a, _real=real, **k: (asked.append(path), _real(path, *a, **k))[1])
+
+        assert len(scan_sources({"test": tmp_path})) == 20
+        assert not [path for path in asked if str(path).endswith(".jpg")]
+        assert len(asked) < 10
 
     def test_source_label_assigned(self, tmp_path):
         from scanner.walker import scan_sources
@@ -282,6 +310,228 @@ class TestScanAbortResilience:
         )
 
 
+_JUNCTION = 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT: a junction, and a volume mounted in a folder
+
+
+class _Entry:
+    """What ``os.scandir`` gives on Windows for a folder or file with this tag."""
+
+    def __init__(self, inner, path: str, tag: int):
+        self.name, self.path, self._tag = inner.name, path, tag
+        self.is_dir, self.is_file = inner.is_dir, inner.is_file
+
+    def stat(self, *, follow_symlinks=True):
+        assert self.is_dir(follow_symlinks=False), "a file must not cost another question"
+        assert not follow_symlinks, "this would ask the disk"
+        return SimpleNamespace(st_reparse_tag=self._tag)
+
+
+class _Windows:
+    """Real folders, of which some are junctions: what Windows would say of them is made up.
+
+    ``realpath`` is "tells", or what it does where Windows cannot tell: "gives it back"
+    (a junction in a folder that another PC shares) or "fails".
+    """
+
+    def __init__(self, monkeypatch, top: Path, links: dict[str, str], realpath: str = "tells", tag=_JUNCTION):
+        self._links = {top / link: top / target for link, target in links.items()}
+        self._tag, self._realpath = tag, realpath
+        self._scandir, self._stat = os.scandir, os.stat
+        monkeypatch.setattr("scanner.walker.os.scandir", self._list)
+        monkeypatch.setattr("scanner.walker.os.path.realpath", self._real_name)
+        monkeypatch.setattr("scanner.walker.os.stat", lambda path, **kw: self._stat(self._where(path), **kw))
+
+    def _where(self, path) -> Path:
+        here = Path(Path(path).anchor)
+        for name in Path(path).parts[1:]:
+            here = self._links.get(here / name, here / name)
+        return here
+
+    def _list(self, path):
+        assert len(str(path)) < 1000, "the walk goes round"
+        if Path(path).name == "My Pictures":
+            raise PermissionError(13, "Access is denied")
+        real = self._where(path)
+        with self._scandir(real) as found:
+            entries = [
+                _Entry(e, os.path.join(path, e.name), self._tag if real / e.name in self._links else 0)
+                for e in sorted(found, key=lambda e: e.name)
+            ]
+        return contextlib.nullcontext(entries)
+
+    def _real_name(self, path, **_):
+        if self._realpath == "fails":
+            raise OSError(1005, "The volume does not contain a recognized file system")
+        return str(self._where(path) if self._realpath == "tells" else path)
+
+
+@pytest.fixture
+def photos(tmp_path) -> Path:
+    """``P`` with two years, and two folders beside it."""
+    for folder, name in (("P/2020", "a.jpg"), ("P/2021", "b.jpg"), ("far/deep", "c.jpg"), ("other", "d.jpg")):
+        (tmp_path / folder).mkdir(parents=True)
+        _write_jpeg(tmp_path / folder / name)
+    return tmp_path
+
+
+def _listed(top: Path, source: str = "P") -> list[str]:
+    from scanner.walker import scan_sources
+
+    return [r.path.relative_to(top).as_posix() for r in scan_sources({"s": top / source})]
+
+
+class TestJunctions:
+    """Runs everywhere, with real folders; which of them are junctions is made up here.
+    That Windows says so is checked by ``TestJunctionsOnWindows``."""
+
+    @pytest.mark.parametrize(("source", "links", "through_links"), [
+        ("P", {"P/2020/far": "far"}, ["P/2020/far/deep/c.jpg"]),
+        ("P", {"P/1 again": "P/2020"}, ["P/1 again/a.jpg"]),
+        ("P", {"P/2020/back": "P"}, []),
+        ("P", {"P/disk": "P/disk", "P/disk/in itself": "P/disk"}, ["P/disk/v.jpg"]),
+        ("P", {"P/2020/to": "P/2021", "P/2021/to": "P/2020"}, ["P/2020/to/b.jpg", "P/2021/to/a.jpg"]),
+        ("P", {"P/one": "far", "P/two": "far"}, ["P/one/deep/c.jpg"]),
+        ("P", {"P/far": "far", "far/deep/on": "other"}, ["P/far/deep/c.jpg", "P/far/deep/on/d.jpg"]),
+        ("P", {"P/cam": "far/deep", "far/deep/all": "far"}, ["P/cam/c.jpg", "P/cam/all/e.jpg", "P/cam/all/deep/c.jpg"]),
+        ("P/2020", {"P/2020/up": "P"}, []),
+    ], ids=["to a folder outside", "to a folder that is listed too", "to a parent", "a mounted volume, also in itself",
+            "two that lead to each other", "two to one folder", "a chain", "a chain that leads up outside the source", "to a folder above the source"])
+    def test_what_is_listed(self, photos, monkeypatch, source, links, through_links):
+        """Nothing that a link leads to goes missing, and the walk ends."""
+        for folder in links:
+            (photos / folder).mkdir()
+        if "P/disk" in links:
+            _write_jpeg(photos / "P" / "disk" / "v.jpg")
+        if "P/cam" in links:
+            _write_jpeg(photos / "far" / "e.jpg")
+        _Windows(monkeypatch, photos, links)
+        plain = ["P/2020/a.jpg"] if source == "P/2020" else ["P/2020/a.jpg", "P/2021/b.jpg"]
+        listed = _listed(photos, source)
+        assert sorted(listed[:len(plain)]) == plain, "the real names come first"
+        assert sorted(listed[len(plain):]) == sorted(through_links)
+
+    @pytest.mark.parametrize("realpath", ["gives it back", "fails"])
+    def test_the_walk_ends_when_nobody_tells_where_a_junction_leads(self, photos, monkeypatch, realpath):
+        """Catches: a junction to a parent in a folder that another PC shares goes round."""
+        links = {"P/2020/back": "P", "P/2021/far": "far", "far/again": "far"}
+        for folder in links:
+            (photos / folder).mkdir()
+        _Windows(monkeypatch, photos, links, realpath)
+        listed = _listed(photos)
+        assert {Path(path).name for path in listed} == {"a.jpg", "b.jpg", "c.jpg"}
+        assert len(listed) <= 6, "once by its own name, and once more at most for each junction"
+
+    def test_the_walk_ends_while_another_program_writes_into_the_folder(self, photos, monkeypatch):
+        """Each new file changes the date of its folder, and that made it look like a new one."""
+        (photos / "P" / "2020" / "back").mkdir()
+        _Windows(monkeypatch, photos, {"P/2020/back": "P"}, "gives it back")
+        stat, now = os.stat, itertools.count()
+
+        def stat_of_a_busy_folder(path, **kwargs):
+            seen = stat(path, **kwargs)
+            if not str(path).startswith(str(photos)):
+                return seen  # pytest asks too
+            return SimpleNamespace(
+                st_mode=seen.st_mode, st_dev=seen.st_dev, st_ino=seen.st_ino,
+                st_ctime_ns=seen.st_ctime_ns, st_mtime_ns=next(now),
+            )
+
+        monkeypatch.setattr("scanner.walker.os.stat", stat_of_a_busy_folder)
+        assert len(_listed(photos)) == 4
+
+    @pytest.mark.parametrize("told", ["P", "far"], ids=["the folder that holds it", "the folder of another one"])
+    def test_a_wrong_answer_leaves_no_folder_out(self, photos, monkeypatch, told):
+        """A server may name a folder that this junction does not lead to."""
+        links = {"P/a": "far", "P/wrong": "other"}
+        for folder in links:
+            (photos / folder).mkdir()
+        _Windows(monkeypatch, photos, links)
+        realpath = os.path.realpath
+        monkeypatch.setattr(
+            "scanner.walker.os.path.realpath",
+            lambda path: str(photos / told) if Path(path).name == "wrong" else realpath(path),
+        )
+        assert "P/wrong/d.jpg" in _listed(photos)
+
+    def test_a_cancel_ends_it_between_junctions_that_are_not_entered(self, photos, monkeypatch):
+        """On a network drive each of them takes a moment, and there can be thousands."""
+        from scanner.walker import scan_sources
+
+        links = {f"P/back{n}": "P" for n in range(20)}
+        for folder in links:
+            (photos / folder).mkdir()
+        windows = _Windows(monkeypatch, photos, links)
+        asked: list[str] = []
+
+        def realpath(path):
+            asked.append(path)
+            return windows._real_name(path)
+
+        monkeypatch.setattr("scanner.walker.os.path.realpath", realpath)
+        scan_sources({"s": photos / "P"}, cancel_check=lambda: bool(asked))
+        assert {Path(path).name for path in asked} == {"back0", "P"}
+
+    def test_the_way_through_a_recycle_bin_does_not_count(self, photos, monkeypatch):
+        """Files below ``#recycle`` are not listed, so the other way in must stay open."""
+        for folder in ("P/#recycle/gone", "P/zz"):
+            (photos / folder).mkdir(parents=True)
+        _Windows(monkeypatch, photos, {"P/#recycle/gone": "far", "P/zz": "far"})
+        assert "P/zz/deep/c.jpg" in _listed(photos)
+
+    def test_a_junction_that_nobody_may_open_does_not_count(self, photos, monkeypatch):
+        """Windows puts such a ``My Pictures`` in every Documents folder. The user's own
+        junction to the same pictures must stay open."""
+        for folder in ("P/2020/My Pictures", "P/2021/mine"):
+            (photos / folder).mkdir()
+        _Windows(monkeypatch, photos, {"P/2020/My Pictures": "far", "P/2021/mine": "far"})
+        assert "P/2021/mine/deep/c.jpg" in _listed(photos)
+
+    def test_a_onedrive_folder_is_an_ordinary_folder(self, photos, monkeypatch):
+        """It is a reparse point too, with another tag. Nobody may ask where it leads."""
+        _Windows(monkeypatch, photos, {"P/2020": "P/2020"}, "fails", tag=0x9000601A)
+        assert sorted(_listed(photos)) == ["P/2020/a.jpg", "P/2021/b.jpg"]
+
+
+@pytest.mark.skipif(
+    os.name != "nt",
+    reason="only Windows has junctions; not checked elsewhere: that a real one has the tag, and where it leads",
+)
+class TestJunctionsOnWindows:
+    @staticmethod
+    def _join(link: Path, target: Path) -> None:
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))  # needs no special right
+
+    def test_a_junction_beside_its_target(self, photos):
+        """Its real name comes first, so that is the one row the list keeps."""
+        self._join(photos / "P" / "1 again", photos / "P" / "2020")
+        assert _listed(photos) == ["P/2020/a.jpg", "P/2021/b.jpg", "P/1 again/a.jpg"]
+
+    def test_a_junction_to_a_folder_outside(self, photos):
+        """Catches: photos that only a junction leads to drop out of the list."""
+        self._join(photos / "P" / "far", photos / "far")
+        self._join(photos / "P" / "far too", photos / "far")
+        assert _listed(photos) == ["P/2020/a.jpg", "P/2021/b.jpg", "P/far/deep/c.jpg"]
+
+    def test_a_junction_to_a_parent(self, photos):
+        """Catches: the walk goes round until the path is too long for the system."""
+        self._join(photos / "P" / "2020" / "back", photos / "P")
+        assert _listed(photos) == ["P/2020/a.jpg", "P/2021/b.jpg"]
+        assert _listed(photos, "P/2020") == ["P/2020/a.jpg"]
+
+    def test_two_junctions_that_lead_to_each_other(self, photos):
+        self._join(photos / "P" / "2020" / "to", photos / "P" / "2021")
+        self._join(photos / "P" / "2021" / "to", photos / "P" / "2020")
+        assert _listed(photos) == ["P/2020/a.jpg", "P/2021/b.jpg", "P/2020/to/b.jpg", "P/2021/to/a.jpg"]
+
+    def test_a_chosen_source_that_is_a_junction(self, photos):
+        self._join(photos / "chosen", photos / "P")
+        self._join(photos / "P" / "2020" / "back", photos / "P")
+        assert _listed(photos, "chosen") == ["chosen/2020/a.jpg", "chosen/2021/b.jpg"]
+        assert _listed(photos, "chosen/2020") == ["chosen/2020/a.jpg"]
+
+
 class TestLivePhotoPairing:
     def test_heic_paired_with_mov(self, tmp_path):
         from scanner.walker import scan_sources
@@ -315,11 +565,11 @@ class TestLivePhotoPairing:
         assert heic.pair_cluster == ()
 
     def test_takeout_numbered_pair(self, tmp_path):
-        """``IMG_9556(1).HEIC + IMG_9556(1).MOV`` pair via exact-stem
+        """``IMG_0107(1).HEIC + IMG_0107(1).MOV`` pair via exact-stem
         match (clean_stem AND number match)."""
         from scanner.walker import scan_sources
-        _write_jpeg(tmp_path / "IMG_9556(1).HEIC")
-        _write_mov(tmp_path / "IMG_9556(1).MOV")
+        _write_jpeg(tmp_path / "IMG_0107(1).HEIC")
+        _write_mov(tmp_path / "IMG_0107(1).MOV")
         records = scan_sources({"test": tmp_path})
         heic = next(r for r in records if r.path.suffix.upper() == ".HEIC")
         assert len(heic.pair_cluster) == 1
@@ -335,16 +585,15 @@ class TestLivePhotoPairing:
         couldn't form a 2-row group on the GUI side.
 
         Mirrors the production-data shape verified against
-        ``D:\\Takeout-0508`` — 4 simple HEIC+MP4 pairs in the
-        ``2024 June-July Japan (Nishi-Nihon)`` album, all observed
-        missing their MP4 half from the manifest pre-fix.
+        ``D:\\Takeout-sample`` — 4 simple HEIC+MP4 pairs in one
+        album, all observed missing their MP4 half from the manifest pre-fix.
         """
         from scanner.walker import scan_sources
-        _write_jpeg(tmp_path / "IMG_2247.HEIC")
-        _write_mov(tmp_path / "IMG_2247.MP4")
+        _write_jpeg(tmp_path / "IMG_0101.HEIC")
+        _write_mov(tmp_path / "IMG_0101.MP4")
         records = scan_sources({"test": tmp_path})
         names = sorted(r.path.name for r in records)
-        assert names == ["IMG_2247.HEIC", "IMG_2247.MP4"], (
+        assert names == ["IMG_0101.HEIC", "IMG_0101.MP4"], (
             f"expected both halves of pair to appear; got {names}"
         )
 
@@ -356,24 +605,24 @@ class TestLivePhotoPairing:
         iteration order or record-survival differences.
         """
         from scanner.walker import scan_sources
-        _write_jpeg(tmp_path / "IMG_2247.HEIC")
-        _write_mov(tmp_path / "IMG_2247.MP4")
+        _write_jpeg(tmp_path / "IMG_0101.HEIC")
+        _write_mov(tmp_path / "IMG_0101.MP4")
         records = scan_sources({"test": tmp_path})
         heic = next(r for r in records if r.path.suffix == ".HEIC")
         mp4  = next(r for r in records if r.path.suffix == ".MP4")
-        assert tuple(p.name for p in heic.pair_cluster) == ("IMG_2247.MP4",)
-        assert tuple(p.name for p in mp4.pair_cluster)  == ("IMG_2247.HEIC",)
+        assert tuple(p.name for p in heic.pair_cluster) == ("IMG_0101.MP4",)
+        assert tuple(p.name for p in mp4.pair_cluster)  == ("IMG_0101.HEIC",)
 
     def test_unpaired_video_still_emits_record(self, tmp_path):
         """A video with no same-stem image partner (e.g. a standalone
-        recording, like ``IMG_2296.MOV`` in the production data set)
+        recording, like ``IMG_0102.MOV`` in the production data set)
         must still produce its own FileRecord with empty pair_cluster.
         """
         from scanner.walker import scan_sources
-        _write_mov(tmp_path / "IMG_2296.MOV")
+        _write_mov(tmp_path / "IMG_0102.MOV")
         records = scan_sources({"test": tmp_path})
         assert len(records) == 1
-        assert records[0].path.name == "IMG_2296.MOV"
+        assert records[0].path.name == "IMG_0102.MOV"
         assert records[0].pair_cluster == ()
 
     def test_takeout_numbered_pair_emits_both(self, tmp_path):
@@ -382,95 +631,95 @@ class TestLivePhotoPairing:
         side. Pre-#88 the MOV was silently dropped here too.
         """
         from scanner.walker import scan_sources
-        _write_jpeg(tmp_path / "IMG_9556(1).HEIC")
-        _write_mov(tmp_path / "IMG_9556(1).MOV")
+        _write_jpeg(tmp_path / "IMG_0107(1).HEIC")
+        _write_mov(tmp_path / "IMG_0107(1).MOV")
         records = scan_sources({"test": tmp_path})
         names = sorted(r.path.name for r in records)
-        assert names == ["IMG_9556(1).HEIC", "IMG_9556(1).MOV"]
+        assert names == ["IMG_0107(1).HEIC", "IMG_0107(1).MOV"]
 
     # ── Production-data edge cases ─────────────────────────────────────
 
     def test_dup_marker_clash_pairs_correctly(self, tmp_path):
-        """``IMG_1856.HEIC + IMG_1856.MP4 + IMG_1856(1).HEIC + IMG_1856(1).MP4``
+        """``IMG_0103.HEIC + IMG_0103.MP4 + IMG_0103(1).HEIC + IMG_0103(1).MP4``
         in the same directory must form TWO independent pairs, not one
         confused 4-member cluster.
 
-        Production case (``D:\\Takeout-0508\\Takeout\\Google 相簿\\2022 年的相片``):
+        Production case (``D:\\Takeout-sample\\Takeout\\Google 相簿\\2022 年的相片``):
         Google extracts the same Live Photo from two albums, adds
         ``(1)`` to disambiguate. Pre-#88 the walker matched on
-        ``clean_stem`` only — ``IMG_1856.HEIC`` could pair with
-        ``IMG_1856(1).MP4`` non-deterministically. Now pairing
+        ``clean_stem`` only — ``IMG_0103.HEIC`` could pair with
+        ``IMG_0103(1).MP4`` non-deterministically. Now pairing
         requires exact ``(clean_stem, number)`` match.
         """
         from scanner.walker import scan_sources
-        _write_jpeg(tmp_path / "IMG_1856.HEIC")
-        _write_mov(tmp_path / "IMG_1856.MP4")
-        _write_jpeg(tmp_path / "IMG_1856(1).HEIC")
-        _write_mov(tmp_path / "IMG_1856(1).MP4")
+        _write_jpeg(tmp_path / "IMG_0103.HEIC")
+        _write_mov(tmp_path / "IMG_0103.MP4")
+        _write_jpeg(tmp_path / "IMG_0103(1).HEIC")
+        _write_mov(tmp_path / "IMG_0103(1).MP4")
         records = scan_sources({"test": tmp_path})
 
         by_name = {r.path.name: r for r in records}
         # Unsuffixed pair: HEIC clusters only with the unsuffixed MP4
-        unsuf_heic_cluster = sorted(p.name for p in by_name["IMG_1856.HEIC"].pair_cluster)
-        assert unsuf_heic_cluster == ["IMG_1856.MP4"]
+        unsuf_heic_cluster = sorted(p.name for p in by_name["IMG_0103.HEIC"].pair_cluster)
+        assert unsuf_heic_cluster == ["IMG_0103.MP4"]
         # Suffixed pair: clusters only with the (1).MP4
-        suf_heic_cluster = sorted(p.name for p in by_name["IMG_1856(1).HEIC"].pair_cluster)
-        assert suf_heic_cluster == ["IMG_1856(1).MP4"]
+        suf_heic_cluster = sorted(p.name for p in by_name["IMG_0103(1).HEIC"].pair_cluster)
+        assert suf_heic_cluster == ["IMG_0103(1).MP4"]
         # And mirror the symmetric direction
-        assert sorted(p.name for p in by_name["IMG_1856.MP4"].pair_cluster) == ["IMG_1856.HEIC"]
-        assert sorted(p.name for p in by_name["IMG_1856(1).MP4"].pair_cluster) == ["IMG_1856(1).HEIC"]
+        assert sorted(p.name for p in by_name["IMG_0103.MP4"].pair_cluster) == ["IMG_0103.HEIC"]
+        assert sorted(p.name for p in by_name["IMG_0103(1).MP4"].pair_cluster) == ["IMG_0103(1).HEIC"]
 
     def test_image_plus_two_videos_clusters_all_three(self, tmp_path):
-        """``IMG_4278.HEIC + IMG_4278.MOV + IMG_4278.MP4`` is a single
+        """``IMG_0104.HEIC + IMG_0104.MOV + IMG_0104.MP4`` is a single
         Live Photo where Google Takeout transcoded the video to both
         formats. All three files must cluster together (downstream
         dedup will then group them under one group_id).
 
-        Production case (``D:\\Takeout-0508\\Takeout\\Google 相簿\\2023 年的相片``).
+        Production case (``D:\\Takeout-sample\\Takeout\\Google 相簿\\2023 年的相片``).
         """
         from scanner.walker import scan_sources
-        _write_jpeg(tmp_path / "IMG_4278.HEIC")
-        _write_mov(tmp_path / "IMG_4278.MOV")
-        _write_mov(tmp_path / "IMG_4278.MP4")
+        _write_jpeg(tmp_path / "IMG_0104.HEIC")
+        _write_mov(tmp_path / "IMG_0104.MOV")
+        _write_mov(tmp_path / "IMG_0104.MP4")
         records = scan_sources({"test": tmp_path})
 
         by_name = {r.path.name: r for r in records}
         # HEIC clusters with both videos
-        assert sorted(p.name for p in by_name["IMG_4278.HEIC"].pair_cluster) == [
-            "IMG_4278.MOV", "IMG_4278.MP4",
+        assert sorted(p.name for p in by_name["IMG_0104.HEIC"].pair_cluster) == [
+            "IMG_0104.MOV", "IMG_0104.MP4",
         ]
         # MOV clusters with HEIC and MP4
-        assert sorted(p.name for p in by_name["IMG_4278.MOV"].pair_cluster) == [
-            "IMG_4278.HEIC", "IMG_4278.MP4",
+        assert sorted(p.name for p in by_name["IMG_0104.MOV"].pair_cluster) == [
+            "IMG_0104.HEIC", "IMG_0104.MP4",
         ]
         # MP4 clusters with HEIC and MOV
-        assert sorted(p.name for p in by_name["IMG_4278.MP4"].pair_cluster) == [
-            "IMG_4278.HEIC", "IMG_4278.MOV",
+        assert sorted(p.name for p in by_name["IMG_0104.MP4"].pair_cluster) == [
+            "IMG_0104.HEIC", "IMG_0104.MOV",
         ]
 
     def test_image_plus_image_plus_video_clusters(self, tmp_path):
-        """``IMG_5332.HEIC + IMG_5332.jpg + IMG_5332.MP4`` — a Live
+        """``IMG_0105.HEIC + IMG_0105.jpg + IMG_0105.MP4`` — a Live
         Photo with an extra JPG variant of the image (e.g. extraction
         of a still from the live photo). All three same-exact-stem
         files cluster.
 
-        Production case (``D:\\Takeout-0508\\Takeout\\Google 相簿\\2023 年的相片``).
+        Production case (``D:\\Takeout-sample\\Takeout\\Google 相簿\\2023 年的相片``).
         """
         from scanner.walker import scan_sources
-        _write_jpeg(tmp_path / "IMG_5332.HEIC")
-        _write_jpeg(tmp_path / "IMG_5332.jpg")
-        _write_mov(tmp_path / "IMG_5332.MP4")
+        _write_jpeg(tmp_path / "IMG_0105.HEIC")
+        _write_jpeg(tmp_path / "IMG_0105.jpg")
+        _write_mov(tmp_path / "IMG_0105.MP4")
         records = scan_sources({"test": tmp_path})
 
         by_name = {r.path.name: r for r in records}
-        assert sorted(p.name for p in by_name["IMG_5332.HEIC"].pair_cluster) == [
-            "IMG_5332.MP4", "IMG_5332.jpg",
+        assert sorted(p.name for p in by_name["IMG_0105.HEIC"].pair_cluster) == [
+            "IMG_0105.MP4", "IMG_0105.jpg",
         ]
-        assert sorted(p.name for p in by_name["IMG_5332.jpg"].pair_cluster) == [
-            "IMG_5332.HEIC", "IMG_5332.MP4",
+        assert sorted(p.name for p in by_name["IMG_0105.jpg"].pair_cluster) == [
+            "IMG_0105.HEIC", "IMG_0105.MP4",
         ]
-        assert sorted(p.name for p in by_name["IMG_5332.MP4"].pair_cluster) == [
-            "IMG_5332.HEIC", "IMG_5332.jpg",
+        assert sorted(p.name for p in by_name["IMG_0105.MP4"].pair_cluster) == [
+            "IMG_0105.HEIC", "IMG_0105.jpg",
         ]
 
 
@@ -690,8 +939,8 @@ class TestWalkerSkipDirectories:
     ``$RECYCLE.BIN`` and ``System Volume Information`` must never be
     walked into.
 
-    Real-world regression: a user's scan against ``J:\\圖片`` walked
-    into ``J:\\圖片\\$RECYCLE.BIN`` and pulled the recycle bin's
+    Real-world regression: a user's scan against ``J:\\photo-library`` walked
+    into ``J:\\photo-library\\$RECYCLE.BIN`` and pulled the recycle bin's
     ``$Rxxxxxx.jpg`` files into the manifest. The later Execute Action
     delete then failed with ``WinError -2147024809`` (E_INVALIDARG)
     on every recycle-bin row, because ``send2trash`` correctly refuses
@@ -705,7 +954,7 @@ class TestWalkerSkipDirectories:
 
         recycle = tmp_path / "$RECYCLE.BIN"
         recycle.mkdir()
-        _write_jpeg(recycle / "$R0KXSFA.jpg")
+        _write_jpeg(recycle / "$RAAAAA5.jpg")
         _write_jpeg(tmp_path / "real_photo.jpg")
 
         records = scan_sources({"src": tmp_path})
@@ -738,7 +987,7 @@ class TestWalkerSkipDirectories:
         # Mixed-case variant — same semantics as the all-uppercase form.
         recycle = tmp_path / "$Recycle.Bin"
         recycle.mkdir()
-        _write_jpeg(recycle / "$R0U4AEF.jpg")
+        _write_jpeg(recycle / "$RAAAAA6.jpg")
         _write_jpeg(tmp_path / "real_photo.jpg")
 
         records = scan_sources({"src": tmp_path})
@@ -747,14 +996,14 @@ class TestWalkerSkipDirectories:
 
     def test_skips_nested_recycle_bin_subfolder(self, tmp_path):
         """Recycle bin can contain its own subdirectory tree (e.g.
-        ``$R6M1QOM\\Photos from 2016\\...``). Every descendant of a
+        ``$RAAAAA7\\Photos from 2016\\...``). Every descendant of a
         skip-directory ancestor must be excluded, not just direct
         children."""
         from scanner.walker import scan_sources
 
-        recycle = tmp_path / "$RECYCLE.BIN" / "$R6M1QOM" / "Photos from 2016"
+        recycle = tmp_path / "$RECYCLE.BIN" / "$RAAAAA7" / "Photos from 2016"
         recycle.mkdir(parents=True)
-        _write_jpeg(recycle / "IMAG0059.jpg")
+        _write_jpeg(recycle / "IMAG0001.jpg")
         _write_jpeg(tmp_path / "real_photo.jpg")
 
         records = scan_sources({"src": tmp_path})
@@ -769,7 +1018,7 @@ class TestWalkerSkipDirectories:
 
         recycle = tmp_path / "$RECYCLE.BIN"
         recycle.mkdir()
-        _write_jpeg(recycle / "$R0KXSFA.jpg")
+        _write_jpeg(recycle / "$RAAAAA5.jpg")
         # Normal media folder alongside the recycle bin.
         normal = tmp_path / "DCIM"
         normal.mkdir()
@@ -816,6 +1065,20 @@ class TestWalkerSkipDirectories:
             f"walker pulled in a Synology recycle-bin file: {names}"
         )
 
+    def test_skips_the_thumbnails_a_synology_nas_makes(self, tmp_path):
+        """A folder copied on the NAS brings ``@eaDir`` along: one folder for each photo,
+        with the same picture in several sizes. They would all be called copies of it."""
+        from scanner.walker import scan_sources
+
+        made_by_nas = tmp_path / "trip" / "@eaDir" / "photo.jpg"
+        made_by_nas.mkdir(parents=True)
+        _write_jpeg(made_by_nas / "SYNOPHOTO_THUMB_XL.jpg")
+        _write_jpeg(tmp_path / "trip" / "photo.jpg")
+        _write_jpeg(tmp_path / "trip" / "@eaDir.jpg")
+
+        names = sorted(r.path.name for r in scan_sources({"src": tmp_path}))
+        assert names == ["@eaDir.jpg", "photo.jpg"]
+
 
 class TestHasSkipDirectoryAncestor:
     """``has_skip_directory_ancestor`` is the single definition of the
@@ -834,7 +1097,7 @@ class TestHasSkipDirectoryAncestor:
         from scanner.walker import has_skip_directory_ancestor
 
         assert has_skip_directory_ancestor(
-            r"J:\photos\$RECYCLE.BIN\$R0KXSFA.jpg"
+            r"J:\photos\$RECYCLE.BIN\$RAAAAA5.jpg"
         )
         assert has_skip_directory_ancestor(r"J:\photos\#recycle\a.jpg")
         assert not has_skip_directory_ancestor(r"J:\photos\2019\a.jpg")
@@ -875,7 +1138,7 @@ class TestWin32UnsafeName:
     """
 
     @pytest.mark.parametrize("name", [
-        "E.J.",
+        "A.B.",
         "trailing space ",
         "tabchar\t",
         "dot.",
@@ -887,7 +1150,7 @@ class TestWin32UnsafeName:
 
     @pytest.mark.parametrize("name", [
         "normal_folder",
-        "E.J",                    # the Win32-stripped form — no trailing dot
+        "A.B",                    # the Win32-stripped form — no trailing dot
         "photo.jpg",              # extension dot is mid-name, not trailing
         "name with internal spaces but ending letter",
         "trailing.tar.gz",
@@ -924,13 +1187,13 @@ class TestWalkerWin32UnsafeWarning:
 
         # Real directory exists so scan_sources passes the existence check;
         # we mock the tree walk to inject the synthetic trailing-dot path.
-        fake_unsafe = tmp_path / "E.J."
+        fake_unsafe = tmp_path / "A.B."
 
         # Bridge loguru → caplog so pytest captures the warning.
         handler_id = logger.add(caplog.handler, format="{message}", level="WARNING")
         try:
             with patch("scanner.walker._iter_tree",
-                       return_value=iter([fake_unsafe])):
+                       return_value=iter([(fake_unsafe, False)])):
                 with caplog.at_level(logging.WARNING):
                     scan_sources({"label": tmp_path})
         finally:
@@ -944,7 +1207,7 @@ class TestWalkerWin32UnsafeWarning:
             f"{[r.message for r in caplog.records]}"
         )
         # Warning must name the offending path so the user knows what to rename
-        assert "E.J." in warnings[0]
+        assert "A.B." in warnings[0]
 
     def test_warning_emitted_only_once_per_path(self, tmp_path, caplog):
         """If the walk yields the same unsafe path multiple times (a
@@ -961,7 +1224,7 @@ class TestWalkerWin32UnsafeWarning:
         handler_id = logger.add(caplog.handler, format="{message}", level="WARNING")
         try:
             with patch("scanner.walker._iter_tree",
-                       return_value=iter([fake_unsafe, fake_unsafe, fake_unsafe])):
+                       return_value=iter([(fake_unsafe, False)] * 3)):
                 with caplog.at_level(logging.WARNING):
                     scan_sources({"label": tmp_path})
         finally:

@@ -55,7 +55,8 @@ export function useListPlace({ scrollRef, allGroups, groups, goToGroup }: ListPl
       goToGroup(nearest(numbers(allGroups), stays, returnTo), "center");
       return;
     }
-    if (!isNew) return;
+    // A page is decided in a view of its own, and that one says where the list goes.
+    if (!isNew || groupDecision.groupNumber === null) return;
     const decided = groupDecision.groupNumber;
     if (!before.includes(decided) || stays.has(decided)) return;
     // The pressed button is gone, or it is the next group's button by now (rows

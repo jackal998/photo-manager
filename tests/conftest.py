@@ -71,6 +71,17 @@ def _memory_tracing_is_switched_off_again():
 
 
 @pytest.fixture(autouse=True)
+def _every_drive_has_a_recycle_bin(monkeypatch):
+    """Execute asks for the bin of each drive; the answer must not depend on this computer.
+
+    Tests about the bins say what each drive has (test_cleaning.py, test_execute_places.py).
+    """
+    from infrastructure import deleted_places
+
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: deleted_places.DriveBin(deleted_places.BIN))
+
+
+@pytest.fixture(autouse=True)
 def _reset_source_mtime_ttl_cache():
     """Drop the module-global source-mtime TTL cache between tests (#622 Phase 2).
 
@@ -256,7 +267,7 @@ def pw_empty_state_page():  # type: ignore[return]  # -> Page | None via skip
        (factory mode) on 127.0.0.1:<port>.
     3. Polls ``GET /api/health`` for up to 8 s; skips with a clear message
        if the server never comes up.
-    4. Launches Chromium headless via sync_playwright; navigates to ``/``.
+    4. Launches Chromium headless via sync_playwright; navigates to ``/?all``.
     5. Waits for ``[data-testid='main-status-bar']`` (the always-present
        footer element) to confirm the React shell has hydrated.
     6. Yields the ``Page`` for probe tests to inspect.
@@ -357,8 +368,8 @@ def pw_empty_state_page():  # type: ignore[return]  # -> Page | None via skip
         context = browser.new_context(base_url=base_url)
         page = context.new_page()
 
-        # Navigate and wait for the app shell to hydrate.
-        page.goto("/")
+        # Navigate and wait for the app shell to hydrate. "/" opens the simple cleanup.
+        page.goto("/?all")
         try:
             page.wait_for_selector("[data-testid='main-status-bar']", timeout=15_000)
             # Also wait for main-empty-state, which renders in the same

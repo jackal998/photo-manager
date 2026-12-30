@@ -171,6 +171,10 @@ def _row_and_hash(path: Path, thumb_side: int, source_side: int, mtime_ns: int |
     return row, hashed
 
 
+def _keeps_what_it_gets(_path, _mtime_ns, picture) -> bool:
+    return picture() is not None
+
+
 class TestWhatIsHandedOver:
     @pytest.mark.parametrize("thumb_side, source_side, expected", [
         (160, 8064, 0),   # a RAW with a small embedded preview: the review decodes it in full
@@ -181,13 +185,13 @@ class TestWhatIsHandedOver:
         self, tmp_path, thumb_side, source_side, expected
     ):
         row, hashed = _row_and_hash(tmp_path / "x.dng", thumb_side, source_side)
-        assert hand_over_thumbnails([row], [hashed], lambda *_: True) == (expected, 0)
+        assert hand_over_thumbnails([row], [hashed], _keeps_what_it_gets) == (expected, 0)
 
     def test_a_raw_the_scan_developed_itself_is_left_to_the_review(self, tmp_path):
         row, hashed = _row_and_hash(tmp_path / "x.dng", 512, 4000)
         with Image.open(io.BytesIO(hashed.thumb.bytes())) as image:
             hashed.thumb = ThumbBytes(thumbnail_from_image(image, comment=SCAN_ONLY))
-        assert hand_over_thumbnails([row], [hashed], lambda *_: True) == (0, 0)
+        assert hand_over_thumbnails([row], [hashed], _keeps_what_it_gets) == (0, 0)
 
     def test_folders_that_differ_only_in_case_stay_apart(self, tmp_path, monkeypatch):
         """A NAS can hold ``Trip`` and ``trip``; one shared cache name would

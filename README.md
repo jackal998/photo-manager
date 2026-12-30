@@ -188,6 +188,24 @@ is metric gaming, not engineering — see the testing rules in
 Launch with `run.bat`; the window that opens is the app. Everything below
 happens inside it.
 
+### The short way — clear the copies
+
+The app opens on this page. It needs no settings.
+
+1. Tick where to look (Pictures is ticked) and press **Start looking**.
+2. The page says how much space you can free and how many files can go. Only
+   proven copies are counted, and one of each stays. Photos that merely look
+   alike all stay. Nothing is deleted yet.
+3. *(Optional)* **See what would go** shows what goes beside what stays. Press
+   **Keep this one too** for any you want to keep.
+4. Press **Clear N files…** and confirm. The question says for each drive where
+   the files go: a network drive or a USB stick may have no Recycle Bin.
+5. Empty the Recycle Bin when you are happy with the result. Only then is the
+   space free.
+
+**All tools**, at the top right, opens the full window that the steps below
+describe. **‹ Simple cleanup** in its menu bar leads back.
+
 ### Step 1 — Scan sources
 
 The toolbar's **Scan** button — or **File › Scan Sources…** — opens the scan
@@ -354,7 +372,10 @@ listing every row that carries a decision, with a preview pane beside it.
   - **Keep** → left in review; no manifest state written (the `outcome` column records `deleted` / `ignored` only)
   - Files that no longer exist on disk, and files the OS refused to delete, are
     listed back in the dialog under **Files Not Found** and **Files Failed to
-    Delete** — the latter with a decoded reason per path.
+    Delete** — the latter with a decoded reason per path. Files that stay on
+    purpose, for example because you locked them while it ran, because the
+    Recycle Bin has no room for them or because their drive did not answer, are
+    listed under **Files Kept**.
 
 All decision changes are batch-persisted to SQLite in a single transaction
 immediately before execution.
@@ -482,7 +503,7 @@ evolved into a two-tier architecture:
 |-----------|---------------:|--------|
 | Resolution | 0.25 | Within-group normalised pixel count |
 | EXIF completeness | 0.20 | Census tag count vs format baseline (image=16, video=9) |
-| Date provenance | 0.15 | DateTimeOriginal vs `shot_date == mtime` (suspicious) |
+| Date provenance | 0.15 | Dated; less when the date equals the file time (a later save may have written it) and no other copy confirms it |
 | Filename | 0.12 | Penalise `copy`, `(N)`, `edited`, `thumb`, `screenshot` |
 | GPS | 0.08 | Binary — `GPSLatitude` present |
 | Path | 0.08 | Penalise `Downloads/`, `WhatsApp/`, `temp/` segments |
@@ -515,7 +536,7 @@ SQL update — ~1–3 seconds for 100k rows, zero file I/O.
 - **Live Photo pairs** — a still and its video are paired by the Apple ContentIdentifier they share, whatever they are named
 - **RAW + lossy** — DNG/ARW/CR3 always kept alongside their JPEG/HEIC partner
 - **Magic-byte verification** — catches JPEG files saved with a `.HEIC` extension
-- **Google Takeout numbering** — `IMG_9556(1).HEIC` handled correctly
+- **Google Takeout numbering** — `IMG_0107(1).HEIC` handled correctly
 - **Edited variants** — `-已編輯`, `-edited`, etc. excluded from pair matching
 - **Batch EXIF** — exiftool `-stay_open` chunked at 500 files/call for speed
 - **Cached metadata** — `file_size_bytes`, `shot_date`, `creation_date`, `mtime` written
@@ -527,7 +548,17 @@ SQL update — ~1–3 seconds for 100k rows, zero file I/O.
   keeps its whole-second format on purpose, so these are what separate frames
   of a burst shot inside the same second. Both are `NULL` on manifests written
   before #820 and on files whose camera wrote neither tag — a re-scan fills
-  them. No scoring weight reads them yet
+  them. No scoring weight reads them; the review reads `subsec_time_original` to see
+  that two photos of one second are two shots (`R-REVIEW-10`)
+- **Two shots told by what moved** — the last step of a scan compares the similar photos
+  that no date tells apart. When something moved between them, both stay and the review
+  does not ask (`R-REVIEW-14`). The list holds these pairs in its `two_shots` table; all
+  answers are kept in `two_shots.sqlite` in the app-data folder for the next scan
+- **Unchanged files are not read again** — what a scan reads of each file is kept in
+  `read_files.sqlite` in the app-data folder, about 0.9 GB for 40,000 photos, and the next
+  scan reads only new and changed files (`R-SCAN-26`). It never leaves the computer and can
+  be deleted at any time. The list names the files in its `unread_files` table that have to be
+  read before one is deleted (`R-DELETE-3`)
 - **Persisted match confidence** — `match_confidence` (`"high"` / `"low"` /
   NULL) is written to the manifest so the review-time "Apply best-copy" action
   applies the same rule as the scan-time aggressive auto-select: a pHash-only
@@ -549,10 +580,15 @@ SQL update — ~1–3 seconds for 100k rows, zero file I/O.
   the device-written identity that pairs a Live Photo still with its video. HEIC and video identities are read
   through exiftool, so a scan without exiftool makes no Live Photo pairs. Pre-GROUPING-10
   rows are `NULL`
-- **Burst grouping** — by default a run of shots from one camera, each at most 2 s after the
-  one before, is one group (`scan.burst_grouping`: `camera_run` or `content`).
+- **Burst grouping** — a run of shots from one camera, each at most 2 s after the one before,
+  is one group as far as it shows one scene. `scan.burst_grouping` only chooses how a new list opens: with the bursts
+  (`camera_run`, the default) or with look-alikes only (`content`).
   `content_group_id` records which rows of such a group are copies of one picture; `NULL`
-  in every other group and in manifests scanned before the column
+  in every other group and in manifests scanned before the column. `look_alike_group_id`
+  is set where the stricter way of grouping needs another group than that, so that a Live
+  Photo and its clip stay together; an older manifest gets it when it is opened.
+  `look_alike_similarity` is the similarity number of that way, set where its group has
+  another Ref than the whole group; an older manifest has none and shows a dash there
 - **Decided groups** — `group_handled` is 1 on every row of a group the user has decided as a
   whole, 0 in a new scan and in older manifests
 - **Keep-worthiness scoring** — composite score in `[0.0, 1.0]` per file (#187);
@@ -632,11 +668,12 @@ photo-manager/
 │
 ├── infrastructure/          # I/O: manifest repo, delete service, image cache
 │   ├── manifest_repository.py   # load(); write_txn/ManifestTxn; batch_update_lock_state
-│   ├── delete_service.py         # send2trash recycle-bin delete; per-path success/failure results
+│   ├── delete_service.py         # recycle-bin delete; per-path success/failure results
+│   ├── to_bin.py                 # one file to the Windows Recycle Bin, or not at all
 │   ├── image_service.py          # Thumbnail loading; disk + memory LRU cache
 │   ├── transcode_service.py      # HEVC → H.264 via the bundled ffmpeg
 │   ├── device_key.py             # Per-device read budgeting for the scan pipeline
-│   ├── i18n.py                   # YAML translator catalog + t() lookup helper
+│   ├── i18n.py                   # YAML translator catalog + lookup
 │   ├── logging.py                # loguru configuration and file rotation
 │   ├── settings.py               # settings.json loader
 │   └── utils.py                  # Shared utilities
@@ -694,7 +731,7 @@ photo-manager/
   "sources": {
     "list": [
       { "path": "D:\\Archive",           "recursive": true  },
-      { "path": "\\\\NAS\\MobileBackup", "recursive": true  },
+      { "path": "\\\\NAS\\PhoneBackup", "recursive": true  },
       { "path": "D:\\Inbox",             "recursive": false }
     ],
     "output": "migration_manifest.sqlite"
@@ -740,9 +777,9 @@ Switch with the toolbar's **EN** / **中** toggle or via
 `GET /api/i18n/{locale}`.
 
 To add another language, copy `translations/en.yml` to
-`translations/<code>.yml`, translate the values, and restart once —
-the new locale then appears automatically in the picker for the rest
-of the session and on every later launch. Full translator workflow in
+`translations/<code>.yml`, translate the values, and add the language to
+the controls in `MenuBar.tsx` and `Toolbar.tsx`, which name their languages
+in the code. Full translator workflow in
 [`docs/i18n.md`](docs/i18n.md).
 
 ---

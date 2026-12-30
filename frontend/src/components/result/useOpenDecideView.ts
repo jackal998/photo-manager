@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, type RefObject } from "react";
 
-import type { groupLook } from "@/lib/needsLook";
+import type { Look } from "@/lib/needsLook";
 import { useDecideView } from "@/store/decideView";
 
 const LAYERS = '[role="dialog"], [role="alertdialog"], [role="menu"]';
@@ -15,13 +15,14 @@ export function useOpenDecideView(
   list: RefObject<HTMLElement | null>,
   /** The group of the row with the frame; null when no row has it. */
   groupAtCursor: number | null,
-  lookByGroup: ReadonlyMap<number, ReturnType<typeof groupLook>>
+  lookByGroup: ReadonlyMap<number, Look>
 ): (groupNumber: number) => void {
   const open = useCallback(
     (groupNumber: number) => {
-      // A group that needs no look has nothing to decide.
-      if ((lookByGroup.get(groupNumber) ?? "none") === "none") return;
-      useDecideView.getState().open(groupNumber);
+      // A group the app is sure about has nothing to decide.
+      const look = lookByGroup.get(groupNumber) ?? "none";
+      if (look === "none") return;
+      useDecideView.getState().open(groupNumber, look === "similar" ? "similar" : "left");
     },
     [lookByGroup]
   );

@@ -14,7 +14,7 @@ from collections.abc import Iterator
 from typing import BinaryIO
 
 from PIL import Image
-from pillow_heif import register_heif_opener
+from pillow_heif import options, register_heif_opener
 from pillow_heif.as_plugin import HeifImageFile
 
 # The list of items holds at most 65,535 in a photo, some 25 bytes each.
@@ -34,6 +34,18 @@ def register() -> None:
     register_heif_opener()
     _, accept = Image.OPEN[HeifImageFile.format]
     Image.register_open(HeifImageFile.format, _CheckedHeifImageFile, accept)
+
+
+def decoding_threads(data: bytes) -> int:
+    """How many threads the decoder keeps busy with this photo: a camera stores it in tiles,
+    which are decoded side by side, and other programs in one piece."""
+    file = io.BytesIO(data)
+    for kind, start, end in _boxes(file, 0, len(data)):
+        if kind == b"meta":
+            items = [(first, last) for inner, first, last in _boxes(file, start + 4, end) if inner == b"iinf"]
+            if any(data.find(b"grid", first, last) >= 0 for first, last in items):
+                return options.DECODE_THREADS
+    return 1
 
 
 def has_damaged_text(file: BinaryIO) -> bool:

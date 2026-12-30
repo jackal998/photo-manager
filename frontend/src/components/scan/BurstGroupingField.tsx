@@ -1,6 +1,8 @@
-// GROUPING 20 — the burst grouping setting of the scan dialog, and its state.
+// How new lists are grouped: a setting of the scan dialog, and its state. A scan stores
+// both ways; the setting only says in which one the new list opens. Its key and values
+// are older than that (core/services/burst_grouping.py).
 // Kept out of ScanDialog.tsx, which is already over the file-size cap.
-// Ruling: design/archive/requests/REPLY - burst grouping setting 2026-12-23.md.
+// Ruling: design/archive/requests/REPLY 1 - grouping levels and similar photos 2026-12-26.md.
 
 import { useCallback, useRef, useState } from "react";
 import { patchSettings } from "@/api/client";
@@ -94,19 +96,19 @@ const OPTIONS: readonly {
     value: "camera_run",
     testid: SCAN_BURST_GROUPING_CAMERA_RUN,
     label: "web.scan.burst_grouping_camera_run",
-    labelDefault: "Whole burst in one group",
+    labelDefault: "Look-alikes and bursts",
     help: "web.scan.burst_grouping_camera_run_help",
     helpDefault:
-      "Also groups photos from the same camera model, each at most 2 seconds after the one before, even when they look different.",
+      "Also photos that look different but were taken together: in a burst, or after the camera moved a little.",
   },
   {
     value: "content",
     testid: SCAN_BURST_GROUPING_CONTENT,
     label: "web.scan.burst_grouping_content",
-    labelDefault: "Only photos that look alike",
+    labelDefault: "Look-alikes",
     help: "web.scan.burst_grouping_content_help",
     helpDefault:
-      "A burst can end up in several groups, and some of its photos in no group.",
+      "Photos that look the same or nearly the same: copies, but also photos taken at different moments.",
   },
 ];
 
@@ -126,7 +128,7 @@ export function BurstGroupingField({ state, disabled }: BurstGroupingFieldProps)
       {/* Floated, so the legend sits under the divider like the Rules heading
           and not on it, which is where a browser draws a legend. */}
       <legend className="float-left w-full text-sm font-medium text-ink">
-        {t("web.scan.burst_grouping_label", "Burst: how photos are grouped")}
+        {t("web.scan.burst_grouping_label", "How new lists are grouped")}
       </legend>
       {OPTIONS.map((option) => (
         <div key={option.value} className="flex flex-col gap-1">
@@ -151,7 +153,7 @@ export function BurstGroupingField({ state, disabled }: BurstGroupingFieldProps)
       <p className="text-xs text-ink-muted">
         {t(
           "web.scan.burst_grouping_applies",
-          "Takes effect at the next scan. Results already on screen do not change."
+          "You can change it in the list at any time, without a new scan. The list on screen does not change."
         )}
       </p>
       {state.saveFailed && (

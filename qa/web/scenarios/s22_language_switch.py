@@ -30,6 +30,8 @@ Web-observable assertions:
      prints probe_status lines carrying the observed strings. Assertions
      (not just probes) because the failure mode is silent: an English
      string in a zh_TW session looks like working software.
+  6. First start: with no ui.locale a zh-TW browser gets 繁體中文, a French one English,
+     and so does the summary in the log of a scan from that page (#945).
 
 Copy-audit ids covered by step 5: SC1 (Scan dialog was hardcoded English)
 and M1 (the menu entry read "Set Action by Regex", disagreeing with the
@@ -54,10 +56,15 @@ Qt divergences:
 from __future__ import annotations
 
 import json
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
+from playwright.sync_api import expect
+
+from qa.web._invariants import add_scan_source, open_scan_dialog, set_output_path, start_scan
 from qa.web._pw import PWContext
 from qa.web.testid_constants import (
     MAIN_EXECUTE_BUTTON,
@@ -69,6 +76,8 @@ from qa.web.testid_constants import (
     SCAN_DIALOG,
     SCAN_START_BUTTON,
 )
+
+_PHOTOS = Path(__file__).resolve().parents[3] / "qa" / "sandbox" / "near-duplicates"
 
 _SCAN_EN = "Scan"
 _EXECUTE_EN = "Execute"
@@ -98,7 +107,7 @@ _COPY_ZH = {
 _ENGLISH_LEAKS_ZH = ("Start Scan", "Advanced settings", "Scan Sources")
 
 
-def _patch_locale(base_url: str, locale: str) -> None:
+def _patch_locale(base_url: str, locale: str | None) -> None:
     """PATCH /api/settings to set ui.locale=locale (used for restore step)."""
     url = f"{base_url.rstrip('/')}/api/settings"
     body = json.dumps({"updates": {"ui.locale": locale}}).encode()
@@ -115,6 +124,24 @@ def _patch_locale(base_url: str, locale: str) -> None:
         raise RuntimeError(
             f"PATCH /api/settings failed ({exc.code}): {exc.read().decode()}"
         ) from exc
+
+
+def _scan_log(page) -> str:
+    """Scan from this page, and give what the server sent for its log. The log itself is
+    gone from the screen as soon as the scan is done."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        open_scan_dialog(page)
+        add_scan_source(page, str(_PHOTOS))
+        set_output_path(page, str(Path(folder) / "list.sqlite"))
+        with page.expect_response(
+            lambda r: r.url.endswith("/api/scan") and r.request.method == "POST"
+        ) as started:
+            start_scan(page)
+        task = started.value.json()["task_id"]
+        # The answer ends when the scan does.
+        events = page.request.get(f"/api/scan/{task}/events", timeout=60_000).text()
+    data = (line[len("data: "):] for line in events.splitlines() if line.startswith("data: {"))
+    return "\n".join(event["msg"] for event in map(json.loads, data) if "msg" in event)
 
 
 def _read_copy_sample(page, locale_label: str) -> dict[str, str]:
@@ -285,6 +312,21 @@ def run(*, base_url: str) -> None:
                 f"After reload: expected main-execute-button={_EXECUTE_ZH!r} (persistence), "
                 f"got {execute_text_reload!r}"
             )
+
+            # ------------------------------------------------------------------
+            # Step 6: the first start, while nobody has chosen a language
+            # ------------------------------------------------------------------
+            _patch_locale(base_url, None)
+            for language, scan, label in (
+                ("zh-TW", _SCAN_ZH, "完全重複"),
+                ("fr-FR", _SCAN_EN, "exact duplicates"),
+            ):
+                first = page.context.browser.new_context(base_url=base_url, locale=language).new_page()
+                first.goto("/?all")
+                expect(first.get_by_test_id(MAIN_SCAN_BUTTON)).to_have_text(scan)
+                log = _scan_log(first)
+                assert label in log, f"{language}: no {label!r} in the log of the scan:\n{log}"
+                first.context.close()
 
     finally:
         # ------------------------------------------------------------------

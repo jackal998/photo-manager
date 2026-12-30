@@ -54,6 +54,7 @@ vi.mock("../api/client", async (importOriginal) => {
 });
 
 import * as client from "../api/client";
+import { answeredExecute } from "./presses";
 import { useAppStore } from "./useAppStore";
 import { loadDensity } from "../lib/density";
 import type { Group } from "../api/types";
@@ -649,8 +650,8 @@ describe("executeDecisions – success replaces manifest groups and clears runni
   });
 });
 
-describe("executeDecisions – the default request recycles, it never unlinks", () => {
-  it("executeDecisions sends recycle: true by default", async () => {
+describe("executeDecisions – which drives may lose files for good", () => {
+  it("names no drive unless the user agreed to it", async () => {
     const group = makeGroup(1, ["/photos/e.jpg", "/photos/f.jpg"]);
     group.items[0].user_decision = "delete";
     group.items[1].user_decision = "ignore";
@@ -670,7 +671,7 @@ describe("executeDecisions – the default request recycles, it never unlinks", 
 
     await useAppStore.getState().executeDecisions();
 
-    expect(fetchBody(fetchSpy, 0)).toMatchObject({ recycle: true });
+    expect(fetchBody(fetchSpy, 0)).toMatchObject({ for_good: [] });
   });
 });
 
@@ -690,11 +691,15 @@ describe("executeDecisions – 409 locked_paths captures originalPaths and op=ex
     );
     lockedElsewhere("/photos/c.jpg");
 
-    await useAppStore.getState().executeDecisions();
+    await useAppStore.getState().executeDecisions({ forGood: ["D:"] });
 
-    const { execute } = useAppStore.getState();
+    const { execute, manifest } = useAppStore.getState();
     expect(execute.lockConflict).not.toBeNull();
     expect(execute.lockConflict!.op).toBe("execute");
+    // The answer to this question must not forget the one before.
+    for (const isUnlocking of [true, false]) {
+      expect(answeredExecute(execute.lockConflict!, isUnlocking, manifest.groups)).toMatchObject({ forGood: ["D:"] });
+    }
     expect(execute.lockConflict!.paths).toEqual(["/photos/c.jpg"]);
     // originalPaths must include ALL decided files so "Unlock Only" can filter.
     expect(execute.lockConflict!.originalPaths).toContain("/photos/c.jpg");
@@ -2083,6 +2088,26 @@ describe("useAppStore action slice (bulk-decide)", () => {
     expect(useAppStore.getState().action.previewMatched).toBe(0);
   });
 
+  it("applyBulkDecide names the way of grouping it was made for, and reads the list again when that is gone", async () => {
+    // "All but the best of each group" does something else in another way.
+    useAppStore.setState((s) => ({
+      manifest: { ...s.manifest, path: "/m/test.db", grouping: "wide", groups: [makeGroup(1, ["/a", "/b"])] },
+      action: { ...s.action, field: "Score", pattern: "__top_n__:1:asc", action: "delete" },
+    }));
+    vi.mocked(client.bulkDecide)
+      .mockReset()
+      .mockRejectedValueOnce(new client.ApiConflictError("list_changed"));
+    const now = makeGroup(1, ["/a", "/c"]);
+    vi.mocked(client.getManifest).mockResolvedValueOnce({
+      manifest_path: "/m/test.db",
+      groups: [now],
+      grouping: "strict",
+    } as never);
+    await useAppStore.getState().applyBulkDecide();
+    expect(client.bulkDecide).toHaveBeenCalledWith(expect.objectContaining({ grouping: "wide" }));
+    expect(useAppStore.getState().manifest).toMatchObject({ grouping: "strict", groups: [now] });
+  });
+
   it("previewBulkDecide drops a stale out-of-order response (latest wins)", async () => {
     // Preview A is issued first but resolves LAST; preview B is issued second
     // and resolves first. Only B (the latest request) may commit — A's late
@@ -2407,7 +2432,7 @@ describe("setLocks – one PATCH for the whole list, reverts all on failure", ()
 // ---------------------------------------------------------------------------
 
 describe("selection is cleared whenever manifest.groups is replaced", () => {
-  it("removeFromList success clears the selection", async () => {
+  it("removeFromList success leaves only the other files chosen", async () => {
     seedManifest([makeGroup(1, ["/p/h.jpg", "/p/i.jpg"])]);
     useAppStore.getState().setSelection(["/p/h.jpg", "/p/i.jpg"]);
 
@@ -2417,8 +2442,8 @@ describe("selection is cleared whenever manifest.groups is replaced", () => {
 
     await useAppStore.getState().removeFromList(["/p/h.jpg"]);
 
-    expect(useAppStore.getState().selection.selectedPaths).toEqual([]);
-    expect(useAppStore.getState().selection.anchorPath).toBeNull();
+    expect(useAppStore.getState().selection.selectedPaths).toEqual(["/p/i.jpg"]);
+    expect(useAppStore.getState().selection.anchorPath).toBe("/p/i.jpg");
   });
 
   it("loadManifest clears any selection from the previous manifest", async () => {

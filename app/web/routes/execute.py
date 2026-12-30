@@ -1,4 +1,4 @@
-"""File-mutating routes: POST /api/execute, /api/remove, /api/restore, /api/prune, /api/save, /api/reveal.
+"""File-mutating routes: POST /api/execute, /api/execute/question, /api/remove, /api/restore, /api/prune, /api/save, /api/reveal.
 
 Security model
 --------------
@@ -28,6 +28,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 
 from app.web.models import (
+    ExecuteQuestionRequest,
     ExecuteRequest,
     ExecuteResult,
     PruneCandidatesRequest,
@@ -44,6 +45,7 @@ from app.web.models import (
     SaveResult,
 )
 from app.web.routes._path_guard import validate_manifest, validate_under_roots
+from core.app_service.path_safety import below_by_name
 
 router = APIRouter()
 
@@ -76,7 +78,11 @@ def _validate_execute_inputs(
 ) -> None:
     """Validate manifest + scope paths and confirm the manifest exists.
 
-    Every check here is a blocking ``resolve()``/``is_file()`` stat (a network
+    A scope path only chooses among the files of the list, and the service checks each of them
+    before it touches it. So one that is below a root by its name needs no look at the disk here:
+    on a NAS that is switched off each of these can take half a minute.
+
+    Every other check here is a blocking ``resolve()``/``is_file()`` stat (a network
     round-trip on NAS paths, and unbounded over ``scope_paths``), so
     ``post_execute`` runs this in the executor rather than on the event loop.
     Raises the same 400/403/404 ``HTTPException``s the inline checks did; they
@@ -84,13 +90,36 @@ def _validate_execute_inputs(
     """
     validate_manifest(manifest_path, allowed_roots, opened_lists)
     if scope_paths is not None:
-        for sp in scope_paths:
+        by_name = set(below_by_name(scope_paths, [str(root) for root in allowed_roots]))
+        for sp in (path for path in scope_paths if path not in by_name):
             validate_under_roots(sp, allowed_roots)
     if not Path(manifest_path).is_file():
         raise HTTPException(
             status_code=404,
             detail=f"Manifest not found: {manifest_path!r}",
         )
+
+
+@router.post("/api/execute/question")
+def post_execute_question(body: ExecuteQuestionRequest, request: Request) -> dict:
+    """What becomes of the files on each drive when they are executed now. Changes nothing.
+
+    Returns:
+        200 {"drives": {"D:": {kind, files, bytes, waiting_files, waiting_bytes,
+            large_files, large_bytes, is_known}}}:
+            ``kind`` as in infrastructure/deleted_places.py, ``waiting_*`` the files that do
+            not fit in its Recycle Bin now, ``large_*`` those larger than the whole bin,
+            ``is_known`` false when nobody can say how full it is
+        400 / 403 / 404 as POST /api/execute
+        422 on unexpected error
+    """
+    from core.app_service.execute_service import look_before_execute
+    roots = _allowed_roots(request)
+    _validate_execute_inputs(body.manifest_path, body.scope_paths, roots, _opened_lists(request))
+    try:
+        return look_before_execute(body.manifest_path, body.scope_paths, [str(root) for root in roots])
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Execute failed: {exc}") from exc
 
 
 @router.post("/api/execute")
@@ -138,10 +167,10 @@ async def post_execute(body: ExecuteRequest, request: Request) -> ExecuteResult:
                 _run_execute,
                 body.manifest_path,
                 body.scope_paths,
-                body.recycle,
                 body.confirmed_locked,
                 [str(r) for r in roots],
                 body.shown_state,
+                body.for_good,
             )
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -164,20 +193,20 @@ async def post_execute(body: ExecuteRequest, request: Request) -> ExecuteResult:
 def _run_execute(
     manifest_path: str,
     scope_paths: list[str] | None,
-    recycle: bool,
     confirmed_locked: list[str],
     allowed_roots: list[str],
     shown_state: int | None,
+    for_good: list[str],
 ) -> dict:
     """Blocking worker — runs in the default thread pool."""
     from core.app_service.execute_service import execute_decisions
     return execute_decisions(
         manifest_path=manifest_path,
         scope_paths=scope_paths,
-        recycle=recycle,
         confirmed_locked=confirmed_locked,
         allowed_roots=allowed_roots,
         shown_state=shown_state,
+        for_good=for_good,
     )
 
 

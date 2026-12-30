@@ -13,7 +13,7 @@ from __future__ import annotations
 import queue
 import time
 from collections import deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -22,7 +22,9 @@ from loguru import logger
 from core.app_service.cancel_token import _CancelToken, _SharedCancelFlag
 from core.app_service.dtos import ScanConfig
 from core.app_service.events import ScanProgressBus
+from core.app_service.known_files import Memory as KnownFiles, Saver, recall
 from core.app_service.thumbnail_handover import KeepThumbnail, hand_over_thumbnails
+from core.app_service.two_shots_pass import Memory, find_two_shots, open_questions
 from core.app_service.video_pass import LookCache, SameVideos, find_same_videos, videos_to_compare
 from scanner.grey_store import GreyBytes, GreySigStore, StoredGreySig
 from scanner.thumb_store import ThumbBytes, ThumbStore
@@ -37,6 +39,10 @@ KeepFacts = Callable[["list[HashResult]", "dict[Path, MediaExtract]", SameVideos
 # Stage name constants (mirrored from scan_worker.py — kept in sync manually;
 # the T6 probe asserts no Qt call sites in this file).
 # ---------------------------------------------------------------------------
+_UNPROVEN = (
+    "{:,} file(s) look the same as a kept file but are not proven to be; they stay for you to decide."
+)
+
 STAGE_WALK = "WALK"
 STAGE_HASH = "HASH"
 STAGE_EXIFTOOL = "EXIFTOOL"
@@ -44,6 +50,7 @@ STAGE_VIDEO = "VIDEO"
 STAGE_CLASSIFY = "CLASSIFY"
 STAGE_SCORE = "SCORE"
 STAGE_SIMILARITY = "SIMILARITY"
+STAGE_TWO_SHOTS = "TWO_SHOTS"
 STAGE_WRITE = "WRITE"
 
 # Throughput / throttle constants — same values as scan_worker.py.
@@ -547,6 +554,8 @@ def run_pipeline(
     bus: ScanProgressBus,
     keep_thumbnail: KeepThumbnail | None = None,
     keep_facts: KeepFacts | None = None,
+    shot_answers: Memory | None = None,
+    known_files: KnownFiles | None = None,
     look_cache: LookCache | None = None,
 ) -> None:
     """Run the full scan pipeline — Qt-free.
@@ -566,6 +575,9 @@ def run_pipeline(
     ``keep_facts`` receives what the scan learned about every file, before anything
     is decided. Only ``scripts/scan_replay.py`` passes it.
 
+    ``known_files`` is what earlier scans read of each file. It is used, unless the config
+    asks to read every file, and it gets what this scan reads, also when it is cancelled.
+
     ``look_cache`` keeps what the videos look like for the next scan; without it, every
     scan reads them again.
 
@@ -574,10 +586,17 @@ def run_pipeline(
     """
     grey_store = _new_grey_store()
     thumb_store = _new_thumb_store()
+    extracts: dict[Path, MediaExtract] = {}
+    saver = Saver(known_files, extracts) if known_files is not None else None
     try:
-        _run_pipeline(
-            config, cancel_token, bus, grey_store, thumb_store, keep_thumbnail, keep_facts, look_cache
-        )
+        try:
+            _run_pipeline(
+                config, cancel_token, bus, grey_store, thumb_store, keep_thumbnail, keep_facts, shot_answers,
+                extracts, saver, look_cache,
+            )
+        finally:
+            if saver is not None:
+                saver.save()
     finally:
         grey_store.close_and_delete()
         thumb_store.close_and_delete()
@@ -591,6 +610,9 @@ def _run_pipeline(
     thumb_store: ThumbStore,
     keep_thumbnail: KeepThumbnail | None = None,
     keep_facts: KeepFacts | None = None,
+    shot_answers: Memory | None = None,
+    extracts: dict[Path, MediaExtract] | None = None,
+    saver: Saver | None = None,
     look_cache: LookCache | None = None,
 ) -> None:
     """The pipeline body; ``run_pipeline`` owns the lifetime of ``grey_store``
@@ -718,6 +740,20 @@ def _run_pipeline(
         bus.completed_empty()
         return
 
+    # --- 1.5: what an earlier scan read of the files that have not changed since ---
+    found_records, known, unread = records, {}, []
+    if saver is not None and not config.read_every_file:
+        bus.log("Looking which files have changed since they were last read…")
+        recalled = recall(records, saver.memory, grey_store, thumb_store, cancel_token)
+        known, unread = recalled.results, recalled.not_sure
+        extracts.update(recalled.extracts)
+        records = [record for at, record in enumerate(found_records) if at not in known]
+        if known:
+            bus.log(
+                f"{len(known):,} files have not changed since they were last read;"
+                f" {len(records):,} are new or changed and are read now."
+            )
+
     # --- 2 + 3. Hash + EXIF (pipelined / overlapping) ---
     import queue as _queue
 
@@ -752,7 +788,6 @@ def _run_pipeline(
     # unboundedly in RAM while a slow exiftool consumer falls behind.
     _EXIF_QUEUE_MAXSIZE = 2 * chunk_size * config.exif_workers
     exif_queue: _queue.Queue = _queue.Queue(maxsize=_EXIF_QUEUE_MAXSIZE)
-    extracts: dict = {}
     exif_tracker = _StageTracker(STAGE_EXIFTOOL)
     exif_done = [0]
     exif_total = [0]  # grows as hash threads enqueue eligible records
@@ -1016,6 +1051,8 @@ def _run_pipeline(
 
     # #486-PR3 — resolve "auto" to thread|process.
     resolved_pool = config.hash_pool
+    if resolved_pool == "auto" and not records:
+        resolved_pool = "thread"
     if resolved_pool == "auto":
         resolved_pool = _calibrate_hash_pool(
             bus, config, records, ThreadPoolExecutor, ProcessPoolExecutor, cancel_token
@@ -1093,6 +1130,8 @@ def _run_pipeline(
                 result = _route_outcome(records[idx], outcome)
                 if result is not None:
                     hash_results[idx] = result
+                    if saver is not None:
+                        saver.add(result)
                 done += 1
                 if done % 100 == 0 or done == len(records):
                     bus.log(f"  Hashed {done:,}/{len(records):,}")
@@ -1331,6 +1370,8 @@ def _run_pipeline(
                 result = _route_outcome(records[idx], outcome)
                 if result is not None:
                     hash_results[idx] = result
+                    if saver is not None:
+                        saver.add(result)
                 done += 1
                 if done % 100 == 0 or done == len(records):
                     bus.log(f"  Hashed {done:,}/{len(records):,}")
@@ -1366,6 +1407,11 @@ def _run_pipeline(
         bus.failed("Scan cancelled.")
         return
 
+    if saver is not None:
+        saver.save()  # grouping throws the small pictures away
+    if known:
+        read = iter(hash_results)
+        hash_results = [known[at] if at in known else next(read) for at in range(len(found_records))]
     found = [r for r in hash_results if r is not None]
     hash_results = without_repeats(found)
     if len(found) > len(hash_results):
@@ -1426,7 +1472,9 @@ def _run_pipeline(
         keep_facts(hash_results, extracts, same_videos)
     decide_and_write(
         config, cancel_token, bus, hash_results, extracts, grey_store, thumb_store,
-        keep_thumbnail, skipped=len(skipped), same_videos=same_videos.pairs if same_videos else (),
+        keep_thumbnail, shot_answers=shot_answers, skipped=len(skipped),
+        known_files=saver.memory if saver is not None else None, unread=unread,
+        same_videos=same_videos.pairs if same_videos else (),
     )
 
 
@@ -1476,24 +1524,27 @@ def decide_and_write(
     thumb_store: ThumbStore,
     keep_thumbnail: KeepThumbnail | None = None,
     *,
+    shot_answers: Memory | None = None,
     skipped: int = 0,
     read_photos: bool = True,
+    known_files: KnownFiles | None = None,
+    unread: Collection[str] = (),
     same_videos: Iterable[tuple[str, str]] = (),
 ) -> None:
     """Group the files, mark them and write the list.
 
     The second half of a scan. It works on what the first half learned, so
     ``scripts/scan_replay.py`` runs the same code on stored facts. With
-    ``read_photos`` off, no photo is opened again and the small copies keep their
-    first reason; nothing else depends on that step."""
-    import io
-    from contextlib import redirect_stdout
-
+    ``read_photos`` off, no photo is opened again: the small copies keep their first
+    reason, and no two photos are found to be two shots. Nothing else depends on these
+    steps."""
     from core.app_service.similarity_pass import apply_similarity_to_rows
+    from core.app_service.same_pixels_pass import name_same_pixels
     from core.app_service.small_copy_pass import name_reduced_copies
     from scanner.dedup import classify
-    from scanner.manifest import print_summary, write_manifest
+    from scanner.manifest import write_manifest
     from scanner.scoring import apply_scoring_to_rows
+    from scanner.similarity import SIMILARITY_RECIPE
 
     grey_put_failures = grey_store.failures
 
@@ -1502,10 +1553,13 @@ def decide_and_write(
         logger.warning("Scan cancelled by user before classify pass")
         bus.failed("Scan cancelled.")
         return
+    from core.services.auto_select import prefer_what_people_wrote
     from core.services.auto_select_rules import describe_rules
+    from core.services.burst_grouping import start_way
 
     bus.log(describe_rules(config.auto_select_rules))
-    bus.log(f"Burst grouping: {config.burst_grouping}.")
+    grouping = start_way(config.burst_grouping)
+    bus.log(f"The new list opens grouped by {grouping.replace('_', ' ')}.")
     bus.log("Classifying…")
     classify_tracker = _StageTracker(STAGE_CLASSIFY)
     _emit_stage(bus, classify_tracker, 0, 0, force=True)
@@ -1518,7 +1572,6 @@ def decide_and_write(
         # PR-4a — B5 (burst) and B7 (screenshot) act at classify, in every mode.
         burst_stacks=config.auto_select_rules.b5,
         screenshot_demotion=config.auto_select_rules.b7,
-        group_bursts=config.burst_grouping == "camera_run",
         cancelled=cancel_token,
         progress=lambda done, total: _emit_stage(bus, classify_tracker, done, total),
         same_videos=same_videos,
@@ -1538,6 +1591,12 @@ def decide_and_write(
     score_tracker = _StageTracker(STAGE_SCORE)
     _emit_stage(bus, score_tracker, 0, 0, force=True)
     apply_scoring_to_rows(rows, extracts)
+    preferred = prefer_what_people_wrote(rows)
+    if preferred:
+        bus.log(
+            f"{preferred:,} file(s) rank first among equal pictures, because they hold a"
+            " rating, a keyword, another text or the clip of a Live Photo that the others lack."
+        )
     _emit_stage(bus, score_tracker, 1, 1, force=True)
 
     # --- 4.6: optional auto-select keepers (#212, #393) ---
@@ -1551,7 +1610,6 @@ def decide_and_write(
         from collections import Counter
 
         from core.services.auto_select import (
-            doubt_unproven_copies,
             groups_needing_look,
             plan_auto_select,
             rule_trace,
@@ -1568,14 +1626,23 @@ def decide_and_write(
             logger.warning("Scan cancelled by user during auto-select pass")
             bus.failed("Scan cancelled.")
             return
-        doubted = doubt_unproven_copies(
-            rows, confirm_below=confirm_below, rules=config.auto_select_rules
-        )
+        doubted = _doubt(rows, config)
         if doubted:
-            bus.log(
-                f"{len(doubted):,} file(s) look the same as a kept file but are not proven"
-                " to be; they stay for you to decide."
-            )
+            bus.log(_UNPROVEN.format(len(doubted)))
+        looked_at, again, sure = name_same_pixels(
+            rows,
+            confirm_below=confirm_below,
+            cancelled=cancel_token,
+            starting=lambda count: bus.log(f"Comparing {count:,} photos with the kept file pixel by pixel…"),
+        ) if read_photos else (0, set(), set())
+        if looked_at:
+            bus.log(f"  {len(again):,} of {looked_at:,} show the very same picture; they stay for you to decide.")
+        if cancel_token():
+            logger.warning("Scan cancelled by user during auto-select pass")
+            bus.failed("Scan cancelled.")
+            return
+        # Such a copy does not hold back the stamp of the better file, like a doubted one.
+        doubted = (doubted | again) - sure
         look_groups = groups_needing_look(rows, confirm_below)
         stamped, deletes = plan_auto_select(
             rows,
@@ -1597,7 +1664,7 @@ def decide_and_write(
                 row.action = "KEEP"
         bus.log(
             f"Auto-select: marked {len(stamped):,} keeper(s);"
-            f" {len(look_groups):,} group(s) need your look"
+            f" {len(look_groups):,} group(s) got none, because a file is not surely a copy"
             f" (confirm below {confirm_below})."
         )
         if config.auto_select_aggressive_delete:
@@ -1612,9 +1679,18 @@ def decide_and_write(
             )
         keepers = stamped
         non_keepers = deletes or None
+    else:
+        doubted = _doubt(rows, config)
+        if doubted:
+            bus.log(_UNPROVEN.format(len(doubted)))
 
-    from core.services.auto_select import call_other_shots_similar
+    from core.services.auto_select import call_other_shots_similar, copies_of_kept
 
+    copies = (
+        copies_of_kept(rows, non_keepers or ())
+        if config.auto_select_enabled and config.auto_select_aggressive_delete
+        else None
+    )
     other_shots = call_other_shots_similar(rows, non_keepers or ())
     if other_shots:
         bus.log(
@@ -1631,10 +1707,16 @@ def decide_and_write(
         return
     bus.log("Measuring similarity against each group's Ref…")
     similarity_tracker = _StageTracker(STAGE_SIMILARITY)
+    numbers = {}
+    if known_files is not None and not config.read_every_file:
+        numbers = known_files.numbers(SIMILARITY_RECIPE)
     measured = apply_similarity_to_rows(
         rows, hash_results, cancel_token,
         lambda done, total: _emit_stage(bus, similarity_tracker, done, total),
+        numbers,
     )
+    if known_files is not None:
+        known_files.keep_numbers(numbers, SIMILARITY_RECIPE)
     bus.log(f"Similarity: measured {measured:,} picture(s) against their group's Ref.")
     if thumb_store.failures:
         bus.log(
@@ -1652,11 +1734,26 @@ def decide_and_write(
     # That was the last reader; free the disk before the write.
     thumb_store.close_and_delete()
 
-    buf = io.StringIO()
-    with redirect_stdout(buf):
-        print_summary(rows, skipped=skipped)
-    for line in buf.getvalue().splitlines():
+    for line in _summary(rows, skipped, config.locale):
         bus.log(line)
+
+    def write_list(path: Path, two_shots: Collection[tuple[str, str]] = ()) -> None:
+        write_manifest(
+            rows,
+            path,
+            keepers=keepers if (keepers or non_keepers) else None,
+            non_keepers_for_delete=non_keepers,
+            grouping=grouping,
+            two_shots=two_shots,
+            copies=copies,
+            folders=[str(folder) for folder in config.sources.values()],
+            unread=unread,
+        )
+
+    # --- 4.8: which photos the review need not ask about, as something moved in them ---
+    two_shots = (
+        _find_two_shots(write_list, shot_answers, cancel_token, bus) if read_photos else ()
+    )
 
     # --- 5. Write manifest (atomic incl. auto-select decisions — #651) ---
     if cancel_token():
@@ -1666,15 +1763,76 @@ def decide_and_write(
     bus.log(f"Writing manifest → {config.output_path}")
     write_tracker = _StageTracker(STAGE_WRITE)
     _emit_stage(bus, write_tracker, 0, 0, force=True)
-    write_manifest(
-        rows,
-        config.output_path,
-        keepers=keepers if (keepers or non_keepers) else None,
-        non_keepers_for_delete=non_keepers,
-    )
+    write_list(config.output_path, two_shots)
     _emit_stage(bus, write_tracker, 1, 1, force=True)
     if keepers or non_keepers:
         bus.log("Auto-select: decisions written (no keeper is locked).")
 
     bus.log("Done.")
     bus.finished(str(config.output_path))
+
+
+def _summary(rows: list, skipped: int, locale: str) -> list[str]:
+    """The lines of the summary, in English when ``locale`` does not work. Trouble with a
+    text must not cost the scan, whose list is not written yet."""
+    import io
+    from contextlib import redirect_stdout
+
+    from scanner.manifest import print_summary
+
+    for language in (locale, "en"):
+        buf = io.StringIO()
+        try:
+            with redirect_stdout(buf):
+                print_summary(rows, skipped=skipped, locale=language)
+            return buf.getvalue().splitlines()
+        except Exception as error:  # noqa: BLE001
+            logger.exception("No summary in {!r}: {}", language[:20], error)
+    return []
+
+
+def _doubt(rows: list, config: ScanConfig) -> set[str]:
+    """After every scan, as "Keep best" trusts what the scan calls a copy. The rules say
+    what the scan may mark, so they count only when it marks."""
+    from core.services.auto_select import DEFAULT_CONFIRM_BELOW, doubt_unproven_copies
+    from core.services.auto_select_rules import DEFAULT_RULES
+
+    if config.auto_select_enabled and config.auto_select_aggressive_delete:
+        return doubt_unproven_copies(
+            rows, confirm_below=config.auto_select_confirm_below, rules=config.auto_select_rules
+        )
+    return doubt_unproven_copies(rows, confirm_below=DEFAULT_CONFIRM_BELOW, rules=DEFAULT_RULES)
+
+
+def _find_two_shots(
+    write_list: Callable[[Path], None], answers: Memory | None, cancel_token: _CancelToken, bus: ScanProgressBus
+) -> set[tuple[str, str]]:
+    """Compare the photos that the review would ask about. It reads them from a list of
+    its own: the user's list stays as it is until the scan is done."""
+    import tempfile
+
+    if cancel_token():
+        return set()
+    tracker = _StageTracker(STAGE_TWO_SHOTS)
+    _emit_stage(bus, tracker, 0, 0, force=True)
+    try:
+        with tempfile.TemporaryDirectory(prefix="photo-manager-list-", ignore_cleanup_errors=True) as folder:
+            draft = Path(folder) / "list.sqlite"
+            write_list(draft)
+            questions = open_questions(draft)
+        found = find_two_shots(
+            questions, answers, cancel_token,
+            lambda done, total: _emit_stage(bus, tracker, done, total),
+        )
+    except Exception as error:  # noqa: BLE001  (hours of scanning must not be lost for this)
+        logger.exception("Two shots: not compared: {}", error)
+        bus.log("Two shots: the similar photos could not be compared; the review asks about them.")
+        return set()
+    if found.groups:
+        bus.log(
+            f"Two shots: something moved between the photos of {found.settled:,} of"
+            f" {found.groups:,} group(s) with similar photos; these ask nothing."
+        )
+    if found.left:
+        bus.log(f"  {found.left:,} group(s) were not compared for want of time; the next scan does it.")
+    return found.two_shots

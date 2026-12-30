@@ -368,9 +368,27 @@ ALL_SCENARIOS = [
     # WEB-ONLY — in the list, the clip of a Live Photo is marked, freed and undone with
     # its photo, a locked clip is asked about, and Execute leaves no clip behind.
     "s85_clip_follows_photo",
+    # WEB-ONLY — groups of photos taken at different moments: their own switch, no
+    # Keep best, "Keep all, unmark n", and a round of their own in "Decide one by one".
+    "s86_similar_photos",
+    # WEB-ONLY — the same list in the other way of grouping, without a scan: the row under
+    # the cursor stays where it is, no mark changes, Undo, and the way is kept in the file.
+    "s87_ways_of_grouping",
+    # WEB-ONLY — a page of groups accepted at once: what fits on a page, the second it has
+    # to be in view, one group taken out, one Undo for the page, and the summary.
+    "s88_decide_many",
+    # WEB-ONLY — a real scan tells two presses of the shutter from an edit: the first pair
+    # is under "Similar photos", the other needs a look, and none is marked.
+    "s90_two_shots",
+    # WEB-ONLY — the simple way from the first page to the files that are gone: what the
+    # window showed is what went, a kept copy stays, and the page loaded again says so.
+    "s91_simple_cleaning",
+    # WEB-ONLY — the same folder scanned four times: a second scan reads nothing again and
+    # gives the same list, a new photo is found, and "Read every file again" skips none.
+    "s92_unchanged_files",
     # WEB-ONLY — two files of one recording: the "near" badge without a number, and
     # Keep best marks the byte copy alone.
-    "s86_same_video",
+    "s93_same_video",
 ]
 
 # Scenario ids that exist ONLY as qa/web/ Playwright drivers — the removed
@@ -397,5 +415,11 @@ WEB_ONLY_SCENARIOS: frozenset[str] = frozenset({
     "s83_decide_groups",
     "s84_decide_one_by_one",
     "s85_clip_follows_photo",
-    "s86_same_video",
+    "s86_similar_photos",
+    "s87_ways_of_grouping",
+    "s88_decide_many",
+    "s90_two_shots",
+    "s91_simple_cleaning",
+    "s92_unchanged_files",
+    "s93_same_video",
 })

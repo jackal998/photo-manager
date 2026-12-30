@@ -8,7 +8,7 @@ Five REQUIRED blocks for any scanner-perf PR. These should be added to `.github/
 
 ## Measured on (REQUIRED for scanner-perf PRs)
 
-- **Sources tested:** [must include D:\Takeout-0508, H:\Photos\MobileBackup, J:\圖片 or explicitly justify any omission]
+- **Sources tested:** [must include D:\Takeout-sample, H:\phone-backup, J:\photo-library or explicitly justify any omission]
 - **Harness:** `scripts/probe_*.py` path
 - **Git SHA the probe ran against:** 
 - **Args:** `limit=`, `hash_pool=`, `workers=`, `autotune=`

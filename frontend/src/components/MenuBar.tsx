@@ -21,12 +21,16 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { useMemo } from "react";
 
 import { useT } from "@/i18n/useT";
+import { useCanOpenMany } from "@/components/decideMany/ManyNote";
+import { useDecideMany } from "@/store/decideMany";
+import { useSimple } from "@/store/simple";
 import { useAppStore } from "@/store/useAppStore";
 import { dateLocaleFor } from "@/lib/format";
 import { scanSourceName } from "@/lib/scanSummary";
 import {
   MAIN_MENU_BAR,
   MAIN_SCAN_SUMMARY,
+  MENU_SIMPLE,
   MENU_FILE,
   MENU_FILE_SCAN,
   MENU_FILE_OPEN,
@@ -39,6 +43,7 @@ import {
   MENU_VIEW,
   MENU_VIEW_LANG_EN,
   MENU_VIEW_LANG_ZH,
+  MENU_VIEW_DECIDE_MANY,
   MENU_VIEW_SORT_CLEAR,
   MENU_VIEW_SORT_DELETE_FIRST,
   MENU_VIEW_SORT_KEEP_FIRST,
@@ -114,6 +119,10 @@ export function MenuBar({
   const setDecisionSort = useAppStore((s) => s.setDecisionSort);
   const decisionSortDirection = sortColumn === "action" ? sortDirection : null;
 
+  const toSimple = useSimple((s) => s.toSimple);
+  const canOpenMany = useCanOpenMany();
+  const openMany = useDecideMany((s) => s.open);
+
   return (
     <nav
       data-testid={MAIN_MENU_BAR}
@@ -124,6 +133,16 @@ export function MenuBar({
       className="flex h-[33px] shrink-0 items-center gap-1 border-b border-hairline bg-titlebar px-2"
       aria-label={t("web.menu.aria_main", "Main menu")}
     >
+      {/* The way back; first here, because this place is never pushed out. */}
+      <button
+        type="button"
+        data-testid={MENU_SIMPLE}
+        className="mr-3 inline-flex h-[26px] items-center gap-1 rounded-md border border-hairline-input bg-white pl-1.5 pr-2.5 text-[13px] font-semibold hover:bg-panel-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-warm"
+        onClick={toSimple}
+      >
+        <span aria-hidden="true">‹</span>
+        {t("web.simple.full_back", "Simple cleanup")}
+      </button>
       {/* File */}
       <DropdownMenu.Root>
         <DropdownMenu.Trigger data-testid={MENU_FILE} className={TRIGGER_CLASS}>
@@ -230,6 +249,15 @@ export function MenuBar({
             >
               <span>{t("web.menu.lang_zh", "中文 (繁體)")}</span>
               {locale === "zh_TW" && <span aria-hidden="true">✓</span>}
+            </DropdownMenu.Item>
+            <DropdownMenu.Separator className="my-1 h-px bg-hairline" />
+            <DropdownMenu.Item
+              data-testid={MENU_VIEW_DECIDE_MANY}
+              className={ITEM_CLASS}
+              disabled={!canOpenMany}
+              onSelect={openMany}
+            >
+              {t("web.decide.many.title", "Decide many at once")}
             </DropdownMenu.Item>
             {/* #923 — the MIRROR of the Action-header sort (owner ruling Q1:
                 here, not in the toolbar, whose strip has no width left at

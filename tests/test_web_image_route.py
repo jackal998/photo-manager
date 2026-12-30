@@ -9,10 +9,13 @@ import stat
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import anyio.to_thread
 import pytest
+from fastapi import Request
 from fastapi.testclient import TestClient
 
 from app.web.main import _lifespan, create_app
+from app.web.routes.image import _is_waited_for
 
 
 # ---------------------------------------------------------------------------
@@ -443,3 +446,25 @@ class TestLifespanSettings:
             app.state.transcode_service._base_dir.parent
             == default_root / "transcodes"
         )
+
+
+def test_a_video_without_a_picture_is_said_to_have_none(client, mock_svc, tmp_image):
+    """The page then shows its own tile."""
+    mock_svc.get_image_bytes.return_value = b""
+    answer = client.get("/api/image", params={"path": str(tmp_image)})
+    assert (answer.status_code, answer.json()["detail"]) == (404, {"code": "no_picture"})
+
+
+def test_a_dropped_request_is_known_before_the_long_work():
+    """Catches: pages that were left are decoded before the one that is open. The first message
+    of a request is its empty body."""
+    messages = [{"type": "http.request"}, {"type": "http.disconnect"}]
+
+    async def ask(messages: list[dict]) -> bool:
+        async def receive() -> dict:
+            return messages.pop(0) if messages else await asyncio.Event().wait()
+
+        return await anyio.to_thread.run_sync(_is_waited_for, Request({"type": "http"}, receive))
+
+    assert asyncio.run(ask(messages)) is False
+    assert asyncio.run(ask([{"type": "http.request"}])) is True

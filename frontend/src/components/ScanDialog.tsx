@@ -36,6 +36,7 @@ import {
   SCAN_AUTO_SELECT,
   SCAN_CONFIRM_BELOW,
   SCAN_AUTOTUNE,
+  SCAN_READ_EVERY_FILE,
   SCAN_CLOUD_ANALYSIS_OPT_IN,
   SCAN_COLOR_THRESHOLD,
   SCAN_DHASH_PARITY_NOTE,
@@ -263,6 +264,8 @@ export function ScanDialog({ open, onOpenChange }: ScanDialogProps) {
   const burstGrouping = useBurstGrouping();
   const { load: loadBurstGrouping, reset: resetBurstGrouping } = burstGrouping;
   const [autotuneReadKnee, setAutotuneReadKnee] = useState(true);
+  // For one scan only: left on, every later scan would take hours for nothing.
+  const [readEveryFile, setReadEveryFile] = useState(false);
   // Cloud-analysis opt-in (privacy policy) — default OFF. Persisted on change
   // and loaded on open; nothing reads it yet (no cloud call exists).
   const [cloudAnalysisOptIn, setCloudAnalysisOptIn] = useState(false);
@@ -560,6 +563,7 @@ export function ScanDialog({ open, onOpenChange }: ScanDialogProps) {
       auto_select_rules: rules,
       burst_grouping: burstGrouping.value,
       autotune_read_knee: autotuneReadKnee,
+      read_every_file: readEveryFile,
       // Grouping-sensitivity thresholds (#736) — per-scan only, see the
       // useState declarations above. NEVER added to the patchSettings call
       // below (that would break s23b_verify_settings.py's FORBIDDEN_KEYS
@@ -598,6 +602,7 @@ export function ScanDialog({ open, onOpenChange }: ScanDialogProps) {
     rules,
     burstGrouping.value,
     autotuneReadKnee,
+    readEveryFile,
     phashThresholdInput,
     dhashThresholdInput,
     meanColorThresholdInput,
@@ -807,6 +812,26 @@ export function ScanDialog({ open, onOpenChange }: ScanDialogProps) {
               </span>
             </label>
 
+            <label className="flex items-start gap-2 text-sm select-none">
+              <Checkbox
+                checked={readEveryFile}
+                disabled={isRunning}
+                onCheckedChange={(checked) => setReadEveryFile(checked === true)}
+                data-testid={SCAN_READ_EVERY_FILE}
+                aria-label={t("web.scan.read_every_file_label", "Read every file again")}
+                className="mt-0.5"
+              />
+              <span className="flex flex-col text-ink">
+                {t("web.scan.read_every_file_label", "Read every file again")}
+                <span className="text-xs text-ink-muted">
+                  {t(
+                    "web.scan.read_every_file_desc",
+                    "A scan reads only new and changed files, which is much faster. Tick this when a result looks wrong."
+                  )}
+                </span>
+              </span>
+            </label>
+
             {/* Auto select after scan — default OFF */}
             <label className="flex items-center gap-2 text-sm select-none">
               <Checkbox
@@ -893,7 +918,7 @@ export function ScanDialog({ open, onOpenChange }: ScanDialogProps) {
               <p className="text-xs text-ink-muted">
                 {t(
                   "web.scan.confirm_below_help",
-                  "In a group below this level auto-select stamps no keeper and never marks a row below it for delete; those groups appear under Needs your look."
+                  "In a group below this level auto-select stamps no keeper and never marks a row below it for delete; those groups appear under Needs your look when something in them is open."
                 )}
               </p>
             </div>

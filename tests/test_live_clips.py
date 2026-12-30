@@ -25,7 +25,7 @@ from core.app_service.execute_service import (
     remove_from_review,
     restore_to_review,
 )
-from core.app_service.live_clips import CLIP_PHOTO_NOT_DELETED, CLIP_PHOTO_NOT_RECORDED
+from core.app_service.live_clips import CLIP_PHOTO_NOT_DELETED
 from core.app_service.lock_gate import LockedRowsError
 from core.app_service.review_service import load_review
 from core.services.interfaces import DeleteResult
@@ -272,7 +272,7 @@ class TestExecute:
     def test_a_photo_that_the_disk_did_not_show_for_a_moment_keeps_its_clip(self, make, monkeypatch):
         """The connection to a network drive was gone while the photo had its turn."""
         live, trash = make("best.jpg", "dup.jpg", "dup.mov")
-        exists, away = os.path.exists, [live.full("dup.jpg")]
+        exists, away = os.path.exists, [live.full("dup.jpg")] * 2  # it is looked for twice
 
         def seen(path: str) -> bool:
             if path in away:
@@ -305,7 +305,7 @@ class TestExecute:
         with monkeypatch.context() as patch:
             patch.setattr(DeleteSession, "record_deleted", Mock(side_effect=sqlite3.OperationalError("full")))
             answer = execute_decisions(live.path)
-        assert answer["failed"] == [[live.full("dup.mov"), CLIP_PHOTO_NOT_RECORDED]]
+        assert (answer["db_write_failed"], answer["failed"]) == ([live.full("dup.jpg")], [])
         assert live.on_disk() == ["best.jpg", "dup.mov"]
         execute_decisions(live.path)
         assert live.on_disk() == ["best.jpg"]

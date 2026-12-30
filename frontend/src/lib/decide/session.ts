@@ -2,10 +2,11 @@
 // groups seen, and the choices that were not saved. Pure steps from one state to
 // the next; store/decideView.ts adds saving and the outside world.
 
-import type { GroupUndo } from "@/store/types";
+import type { GroupingWay } from "@/lib/regroup";
+import type { GroupDecision, GroupUndo } from "@/store/types";
 import type { Point } from "./closeUp";
 import { initialChoice, opensAsSaved, orderFiles } from "./choice";
-import type { ListIndex } from "./listIndex";
+import type { ListIndex, Round } from "./listIndex";
 import { toDecideGroup } from "./listIndex";
 import type { SeenHistory } from "./navigation";
 import { startHistory, visit } from "./navigation";
@@ -15,8 +16,9 @@ import { text } from "./text";
 import type { Choice, DecideGroup, DecideRow, Mark } from "./types";
 
 export interface Message {
-  /** "before": this group was decided earlier. "note": there is nothing to go to. */
-  kind: "decided" | "undone" | "failed" | "before" | "note";
+  /** "before": this group was decided earlier. "note": there is nothing to go to.
+   *  "regrouped": the list is grouped in another way now. */
+  kind: "decided" | "undone" | "failed" | "before" | "note" | "regrouped";
   texts: readonly Text[];
   /** What was kept and marked, for the small pictures. */
   pictures: readonly { row: DecideRow; mark: Mark }[];
@@ -30,6 +32,7 @@ interface Remembered {
 
 export interface Session {
   isOpen: boolean;
+  round: Round;
   /** The list all of this is about. */
   listPath: string | null;
   /** The open group; null: no group is left, the summary is shown. */
@@ -50,6 +53,7 @@ export interface Session {
 
 export const CLOSED: Session = {
   isOpen: false,
+  round: "left",
   listPath: null,
   group: null,
   opening: 0,
@@ -62,6 +66,10 @@ export const CLOSED: Session = {
   note: null,
 };
 
+/** A page of groups is taken back where it was decided: the view shows one group. */
+export const canTakeBack = (last: GroupDecision | null): last is GroupDecision =>
+  last !== null && !last.undoing && last.source !== "page";
+
 export const messageOf = (
   kind: Message["kind"],
   texts: readonly Text[],
@@ -70,11 +78,42 @@ export const messageOf = (
 
 export const noteOf = (key: string): Message => messageOf("note", [text(key)]);
 
+/** In the words of the list: LIST_ENGLISH in ./english. */
+/** @param isDone Nothing has to be done in the group that is open now. */
+export const regroupedMessage = (way: GroupingWay, isDone: boolean): Message =>
+  messageOf("regrouped", [
+    {
+      key: isDone ? "web.decide.message.regrouped_similar" : "web.toast.regrouped",
+      params: { w: { key: `web.grouping.${way}_in_text`, params: {} } },
+    },
+  ]);
+
+/** The last decision when no group of the list has exactly its files, as after a change of
+ *  the way of grouping. The list says it in the same words. */
+export function lastDecisionText({ after }: Pick<GroupDecision, "after">): Text {
+  const d = after.filter((row) => row.decision === "delete").length;
+  const isKept = after.every((row) => row.decision === "");
+  return {
+    key: isKept ? "web.toast.last_decision_kept" : "web.toast.last_decision",
+    params: { d, m: after.length },
+  };
+}
+
+/** It is about the first group after the change, and leaves with it. */
+const withoutRegrouped = (message: Message | null): Message | null =>
+  message?.kind === "regrouped" ? null : message;
+
+export const notRegroupedMessage = (isKnown: boolean): Message =>
+  messageOf("failed", [
+    { key: `web.error.grouping_${isKnown ? "not_saved" : "not_known"}`, params: {} },
+  ]);
+
 /** What was not saved. The first two also say why, when it was a lock. */
 const FAILED = {
   left: ["message.save_failed", "message.save_failed_locked"],
   handled: ["message.save_failed_handled", "message.save_failed_handled_locked"],
   undo: ["message.undo_failed", "message.undo_failed_locked"],
+  undo_files: ["message.undo_failed_files", "message.undo_failed_files_locked"],
 } as const;
 
 /** "left": the group still needs a look. "handled": its earlier decision holds. */
@@ -84,23 +123,42 @@ export const failedText = (what: keyof typeof FAILED, g: number, isLocked = fals
 const NOT_KNOWN = {
   save: "message.save_not_known",
   undo: "message.undo_not_known",
+  undo_files: "message.undo_not_known_files",
 } as const;
 
 /** The answer got lost, and the list could not be read either. */
 export const notKnownText = (what: keyof typeof NOT_KNOWN, g: number): Text =>
   text(NOT_KNOWN[what], { g });
 
+/** An Undo that did not work. @param g Null: no group has exactly the files it is about. */
+export const undoFailedText = (g: number | null, isLocked = false): Text =>
+  g === null ? text(FAILED.undo_files[isLocked ? 1 : 0]) : failedText("undo", g, isLocked);
+
+export const undoNotKnownText = (g: number | null): Text =>
+  g === null ? text(NOT_KNOWN.undo_files) : notKnownText("undo", g);
+
 /** Then it was found in the list. */
 export const afterAllText = (g: number): Text => text("message.saved_after_all", { g });
 
 type Unknown = readonly (keyof typeof NOT_KNOWN)[];
 
-export const isNotKnown = (value: Text, what: Unknown = ["save", "undo"]): boolean =>
+export const isNotKnown = (value: Text, what: Unknown = ["save", "undo", "undo_files"]): boolean =>
   what.some((one) => value.key === text(NOT_KNOWN[one]).key);
 
-/** What an Undo did. @param locked files that the user left out, for their lock */
-export function undoneText(g: number, does: GroupUndo, locked: number): Text {
+/**
+ * What an Undo did.
+ *
+ * @param g Null: no group has exactly the files it is about.
+ * @param locked files that the user left out, for their lock
+ */
+export function undoneText(g: number | null, does: GroupUndo, locked: number): Text {
   const n = does.left + locked;
+  if (g === null) {
+    if (n === 0) return text("message.undone_files");
+    return does.restored > 0 || does.isReopened
+      ? text("many.message.undone_part", { n })
+      : { key: "web.toast.undone_none", params: {} };
+  }
   if (n === 0) return text("message.undone", { g });
   return does.restored > 0 || does.isReopened
     ? text("message.undone_part", { g, n })
@@ -119,15 +177,25 @@ export function withFailure(session: Session, failed: Text): Session {
   return { ...session, note: null, message: messageOf("failed", texts) };
 }
 
-export const saysNotKnown = ({ message }: Session, g: number, what?: Unknown): boolean =>
-  message?.texts.some((value) => isNotKnown(value, what) && value.params.g === g) ?? false;
+const isOfGroup = ({ params }: Text, g: number | null) => (params.g ?? null) === g;
+
+export const saysNotKnown = (
+  { message }: Session,
+  g: number | null,
+  what?: Unknown
+): boolean =>
+  message?.texts.some((value) => isNotKnown(value, what) && isOfGroup(value, g)) ?? false;
 
 /** Now it is known about this group. */
-export function withoutNotKnown(session: Session, g: number, what?: Unknown): Session {
+export function withoutNotKnown(
+  session: Session,
+  g: number | null,
+  what?: Unknown
+): Session {
   const { message } = session;
   if (message === null || !saysNotKnown(session, g, what)) return session;
   const texts = message.texts.filter(
-    (value) => !isNotKnown(value, what) || value.params.g !== g
+    (value) => !isNotKnown(value, what) || !isOfGroup(value, g)
   );
   return { ...session, message: texts.length > 0 ? { ...message, texts } : null };
 }
@@ -215,6 +283,7 @@ export function openGroup(
     isArmed: false,
     closeUp: null,
     history,
+    message: withoutRegrouped(session.message),
     note: group.handled
       ? messageOf("before", [text("message.decided_before")])
       : null,
@@ -229,6 +298,7 @@ export function openSummary(session: Session): Session {
     cursor: "",
     isArmed: false,
     closeUp: null,
+    message: withoutRegrouped(session.message),
     note: null,
   };
 }

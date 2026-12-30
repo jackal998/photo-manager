@@ -1,0 +1,1 @@
+A folder link that leads back to a parent folder (a Windows junction) no longer sends the scan round and round, and a file that such a link gives a second name is listed under its real name (#964).

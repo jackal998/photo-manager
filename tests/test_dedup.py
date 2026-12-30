@@ -493,7 +493,7 @@ class TestLivePhotoPair:
         )
 
     def test_multi_member_cluster_shares_one_group_id(self):
-        """``IMG_4278.HEIC + IMG_4278.MOV + IMG_4278.MP4`` — Google
+        """``IMG_0104.HEIC + IMG_0104.MOV + IMG_0104.MP4`` — Google
         transcoded one Live Photo to both video formats. The walker
         emits a 3-member ``pair_cluster`` on each file; ``_collect_pair_edges``
         unions them into a single component. All three must share one
@@ -501,14 +501,14 @@ class TestLivePhotoPair:
 
         Production case: a Google Takeout album folder of a Live Photo export.
         """
-        heic_path = Path("/iphone/IMG_4278.HEIC")
-        mov_path = Path("/iphone/IMG_4278.MOV")
-        mp4_path = Path("/iphone/IMG_4278.MP4")
+        heic_path = Path("/iphone/IMG_0104.HEIC")
+        mov_path = Path("/iphone/IMG_0104.MOV")
+        mp4_path = Path("/iphone/IMG_0104.MP4")
         cluster = (heic_path, mov_path, mp4_path)
 
         # GROUPING 10 (G4): the three share one ContentIdentifier, so the
         # cluster is a real capture rather than a name collision.
-        cid = "CID-4278"
+        cid = "CID-0104"
         heic = _hr(str(heic_path), sha256="h1", source_label="iphone",
                    file_type="heic", exif_date=_dt(), content_identifier=cid,
                    pair_cluster=tuple(p for p in cluster if p != heic_path))
@@ -525,7 +525,7 @@ class TestLivePhotoPair:
         # grouped, so the cluster attaches whole). It is NOT there to make the
         # triple ungrouped: the MOV<->MP4 video<->video "high" edge groups the
         # two videos even without a still (scan.md documents this open case).
-        copy_path = Path("/copy/IMG_4278.HEIC")
+        copy_path = Path("/copy/IMG_0104.HEIC")
         copy = _hr(str(copy_path), sha256="h1", source_label="iphone",
                    file_type="heic", exif_date=_dt())
 
@@ -581,16 +581,16 @@ class TestSameStemCaptureGate:
         """Two unrelated files that collide on stem+dir but are different
         images (far pHash) must NOT be unioned. Without the gate the pair edge
         merged them and the non-keeper could be aggressive-delete eligible."""
-        a = _hr("/merged/DSC_0015.jpg", sha256="aa", phash="ffffffff00000000",
+        a = _hr("/merged/DSC_0101.jpg", sha256="aa", phash="ffffffff00000000",
                 source_label="src", file_type="jpeg", exif_date=_dt(),
-                pair_cluster=(Path("/merged/DSC_0015.nef"),))
-        b = _hr("/merged/DSC_0015.nef", sha256="bb", phash="00000000ffffffff",
+                pair_cluster=(Path("/merged/DSC_0101.nef"),))
+        b = _hr("/merged/DSC_0101.nef", sha256="bb", phash="00000000ffffffff",
                 source_label="src", file_type="raw", exif_date=_dt(),
-                pair_cluster=(Path("/merged/DSC_0015.jpg"),))
+                pair_cluster=(Path("/merged/DSC_0101.jpg"),))
         rows = _rows(classify([a, b]))
         # Hamming(ffffffff00000000, 00000000ffffffff) = 64 >> threshold(10).
-        assert rows["/merged/DSC_0015.jpg"].group_id is None
-        assert rows["/merged/DSC_0015.nef"].group_id is None
+        assert rows["/merged/DSC_0101.jpg"].group_id is None
+        assert rows["/merged/DSC_0101.nef"].group_id is None
 
     def test_same_stem_raw_jpg_identical_phash_still_grouped(self):
         """A genuine RAW+JPG of one shot (identical pHash → complementary, so
@@ -1027,9 +1027,9 @@ class TestCaseSensitiveCollision:
 
     def test_case_only_filename_diff_keeps_both(self):
         """Both case variants survive when content hashes differ."""
-        upper = _hr(r"D:\Photos\IMG_2063.MOV", sha256="aaa", phash=None,
+        upper = _hr(r"D:\Photos\IMG_0106.MOV", sha256="aaa", phash=None,
                     file_type="mov", exif_date=_dt())
-        lower = _hr(r"D:\Photos\IMG_2063.mov", sha256="bbb", phash=None,
+        lower = _hr(r"D:\Photos\IMG_0106.mov", sha256="bbb", phash=None,
                     file_type="mov", exif_date=_dt())
         result = classify([upper, lower])
         assert len(result) == 2, (
@@ -1037,8 +1037,8 @@ class TestCaseSensitiveCollision:
             "them on Windows because pathlib equality is case-insensitive."
         )
         source_paths = {r.source_path for r in result}
-        assert r"D:\Photos\IMG_2063.MOV" in source_paths
-        assert r"D:\Photos\IMG_2063.mov" in source_paths
+        assert r"D:\Photos\IMG_0106.MOV" in source_paths
+        assert r"D:\Photos\IMG_0106.mov" in source_paths
 
     def test_case_only_diff_with_same_hash_dedups_normally(self):
         """When the hashes ARE identical, normal EXACT-duplicate dedup runs
@@ -1313,8 +1313,9 @@ class TestDimensionGate:
 # ---------------------------------------------------------------------------
 
 import random as _random
+from itertools import combinations
 
-from scanner.dedup import _near_dup_neighbors
+from scanner.hash_search import _near_dup_neighbors, near_pairs
 
 
 def _popcount(x: int) -> int:
@@ -1340,6 +1341,51 @@ def _clustered(rng, clusters: int, per_cluster: int, max_flips: int) -> list[int
                 v ^= 1 << rng.randint(0, 63)
             out.append(v)
     return out
+
+
+def test_near_pairs_are_those_of_a_loop_over_all_pairs():
+    """Catches: a pair lost, out of order, or with the vote of another picture; a picture
+    without a dHash taken for one that agrees or disagrees."""
+    rng = _random.Random(7)
+    hashes = _clustered(rng, 25, 12, 7)
+    others = [None if rng.random() < 0.2 else h ^ rng.getrandbits(5) for h in hashes]
+    others = [other and other ^ (0xFFFF if rng.random() < 0.3 else 0) for other in others]
+
+    def vote(i: int, j: int) -> bool | None:
+        return None if None in (others[i], others[j]) else _popcount(others[i] ^ others[j]) <= 6
+
+    expected = {
+        i: [(j, apart, vote(i, j)) for j in range(i + 1, len(hashes)) if 0 < (apart := _popcount(hashes[i] ^ hashes[j])) <= 9]
+        for i in range(len(hashes))
+    }
+    found = list(near_pairs(hashes, others, 9, 6))
+    assert found == [(i, pairs) for i, pairs in expected.items() if pairs]
+    assert {agrees for _, pairs in found for _, _, agrees in pairs} == {True, False, None}
+
+
+def test_look_alikes_of_look_alikes_are_one_group():
+    """Catches: a link left out because it seems to join nothing new, although it does. A chain
+    of similar shots then falls into two groups."""
+    rng = _random.Random(11)
+    for _ in range(40):
+        shots = [(rng.getrandbits(64), rng.getrandbits(64))]
+        while len(shots) < 12:
+            near, far = rng.choice(shots[-5:])
+            shots.append((near ^ sum(1 << bit for bit in rng.sample(range(64), 6)), far ^ rng.getrandbits(4)))
+        rng.shuffle(shots)
+        groups = [{n} for n in range(12)]
+        for i, j in combinations(range(12), 2):
+            if _popcount(shots[i][0] ^ shots[j][0]) <= 10 and _popcount(shots[i][1] ^ shots[j][1]) <= 10:
+                both = next(g for g in groups if i in g) | next(g for g in groups if j in g)
+                groups = [g for g in groups if not g & both] + [both]
+        records = [
+            HashResult(FileRecord(Path(f"/a/{n:02}.jpg"), "a", "jpeg"), f"s{n}", f"{near:016x}", None, dhash=f"{far:016x}")
+            for n, (near, far) in enumerate(shots)
+        ]
+        found: dict[str, set[int]] = {}
+        for row in classify(records):
+            found.setdefault(row.group_id or row.source_path, set()).add(int(Path(row.source_path).stem))
+        assert sorted(map(sorted, found.values())) == sorted(map(sorted, groups))
 
 
 class TestNearDupNeighbors:

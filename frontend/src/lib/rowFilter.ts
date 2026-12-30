@@ -25,22 +25,24 @@
 // PR-3 — the "Needs your look" toggle is a second, group-level filter applied
 // BEFORE the text filter. It keeps the whole groups that need a look and are not
 // handled yet (lib/needsLook.ts); its counterpart "Handled" keeps the handled
-// ones. Both are view-only too, and the same visible set feeds the bulk verbs
+// ones, and "Similar photos" those with nothing to do. All are view-only too, and
+// the same visible set feeds the bulk verbs
 // (visibleSelectedPaths), so a verb never reaches a group that has left the list.
 
 import type { ConfirmBelow, Group } from "@/api/types";
+import { listedGroups } from "@/lib/listed";
 import { groupLook } from "@/lib/needsLook";
 
-/** Which of the two switches is on; null: neither. */
+/** Which of the three switches is on; null: none. */
 export interface LookFilter {
-  show: "left" | "handled";
+  show: "left" | "handled" | "similar";
   below: ConfirmBelow;
 }
 
-/** The parts of the store the two switches live in. */
+/** The parts of the store the switches live in. */
 interface LookState {
   manifest: { confirmBelow?: ConfirmBelow };
-  resultView: { needsLookOnly?: boolean; handledOnly?: boolean };
+  resultView: { needsLookOnly?: boolean; handledOnly?: boolean; similarOnly?: boolean };
 }
 
 let lastLook: LookFilter | null = null;
@@ -51,7 +53,9 @@ export function lookFilter({ manifest, resultView }: LookState): LookFilter | nu
     ? "left"
     : resultView.handledOnly
       ? "handled"
-      : null;
+      : resultView.similarOnly
+        ? "similar"
+        : null;
   if (show === null) return null;
   const below = manifest.confirmBelow ?? "high";
   if (lastLook?.show !== show || lastLook.below !== below) lastLook = { show, below };
@@ -78,18 +82,18 @@ function rowMatches(basename: string, folder: string, needle: string): boolean {
  * the group header's "5 files" and its derived size total describe what is on
  * screen rather than what is behind the filter.
  *
- * `look` first keeps only the whole groups that are left, or handled (the two
- * switches). Groups kept by it are not re-counted.
+ * `look` first keeps only the whole groups under the switch that is on. Groups kept by it are not re-counted.
  */
 export function filterGroups(
   groups: readonly Group[],
   filterText: string,
   look: LookFilter | null = null
 ): Group[] {
+  const listed = listedGroups(groups);
   const scoped: readonly Group[] =
     look === null
-      ? groups
-      : groups.filter((group) => groupLook(group, look.below) === look.show);
+      ? listed
+      : listed.filter((group) => groupLook(group, look.below) === look.show);
   const needle = filterText.trim().toLowerCase();
   if (needle === "") return scoped as Group[];
 
@@ -102,6 +106,23 @@ export function filterGroups(
     out.push({ ...group, member_count: items.length, items });
   }
   return out;
+}
+
+/**
+ * Those of `paths` that are files of the list shown, the same array when all are. A file
+ * that was skipped or deleted a moment ago can still be among the chosen ones, and what
+ * nobody sees may not be changed.
+ */
+export function pathsInList<Paths extends readonly string[]>(
+  groups: readonly Group[],
+  paths: Paths
+): Paths | string[] {
+  const missing = new Set(paths);
+  for (const { items } of groups) {
+    if (missing.size === 0) return paths;
+    for (const row of items) missing.delete(row.file_path);
+  }
+  return missing.size === 0 ? paths : paths.filter((path) => !missing.has(path));
 }
 
 /**
@@ -119,8 +140,8 @@ export function filterGroups(
  * drift apart. Order follows the SELECTION, not the tree, matching the
  * unfiltered case.
  *
- * Returns `selectedPaths` by identity when both filters are off: the common
- * case pays nothing, and the array stays reference-stable for React.
+ * Returns `selectedPaths` by identity when both filters are off and all of them
+ * are in the list, so the array stays reference-stable for React.
  */
 export function visibleSelectedPaths(
   groups: readonly Group[],
@@ -128,7 +149,7 @@ export function visibleSelectedPaths(
   selectedPaths: readonly string[],
   look: LookFilter | null = null
 ): readonly string[] {
-  if (filterText.trim() === "" && look === null) return selectedPaths;
+  if (filterText.trim() === "" && look === null) return pathsInList(groups, selectedPaths);
   const visible = new Set<string>();
   for (const group of filterGroups(groups, filterText, look)) {
     for (const row of group.items) visible.add(row.file_path);
@@ -139,7 +160,12 @@ export function visibleSelectedPaths(
 /** The parts of the store that decide which selected rows are on screen. */
 export interface VisibleSelectionState {
   manifest: { groups: readonly Group[]; confirmBelow?: ConfirmBelow };
-  resultView: { filterText: string; needsLookOnly?: boolean; handledOnly?: boolean };
+  resultView: {
+    filterText: string;
+    needsLookOnly?: boolean;
+    handledOnly?: boolean;
+    similarOnly?: boolean;
+  };
   selection: { selectedPaths: readonly string[] };
 }
 

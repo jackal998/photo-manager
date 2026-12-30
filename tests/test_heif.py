@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from PIL import Image
+from pillow_heif import options
 
 from scanner import heif
 
@@ -96,6 +97,16 @@ def _file(*items: bytes, long: bool = False, before: bytes = b"") -> io.BytesIO:
 def test_only_text_that_is_no_text_counts_as_damage(file, damaged):
     """Refusing too much would hide good photos from the scan."""
     assert heif.has_damaged_text(file) is damaged
+
+
+@pytest.mark.parametrize(("file", "threads"), [
+    (_file(_item(2, b"\0\1", b"hvc1\0"), _item(2, b"\0\2", b"grid\0")), options.DECODE_THREADS),
+    (_file(_item(2, b"\0\1", b"hvc1\0")), 1),
+    (io.BytesIO(b"no photo"), 1),
+], ids=["in tiles, as a camera stores it", "in one piece", "damaged"])
+def test_only_a_photo_in_tiles_keeps_several_threads_busy(file, threads):
+    """Catches: a page of photos without tiles is decoded one by one on an idle processor."""
+    assert heif.decoding_threads(file.getvalue()) == threads
 
 
 def test_a_hostile_file_does_not_take_long():

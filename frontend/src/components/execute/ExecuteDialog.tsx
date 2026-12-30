@@ -16,6 +16,7 @@
 
 import { useRef, useState, useCallback, useMemo } from "react";
 
+import { StillImage } from "@/components/StillImage";
 import {
   Dialog,
   DialogContent,
@@ -32,6 +33,7 @@ import { useAppStore } from "@/store/useAppStore";
 import { describeApiError } from "@/lib/apiErrorText";
 import { nextSelection, type SelectionResult } from "@/lib/multiSelect";
 import { deleteFolderBuckets } from "@/lib/deleteConfirmRows";
+import { isListed, listedGroups } from "@/lib/listed";
 import {
   EXECUTE_DIALOG,
   EXECUTE_BTN_EXECUTE,
@@ -49,6 +51,7 @@ import { TypeFilter, type TypeFilterValue } from "./TypeFilter";
 import { ExecuteTree, type ExecuteTreeHandle } from "./ExecuteTree";
 import { ExecuteContextMenu } from "./ExecuteContextMenu";
 import { ExecuteResultSummary } from "./ExecuteResultSummary";
+import { useExecuteQuestion } from "./useExecuteQuestion";
 import { DeleteConfirmDialog } from "@/components/dialogs/DeleteConfirmDialog";
 import { RemoveFromListConfirmDialog } from "@/components/dialogs/RemoveFromListConfirmDialog";
 
@@ -75,7 +78,8 @@ export function findAllDeleteGroupIds(
   filter: TypeFilterValue
 ): string[] {
   const ids: string[] = [];
-  for (const group of groups) {
+  // A file that is in no group of the list has no group to warn about.
+  for (const group of listedGroups(groups)) {
     if (group.items.length === 0) continue;
     if (filter === "all") {
       if (group.items.every((item) => item.user_decision === "delete")) {
@@ -110,6 +114,9 @@ export function findAllDeleteGroupIds(
  *   narrowing so partial-execute doesn't false-positive on unselected kept
  *   rows or false-negative on a group whose only selected rows are delete.
  *
+ * A file that is in no group of the list counts as one: the user has not seen it in
+ * this list, so it is asked about too.
+ *
  * This is the PRE-EXECUTE BLOCKING gate (§5.5/#733) — distinct from
  * ``findAllDeleteGroupIds`` (the passive banner), which narrows by the
  * active TypeFilter instead of an explicit scope.
@@ -121,7 +128,10 @@ export function completeDeleteGroupIds(
   const scope = scopePaths === null ? null : new Set(scopePaths);
   const ids: number[] = [];
   for (const group of groups) {
-    const items = group.items;
+    // Of a photo in no group of the list only the marked files are asked about.
+    const items = isListed(group)
+      ? group.items
+      : group.items.filter((item) => item.user_decision === "delete");
     if (items.length === 0) continue;
     if (scope === null) {
       if (items.every((item) => item.user_decision === "delete")) {
@@ -176,20 +186,20 @@ export function ExecuteDialog() {
     selectedPaths: [],
     anchorPath: null,
   });
-  // Pre-execute all-delete confirmation gate (§5.5).
-  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
-  // The complete-delete group IDs backing the currently-open confirm (#733).
-  const [deleteConfirmGroupIds, setDeleteConfirmGroupIds] = useState<string[]>([]);
-  // The scope_paths the queued execute call will send, mirrored into state so
-  // the confirm dialog's row list can be narrowed by it (#917). `null` = the
-  // unscoped commit. Kept beside the group IDs rather than read off
-  // `pendingExecOptsRef` because a ref does not re-render the dialog, and a
-  // list that lags one gate behind would name the PREVIOUS run's files.
-  const [deleteConfirmScopePaths, setDeleteConfirmScopePaths] = useState<
-    string[] | null
-  >(null);
-  // Pending execute opts queued while the delete-confirm dialog is open.
-  const pendingExecOptsRef = useRef<{ scopePaths?: string[]; confirmedLocked?: string[] } | null>(null);
+  // The dialog stays mounted while it is closed. It opens with nothing selected, so
+  // that no row from the last time goes with "Execute selected" (#966).
+  const [wasOpen, setWasOpen] = useState(executeOpen);
+  if (executeOpen !== wasOpen) {
+    setWasOpen(executeOpen);
+    if (executeOpen) {
+      setSelectedFilePath(null);
+      setSel({ selectedPaths: [], anchorPath: null });
+    }
+  }
+  // Pre-execute confirmation gate (§5.5): whole groups, and files that do not simply go
+  // to the Recycle Bin.
+  const asking = useExecuteQuestion();
+  const { ask } = asking;
 
   const treeRef = useRef<ExecuteTreeHandle>(null);
 
@@ -354,6 +364,20 @@ export function ExecuteDialog() {
     setRemoveConfirmPath(null);
   }, []);
 
+  /** Files to delete are asked about; without one there is nothing that can be lost. */
+  const commit = useCallback(
+    (scopePaths: string[] | undefined, groupIds: string[]) => {
+      if (deleteFolderBuckets(scopedGroups, scopePaths ?? null).length > 0) {
+        void ask(scopePaths, groupIds);
+      } else if (scopePaths === undefined) {
+        void executeDecisions();
+      } else {
+        void executeDecisions({ scopePaths });
+      }
+    },
+    [ask, executeDecisions, scopedGroups]
+  );
+
   const handleExecute = useCallback(() => {
     // #676/#502 "visible = committed": when a non-"all" type filter is
     // active, scope the commit to the currently-visible rows (decidedPaths)
@@ -364,63 +388,23 @@ export function ExecuteDialog() {
     // is already confined to the scoped groups, so route through the scoped
     // branch even under the "all" filter so the commit stays inside the scope.
     if (filter === "all" && onlyPaths === null) {
-      const ids = completeDeleteGroupIds(scopedGroups, null);
-      if (ids.length > 0) {
-        pendingExecOptsRef.current = {};
-        setDeleteConfirmGroupIds(ids);
-        setDeleteConfirmScopePaths(null);
-        setDeleteConfirmOpen(true);
-      } else {
-        void executeDecisions();
-      }
+      commit(undefined, completeDeleteGroupIds(scopedGroups, null));
       return;
     }
-    const scopePaths = decidedPaths;
     // Gate scope ≠ commit scope under the group-scoped + "all"-filter branch:
     // Qt runs the complete-group check UNFILTERED over the dialog's groups
     // (paths_filter=None), so undecided rows count AGAINST "complete". Passing
     // decidedPaths here would drop them from the check and false-positive on
     // groups with undecided leftovers. Non-"all" filters keep decidedPaths
-    // (= Qt's visible-rows paths_filter, #502).
-    const gateScope = filter === "all" ? null : scopePaths;
-    const ids = completeDeleteGroupIds(scopedGroups, gateScope);
-    if (ids.length > 0) {
-      pendingExecOptsRef.current = { scopePaths };
-      setDeleteConfirmGroupIds(ids);
-      // The COMMIT scope, not `gateScope`: the confirm lists what will be
-      // deleted, and the two deliberately differ in this branch (see above).
-      setDeleteConfirmScopePaths(scopePaths);
-      setDeleteConfirmOpen(true);
-    } else {
-      void executeDecisions({ scopePaths });
-    }
-  }, [executeDecisions, scopedGroups, filter, decidedPaths, onlyPaths]);
+    // (= Qt's visible-rows paths_filter, #502). The confirm lists the COMMIT
+    // scope: what will be deleted.
+    commit(decidedPaths, completeDeleteGroupIds(scopedGroups, filter === "all" ? null : decidedPaths));
+  }, [commit, scopedGroups, filter, decidedPaths, onlyPaths]);
 
   const handleExecuteSelected = useCallback(() => {
     if (visibleSelectedPaths.length === 0) return;
-    const scopePaths = visibleSelectedPaths;
-    const ids = completeDeleteGroupIds(scopedGroups, scopePaths);
-    if (ids.length > 0) {
-      pendingExecOptsRef.current = { scopePaths };
-      setDeleteConfirmGroupIds(ids);
-      setDeleteConfirmScopePaths(scopePaths);
-      setDeleteConfirmOpen(true);
-    } else {
-      void executeDecisions({ scopePaths });
-    }
-  }, [executeDecisions, visibleSelectedPaths, scopedGroups]);
-
-  const handleDeleteConfirmConfirm = useCallback(() => {
-    setDeleteConfirmOpen(false);
-    const opts = pendingExecOptsRef.current ?? {};
-    pendingExecOptsRef.current = null;
-    void executeDecisions(opts);
-  }, [executeDecisions]);
-
-  const handleDeleteConfirmCancel = useCallback(() => {
-    setDeleteConfirmOpen(false);
-    pendingExecOptsRef.current = null;
-  }, []);
+    commit(visibleSelectedPaths, completeDeleteGroupIds(scopedGroups, visibleSelectedPaths));
+  }, [commit, visibleSelectedPaths, scopedGroups]);
 
   const handleOpenChange = useCallback(
     (nextOpen: boolean) => {
@@ -443,23 +427,24 @@ export function ExecuteDialog() {
   // total and the list below it cannot disagree.
   const deleteCount = useMemo(
     () =>
-      deleteFolderBuckets(scopedGroups, deleteConfirmScopePaths).reduce(
+      deleteFolderBuckets(scopedGroups, asking.scopePaths).reduce(
         (acc, bucket) => acc + bucket.count,
         0
       ),
-    [scopedGroups, deleteConfirmScopePaths]
+    [scopedGroups, asking.scopePaths]
   );
 
   return (
     <>
     <DeleteConfirmDialog
-      open={deleteConfirmOpen}
+      open={asking.isOpen}
       deleteCount={deleteCount}
       groups={scopedGroups}
-      scopePaths={deleteConfirmScopePaths}
-      groupIds={deleteConfirmGroupIds}
-      onConfirm={handleDeleteConfirmConfirm}
-      onCancel={handleDeleteConfirmCancel}
+      scopePaths={asking.scopePaths}
+      groupIds={asking.groupIds.filter((id) => Number(id) >= 0)}
+      places={asking.places}
+      onConfirm={asking.confirm}
+      onCancel={asking.cancel}
     />
     <Dialog open={executeOpen} onOpenChange={handleOpenChange}>
       <DialogContent
@@ -576,7 +561,8 @@ export function ExecuteDialog() {
             className="w-56 flex-shrink-0 flex flex-col items-center justify-start gap-2 rounded border border-hairline p-3 bg-panel"
           >
             {previewThumbnailUrl !== null ? (
-              <img
+              <StillImage
+                key={previewThumbnailUrl}
                 data-testid={EXECUTE_PREVIEW_IMAGE}
                 src={previewThumbnailUrl}
                 alt={t("web.execute_dialog.preview_alt", "Preview")}
@@ -589,6 +575,12 @@ export function ExecuteDialog() {
             )}
           </div>
         </div>
+
+        {asking.isLooking && !asking.isOpen && (
+          <p role="status" className="text-sm text-ink-muted mt-1">
+            {t("web.simple.conf_look", "Looking how much room is in the Recycle Bin…")}
+          </p>
+        )}
 
         {/* Error message */}
         {executeError !== null && (
@@ -605,6 +597,10 @@ export function ExecuteDialog() {
           <ExecuteResultSummary
             missing={executeResult.missing}
             failed={executeResult.failed}
+            unwritten={executeResult.db_write_failed}
+            goneWithError={executeResult.gone_with_error}
+            pastBin={executeResult.past_bin}
+            isStopped={executeResult.stopped}
           />
         )}
         </div>
@@ -626,7 +622,7 @@ export function ExecuteDialog() {
             variant="outline"
             data-testid={EXECUTE_BTN_EXECUTE_SELECTED}
             onClick={handleExecuteSelected}
-            disabled={executeRunning || visibleSelectedPaths.length === 0}
+            disabled={executeRunning || asking.isBusy || visibleSelectedPaths.length === 0}
           >
             {t("web.execute_dialog.execute_selected", "Execute selected")}
           </Button>
@@ -634,7 +630,7 @@ export function ExecuteDialog() {
             type="button"
             data-testid={EXECUTE_BTN_EXECUTE}
             onClick={handleExecute}
-            disabled={executeRunning || decidedPaths.length === 0}
+            disabled={executeRunning || asking.isBusy || decidedPaths.length === 0}
           >
             {executeRunning
               ? t("web.execute_dialog.executing", "Executing…")

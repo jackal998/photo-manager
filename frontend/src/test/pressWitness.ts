@@ -468,7 +468,7 @@ export class PressWitness {
   private checkLastPress(server: FakeReviewServer): void {
     if (this.lastShown === null || this.toldAt >= this.lastShown.at) return;
     const { kind, list, groups, notAbout } = this.lastShown;
-    const { rows, handled } = server.lists.get(list)!;
+    const { rows, isHandled } = server.lists.get(list)!;
     for (const shown of groups) {
       for (const [path, value] of shown.marks) {
         const row = rows.find((r) => r.path === path)!;
@@ -487,7 +487,7 @@ export class PressWitness {
         if (row.decision !== value) {
           if (notAbout.has(path)) continue;
           this.wrong.push(`the last press showed ${path} as "${value}", and nobody said it is not`);
-        } else if (handled.has(row.group) !== shown.handled && !notAbout.has(`handled ${path}`)) {
+        } else if (isHandled(row.group) !== shown.handled && !notAbout.has(`handled ${path}`)) {
           this.wrong.push(`the last press showed ${path} as handled: ${shown.handled}`);
         }
       }

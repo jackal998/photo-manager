@@ -29,10 +29,10 @@ def is_other_shot(a: HashResult, b: HashResult) -> bool:
         return False
     if a.picture_digest and b.picture_digest and a.picture_digest.content == b.picture_digest.content:
         return False
-    return _differ(a.subsec, b.subsec)
+    return differ_below_a_second(a.subsec, b.subsec)
 
 
-def _differ(one: str | None, other: str | None) -> bool:
+def differ_below_a_second(one: str | None, other: str | None) -> bool:
     """False for two spellings of one sub-second part: rounded or cut to fewer digits,
     without its zeros, or lost. Only zeros count as lost."""
     if not one or not other or not (one + other).isdecimal():

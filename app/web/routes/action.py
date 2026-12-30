@@ -27,15 +27,20 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
 
 from app.web.models import (
     BulkDecideRequest,
     BulkDecideResult,
     DecideGroupRequest,
     DecideGroupResult,
+    DecideGroupsRequest,
+    DecideGroupsResult,
 )
 
 router = APIRouter()
@@ -82,6 +87,7 @@ async def post_bulk_decide(body: BulkDecideRequest, request: Request) -> BulkDec
             body.preview,
             [str(r) for r in roots],
             body.shown_state,
+            body.grouping,
         )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -100,6 +106,8 @@ async def post_bulk_decide(body: BulkDecideRequest, request: Request) -> BulkDec
             if len(args) > 2:
                 detail["matched_total"] = args[2]
             raise HTTPException(status_code=409, detail=detail) from exc
+        if args and args[0] == "list_changed":
+            raise HTTPException(status_code=409, detail={"code": "list_changed"}) from exc
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=422, detail=f"Bulk decide failed: {exc}") from exc
@@ -117,6 +125,7 @@ def _run_bulk_decide(
     preview: bool,
     allowed_roots: list[str],
     shown_state: int | None,
+    grouping: str | None,
 ) -> dict:
     """Blocking worker — runs in the default thread pool.
 
@@ -137,6 +146,7 @@ def _run_bulk_decide(
         skip_locked=skip_locked,
         preview=preview,
         shown_state=shown_state,
+        grouping=grouping,
     )
 
 
@@ -162,8 +172,23 @@ async def post_decide_group(body: DecideGroupRequest) -> DecideGroupResult:
             names a file twice, or other error
         Nothing is written unless the answer is 200.
     """
+    return DecideGroupResult(**await _answer_of(_run_decide_group, body))
+
+
+@router.post("/api/action/decide-groups")
+async def post_decide_groups(body: DecideGroupsRequest) -> DecideGroupsResult:
+    """Save the decisions for one page of groups, and mark these groups handled.
+
+    Each group as in POST /api/action/decide-group, with the same refusals. All or
+    nothing: when one group is refused, none is saved.
+    """
+    return DecideGroupsResult(groups=await _answer_of(_run_decide_groups, body))
+
+
+async def _answer_of(run: Callable[[Any], Any], body: BaseModel) -> Any:
+    """What ``run`` returns for a decision about groups, or the refusal as an HTTP error."""
     try:
-        result = await asyncio.get_running_loop().run_in_executor(None, _run_decide_group, body)
+        return await asyncio.get_running_loop().run_in_executor(None, run, body)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -179,8 +204,6 @@ async def post_decide_group(body: DecideGroupRequest) -> DecideGroupResult:
     except Exception as exc:
         raise HTTPException(status_code=422, detail=f"Decide group failed: {exc}") from exc
 
-    return DecideGroupResult(**result)
-
 
 def _run_decide_group(body: DecideGroupRequest) -> dict:
     """Blocking worker — runs in the default thread pool."""
@@ -193,3 +216,11 @@ def _run_decide_group(body: DecideGroupRequest) -> dict:
         lock_paths=body.lock_paths,
         confirmed_locked=body.confirmed_locked,
     )
+
+
+def _run_decide_groups(body: DecideGroupsRequest) -> list[dict]:
+    """Blocking worker — runs in the default thread pool."""
+    from core.app_service.group_decision import GroupChoice, decide_groups
+
+    choices = [GroupChoice(**group.model_dump()) for group in body.groups]
+    return decide_groups(body.manifest_path, choices)

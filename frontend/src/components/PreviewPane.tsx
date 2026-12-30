@@ -314,6 +314,9 @@ export function PreviewPane() {
                     key={selectedFilePath + (useTranscode ? ":h264" : "")}
                     data-testid={PREVIEW_SINGLE_IMAGE}
                     src={mediaUrl(selectedFilePath, useTranscode ? { transcode: "h264" } : undefined)}
+                    // Until its own first picture is there: a poster would stay
+                    // over that one, and is smaller.
+                    poster={canPlay ? undefined : row.thumbnail_url}
                     controls
                     className="h-full w-full object-contain"
                     onError={handleVideoError}

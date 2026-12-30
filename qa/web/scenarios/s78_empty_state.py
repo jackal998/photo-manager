@@ -48,6 +48,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from playwright.sync_api import expect
+
 from qa.web._pw import PWContext
 from qa.web._invariants import dismiss_modal_overlays
 from qa.web.testid_constants import (
@@ -242,7 +244,7 @@ def run(*, base_url: str) -> None:
 
             # ── 5. The same screen in zh-TW ─────────────────────────────────
             page.get_by_test_id(MAIN_LANG_TOGGLE).click()
-            page.wait_for_timeout(800)
+            expect(page.get_by_test_id(MAIN_LANG_TOGGLE)).to_have_text("中", timeout=10_000)
             zh = page.evaluate(_READ_EMPTY, ids)
             print(f"probe_status: s78 empty state (zh_TW) = {zh}")
             assert zh is not None, "The empty state vanished after the switch."

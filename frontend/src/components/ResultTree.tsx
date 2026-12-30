@@ -14,15 +14,19 @@ import {
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "@/lib/utils";
+import { useDecideView } from "@/store/decideView";
 import { useAppStore } from "@/store/useAppStore";
 import { MAIN_LIST_EMPTY, MAIN_RESULT_TREE } from "@/testids";
 import { useT } from "@/i18n/useT";
+import { NoneLeft, NoneSimilar } from "./grouping/GoOn";
 import { GroupRow } from "./result/GroupRow";
 import { FileRow } from "./result/FileRow";
 import { ColumnHeaderRow } from "./result/ColumnHeaderRow";
+import { useGroupBy } from "./result/useGroupBy";
 import { useListPlace } from "./result/useListPlace";
 import { useOpenDecideView } from "./result/useOpenDecideView";
 import { useResortAnimation } from "./result/useResortAnimation";
+import { useAcrossWays, useHeldRow, type ActiveRow } from "./result/useWayPlace";
 import { isDecisionSortStale } from "@/lib/decisionSort";
 import {
   clampResizeWidth,
@@ -33,6 +37,7 @@ import {
   type ColumnId,
 } from "@/lib/resultColumns";
 import { estimateRowSize } from "@/lib/rowMetrics";
+import { listedGroups } from "@/lib/listed";
 import { groupLook } from "@/lib/needsLook";
 import { filterGroups, lookFilter } from "@/lib/rowFilter";
 import type { DecisionValue, FileRow as FileRowData } from "@/api/types";
@@ -93,15 +98,6 @@ type VRow = GroupHeaderVRow | FileVRow;
 // Roving keyboard cursor (#709)
 // ---------------------------------------------------------------------------
 
-/** The row the keyboard cursor sits on, held by IDENTITY rather than by index:
- *  a decision write rebuilds `manifest.groups` (new array, new row objects) and
- *  a sort/collapse renumbers `vrows`, so an index would silently point at a
- *  different row afterwards. Qt s26 step 1/3 pins the desktop equivalent
- *  ("selected row preserved across model rebuilds"). */
-type ActiveRow =
-  | { kind: "group"; groupNumber: number }
-  | { kind: "file"; filePath: string };
-
 /** Stable DOM id for a virtual row — the target of `aria-activedescendant`.
  *  Keyed on the row's identity (group number, index within the group's ordered
  *  items) rather than the virtual index so it survives scrolling. */
@@ -131,7 +127,7 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
   // `filterGroups` returns the store's array by identity when the box is empty,
   // so the unfiltered render keeps every memo below it.
   const filterText = useAppStore((s) => s.resultView.filterText);
-  // The "Needs your look" and "Handled" switches narrow the same list (whole groups).
+  // The three switches of the status strip narrow the same list (whole groups).
   const look = useAppStore(lookFilter);
   const confirmBelow = useAppStore((s) => s.manifest.confirmBelow ?? "high");
   const groups = useMemo(
@@ -147,6 +143,7 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
   const setLock = useAppStore((s) => s.setLock);
   const keepBest = useAppStore((s) => s.keepBest);
   const keepAsMarked = useAppStore((s) => s.keepAsMarked);
+  const keepAllUnmarked = useAppStore((s) => s.keepAllUnmarked);
   const setSelectedFile = useAppStore((s) => s.setSelectedFile);
   const setSelectedGroup = useAppStore((s) => s.setSelectedGroup);
   const openFullRes = useAppStore((s) => s.openFullRes);
@@ -179,6 +176,11 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
   // store state: it is a view concern, and the store already carries what the
   // cursor WRITES (selection / preview).
   const [activeRow, setActiveRow] = useState<ActiveRow | null>(null);
+  const wayChange = useAcrossWays(
+    manifest,
+    { allGroups, groups },
+    { setCollapsed, activeRow, setActiveRow }
+  );
 
   const toggleGroup = useCallback((groupNumber: number) => {
     setCollapsed((prev) => {
@@ -524,6 +526,22 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
     });
   }, [activeRow, vrows, orderedItemsByGroup]);
 
+  useHeldRow({
+    change: wayChange,
+    scrollRef,
+    virtualizer,
+    nameOf: (index) => {
+      const vrow = vrows[index];
+      if (vrow === undefined) return null;
+      if (vrow.kind === "group-header") return { header: vrow.groupNumber };
+      const file = orderedItemsByGroup.get(vrow.groupNumber)?.[vrow.fileIndex]?.file_path;
+      return file === undefined ? null : { file };
+    },
+    count: vrows.length,
+    activeRow,
+    activeIndex,
+  });
+
   // Put the cursor on a GROUP header — from an arrow press or from a click on
   // the header, which must behave identically. The group becomes the preview
   // target, and the FILE selection is cleared: a group header is not part of
@@ -591,6 +609,7 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
     [vrows, activateIndex, setSelection, setSelectedGroup]
   );
   useListPlace({ scrollRef, allGroups, groups, goToGroup });
+  const groupBy = useGroupBy(scrollRef, vrows[0]?.groupNumber ?? null, goToGroup);
 
   const openDecideView = useOpenDecideView(
     scrollRef,
@@ -769,7 +788,7 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
     );
   }
 
-  if (manifest.groups.length === 0) {
+  if (listedGroups(manifest.groups).length === 0) {
     return (
       <div
         data-testid={MAIN_RESULT_TREE}
@@ -828,14 +847,21 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
         onResize={handleColumnResize}
       />
       {vrows.length === 0 && look !== null && filterText.trim() === "" && (
-        <p
+        <div
           data-testid={MAIN_LIST_EMPTY}
-          className="py-16 text-center text-sm text-ink-muted"
+          className="flex flex-col items-center gap-[10px] px-4 py-16 text-center text-sm text-ink-muted"
         >
-          {look.show === "left"
-            ? t("web.tree.none_left", "No group is left to look at.")
-            : t("web.tree.none_handled", "No group is handled yet.")}
-        </p>
+          {look.show === "left" ? (
+            <NoneLeft
+              onPick={groupBy}
+              onCompare={(way) => void useDecideView.getState().goOnWith(way)}
+            />
+          ) : look.show === "handled" ? (
+            <p>{t("web.tree.none_handled", "No group is handled yet.")}</p>
+          ) : (
+            <NoneSimilar onPick={groupBy} />
+          )}
+        </div>
       )}
       {/* Total height spacer for the virtualizer */}
       <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
@@ -899,6 +925,7 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
                   memberCount={vrow.memberCount}
                   items={orderedItemsByGroup.get(vrow.groupNumber) ?? EMPTY_ITEMS}
                   isHandled={lookByGroup.get(vrow.groupNumber) === "handled"}
+                  isSimilar={lookByGroup.get(vrow.groupNumber) === "similar"}
                   isFiltered={filterText.trim() !== ""}
                   // Q5: «it must never override a lock», and no dialog in the
                   // way. The right-click item asks instead.
@@ -910,6 +937,7 @@ export function ResultTree({ onContextMenu, onGroupContextMenu }: ResultTreeProp
                       ? undefined
                       : () => void keepAsMarked(vrow.groupNumber)
                   }
+                  onUnmark={() => void keepAllUnmarked(vrow.groupNumber)}
                   expanded={!collapsed.has(vrow.groupNumber)}
                   onToggle={() => {
                     toggleGroup(vrow.groupNumber);

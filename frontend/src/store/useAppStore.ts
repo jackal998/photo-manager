@@ -20,6 +20,7 @@ import {
   postSave,
   startScan,
 } from "../api/client";
+import { useI18nStore } from "../i18n/useI18nStore";
 import type {
   DecisionValue,
   FileRow,
@@ -51,24 +52,26 @@ import { MIN_COLUMN_WIDTH, type ColumnId, type SortDirection } from "../lib/resu
 import { isDecisionSortStale, snapshotDecisions } from "../lib/decisionSort";
 import { loadPanelWidths, savePanelWidths, clampPanelWidth } from "../lib/panelWidths";
 import { loadDensity, saveDensity, type Density } from "../lib/density";
-import { visibleSelection } from "../lib/rowFilter";
+import { pathsInList, visibleSelection } from "../lib/rowFilter";
 import { ALSO, saidOf } from "../lib/apiErrorText";
 import { bulkApplyToast } from "../lib/bulkApplyToast";
 import { unconfirmedLocks } from "../lib/confirmedLocks";
 import { frozenAsOne } from "../lib/frozenAsOne";
-import { listState } from "../lib/listState";
+import { hasSameGroups, listState } from "../lib/listState";
 import { normalizePrunePref } from "../lib/prune";
 import type { PrunePref } from "../lib/prune";
 import { chosenFiles, clipMarkOf, clipsOnSkip } from "../lib/clipsInList";
 import { rowState } from "../lib/groupState";
 import { lockFiles, markWithClips, setRows, withoutFiles } from "../lib/patchGroups";
 import { createGroupDecisionActions } from "./groupDecision";
-import { createListOnScreen, textOf } from "./listOnScreen";
+import { createPageDecision } from "./pageDecision";
+import { createGroupingActions } from "./grouping";
+import { createListOnScreen, headOf, textOf } from "./listOnScreen";
 import { aboutFiles, createPresses, isLockRefusal, stoppedByLock } from "./presses";
 import { tookAlong, touch } from "./touches";
 import { createUndoActions } from "./undoActions";
 import { rowsOf, withoutUnseenDeletes } from "../lib/undoRows";
-import { inOrder, writesOnTheirWay } from "./writeQueue";
+import { failedSaves, saveInOrder, writesOnTheirWay } from "./writeQueue";
 import {
   ACTION_DIALOG_FIELD_OPTIONS,
   NUMERIC_FIELDS,
@@ -91,6 +94,15 @@ function dropPendingPreview(): void {
 }
 
 const LIST_CHANGED = "409 Conflict: list_changed";
+
+/** These files leave the list. The others that the user has chosen stay chosen. */
+function deselect({ selection }: AppStore, paths: readonly string[]): void {
+  const gone = new Set(paths);
+  if (selection.selectedPaths.some((path) => gone.has(path))) {
+    selection.selectedPaths = selection.selectedPaths.filter((path) => !gone.has(path));
+  }
+  if (selection.anchorPath !== null && gone.has(selection.anchorPath)) selection.anchorPath = null;
+}
 
 // Monotonic id for the single-slot undo toast (#878 slice G). The Toast
 // component keys its 6-second timer on this, so a keep-best on a SECOND group
@@ -162,6 +174,7 @@ const initialResultView: ResultViewState = {
   // PR-3 — the "Needs your look" toggle. Off on every launch and every load.
   needsLookOnly: false,
   handledOnly: false,
+  similarOnly: false,
   // #923 — the Action sort's decision snapshot and its explicit re-sort count.
   // Never hydrated: the Action sort does not persist (F3).
   decisionSortSnapshot: null,
@@ -230,7 +243,8 @@ export const useAppStore = create<AppStore>()(
     // -----------------------------------------------------------------------
 
     async startScan(req) {
-      const result = await startScan(req);
+      // The server cannot know the language of the page while nobody has chosen one.
+      const result = await startScan({ ...req, locale: useI18nStore.getState().locale });
       set((state) => {
         state.scan = {
           ...initialScan,
@@ -340,12 +354,12 @@ export const useAppStore = create<AppStore>()(
       });
       try {
         await listOnScreen.load(path, (state, data) => {
-          state.manifest.totalGroups = data.total_groups;
-          state.manifest.totalFiles = data.total_files;
+          headOf(data)(state);
           state.manifest.confirmBelow = data.confirm_below ?? "high";
           // PR-3 — a freshly loaded manifest starts with the toggle off.
           state.resultView.needsLookOnly = false;
           state.resultView.handledOnly = false;
+          state.resultView.similarOnly = false;
           state.manifest.loading = false;
           // #923 — an Action sort survives the load (one sort state, like
           // name/size), but its snapshot described the OLD rows. Left alone,
@@ -397,11 +411,12 @@ export const useAppStore = create<AppStore>()(
     // Batch decision / lock actions (multi-selection context menu)
     // -----------------------------------------------------------------------
 
-    async setDecisions(paths, decision, opts = {}) {
+    async setDecisions(chosen, decision, opts = {}) {
       const manifestPath = get().manifest.path;
+      const { groups: shown } = get().manifest;
+      const paths = pathsInList(shown, chosen);
       if (manifestPath === null || paths.length === 0) return true;
       const { confirmedLocked = [], leaveLockedClips = false } = opts;
-      const { groups: shown } = get().manifest;
       const leftForLock = new Set(opts.leftForLock);
       // Every mark on chosen files comes through here, and so do the clips of the Live
       // Photos among them: in the same request, or a photo could go without its clip.
@@ -441,6 +456,7 @@ export const useAppStore = create<AppStore>()(
       const { is } = await presses.send<readonly string[]>({
         list: manifestPath,
         files,
+        isMark: true,
         undoId: opts.undoId,
         // A clip depends on the marks of its photos, so those have to be known.
         mustKnow: mark.isAboutClips,
@@ -461,8 +477,9 @@ export const useAppStore = create<AppStore>()(
       return is === "saved";
     },
 
-    async setLocks(paths, locked) {
+    async setLocks(chosen, locked) {
       const manifestPath = get().manifest.path;
+      const paths = pathsInList(get().manifest.groups, chosen);
       // A no-op (nothing to lock) is a success, not a failure — callers that
       // branch on the result must not treat an empty list as a rejection.
       if (manifestPath === null || paths.length === 0) return true;
@@ -692,16 +709,25 @@ export const useAppStore = create<AppStore>()(
     setNeedsLookOnly(on: boolean) {
       set((state) => {
         state.resultView.needsLookOnly = on;
-        if (on) state.resultView.handledOnly = false;
+        if (on) state.resultView.handledOnly = state.resultView.similarOnly = false;
       });
       get().refreshDecisionSort();
     },
 
-    /** The "Handled" group filter. The two switches exclude each other. */
+    /** The "Handled" group filter. The three switches exclude each other. */
     setHandledOnly(on: boolean) {
       set((state) => {
         state.resultView.handledOnly = on;
-        if (on) state.resultView.needsLookOnly = false;
+        if (on) state.resultView.needsLookOnly = state.resultView.similarOnly = false;
+      });
+      get().refreshDecisionSort();
+    },
+
+    /** The "Similar photos" group filter: nothing has to be done in them. */
+    setSimilarOnly(on: boolean) {
+      set((state) => {
+        state.resultView.similarOnly = on;
+        if (on) state.resultView.needsLookOnly = state.resultView.handledOnly = false;
       });
       get().refreshDecisionSort();
     },
@@ -814,8 +840,8 @@ export const useAppStore = create<AppStore>()(
       const press = presses.next();
       // Files go by the marks in the list file, and the user agreed to the marks on
       // the screen. The server deletes nothing when the two differ.
-      const agreedGroups = get().manifest.groups;
-      const agreed = listState(agreedGroups);
+      let agreedGroups = get().manifest.groups;
+      let agreed = listState(agreedGroups);
 
       set((state) => {
         state.execute.executeRunning = true;
@@ -831,10 +857,16 @@ export const useAppStore = create<AppStore>()(
         if (opts.agreed !== undefined && opts.agreed !== agreed) throw new Error(LIST_CHANGED);
         const saving = writesOnTheirWay(manifestPath);
         if (saving !== null) {
+          const failed = failedSaves();
           await saving;
-          if (listState(get().manifest.groups) !== agreed) {
-            throw new Error("409 Conflict: marks_not_saved");
+          const { groups } = get().manifest;
+          if (!hasSameGroups(groups, agreedGroups)) {
+            const isSaved = failedSaves() === failed;
+            throw new Error(isSaved ? LIST_CHANGED : "409 Conflict: marks_not_saved");
           }
+          // With the numbers that the groups have now.
+          agreedGroups = groups;
+          agreed = listState(groups);
         }
         // Not in the row of writes: a mark taken back while files are being
         // deleted has to reach the server before that file's turn comes.
@@ -844,7 +876,7 @@ export const useAppStore = create<AppStore>()(
             postExecute({
               manifest_path: manifestPath,
               scope_paths: opts.scopePaths ?? null,
-              recycle: true,
+              for_good: opts.forGood ?? [],
               confirmed_locked: opts.confirmedLocked ?? [],
               shown_state: agreed,
             }),
@@ -868,9 +900,17 @@ export const useAppStore = create<AppStore>()(
           state.execute.executeRunning = false;
           state.execute.executeResult = result;
         });
+        const isRead = result.groups !== null || (await listOnScreen.reread(manifestPath));
+        if (!listOnScreen.isOpen(manifestPath)) return;
+        if (!isRead) {
+          set((state) => {
+            state.execute.executeError = "409 Conflict: list_not_read";
+          });
+          return;
+        }
         // Offer / auto-run a singleton prune now the groups reflect the execute
         // (the Qt `_maybe_offer_singleton_prune` tail).
-        if (listOnScreen.isOpen(manifestPath)) await get().maybeOfferPrune(undefined, press);
+        await get().maybeOfferPrune(undefined, press);
       } catch (err) {
         const locked = isLockRefusal(err) ? (err.lockedPaths ?? []) : [];
         const known = unconfirmedLocks(get().manifest.groups, locked, []);
@@ -899,6 +939,7 @@ export const useAppStore = create<AppStore>()(
           ...aboutFiles(manifestPath, scopedPaths, locked, opts.confirmedLocked),
           op: "execute",
           agreed: withLocks,
+          forGood: opts.forGood,
           notSaved: textOf(err),
         });
       }
@@ -918,11 +959,15 @@ export const useAppStore = create<AppStore>()(
       const { groups: shown } = get().manifest;
       const left = new Set(opts.leftForLock);
       const isLeft = (row: FileRow) => left.has(row.file_path);
-      const mark = markWithClips(shown, chosen, left, "", confirmedLocked, isLeft);
+      const inList = pathsInList(shown, chosen);
+      const mark = markWithClips(shown, inList, left, "", confirmedLocked, isLeft);
       const paths = [...mark.own];
       if (paths.length === 0) return;
       const clipsIn = (groups: Group[]) => mark.clipsIn(groups).map((row) => row.file_path);
       const files = [...paths, ...clipsIn(shown)];
+      const isAsked = unconfirmedLocks(shown, files, confirmedLocked).length > 0;
+      const { selection: selectedBefore } = get();
+      let selectedAfter = selectedBefore;
       let freed: KeepBestSnapshotRow[] = [];
       if (opts.undoable === true) {
         const wanted = new Set(paths);
@@ -948,6 +993,16 @@ export const useAppStore = create<AppStore>()(
         undoId,
         // A clip depends on the marks of its photos, so those have to be known.
         mustKnow: mark.isAboutClips,
+        // At once: a slow drive can take many seconds to answer. A locked file stays until
+        // the user has said yes to it.
+        change: isAsked ? undefined : (groups) => withoutFiles(paths)(mark.change(groups)),
+        pressed: (state) => {
+          if (!isAsked) deselect(state, paths);
+        },
+        // With the files that come back, unless the user has chosen others by then.
+        takenBack: (state) => {
+          if (get().selection === selectedAfter) state.selection = selectedBefore;
+        },
         ask: (refusal) =>
           presses.ask({
             ...aboutFiles(manifestPath, files, refusal.lockedPaths ?? [], confirmedLocked),
@@ -974,9 +1029,7 @@ export const useAppStore = create<AppStore>()(
         },
         saved: (answer) => answer.groups,
         done: (state) => {
-          // Removed rows are gone — clear any selection referencing them.
-          state.selection.selectedPaths = [];
-          state.selection.anchorPath = null;
+          deselect(state, paths);
           // Raised only on success: a 409 wrote nothing (the service checks
           // locks before any write), so there would be nothing to undo.
           if (snapshot.length === 0) return;
@@ -996,6 +1049,7 @@ export const useAppStore = create<AppStore>()(
           state.execute.prunedAfterSkip = { toastId: undoToastId, rows: [] };
         },
       });
+      selectedAfter = get().selection;
       const press = presses.last();
       const { is } = await sending;
       // #686 — a finalizing remove can collapse groups to singletons, so
@@ -1130,7 +1184,8 @@ export const useAppStore = create<AppStore>()(
         list: manifestPath,
         files: paths,
         isTail: true,
-        failed: (state) => {
+        // At once, and not again with the answer: another question can be open by then.
+        pressed: (state) => {
           state.execute.prunePrompt = null;
           state.execute.prunePending = null;
         },
@@ -1139,11 +1194,7 @@ export const useAppStore = create<AppStore>()(
           postPrune({ manifest_path: manifestPath, paths, confirmed_locked: confirmed }),
         saved: (answer) => answer.groups,
         done: (state, answer) => {
-          state.execute.prunePrompt = null;
-          state.execute.prunePending = null;
-          // Pruned rows leave the manifest — drop the stale selection.
-          state.selection.selectedPaths = [];
-          state.selection.anchorPath = null;
+          deselect(state, paths);
           // #909 — this prune is the tail of an immediate Skip: its Undo has to
           // bring these partners back as well. Only THAT Skip's; a later one gets
           // its own prune.
@@ -1237,7 +1288,7 @@ export const useAppStore = create<AppStore>()(
       });
 
       try {
-        await inOrder(manifestPath, () =>
+        await saveInOrder(manifestPath, () =>
           postSave({ manifest_path: manifestPath, target_path: targetPath ?? null })
         );
       } catch (err) {
@@ -1447,7 +1498,8 @@ export const useAppStore = create<AppStore>()(
       const undoId = (_toastSeq += 1);
       // The server says which files the pattern finds; not when it refuses.
       const nameFiles = touch(manifestPath, null, { action: { undoId, shown: groupsSeen } });
-      await presses.send({
+      const { grouping } = get().manifest;
+      const outcome = await presses.send({
         list: manifestPath,
         files: [],
         name: () => name,
@@ -1475,6 +1527,7 @@ export const useAppStore = create<AppStore>()(
             skip_locked: skipLocked,
             preview: false,
             shown_state: listState(groups),
+            grouping,
           });
           nameFiles([...answer.affected_paths, ...(answer.freed_clips ?? [])]);
           return answer;
@@ -1503,6 +1556,13 @@ export const useAppStore = create<AppStore>()(
           }
         },
       });
+      if (
+        outcome.is === "failed" &&
+        outcome.error instanceof ApiConflictError &&
+        outcome.error.code === "list_changed"
+      ) {
+        await listOnScreen.reread(manifestPath);
+      }
       set((state) => {
         state.action.actionRunning = false;
       });
@@ -1524,6 +1584,7 @@ export const useAppStore = create<AppStore>()(
       presses,
       () => (_toastSeq += 1)
     ),
+    ...createPageDecision(get, listOnScreen, presses, () => (_toastSeq += 1)),
 
     async applyBulkDecision(decision: DecisionValue) {
       const manifestPath = get().manifest.path;
@@ -1624,6 +1685,7 @@ export const useAppStore = create<AppStore>()(
     },
 
     ...createUndoActions(get, presses, () => (_toastSeq += 1)),
+    ...createGroupingActions(set as ImmerSetFn, get, listOnScreen, () => (_toastSeq += 1)),
 
     dismissToast() {
       set((state) => {

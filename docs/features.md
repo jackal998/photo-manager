@@ -70,6 +70,7 @@ Each entry lives in its Area file under [`features/`](features/). The table belo
 | [Preview pane — no-autoplay video default](features/preview-pane.md#preview-pane--no-autoplay-video-default) | Preview pane |
 | [Preview pane — per-device request coordinator + 1-ahead prefetch](features/preview-pane.md#preview-pane--per-device-request-coordinator--1-ahead-prefetch) | Preview pane |
 | [Review tree — why and how sure](features/review.md#review-tree--why-and-how-sure) | Review |
+| [Review — Decide many at once](features/review.md#review--decide-many-at-once) | Review |
 | [Review — Decide one by one](features/review.md#review--decide-one-by-one) | Review |
 | [Review — The clip of a Live Photo goes with its photo](features/review.md#review--the-clip-of-a-live-photo-goes-with-its-photo) | Review |
 | [Review — Undo of Keep best under named confirmation](features/review.md#review--undo-of-keep-best-under-named-confirmation) | Review |
@@ -91,17 +92,19 @@ Each entry lives in its Area file under [`features/`](features/). The table belo
 | [Scan flow — rescan confirm](features/scan.md#scan-flow--rescan-confirm) | Scan |
 | [Scan flow — visual selection of KEEP rows after scan](features/scan.md#scan-flow--visual-selection-of-keep-rows-after-scan) | Scan |
 | [Scan grouping — a lone Live Photo is not a group](features/scan.md#scan-grouping--a-lone-live-photo-is-not-a-group) | Scan |
-| [Scan grouping — burst grouping mode (setting)](features/scan.md#scan-grouping--burst-grouping-mode-setting) | Scan |
 | [Scan grouping — complementary RAW + lossy pair](features/scan.md#scan-grouping--complementary-raw--lossy-pair) | Scan |
 | [Scan grouping — EXACT requires pixel identity](features/scan.md#scan-grouping--exact-requires-pixel-identity) | Scan |
+| [Scan grouping — how new lists are grouped (setting)](features/scan.md#scan-grouping--how-new-lists-are-grouped-setting) | Scan |
 | [Scan grouping — low-confidence matches never group](features/scan.md#scan-grouping--low-confidence-matches-never-group) | Scan |
 | [Scan grouping — pHash contrast (quality) gate](features/scan.md#scan-grouping--phash-contrast-quality-gate) | Scan |
 | [Scan grouping — same-moment bursts become a stack](features/scan.md#scan-grouping--same-moment-bursts-become-a-stack) | Scan |
 | [Scan grouping — two shots with the camera moved a little are one group](features/scan.md#scan-grouping--two-shots-with-the-camera-moved-a-little-are-one-group) | Scan |
 | [Scan grouping — videos of one recording are one group](features/scan.md#scan-grouping--videos-of-one-recording-are-one-group) | Scan |
+| [Scan walk — junctions and mounted volumes are entered, but never round and round](features/scan.md#scan-walk--junctions-and-mounted-volumes-are-entered-but-never-round-and-round) | Scan |
 | [Scan walk — recycle-bin / system folders are never walked](features/scan.md#scan-walk--recycle-bin--system-folders-are-never-walked) | Scan |
 | [Scan walk — skip-on-error traversal](features/scan.md#scan-walk--skip-on-error-traversal) | Scan |
 | [Scan — a damaged HEIC is skipped, not fatal](features/scan.md#scan--a-damaged-heic-is-skipped-not-fatal) | Scan |
+| [Scan — unchanged files are not read again](features/scan.md#scan--unchanged-files-are-not-read-again) | Scan |
 | [Set Action dialog — dual-section Simple + Regex view](features/set-action-dialog.md#set-action-dialog--dual-section-simple--regex-view) | Set Action dialog |
 | [Set Action dialog — geometry persistence](features/set-action-dialog.md#set-action-dialog--geometry-persistence) | Set Action dialog |
 | [Set Action dialog — live preview + validation](features/set-action-dialog.md#set-action-dialog--live-preview--validation) | Set Action dialog |
@@ -136,7 +139,10 @@ Each entry lives in its Area file under [`features/`](features/). The table belo
 | [Web — scan SSE connection-drop watchdog (#661)](features/web-ui.md#web--scan-sse-connection-drop-watchdog-661) | Web UI |
 | [Web — ScanDialog source/output persistence](features/web-ui.md#web--scandialog-sourceoutput-persistence) | Web UI |
 | [Web — settings dialog](features/web-ui.md#web--settings-dialog) | Web UI |
+| [Web — Similar photos](features/web-ui.md#web--similar-photos) | Web UI |
+| [Web — simple cleanup, the first page](features/web-ui.md#web--simple-cleanup-the-first-page) | Web UI |
 | [Web — sort by decision (Action header)](features/web-ui.md#web--sort-by-decision-action-header) | Web UI |
+| [Web — Ways of grouping](features/web-ui.md#web--ways-of-grouping) | Web UI |
 <!-- features-index:end -->
 
 ---

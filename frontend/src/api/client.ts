@@ -1,18 +1,23 @@
 // Typed fetch wrappers for every endpoint in the 2B1 API contract.
 // Base URL is same-origin in prod; set VITE_API_BASE for dev proxy override.
 
+import { isVideoPath } from "@/lib/videoPath";
 import type {
   BulkDecideRequest,
   BulkDecideResult,
   DecideGroupRequest,
   DecideGroupResult,
+  DecideGroupsRequest,
+  DecideGroupsResult,
   DecisionValue,
+  ExecuteQuestionRequest,
   ExecuteRequest,
   ExecuteResult,
   FsBrowseResponse,
   I18nResponse,
   LockedPathsError,
   ManifestResponse,
+  RegroupedResponse,
   PruneCandidatesRequest,
   PruneCandidatesResult,
   PruneRequest,
@@ -28,6 +33,8 @@ import type {
   SettingsMap,
   WebScanRequest,
 } from "./types";
+import type { ExecuteDrive } from "@/lib/simple/question";
+import type { Clearing, Overview, Part, Places } from "@/lib/simple/types";
 
 const BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? "";
 
@@ -134,6 +141,17 @@ export async function getManifest(path: string): Promise<ManifestResponse> {
   );
 }
 
+/** The list in another way of grouping, without going over to it. */
+export async function getGrouping(path: string, way: string): Promise<RegroupedResponse> {
+  const query = `path=${encodeURIComponent(path)}&grouping=${encodeURIComponent(way)}`;
+  return getJson<RegroupedResponse>(`/api/grouping?${query}`);
+}
+
+/** Read the list in this way of grouping from now on. */
+export async function postGrouping(path: string, way: string): Promise<RegroupedResponse> {
+  return postJson<RegroupedResponse>("/api/grouping", { manifest_path: path, grouping: way });
+}
+
 // ---------------------------------------------------------------------------
 // PATCH /api/decision
 // ---------------------------------------------------------------------------
@@ -157,7 +175,7 @@ export async function patchDecisions(
   decisions: DecisionEntry[],
   opts?: {
     confirmedLocked?: string[];
-    /** Also set "handled" on the group of these files, in the same write. */
+    /** Also set "handled" on these files, in the same write. */
     handled?: { file_paths: string[]; value: boolean };
   }
 ): Promise<PatchDecisionsResult> {
@@ -316,6 +334,13 @@ export async function postExecute(req: ExecuteRequest): Promise<ExecuteResult> {
   return postJsonOrConflict<ExecuteResult>("/api/execute", req);
 }
 
+/** What becomes of the files on each drive when they are executed now. Changes nothing. */
+export async function postExecuteQuestion(
+  req: ExecuteQuestionRequest
+): Promise<{ drives: Record<string, ExecuteDrive> }> {
+  return postJson("/api/execute/question", req);
+}
+
 // POST /api/remove
 
 export async function postRemove(req: RemoveRequest): Promise<RemoveResult> {
@@ -366,6 +391,12 @@ export async function decideGroup(req: DecideGroupRequest): Promise<DecideGroupR
   return postJsonOrConflict<DecideGroupResult>("/api/action/decide-group", req);
 }
 
+// POST /api/action/decide-groups
+
+export async function decideGroups(req: DecideGroupsRequest): Promise<DecideGroupsResult> {
+  return postJsonOrConflict<DecideGroupsResult>("/api/action/decide-groups", req);
+}
+
 // ---------------------------------------------------------------------------
 // GET /api/i18n/{locale}
 // ---------------------------------------------------------------------------
@@ -374,6 +405,60 @@ export { type I18nResponse } from "./types";
 
 export async function getI18n(locale: string): Promise<I18nResponse> {
   return getJson<I18nResponse>("/api/i18n/" + locale);
+}
+
+// ---------------------------------------------------------------------------
+// /api/cleaning — the simple way (app/web/routes/cleaning.py)
+// ---------------------------------------------------------------------------
+
+export async function getPlaces(): Promise<Places> {
+  return getJson<Places>("/api/cleaning/places");
+}
+
+/** Without a path: the list that the simple way itself makes. */
+export async function getCleaning(listPath?: string, part: Part = "first"): Promise<{ found: Overview | null }> {
+  const query = listPath === undefined ? "" : `&list_path=${encodeURIComponent(listPath)}`;
+  return getJson<{ found: Overview | null }>(`/api/cleaning?part=${part}${query}`);
+}
+
+/** The bytes that still fit in the Recycle Bins of these drives. A drive without a bin is missing. */
+export async function getBinRoom(drives: string[]): Promise<Record<string, number | null>> {
+  const query = drives.map((drive) => `drives=${encodeURIComponent(drive)}`).join("&");
+  return getJson<Record<string, number | null>>(`/api/cleaning/room?${query}`);
+}
+
+export async function keepCopy(listPath: string, path: string, keep: boolean): Promise<void> {
+  await postJson("/api/cleaning/keep", { list_path: listPath, path, keep });
+}
+
+/** What the user agreed to: the copies, how many files that is with the clips of Live
+ * Photos, and the drives without a bin. When the list is not like that, nothing goes. */
+export async function startClearing(
+  listPath: string,
+  paths: string[],
+  files: number,
+  goneDrives: string[],
+  awayDrives: string[]
+): Promise<void> {
+  await postJson("/api/cleaning/clear", {
+    list_path: listPath,
+    paths,
+    files,
+    for_good: goneDrives,
+    away: awayDrives,
+  });
+}
+
+export async function getClearing(): Promise<Clearing> {
+  return getJson<Clearing>("/api/cleaning/progress");
+}
+
+export async function stopClearing(): Promise<void> {
+  await postJson("/api/cleaning/stop", {});
+}
+
+export async function openRecycleBin(): Promise<void> {
+  await postJson("/api/cleaning/open-bin", {});
 }
 
 // ---------------------------------------------------------------------------
@@ -386,7 +471,7 @@ export async function getI18n(locale: string): Promise<I18nResponse> {
  * when a component needs to construct the URL independently.
  */
 export function thumbnailUrl(path: string, size: number = 128): string {
-  return `${BASE}/api/image?path=${encodeURIComponent(path)}&size=${size}`;
+  return `${BASE}/api/image?path=${encodeURIComponent(path)}&size=${size}${isVideoPath(path) ? "&still=1" : ""}`;
 }
 
 /**

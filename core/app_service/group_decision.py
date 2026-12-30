@@ -1,13 +1,14 @@
-"""One decision for a whole group of similar photos.
+"""One decision for a whole group of similar photos, or for a page of such groups.
 
 The "decide one by one" screen saves a group on every key press, so this reads and
-writes that group only and never loads the list. SQLite stays the only source of
+writes the decided groups only and never loads the list. SQLite stays the only source of
 truth. No UI imports: this module runs in the FastAPI process.
 """
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -15,12 +16,21 @@ from core.app_service.lock_gate import apply_gated_writes, verdict_from_named
 from infrastructure.manifest_repository import DecisionWrite, ManifestRepository, ManifestTxn
 
 
+@dataclass(frozen=True)
+class GroupChoice:
+    """What the user wants for one group. The fields are those of :func:`decide_group`."""
+
+    file_paths: Collection[str]
+    delete_paths: Collection[str] = ()
+    lock_paths: Collection[str] = ()
+
+
 # Weakest first: what counts when a list holds one file in two rows.
 _DECISIONS = ("", "ignore", "delete")
 
 
 def _group_now(tx: ManifestTxn, file_paths: Collection[str]) -> tuple[str, dict[str, dict[str, Any]], bool]:
-    """``(group id, its files as they are now by path, handled)``.
+    """``(group, its files as they are now by path, handled)``.
 
     Raises ValueError("group_changed") unless the files are exactly the ones the review
     shows in one group: a new scan or another window may have changed it since.
@@ -40,7 +50,7 @@ def _group_now(tx: ManifestTxn, file_paths: Collection[str]) -> tuple[str, dict[
         state[path] = {"file_path": path, "decision": decision, "locked": locked}
     if state.keys() != set(file_paths):
         raise ValueError("group_changed")
-    return group_id, state, any(handled for *_, handled in rows)
+    return group_id, state, all(handled for *_, handled in rows)
 
 
 def _change(row: dict[str, Any], deletes: Collection[str], locks: Collection[str]) -> DecisionWrite | None:
@@ -83,7 +93,10 @@ def decide_group(
 
     Returns:
         ``before`` and ``after``: ``{file_path, decision, locked}`` of every file, in
-        the order of ``file_paths``; ``handled_before``: whether the group was decided.
+        the order of ``file_paths``; ``handled_before``: whether the group was decided;
+        ``opened_by_undo``: the files that were not handled before, also those that have
+        left the review. In a wide group a part can have been answered already, in a
+        stricter way of grouping.
 
     Raises:
         FileNotFoundError: manifest_path does not exist on disk.
@@ -93,25 +106,50 @@ def decide_group(
         ValueError: ``delete_paths`` and ``lock_paths`` overlap or name other files, or
             ``file_paths`` names a file twice.
     """
+    choice = GroupChoice(file_paths, delete_paths, lock_paths)
+    return decide_groups(manifest_path, [choice], confirmed_locked=confirmed_locked)[0]
+
+
+def decide_groups(
+    manifest_path: str, choices: Sequence[GroupChoice], *, confirmed_locked: Collection[str] = ()
+) -> list[dict[str, Any]]:
+    """:func:`decide_group` for several groups at once, with one answer for each.
+
+    One transaction for all of them: when one group is refused, none is saved.
+    """
     if not Path(manifest_path).is_file():  # sqlite would create the file
         raise FileNotFoundError(f"Manifest not found: {manifest_path!r}")
-    if len(set(file_paths)) != len(file_paths):
+    named_files = [path for choice in choices for path in choice.file_paths]
+    if len(set(named_files)) != len(named_files):
         raise ValueError("file_paths names a file twice")
-    deletes, locks = set(delete_paths), set(lock_paths)
-    if deletes & locks:
-        raise ValueError("a file cannot be in both delete_paths and lock_paths")
-    if not deletes | locks <= set(file_paths):
-        raise ValueError("delete_paths and lock_paths must be files of the group")
+    for choice in choices:
+        deletes, locks = set(choice.delete_paths), set(choice.lock_paths)
+        if deletes & locks:
+            raise ValueError("a file cannot be in both delete_paths and lock_paths")
+        if not deletes | locks <= set(choice.file_paths):
+            raise ValueError("delete_paths and lock_paths must be files of the group")
 
     verdict, named = verdict_from_named(confirmed_locked, False)
     with ManifestRepository().write_txn(manifest_path, verb="decide_group") as tx:
-        group_id, before, handled_before = _group_now(tx, file_paths)
-        changes = [_change(row, deletes, locks) for row in before.values()]
+        found = [_group_now(tx, choice.file_paths) for choice in choices]
+        opened = [tx.files_not_handled(group_id) for group_id, *_ in found]
+        changes = [
+            _change(row, set(choice.delete_paths), set(choice.lock_paths))
+            for choice, (_, before, _) in zip(choices, found, strict=True)
+            for row in before.values()
+        ]
         apply_gated_writes(tx, [write for write in changes if write], verdict, named=named)
-        tx.set_group_handled([group_id], True)
-        _, after, _ = _group_now(tx, file_paths)
-    return {
-        "before": [before[path] for path in file_paths],
-        "after": [after[path] for path in file_paths],
-        "handled_before": handled_before,
-    }
+        for group_id, *_ in found:
+            tx.set_group_handled(group_id)
+        now = [_group_now(tx, choice.file_paths)[1] for choice in choices]
+    return [
+        {
+            "before": [before[path] for path in choice.file_paths],
+            "after": [after[path] for path in choice.file_paths],
+            "handled_before": handled_before,
+            "opened_by_undo": opened_by_undo,
+        }
+        for choice, (_, before, handled_before), after, opened_by_undo in zip(
+            choices, found, now, opened, strict=True
+        )
+    ]

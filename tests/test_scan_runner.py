@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import shutil
 import sqlite3
 import sys
 from pathlib import Path
@@ -134,6 +135,65 @@ class TestRunPipelineHappyPath:
         assert seen[-1] == (2, 2)
         names = [s[0] for s in bus.stages]
         assert names.index("SCORE") < names.index("SIMILARITY") < names.index("WRITE")
+
+    def test_the_summary_is_in_the_language_of_the_scan(self, tmp_path):
+        """Real failure mode (#945): the summary in the log stayed English for a user
+        who reads Traditional Chinese, and a language that the app does not have must
+        cost no scan."""
+        from core.app_service.cancel_token import _CancelToken
+        from core.app_service.dtos import ScanConfig
+        from core.app_service.scan_runner import run_pipeline
+
+        photos = tmp_path / "photos"
+        photos.mkdir()
+        _write_jpeg(photos / "a.jpg")
+
+        def log_of(**language) -> str:
+            bus = _SpyBus()
+            config = ScanConfig(
+                sources={"src": photos}, output_path=tmp_path / "list.sqlite", workers=1, **language
+            )
+            run_pipeline(config, _CancelToken(), bus)
+            assert bus.finished_paths
+            return "\n".join(bus.logs)
+
+        chinese = log_of(locale="zh_TW")
+        for label in ("掃描結果摘要", "列入清單的檔案", "完全重複", "群組摘要", "沒有相似檔案"):
+            assert label in chinese
+        for label in ("Manifest Summary", "Indexed in", "exact duplicates", "Group Summary", "Isolated"):
+            assert label not in chinese
+        for english in (log_of(), log_of(locale="fr")):
+            assert "Indexed in manifest" in english
+            assert "exact duplicates" in english
+
+    @pytest.mark.parametrize("trouble", ["a very long language", "a damaged file", "both files damaged"])
+    def test_trouble_with_the_language_costs_no_scan(self, tmp_path, monkeypatch, trouble):
+        """Real failure mode: the summary is made after hours of scanning and before the
+        list is written. An error in it threw all of that away."""
+        from core.app_service.cancel_token import _CancelToken
+        from core.app_service.dtos import ScanConfig
+        from core.app_service.scan_runner import run_pipeline
+        from infrastructure import i18n
+
+        photos, texts = tmp_path / "photos", tmp_path / "translations"
+        photos.mkdir()
+        _write_jpeg(photos / "a.jpg")
+        shutil.copytree(i18n.TRANSLATIONS_DIR, texts)
+        monkeypatch.setattr(i18n, "TRANSLATIONS_DIR", texts)
+        if trouble != "a very long language":
+            (texts / "zh_TW.yml").write_text("manifest_summary: [", encoding="utf-8")
+        if trouble == "both files damaged":
+            (texts / "en.yml").write_bytes(b"\xff\xfe\x00")
+
+        bus = _SpyBus()
+        out = tmp_path / "list.sqlite"
+        locale = "x" * 5000 if trouble == "a very long language" else "zh_TW"
+        run_pipeline(
+            ScanConfig(sources={"src": photos}, output_path=out, workers=1, locale=locale),
+            _CancelToken(), bus,
+        )
+        assert bus.finished_paths == [str(out)] and out.exists()
+        assert ("Indexed in manifest" in "\n".join(bus.logs)) == (trouble != "both files damaged")
 
 
 class TestRunPipelinePreCancel:
@@ -609,6 +669,37 @@ class TestAutoSelectPipeline:
         assert rows[str(copy)]["user_decision"] == ""
         assert rows[str(copy)]["similarity"] <= 99
 
+    @pytest.mark.parametrize("photo_name", ["a_photo.jpg", "c_photo.jpg"])
+    @pytest.mark.parametrize("changed", [False, True])
+    def test_the_same_picture_in_another_file_is_named_and_never_marked(self, tmp_path, changed, photo_name):
+        """Whichever of the two the scan takes for the original, the camera's file is
+        the one that stays. One that shows another amount stays an open question."""
+        from core.app_service.cancel_token import _CancelToken
+        from core.app_service.scan_runner import run_pipeline
+        from core.services.auto_select import SAME_PIXELS_REASON
+        from core.services.auto_select_rules import DEFAULT_RULES
+        from qa.web._small_copy import write_same_pixels
+
+        src = tmp_path / "src"
+        src.mkdir()
+        photo, saved = write_same_pixels(src, changed=changed)
+        photo = photo.rename(src / photo_name)
+        out = tmp_path / "manifest.sqlite"
+
+        run_pipeline(self._aggressive_config(src, out, DEFAULT_RULES), _CancelToken(), _SpyBus())
+
+        with contextlib.closing(sqlite3.connect(out)) as db:
+            db.row_factory = sqlite3.Row
+            rows = {r["source_path"]: dict(r) for r in db.execute("SELECT * FROM migration_manifest")}
+        assert rows[str(saved)]["group_id"] == rows[str(photo)]["group_id"] is not None, rows
+        assert {r["user_decision"] for r in rows.values()} == {""}
+        if changed:
+            assert "low" in {r["match_confidence"] for r in rows.values()}, rows
+            assert SAME_PIXELS_REASON not in {r["reason"] for r in rows.values()}
+        else:
+            assert (rows[str(photo)]["action"], rows[str(saved)]["action"]) == ("KEEP", "REVIEW_DUPLICATE"), rows
+            assert rows[str(saved)]["reason"] == SAME_PIXELS_REASON
+
     @pytest.mark.parametrize("kept_name", ["a_kept.jpg", "c_kept.jpg"])
     @pytest.mark.parametrize("kind", ["colour", "quality"])
     def test_a_lookalike_that_is_no_copy_stays(self, tmp_path, kind, kept_name):
@@ -726,7 +817,7 @@ class TestAutoSelectPipeline:
             bus,
         )
 
-        assert any(msg.startswith("Rules v5: ") for msg in bus.logs), bus.logs
+        assert any(msg.startswith("Rules v6: ") for msg in bus.logs), bus.logs
 
 
 # ── #793 acceptance — exiftool-missing mode + malformed EXIF ───────────────
