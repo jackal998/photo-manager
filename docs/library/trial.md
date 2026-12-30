@@ -319,3 +319,20 @@ traces, only that half exchanged:
 worth having, `python -m scripts.library_trial model --full` fetches it, and no photo has to be read again.
 The page uses it when it is there. If the real clues still fail, the next step is the second model of
 [plan.md](plan.md), which needs every photo's traces made again.
+
+### Memory of the page
+
+1.9 GB on the owner's computer, too much for a program to sell. Measured in the cloud with a made-up library of the same size (31,069 photos):
+
+| | Before | Now |
+|---|---|---|
+| In use after a search | 2,123 MB | 1,485 MB |
+| The most while starting | 2,675 MB | 1,769 MB |
+
+- The full text half begins with a table of 256,000 rows, 786 of its 1,129 MB, of which a sentence needs at most 64. It stays in the file, and
+  the rows are read when needed (`table.py`). 80 sentences give the same vectors as before, to within 0.0000002.
+- A sentence takes some 15 ms more, for the model no longer keeps a second, rearranged copy of its numbers (190 MB).
+- Every photo was kept twice, once as "all its moments", which only a video needs. Of 80 rankings the first 24 photos are the same in every one;
+  in the first 300, photos that fit equally well changed places by one or two.
+- Most of what is left: the word pieces, the text half, and two vectors of 3 KB for each photo, so 100,000 photos add about 420 MB. That is for
+  the app itself: the word pieces in a leaner form, and the photos in half the size.
