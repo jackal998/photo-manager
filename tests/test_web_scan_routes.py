@@ -16,9 +16,11 @@ Tests:
 
 from __future__ import annotations
 
+import re
 import time
 import threading
 import uuid
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -75,6 +77,19 @@ def _noop_pipeline_factory(delay: float = 0.01):
     return _noop
 
 
+@contextmanager
+def _scans_by(pipeline):
+    """Scan with ``pipeline`` in place of the real one, until every scan has ended. The scan
+    looks it up in a thread of its own: on a busy machine that comes after the answer to the
+    POST, and then the real one would run."""
+    with patch("app.web.routes.scan.run_pipeline", pipeline):
+        yield
+        for thread in threading.enumerate():
+            if re.fullmatch("scan-[0-9a-f]{8}", thread.name):
+                thread.join(10)
+                assert not thread.is_alive()
+
+
 def _valid_scan_body(**overrides) -> dict:
     base = {
         "sources": {"D": "/fake/photos"},
@@ -90,7 +105,7 @@ def _valid_scan_body(**overrides) -> dict:
 
 class TestPostScan:
     def test_valid_request_returns_201_with_uuid_task_id(self, client):
-        with patch("app.web.routes.scan.run_pipeline", _noop_pipeline_factory()):
+        with _scans_by(_noop_pipeline_factory()):
             resp = client.post("/api/scan", json=_valid_scan_body())
 
         assert resp.status_code == 201
@@ -117,7 +132,7 @@ class TestPostScan:
 
         service = SimpleNamespace(keep_thumbnail=object())
         client.app.state.image_service = service
-        with patch("app.web.routes.scan.run_pipeline", _capture):
+        with _scans_by(_capture):
             assert client.post("/api/scan", json=_valid_scan_body()).status_code == 201
             assert started.wait(5)
         assert received == [(service.keep_thumbnail, TwoShotsMemory, ReadFiles)]
@@ -137,7 +152,7 @@ class TestPostScan:
             bus.finished("/fake/out.sqlite")
             started.set()
 
-        with patch("app.web.routes.scan.run_pipeline", _capture):
+        with _scans_by(_capture):
             assert client.post("/api/scan", json=_valid_scan_body(**body)).status_code == 201
             assert started.wait(5)
         assert got == [locale]
@@ -151,7 +166,7 @@ class TestPostScan:
             barrier.wait()
             bus.finished("/fake/out.sqlite")
 
-        with patch("app.web.routes.scan.run_pipeline", _blocking_pipeline):
+        with _scans_by(_blocking_pipeline):
             resp1 = client.post("/api/scan", json=_valid_scan_body())
             assert resp1.status_code == 201
 
@@ -170,18 +185,18 @@ class TestPostScan:
 
 class TestScanEvents:
     def test_sse_stream_delivers_finished_event(self, client):
-        with patch("app.web.routes.scan.run_pipeline", _noop_pipeline_factory(0.05)):
+        with _scans_by(_noop_pipeline_factory(0.05)):
             resp = client.post("/api/scan", json=_valid_scan_body())
-        task_id = resp.json()["task_id"]
+            task_id = resp.json()["task_id"]
 
-        # Collect SSE lines until the stream closes.
-        event_names: list[str] = []
-        with client.stream("GET", f"/api/scan/{task_id}/events") as stream:
-            for line in stream.iter_lines():
-                if line.startswith("event:"):
-                    event_names.append(line.split(":", 1)[1].strip())
-                if "finished" in event_names or "completed_empty" in event_names:
-                    break
+            # Collect SSE lines until the stream closes.
+            event_names: list[str] = []
+            with client.stream("GET", f"/api/scan/{task_id}/events") as stream:
+                for line in stream.iter_lines():
+                    if line.startswith("event:"):
+                        event_names.append(line.split(":", 1)[1].strip())
+                    if "finished" in event_names or "completed_empty" in event_names:
+                        break
 
         assert "finished" in event_names or "completed_empty" in event_names
 
@@ -196,9 +211,7 @@ class TestScanEvents:
         # `finished` terminal ends the stream naturally (no mid-stream disconnect,
         # which is what makes this fast and non-flaky).
         seen: list[str] = []
-        with patch(
-            "app.web.routes.scan.run_pipeline", _noop_pipeline_factory(0.3)
-        ), patch("app.web.routes.scan._KEEPALIVE_TIMEOUT_S", 0.05):
+        with _scans_by(_noop_pipeline_factory(0.3)), patch("app.web.routes.scan._KEEPALIVE_TIMEOUT_S", 0.05):
             resp = client.post("/api/scan", json=_valid_scan_body())
             task_id = resp.json()["task_id"]
 
@@ -229,7 +242,7 @@ class TestCancelScan:
             barrier.wait()
             bus.finished("/fake/out.sqlite")
 
-        with patch("app.web.routes.scan.run_pipeline", _blocking):
+        with _scans_by(_blocking):
             resp = client.post("/api/scan", json=_valid_scan_body())
             task_id = resp.json()["task_id"]
 
@@ -241,7 +254,7 @@ class TestCancelScan:
             barrier.wait()
 
     def test_cancel_already_terminal_returns_409(self, client):
-        with patch("app.web.routes.scan.run_pipeline", _noop_pipeline_factory(0.0)):
+        with _scans_by(_noop_pipeline_factory(0.0)):
             resp = client.post("/api/scan", json=_valid_scan_body())
             task_id = resp.json()["task_id"]
 
@@ -307,7 +320,7 @@ class TestCompletedEmpty:
         def _empty_pipeline(config, cancel_token, bus, _keep_thumbnail=None, shot_answers=None, known_files=None):
             bus.completed_empty()
 
-        with patch("app.web.routes.scan.run_pipeline", _empty_pipeline):
+        with _scans_by(_empty_pipeline):
             resp = client.post("/api/scan", json=_valid_scan_body())
         assert resp.status_code == 201
         task_id = resp.json()["task_id"]
@@ -335,7 +348,7 @@ class TestPipelineException:
         def _crashing_pipeline(config, cancel_token, bus, _keep_thumbnail=None, shot_answers=None, known_files=None):
             raise RuntimeError("disk full")
 
-        with patch("app.web.routes.scan.run_pipeline", _crashing_pipeline):
+        with _scans_by(_crashing_pipeline):
             resp = client.post("/api/scan", json=_valid_scan_body())
         task_id = resp.json()["task_id"]
 
@@ -491,7 +504,7 @@ class TestCalibrationReadback:
             captured["config"] = config
             bus.finished("/fake/out.sqlite")
 
-        with patch("app.web.routes.scan.run_pipeline", _capture):
+        with _scans_by(_capture):
             resp = client.post("/api/scan", json=_valid_scan_body())
         assert resp.status_code == 201
 
@@ -538,7 +551,7 @@ class TestCalibrationReadback:
             captured["config"] = config
             bus.finished("/fake/out.sqlite")
 
-        with patch("app.web.routes.scan.run_pipeline", _capture):
+        with _scans_by(_capture):
             resp = client.post("/api/scan", json=body)
         assert resp.status_code == 201
 
@@ -609,7 +622,7 @@ class TestCalibrationReadback:
             exif_workers=1,
             autotune_knees={r"\\MINE": {"knee": 1, "recipe": "2"}},
         )
-        with patch("app.web.routes.scan.run_pipeline", _capture):
+        with _scans_by(_capture):
             resp = client.post("/api/scan", json=body)
         assert resp.status_code == 201
 
