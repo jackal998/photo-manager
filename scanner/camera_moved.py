@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from functools import cached_property, lru_cache
 from hashlib import blake2b
+from weakref import ReferenceType, ref
 
 import numpy as np
 
@@ -19,6 +20,8 @@ from scanner.grey_store import GREY_SIDE
 # A scan takes the numbers of an earlier one (:class:`Answers`). Count up when any pair can get
 # another number (``tests/test_read_recipe.py``).
 SCENE_RECIPE = 1
+# 50 MB on the disk and 3 seconds to load.
+_REMEMBERED = 1_000_000
 
 _SIDE = 64
 _BLUR = 3
@@ -55,7 +58,10 @@ _CELL_FIT = 0.5
 class Answers:
     """What earlier scans found out about pictures, and in ``asked`` what this one wanted to
     know. The pictures do not change, only the groups they are in: half of the time for
-    grouping a library went into the same comparisons as the day before."""
+    grouping a library went into the same comparisons as the day before.
+
+    After ``_REMEMBERED`` numbers it keeps no more: chance alone makes a hundred times the pairs
+    in a library ten times larger. The rest is compared in every scan, as all of it once was."""
 
     def __init__(self, earlier: Mapping[bytes, float] | None = None) -> None:
         self._earlier = earlier or {}
@@ -68,7 +74,8 @@ class Answers:
             number = float(compare(a, b))
             if a.is_gone or b.is_gone:
                 return number
-        self.asked[key] = number
+        if len(self.asked) < _REMEMBERED:
+            self.asked[key] = number
         return number
 
 
@@ -77,13 +84,22 @@ class Scene:
     needs of it is worked out once, so a picture can be compared with many others.
 
     ``grey`` can be a function, called when a number is not in ``answers``. There the picture
-    goes by its ``name``, the SHA-256 of the file. A picture that cannot be read fits nothing."""
+    goes by its ``name``, a hash of the grey picture itself: one file can give another one when
+    a RAW is read in another way. A picture that cannot be read fits nothing."""
 
     def __init__(self, grey: bytes | Callable[[], bytes], name: str = "", answers: Answers | None = None) -> None:
         self._grey = grey
         self.name = name
         self.answers = answers
         self.is_gone = False
+        self._last: tuple[ReferenceType[Scene], tuple[float, int, int]] | None = None
+
+    def best_edges(self, other: Scene) -> tuple[float, int, int]:
+        # ``shared_detail`` is asked right after ``fit``, of the same two. The other one is not
+        # held: it would keep all pictures and numbers of a scan after its end.
+        if self._last is None or self._last[0]() is not other:
+            self._last = ref(other), _best(self.edges, other.edges)
+        return self._last[1]
 
     @cached_property
     def _picture(self) -> np.ndarray:
@@ -123,7 +139,7 @@ def _light_fit(a: Scene, b: Scene) -> float:
 
 
 def _edges_fit(a: Scene, b: Scene) -> float:
-    return _number("edges", a, b, lambda a, b: _best_edges(a, b)[0])
+    return _number("edges", a, b, lambda a, b: a.best_edges(b)[0])
 
 
 def _has_detail(a: Scene) -> bool:
@@ -138,11 +154,6 @@ def fit(a: Scene, b: Scene) -> float:
     """How well two pictures fit; from 1 on they are the :func:`same_scene`."""
     light = _light_fit(a, b) / _LIGHT_MIN
     return min(light, _edges_fit(a, b) / _EDGES_MIN) if light > 0 else 0.0
-
-
-@lru_cache(maxsize=1)  # ``shared_detail`` is asked right after ``fit``, of the same two
-def _best_edges(a: Scene, b: Scene) -> tuple[float, int, int]:
-    return _best(a.edges, b.edges)
 
 
 def surely_same_scene(a: Scene, b: Scene, *, dark: bool) -> bool:
@@ -165,7 +176,7 @@ def shared_detail(a: Scene, b: Scene) -> float:
 
 
 def _compare_cells(a: Scene, b: Scene) -> float:
-    _, down, right = _best_edges(a, b)
+    _, down, right = a.best_edges(b)
     (top, rows), (left, columns) = _cells_shared(down), _cells_shared(right)
 
     def cells(picture: np.ndarray, y: int, x: int, around: int) -> tuple[np.ndarray, np.ndarray]:

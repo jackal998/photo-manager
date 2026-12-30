@@ -19,7 +19,7 @@ from loguru import logger
 from infrastructure.read_files import ReadFile
 from scanner.dedup import HashResult
 from scanner.file_stamp import FileStamp, stamp_of
-from scanner.grey_store import GreySigStore, StoredGreySig
+from scanner.grey_store import GreySigStore
 from scanner.hasher import is_no_raw, run_hash_for_record
 from scanner.media_extract import MediaExtract
 from scanner.read_recipe import CODEC
@@ -133,7 +133,7 @@ def _taken_over(
         extract.path = record.path
     result = HashResult(record=_stamped(record, stamp), rgb32=found.rgb32, **facts)
     if found.grey128 is not None:
-        result.grey128 = StoredGreySig(greys, greys.put(found.grey128))
+        result.grey128 = greys.add(found.grey128)
         result.thumb = PictureLater(result.record, result.sha256, thumbs)
     return result, extract
 

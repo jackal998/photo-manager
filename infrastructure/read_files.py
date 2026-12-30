@@ -101,9 +101,7 @@ class ReadFiles:
     def keep(self, files: Iterable[ReadFile]) -> bool:
         """False when nothing more can be saved, so that nobody tries again."""
         try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-            if shutil.disk_usage(self._path.parent).free < _ROOM_LEFT:
-                logger.warning("The disk is too full to save for the next scan what this one reads")
+            if not self._has_room():
                 return False
             day = _today()
             with closing(self._open()) as conn, conn:
@@ -138,6 +136,8 @@ class ReadFiles:
         """All that a scan asked for, also those that were known."""
         day = _today()
         try:
+            if not self._has_room():
+                return
             with closing(self._open()) as conn, conn:
                 conn.executemany(
                     f"INSERT OR REPLACE INTO {table} VALUES (?, ?, ?, ?, ?, ?)",  # noqa: S608
@@ -160,17 +160,29 @@ class ReadFiles:
             return {}
 
     def keep_scenes(self, numbers: Mapping[bytes, float], recipe: int) -> None:
-        """All that a scan asked for, also those that were known."""
+        """All that a scan asked for, also those that were known. These are written again only
+        once in a while, to note that they are still in use."""
         day = _today()
         try:
+            if not self._has_room():
+                return
             with closing(self._open()) as conn, conn:
                 conn.executemany(
-                    "INSERT OR REPLACE INTO scenes VALUES (?, ?, ?, ?, ?)",
-                    [(key, recipe, number, day, _proof((key, recipe, number))) for key, number in numbers.items()],
+                    "INSERT INTO scenes VALUES (?, ?, ?, ?, ?) ON CONFLICT (pictures) DO UPDATE SET"
+                    " recipe = excluded.recipe, number = excluded.number, day = excluded.day, proof = excluded.proof"
+                    " WHERE proof <> excluded.proof OR number <> excluded.number OR day < excluded.day - 7",
+                    ((key, recipe, number, day, _proof((key, recipe, number))) for key, number in numbers.items()),
                 )
                 conn.execute("DELETE FROM scenes WHERE recipe <> ? OR day < ?", (recipe, day - _UNUSED_DAYS))
         except (OSError, sqlite3.Error) as error:
             self._give_up("The comparisons for the next scan cannot be saved", error)
+
+    def _has_room(self) -> bool:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(self._path.parent).free >= _ROOM_LEFT:
+            return True
+        logger.warning("The disk is too full to save for the next scan what this one finds out")
+        return False
 
     def _forget_unused(self, conn: sqlite3.Connection) -> None:
         with conn:

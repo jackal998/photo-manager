@@ -1604,7 +1604,7 @@ def _scenes(records: list[HashResult], answers: Optional[Answers] = None) -> Cal
 
     def scene(path: str) -> Optional[Scene]:
         hr = pictures.get(path)
-        return None if hr is None else Scene(hr.grey128.bytes, hr.sha256, answers)
+        return None if hr is None else Scene(hr.grey128.bytes, hr.grey128.name, answers)
 
     return lru_cache(maxsize=1024)(scene)  # about 200 KB a picture
 

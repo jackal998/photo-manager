@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 from scanner import one_scene
-from scanner.camera_moved import Scene, fit
+from scanner.camera_moved import Answers, Scene, fit
 from scanner.dedup import HashResult, classify
 from scanner.grey_store import GreyBytes
 from tests.test_dedup_camera_moved import DHASH_A, DHASH_B, PHASH_A, PHASH_B
@@ -55,12 +55,23 @@ def _shot(n: int, grey: GreyBytes, seconds: float | None, **changes) -> HashResu
     return replace(hashed, camera="maker|phone", **changes)
 
 
-def _groups(records: list[HashResult]) -> list[list[int]]:
+def _groups(records: list[HashResult], answers: Answers | None = None) -> list[list[int]]:
     found: dict[str, list[int]] = {}
-    for row in classify(records):
+    for row in classify(records, answers=answers):
         number = int(Path(row.source_path).stem)
         found.setdefault(row.group_id or row.source_path, []).append(number)
     return sorted(sorted(group) for group in found.values())
+
+
+def test_what_an_earlier_scan_compared_counts_for_the_same_picture_only():
+    """Catches: a RAW was read without its preview once, or a photo was edited in its place. The
+    new picture got the numbers of the old one, in every scan to come."""
+    def shots(last: GreyBytes) -> list[HashResult]:
+        return [_shot(n, _picture(STREET, 300 + n) if n < 5 else last, n) for n in range(6)]
+
+    first = Answers()
+    assert [len(group) for group in _groups(shots(_picture(PARK, 0)), first)] == [5, 1]
+    assert _groups(shots(_picture(STREET, 305)), Answers(first.asked)) == [[0, 1, 2, 3, 4, 5]]
 
 
 def test_a_walk_is_not_one_group():

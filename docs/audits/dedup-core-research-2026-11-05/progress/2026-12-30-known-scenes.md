@@ -12,4 +12,10 @@ and they are not rounded, so the groups are the same. The small grey picture is 
 temporary file only when a number is missing.
 
 On made-up pictures, 38,000 pairs: 5.6 s, and 0.7 s when they are known, with loading and saving.
+A review found one way to another list: the numbers were kept by the SHA-256 of the file, and
+one RAW can give two grey pictures (its preview could not be read once). They are kept by a hash
+of the grey picture now. It also found that the last two pictures compared held all numbers in
+memory after the scan, and that a library ten times larger makes a hundred times the pairs by
+chance. No more than a million numbers are kept now (50 MB, 3 s to load).
+
 Not measured on the real library yet.
