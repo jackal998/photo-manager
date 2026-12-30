@@ -797,6 +797,30 @@ class TestCancelCheck:
         assert len(walker.with_types(found, lambda: len(seen) >= 5)) == 400
         assert 5 <= len(seen) < 50
 
+    def test_a_slow_source_does_not_hold_up_the_types_of_another(self, tmp_path, monkeypatch):
+        """A NAS that sleeps takes seconds to answer, and the local disk waited for it."""
+        import threading
+
+        import scanner.walker as walker
+
+        for source in ("nas", "disk"):
+            (tmp_path / source).mkdir()
+            for n in range(40):
+                (tmp_path / source / f"{n}.png").write_bytes(b"x")
+        disk_is_seen, waited = threading.Event(), []
+
+        def look(path):
+            if path.parent.name == "disk":
+                disk_is_seen.set()
+            else:
+                waited.append(disk_is_seen.wait(5))
+            return path.parent.name, False
+
+        monkeypatch.setattr(walker, "get_file_type", look)
+        found = walker.scan_sources({"a": tmp_path / "nas", "b": tmp_path / "disk"})
+        assert waited == [True] * 40
+        assert [record.file_type for record in found] == ["nas"] * 40 + ["disk"] * 40
+
     def test_cancel_during_walk_returns_partial(self, tmp_path):
         """A cancel_check flipped to True mid-walk must break out of the
         rglob loop within a small bounded number of iterations. The
