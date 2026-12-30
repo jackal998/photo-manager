@@ -383,6 +383,9 @@ ALL_SCENARIOS = [
     # WEB-ONLY — the simple way from the first page to the files that are gone: what the
     # window showed is what went, a kept copy stays, and the page loaded again says so.
     "s91_simple_cleaning",
+    # WEB-ONLY — the same folder scanned four times: a second scan reads nothing again and
+    # gives the same list, a new photo is found, and "Read every file again" skips none.
+    "s92_unchanged_files",
 ]
 
 # Scenario ids that exist ONLY as qa/web/ Playwright drivers — the removed
@@ -414,4 +417,5 @@ WEB_ONLY_SCENARIOS: frozenset[str] = frozenset({
     "s88_decide_many",
     "s90_two_shots",
     "s91_simple_cleaning",
+    "s92_unchanged_files",
 })

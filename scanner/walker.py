@@ -12,6 +12,8 @@ from typing import Callable, Iterable, Iterator, Optional
 
 from loguru import logger
 
+from scanner.fact_codec import NO_FACT
+from scanner.file_stamp import FileStamp
 from scanner.media import (
     EDITED_SUFFIXES,
     MEDIA_EXTENSIONS,
@@ -115,6 +117,8 @@ class FileRecord:
     # it was created. Taken with ``mtime_ns``, from the open file.
     file_id: tuple[int, int] | None = None
     size: int | None = None  # in bytes; taken with ``mtime_ns``
+    # Taken with ``mtime_ns``. None: this file cannot be known again without reading it.
+    stamp: FileStamp | None = field(default=None, metadata=NO_FACT)
 
 
 def scan_sources(

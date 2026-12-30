@@ -48,6 +48,8 @@ const KEPT: readonly string[] = [
   "away",
   "missed",
   "place_changed",
+  "file_changed",
+  "staying_file_gone",
   "locked_meanwhile",
   "handled_meanwhile",
   "unmarked_meanwhile",
@@ -109,6 +111,13 @@ function reasonText(reason: string, t: ReturnType<typeof useT>): string {
       return t(
         "web.execute_dialog.reason.missed",
         "A file before it did not land in the Recycle Bin of this drive. Look whether that Recycle Bin is large enough, then close the app and open it again."
+      );
+    case "file_changed":
+      return t("web.execute_dialog.reason.file_changed", "It has changed since the scan, so it was kept. Scan again to see what it is now.");
+    case "staying_file_gone":
+      return t(
+        "web.execute_dialog.reason.staying_file_gone",
+        "The file that was to stay in its place has changed since the scan, or cannot be read. Scan again to see what is left."
       );
     case "away":
       return t(

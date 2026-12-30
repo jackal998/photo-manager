@@ -37,6 +37,7 @@ from core.app_service.lock_gate import (
     refuse_gated_outcome,
     verdict_from_named,
 )
+from core.app_service.read_again import FILE_CHANGED, STAYING_FILE_GONE, ReadAgain
 from core.app_service.path_safety import below_by_name, is_foreign_share, is_under_roots, split_by_roots, without_foreign_shares
 from infrastructure.delete_service import GONE_FOR_GOOD, NO_BIN_HERE, DeleteService
 from infrastructure.deleted_places import AWAY, BIN, MISSED, RealDrives
@@ -68,6 +69,8 @@ _IN_THE_LOG = {
     NO_BIN_HERE: "Windows has no Recycle Bin for this file: not deleted",
     PLACE_CHANGED: "its folder leads to another drive by now: not deleted",
     AWAY: "its drive did not answer: not deleted",
+    FILE_CHANGED: "changed since the scan: not deleted",
+    STAYING_FILE_GONE: "the file that stays is gone or has changed since the scan: not deleted",
     MISSED: "a file before it did not land in the Recycle Bin of its drive: not deleted",
 }
 
@@ -341,7 +344,8 @@ def execute_decisions(
             When the manifest holds another one (another window marked a file, a
             save failed), nothing is deleted. None skips the check.
         reason_to_leave: Asked for each file right before it would be deleted. A text
-            leaves the file alone and is its reason in ``failed``.
+            leaves the file alone and is its reason in ``failed``. None asks
+            core/app_service/read_again.py whether the files are what the list says.
         after_each: Told of each file to delete when it is done with, and whether it
             was deleted.
         should_stop: Asked before each file to delete. True leaves this one and all
@@ -432,8 +436,14 @@ def execute_decisions(
         lambda path: allowed_roots is not None and is_foreign_share(path, allowed_roots),
     )
     order = clips.after_their_photos(safe_delete_paths)
+    read_again = ReadAgain(manifest_path, order, stays)
     if looks_at_drives:
+        staying = read_again.staying
+        originals = {*originals, *(staying if allowed_roots is None else without_foreign_shares(staying, allowed_roots))}
         places = PlacesOfExecute(order, real, clips, size_for_bin, for_good, originals)
+
+    def may_look_at(path: str) -> bool:
+        return places is None or places.can_look_at(path)
 
     def is_staying(path: str) -> bool:
         return places is not None and places.reason_known(path) is not None
@@ -495,6 +505,7 @@ def execute_decisions(
                 log_reason[path] = f"stopped: {error}"
 
     with (
+        read_again,
         stopping_at_an_error(),
         repo.delete_session(manifest_path, verb="execute_delete") as session,
         DeletedFiles(manifest_path, can_go, stays, places) as record,
@@ -522,6 +533,8 @@ def execute_decisions(
             )
             if skip_reason is None and reason_to_leave is not None:
                 skip_reason = reason_to_leave(path)
+            elif skip_reason is None:
+                skip_reason = read_again.reason_to_stay(path, may_look_at)
             if skip_reason is None and not record.is_written(path):
                 skip_reason = ROW_NOT_RECORDED
             # Writing it down can read a whole video from a slow drive, and Windows can take

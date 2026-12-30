@@ -86,7 +86,7 @@ def test_what_did_not_go_is_told_from_what_did(make):  # noqa: F811
     shelf.clear(progress=progress, look=look)
     ends = {name: (one["end"], one["reason"]) for name, one in _files().items()}
     assert ends == {
-        "b.jpg": ("gone", None), "c.jpg": ("stayed", "file_changed"),
+        "b.jpg": ("gone", None), "c.jpg": ("stayed", "changed since the scan: not deleted"),
         "e.jpg": ("gone", None), "f.jpg": ("stayed", "stopped"),
     }, "and the one that was away was never about to go"
 

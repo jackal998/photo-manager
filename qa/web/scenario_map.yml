@@ -566,3 +566,7 @@ scenarios:
     playwright_module: qa.web.scenarios.s91_simple_cleaning
     status: done
     notes: "WEB-ONLY. No Qt driver: the desktop client was removed in #646. A real search of 20 made-up photos, started from the first page. (1) The result names 9 copies of three kinds and 2 photos that look alike. (2) 'Keep this one too' leaves the pair in its place and every number says 8. (3) 'Not now' has the focus and deletes nothing. (4) After the yes exactly the 8 files shown are gone from the disk. (5) The page loaded again opens on that result, and so does the way back from 'All tools'."
+  - scenario: s92_unchanged_files
+    playwright_module: qa.web.scenarios.s92_unchanged_files
+    status: done
+    notes: "WEB-ONLY. No Qt driver: the desktop client was removed in #646. One folder of 5 photos scanned four times. (1) The second scan logs that 5 files have not changed, and its list is the same. (2) One more photo is found and read, the 5 are not. (3) With 'Read every file again' none is skipped, and the list is the same. (4) The tick is gone the next time."

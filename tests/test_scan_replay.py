@@ -218,11 +218,13 @@ def test_facts_that_do_not_fit_are_refused(scanned, tmp_path, capfd, damage):
     assert not (tmp_path / "again.sqlite").exists()
 
 
-def test_the_language_of_the_log_asks_for_no_new_export():
+def test_what_changes_no_fact_asks_for_no_new_export():
     """Real failure mode: facts take hours to make, and every file made before was refused
     for a setting that only words the log."""
-    settings = tool._shape()["settings"]
-    assert "locale" not in settings
+    shape = tool._shape()
+    settings = shape["settings"]
+    assert not {"locale", "read_every_file"} & set(settings)
+    assert "stamp" not in shape["fields"]["FileRecord"]
     assert "threshold" in settings
 
 

@@ -23,6 +23,7 @@ from core.app_service.bin_room import NO_ROOM, REASONS, ROOM_UNKNOWN, AgreedBins
 from core.app_service.execute_places import reason_of_another_place, size_on_disk
 from core.app_service.gc_pause import no_garbage_collection
 from core.app_service.path_safety import without_foreign_shares
+from core.app_service.read_again import FILE_CHANGED, STAYING_FILE_GONE, ReadAgain
 from core.app_service.review_service import set_decisions
 from infrastructure.app_data import app_data_root
 from infrastructure.copies_facts import (
@@ -69,8 +70,6 @@ from scanner.media import is_video
 
 # Why a file that was to go is still there, with those of bin_room.py. The window has the words
 # for them.
-STAYING_FILE_GONE = "staying_file_gone"
-FILE_CHANGED = "file_changed"
 ALREADY_GONE = "already_gone"
 NOT_ALLOWED = "not_allowed"
 STOPPED = "stopped"
@@ -632,6 +631,7 @@ class _Clearing:
         self._all: dict[str, str] = {}  # with those of the files that stay
         self._real: RealDrives
         self._agreed: AgreedBins
+        self._read_again: ReadAgain
         self._cut_by: Exception | None = None  # the error, when not all had their turn
 
     def run(self, paths: set[str], for_good: set[str]) -> None:
@@ -739,16 +739,18 @@ class _Clearing:
         batch = [path for path in batch if path not in self._reasons]
         if not batch:
             return
-        result = service.execute_decisions(
-            self._list_path,
-            scope_paths=batch,
-            allowed_roots=self._roots,
-            reason_to_leave=self._reason_to_leave,
-            places=self,
-            after_each=self._after,
-            should_stop=self._progress.stop.is_set,
-            stays={path: (self._going[path].stays.file_path, self._going[path].why) for path in batch},
-        )
+        stays = {path: (self._going[path].stays.file_path, self._going[path].why) for path in batch}
+        with ReadAgain(self._list_path, batch, stays) as self._read_again:
+            result = service.execute_decisions(
+                self._list_path,
+                scope_paths=batch,
+                allowed_roots=self._roots,
+                reason_to_leave=self._reason_to_leave,
+                places=self,
+                after_each=self._after,
+                should_stop=self._progress.stop.is_set,
+                stays=stays,
+            )
         for path in set(result["missing"]) - self._gone:  # a damaged list can name one twice
             self._note(path, _not_there(path, ALREADY_GONE))
         known = {code: code for code in REASONS} | {
@@ -774,24 +776,23 @@ class _Clearing:
     def _reason_to_leave(self, path: str) -> str | None:
         pair = self._going[path]
         ids = [self._ids[one.file_path] for one in (pair.copy, pair.stays)]
-        if self._is_same_list():
-            reason = self._said_since(pair, self._states(ids)) or self._look_at(pair)
-        else:
-            self._progress.stop.set()
-            reason = LIST_CHANGED
+        reason = self._look_now(pair, ids) or self._read_again.reason_to_stay(path, self.can_look_at)
+        if reason is None and self._read_again.is_read(path):
+            reason = self._look_now(pair, ids)  # that can have taken minutes
+        if reason == AWAY and self.can_look_at(pair.stays.file_path):
+            self._agreed.reason_not_there(self._all[pair.stays.file_path])  # is it over with that drive?
         self._note(path, reason)
         if reason in _FINAL:
             self._take_marks_away(self._with_clips(path))
         return reason
 
-    def _look_at(self, pair: Pair) -> str | None:
-        original = pair.stays.file_path
-        if not self.can_look_at(original):
-            return AWAY
-        reason = self._look(pair)
-        if reason == AWAY:
-            self._agreed.reason_not_there(self._all[original])  # is it over with that drive?
-        return reason
+    def _look_now(self, pair: Pair, ids: Collection[int]) -> str | None:
+        if not self._is_same_list():
+            self._progress.stop.set()
+            return LIST_CHANGED
+        if reason := self._said_since(pair, self._states(ids)):
+            return reason
+        return self._look(pair) if self.can_look_at(pair.stays.file_path) else AWAY
 
     def can_look_at(self, path: str) -> bool:
         """As the next four in core/app_service/execute_places.py::Places."""

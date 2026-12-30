@@ -1038,6 +1038,8 @@ def _read_extract_chunk(
         # GROUPING 10 (G1) — Live Photo pairing identity; see _CONTENT_ID_KEYS.
         # Group left unqualified so the QuickTime and MakerNote keys both return.
         "-ContentIdentifier", "-MediaGroupUUID",
+        # Says that the file could not be read. Else it looks like one without any tag.
+        "-Error",
         # NB: NO -fast here.
     ]
     records = _execute_in_batches(et, args, paths)
@@ -1133,6 +1135,7 @@ def _record_to_extract(path: Path, rec: dict) -> "MediaExtract":
         content_identifier=content_identifier,
         camera=camera_text(rec.get("EXIF:Make"), rec.get("EXIF:Model")),
         extracted_by={"exiftool"},
+        extraction_errors=[str(rec["ExifTool:Error"])] if "ExifTool:Error" in rec else [],
     )
 
 

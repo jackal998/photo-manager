@@ -144,6 +144,7 @@ export const SCAN_BURST_GROUPING_CAMERA_RUN = "scan-burst-grouping-camera-run";
 export const SCAN_BURST_GROUPING_CONTENT = "scan-burst-grouping-content";
 export const SCAN_BURST_GROUPING_ERROR = "scan-burst-grouping-error";
 export const SCAN_AUTOTUNE = "scan-autotune";
+export const SCAN_READ_EVERY_FILE = "scan-read-every-file";
 export const SCAN_CLOUD_ANALYSIS_OPT_IN = "scan-cloud-analysis-opt-in";
 export const SCAN_RULES = "scan-rules";
 export const SCAN_RULE_B3 = "scan-rule-b3";

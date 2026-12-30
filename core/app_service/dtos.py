@@ -62,6 +62,9 @@ class ScanConfig:
     # Walker per-source file-count cap; None = unlimited.
     limit: int | None = None
 
+    # Read also the files that an earlier scan read and that have not changed since.
+    read_every_file: bool = False
+
     # Hash-stage executor sizing.
     workers: int = 4
     # Number of parallel ExiftoolProcess instances.  Clamped by __post_init__

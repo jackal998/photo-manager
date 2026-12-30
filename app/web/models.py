@@ -399,6 +399,8 @@ class WebScanRequest(BaseModel):
     burst_grouping: Literal["camera_run", "content"] | None = None
     autotune_read_knee: bool = False
     autotune_knees: dict = {}
+    # Also the files that have not changed since an earlier scan read them.
+    read_every_file: bool = False
     # The language the page shows. The settings do not know it while nobody has chosen one.
     locale: str = "en"
 
@@ -500,6 +502,7 @@ class WebScanRequest(BaseModel):
             burst_grouping=self.burst_grouping or DEFAULT_BURST_GROUPING,
             autotune_read_knee=self.autotune_read_knee,
             autotune_knees=dict(self.autotune_knees),
+            read_every_file=self.read_every_file,
             locale=self.locale,
         )
 
