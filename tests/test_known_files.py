@@ -29,7 +29,7 @@ from infrastructure import read_files
 from infrastructure.image_service import ImageService
 from infrastructure.read_files import ReadFiles
 from qa.web._small_copy import write_small_copy
-from scanner import hasher, media
+from scanner import hasher, media, walker
 from scanner.exif import ExiftoolProcess
 from scanner.file_stamp import FileStamp, stamp_of
 from scanner.thumb_store import ThumbStore
@@ -180,6 +180,25 @@ def test_a_type_that_could_not_be_seen_for_a_moment_is_looked_up_again(library, 
     _scan(library)
     assert "a jpeg.heic" in away
     monkeypatch.setattr(media, "_magic_type", real)
+
+    assert _scan(library)[0] == _scan(library, memory=False)[0]
+
+
+@pytest.mark.parametrize("ending", ["heic", "gif"])
+def test_a_file_that_came_after_its_type_was_seen_gets_the_right_one_next_time(library, monkeypatch, ending):
+    """A program copies it into the folder during the scan: there is room for it, and nothing
+    in it yet. Kept, the type would be wrong for good, and with it which file is kept."""
+    (library / f"late.{ending}").write_bytes(bytes(9999))
+    real = walker.with_types
+
+    def and_then_it_is_there(records, cancelled):
+        typed = real(records, cancelled)
+        shutil.copy(library / "one.jpg", library / f"late.{ending}")
+        return typed
+
+    monkeypatch.setattr(walker, "with_types", and_then_it_is_there)
+    _scan(library)
+    monkeypatch.setattr(walker, "with_types", real)
 
     assert _scan(library)[0] == _scan(library, memory=False)[0]
 

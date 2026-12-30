@@ -785,6 +785,18 @@ class TestCancelCheck:
         )
         assert records == []
 
+    def test_a_cancel_ends_the_look_at_the_types(self, tmp_path, monkeypatch):
+        """On a NAS that takes a minute for some thousand new files."""
+        import scanner.walker as walker
+
+        for n in range(400):
+            (tmp_path / f"{n}.png").write_bytes(b"x")
+        seen = []
+        monkeypatch.setattr(walker, "get_file_type", lambda path: (seen.append(path), ("png", False))[1])
+        found = walker.scan_sources({"src": tmp_path}, types_later=True)
+        assert len(walker.with_types(found, lambda: len(seen) >= 5)) == 400
+        assert 5 <= len(seen) < 50
+
     def test_cancel_during_walk_returns_partial(self, tmp_path):
         """A cancel_check flipped to True mid-walk must break out of the
         rglob loop within a small bounded number of iterations. The

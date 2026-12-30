@@ -59,6 +59,7 @@ from scanner.dedup import HashResult
 from scanner.exif import extract_pil_scoring_signals, parse_exif_date
 from scanner.file_stamp import stamp_of_open
 from scanner.grey_store import GREY_SIDE, GreyBytes
+from scanner.media import is_type_in_file, is_type_of
 from scanner.movie_digest import MovieDigest
 from scanner.facts import Fingerprint
 from scanner.picture_digest import picture_digest
@@ -229,6 +230,14 @@ def _stamped(record: "FileRecord", handle: BinaryIO) -> "FileRecord":
     if stamp is not None and abs(time.time_ns() - stamp.changed_ns) < _SETTLED_NS:
         stamp = None
     return replace(record, mtime_ns=seen.st_mtime_ns, file_id=(seen.st_ino, created), size=seen.st_size, stamp=stamp)
+
+
+def _believed(record: "FileRecord", header: bytes) -> "FileRecord":
+    """``record`` without a stamp when the bytes that were read are not of its type.
+
+    A program was copying the file into the folder when the scan looked for its type. The
+    next scan has to look again: with a stamp, it would believe the wrong type for good."""
+    return record if is_type_of(record.path, header, record.file_type) else replace(record, stamp=None)
 
 
 def _streamed(handle: BinaryIO, file_type: str) -> tuple[str, Fingerprint | None]:
@@ -623,7 +632,8 @@ def read_for_record(
             # Taken from the open file, before the read: a file replaced
             # during the scan can then never pass as the one hashed here.
             stamped = _stamped(record, handle)
-            return idx, stamped, handle.read()
+            data = handle.read()
+            return idx, _believed(stamped, data), data
     except OSError as exc:
         return idx, record, ReadFailure(type(exc).__name__, str(exc))
 
@@ -652,6 +662,8 @@ def compute_from_bytes(
             # video/gif/skip: stream SHA from path, no perceptual hashes.
             with open(record.path, "rb") as handle:
                 record = _stamped(record, handle)
+                if is_type_in_file(record.path):
+                    record = _believed(record, handle.peek(12))
                 sha256, picture = _streamed(handle, record.file_type)
             phash = dhash = mean_color = raw_date = px_w = px_h = inmemory_signals = None
             phash_quality = rgb32 = grey128 = thumb = None

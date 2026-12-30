@@ -13,5 +13,12 @@ often wrong. `read_files.sqlite` has that type for each file that has not change
 
 After #1171 such a scan takes 192 s, and finding the files is 128 s of it.
 
-Not measured on the real library yet. That the 86 s are this opening is a guess: a virus
-scanner looks at a file when it is opened for reading. The local session measures the parts.
+Measured there, four scans in a row: finding the files 28 to 32 s with master and 3 to 4 s with
+this, the whole scan 112 to 124 s and 84 to 85 s, no row differs. The opening is the slow part
+on the NAS (10 to 77 s for the same 5,324 files), the listing takes 2 s. After hours of rest it
+is not measured yet.
+
+A review found that master had been healing itself: a file that a program was still copying when
+its type was looked up, and that was complete when it was read, kept the wrong type, and the next
+walk noticed. Without that look the type was wrong for good, and with it which file is kept. The
+type is checked against the bytes that are read now, and if they differ nothing is kept.
