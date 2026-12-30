@@ -20,12 +20,12 @@ from pathlib import Path
 from typing import BinaryIO
 
 from scanner import written
-from scanner.facts import Fact, movie_date
+from scanner.facts import WRITTEN_AT, Fact, movie_date, recorded_at
 from scanner.movie_digest import FREE, INDEX_BYTES_MAX, NOTES_BYTES_MAX, XMP_NUMBER, XMP_OPENING, xmp_end
 from scanner.picture_digest import XMP_WRAPPER, xmp_unknown
 
 # An earlier answer is good while this number stays (``tests/test_read_recipe.py``).
-MOVIE_NOTES_RECIPE = 1
+MOVIE_NOTES_RECIPE = 2
 
 NOTE = "note"
 # What the other modules read, and compare with more sense than byte by byte: a place may be
@@ -34,8 +34,9 @@ NOTE = "note"
 _DATE = re.compile(r"\d{4}([-:]\d\d[-:]\d\d([T ]\d\d:\d\d(:\d\d(\.\d+)?)? ?(Z|[+-]\d\d:?\d\d)?)?)?")
 _PLACE = re.compile(r"[+-]\d{2}(\.\d+)?[+-]\d{3}(\.\d+)?([+-]\d+(\.\d+)?)?/?")  # the height counts in no photo either
 _SHORT_VALUES = {b"\xa9day": _DATE, b"\xa9xyz": _PLACE}
+_RECORDED = b"com.apple.quicktime.creationdate"
 _LONG_VALUES = {
-    b"com.apple.quicktime.creationdate": re.compile(r"\d{4}[-:]\d\d[-:]\d\d([T ]\d\d:\d\d(:\d\d(\.\d+)?)? ?(Z|[+-]\d\d:?\d\d)?)?"),
+    _RECORDED: re.compile(r"\d{4}[-:]\d\d[-:]\d\d([T ]\d\d:\d\d(:\d\d(\.\d+)?)? ?(Z|[+-]\d\d:?\d\d)?)?"),
     b"com.apple.quicktime.location.ISO6709": _PLACE,
     b"com.apple.quicktime.location.accuracy.horizontal": re.compile(r"[\d.]*"),
 }
@@ -48,8 +49,9 @@ _TOP_MAX = 10_000
 
 
 def notes_of(path: Path) -> frozenset[Fact]:
-    """The dates in the headers, and a ``note`` for everything that is not understood. Raises
-    ValueError for a file that cannot be read in full, and OSError."""
+    """When the file was written (the headers), when a phone recorded it, and a ``note`` for
+    everything that is not understood. Raises ValueError for a file that cannot be read in full,
+    and OSError."""
     with path.open("rb") as file:
         found: set[Fact] = set()
         for kind, body in _top(file):
@@ -112,7 +114,7 @@ def _index(moov: bytes) -> Iterator[Fact]:
                 long = inner[0] == 1
                 # Each may be the only one that a tool left alone.
                 if created := struct.unpack_from(">Q" if long else ">I", inner, 4)[0]:
-                    yield movie_date(created)
+                    yield WRITTEN_AT, movie_date(created)[1]
                 if name == b"mdhd" and (language := struct.unpack_from(">H", inner, 32 if long else 20)[0]) not in _NO_LANGUAGE:
                     yield _note(track, "language", language)
 
@@ -135,6 +137,9 @@ def _block(kind: bytes, body: bytes, track: str, depth: int = 0, is_read: bool =
                 long = keys[number - 1] if 0 < number <= len(keys) else None
                 if not (is_read and _is_known_entry(short, long, entry)):
                     yield from _leaf(long or short, entry, track)
+                elif long == _RECORDED:
+                    ((_, value),) = _boxes(entry)
+                    yield from recorded_at(value[8:].rstrip(b"\0").decode("latin-1"))
         elif not (is_read and _is_known_box(name, inner)):
             yield from _leaf(name, inner, track)
 

@@ -13,7 +13,7 @@ import pytest
 from core.services.auto_select import best_copy_plan, doubt_unproven_copies, plan_auto_select, prefer_what_people_wrote
 from core.services.auto_select_rules import DEFAULT_RULES
 from scanner.dedup import HashResult, classify
-from scanner.facts import Fingerprint
+from scanner.facts import RECORDED, WRITTEN_AT, Fingerprint
 from scanner.scoring import apply_scoring_to_rows
 from scanner.walker import FileRecord
 
@@ -79,6 +79,16 @@ def test_a_video_with_other_notes_is_a_copy_and_no_note_is_lost(press, notes, go
     assert _groups(rows) == {frozenset({"a.mp4", "b.mp4"})}
     marked = _marked(rows, press)
     assert len(marked) == goes if isinstance(goes, int) else marked == {goes}
+
+
+@pytest.mark.parametrize("press", ["the scan", "Keep best"])
+@pytest.mark.parametrize("zone, goes", [("0", True), ("32400", False)], ids=["the zone stays", "the zone would be lost"])
+def test_the_time_a_phone_wrote_the_file_is_no_reason_to_ask(press, zone, goes):
+    """Real case: 29 pairs of videos that differ in nothing but the dates in their headers.
+    One of them would have lost the zone it was recorded in."""
+    later = _file("a.mp4", DATE, (WRITTEN_AT, DATE[1] + 64), (RECORDED, f"1718224680 {zone}"))
+    kept = _file("b.mp4", DATE, RATED, (WRITTEN_AT, DATE[1]), (RECORDED, "1718224680 " + ("32400" if goes else "0")))
+    assert _marked(_rows(later, kept), press) == ({"a.mp4"} if goes else set())
 
 
 def test_a_clip_of_a_live_photo_is_no_copy_by_its_notes():

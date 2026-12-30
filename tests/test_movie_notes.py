@@ -50,6 +50,12 @@ def _noted(place: bytes, date: int = TAKEN) -> bytes:
     return _movie(place=place, date=date)
 
 
+def _recorded(when: bytes, written: int = 0, day: bytes = b"") -> bytes:
+    """A phone wrote down when it recorded, and ``written`` seconds later the file."""
+    more = _box(b"\xa9day", _text(day)) if day else b""
+    return _noted(_keys(b"com.apple.quicktime.creationdate", when) + more, TAKEN + written)
+
+
 def _language(code: int) -> bytes:
     plain = _noted(b"")
     at = plain.index(b"mdhd") + 4 + 20
@@ -107,11 +113,24 @@ def _pair(folder: Path, going: bytes, kept: bytes) -> list[HashResult]:
     (_noted(_keys(b"com.apple.quicktime.creationdate", b"May 1999") + _box(b"\xa9cmt", _text(b"1999-05-02"))),
      _noted(_box(b"\xa9cmt", _text(b"1999-05-02")))),
     (_noted(struct.pack(">I4sQ", 1, b"\xa9day", 24) + _text(b"2020")), _noted(b"")),
+    (_recorded(b"2018-01-29T16:00:00+0900", 64), _recorded(b"2018-01-29T07:00:00+0000")),
+    (_recorded(b"2018-01-29T16:00:01+0900", 64), _recorded(b"2018-01-29T16:00:00+0900")),
+    (_recorded(b"2018-01-29T16:00:00", 64), _recorded(b"2018-01-29T16:00:00")),
+    (_recorded(b"2018-01-29T16:00:00+0900", 64), _noted(_box(b"\xa9day", _text(b"2018-01-29T16:00:00+0900")))),
+    (_noted(b"", TAKEN + 64), _recorded(b"2018-01-29T16:00:00+0900")),
+    (_recorded(b"2018-01-29T07:00:00Z", 64, b"2018-01-29T16:00:00+0900"), _recorded(b"2018-01-29T07:00:00Z")),
+    (_recorded(b"2018-01-29T16:00:00+0900", 64, b"2017-05-05T10:00:07"), _recorded(b"2018-01-29T16:00:00+0900")),
+    (_recorded(b"2018:01:29 16:00:00+09:00", 64), _recorded(b"2018:01:29 16:00:00+09:00")),
+    (_recorded(b"1970-01-01T00:00:00Z", 64), _recorded(b"1970-01-01T00:00:00Z")),
 ], ids=["chapters", "a cover", "the speed it was filmed with", "another speed", "a 360 degree mark", "more behind XMP",
         "the camera", "loose ends", "the language", "the date behind a comment with a date", "the date of a track",
         "another date of a track", "English in the old way", "a date that is cut", "a date and another text", "the name of a place",
         "who encoded it", "a vague date under a free name", "a word with tool in it", "a genre by number", "a rating where nobody looks",
-        "a title further down", "two parts under one name", "a vague date beside a full one", "a box with a long size"])
+        "a title further down", "two parts under one name", "a vague date beside a full one", "a box with a long size",
+        "written later, and the zone", "written later, recorded a second later", "written later, recorded in no zone",
+        "written later, no word on the recording in the other", "written later, no word on the recording",
+        "written later, and the zone in another field", "written later, and another day",
+        "written later, recorded in no standard form", "written later, recorded on the day all clocks start"])
 def test_what_only_one_file_holds_is_not_held_by_the_other(tmp_path, going, kept):
     going, kept = _pair(tmp_path, going, kept)
     add_all_notes([going, kept])
@@ -131,9 +150,19 @@ def test_what_only_one_file_holds_is_not_held_by_the_other(tmp_path, going, kept
     (_noted(_box(b"\xa9nam", _text(b"Cake"))), _noted(_listed(_entry(b"\xa9nam", b"Cake")))),
     (_noted(_box(b"\xa9xyz", _text(b"+25.0330+121.5654/"))), _noted(_keys(b"com.apple.quicktime.location.ISO6709", b"+25.03301+121.56541+009.1/"))),
     (_noted(_keys(b"com.apple.quicktime.creationdate", b"2020-05-01T12:00:00+0800")), _noted(_box(b"\xa9day", _text(b"2020-05-01T04:00:00Z")))),
+    (_recorded(b"2018-01-29T16:00:00+0900", 64), _recorded(b"2018-01-29T16:00:00+0900")),
+    (_recorded(b"2018-01-29T16:00:00+0900", 400_000), _recorded(b"2018-01-29T16:00:00+0900")),
+    (_recorded(b"2018-01-29T07:00:00Z", 64), _recorded(b"2018-01-29T16:00:00+0900")),
+    (_recorded(b"2018-01-29T07:00:00Z", 64), _recorded(b"2018-01-29T07:00:00+0000")),
+    (_recorded(b"2018-01-29T16:00:00+0900"), _recorded(b"2018-01-29T07:00:00+0000")),
+    (_recorded(b"2018-01-29T07:00:00Z", 64, b"2018-01-29T07:00:00Z"), _recorded(b"2018-01-29T16:00:00+0900")),
+    (_recorded(b"2018-01-29T07:00:00Z", 64, b"2018-01-29T16:00:00"), _recorded(b"2018-01-29T16:00:00+0900")),
 ], ids=["rated", "rated in a box of its own", "the program that wrote it", "its version", "both hold the chapters",
         "no language", "another zone", "the header still says when", "padding", "the title in another field",
-        "the place in another field", "the date in another field and zone"])
+        "the place in another field", "the date in another field and zone",
+        "written later", "written days later", "written later, and the other names the zone", "written later, both in UTC",
+        "another zone and nothing else", "written later, in UTC in two fields",
+        "written later, and the time in the other's zone"])
 def test_nothing_is_lost_with_the_file(tmp_path, going, kept):
     going, kept = _pair(tmp_path, going, kept)
     add_all_notes([going, kept])
