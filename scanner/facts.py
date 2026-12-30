@@ -96,21 +96,25 @@ def held_by(kept: Iterable[Fact], going: Iterable[Fact]) -> bool:
 
 def recorded_at(text: str) -> Iterator[Fact]:
     """When a phone recorded a video: the second, and how far the clock was from UTC. Nothing
-    for a time without a zone."""
+    for a time without a zone, or of a clock that was never set."""
     try:
         moment = datetime.fromisoformat(text)
     except ValueError:
         return
-    if moment.tzinfo is not None:
+    if moment.tzinfo is not None and moment.timestamp() > 0:
         yield RECORDED, f"{int(moment.timestamp())} {int(moment.utcoffset().total_seconds())}"
 
 
 def _name_one_recording(kept: frozenset[Fact], going: frozenset[Fact]) -> bool:
     """True when the kept video says that it was recorded in the same second, and names the zone
     if the other one does (UTC is none: a program may have put it there). Then it says nothing
-    about the recording when one of the two files was written later."""
+    about the recording when one of the two files was written later. Any other date of the file
+    that goes must be in the kept one as it is: by a zone apart it can be what names the zone."""
     times = [value.split() for kind, value in going if kind == RECORDED]
     there = {tuple(value.split()) for kind, value in kept if kind == RECORDED}
+    in_utc = {("date", float(moment)) for moment, _ in times}
+    if any(fact[0] == "date" for fact in going - kept - in_utc):
+        return False
     return bool(times) and all(
         any(moment == other and zone in ("0", its_zone) for other, its_zone in there) for moment, zone in times
     )
