@@ -52,6 +52,17 @@ for _ in range(1500):
     NESTED = _box(b"trak", NESTED)
 
 
+# What exiftool writes into an MP4 for a rating.
+XMP_NUMBER = bytes.fromhex("BE7ACFCB97A942E89C71999491E3AFAC")
+RATED = (
+    b"<?xpacket begin='' id='W5M0MpCehiHzreSzNTczkc9d'?><x:xmpmeta xmlns:x='adobe:ns:meta/'>"
+    b"<rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'><rdf:Description rdf:about=''"
+    b" xmlns:xmp='http://ns.adobe.com/xap/1.0/'><xmp:Rating>4</xmp:Rating></rdf:Description></rdf:RDF>"
+    b"</x:xmpmeta><?xpacket end='w'?>"
+)
+XMP_AT_THE_FRONT = 12 + len(_index()) + 24 + len(RATED) + 8
+
+
 def _movie(media: bytes = MEDIA, **index) -> bytes:
     return _box(b"ftyp", b"qt  ") + _box(b"wide") + _box(b"mdat", media) + _index(**index)
 
@@ -71,7 +82,9 @@ def _content(data: bytes) -> bytes | None:
 @pytest.mark.parametrize("other", [
     _movie(date=99, place=b"+25+121/", more=_box(b"free", bytes(9))),
     _box(b"ftyp", b"mp42") + _box(b"free", bytes(20)) + _box(b"free", bytes(22)) + _box(b"mdat", MEDIA) + _index(offset=78),
-], ids=["dates and place rewritten", "the data moved, the positions too"])
+    _movie() + _box(b"uuid", XMP_NUMBER, RATED),
+    _box(b"ftyp", b"mp42") + _index(offset=XMP_AT_THE_FRONT) + _box(b"uuid", XMP_NUMBER, RATED) + _box(b"mdat", MEDIA),
+], ids=["dates and place rewritten", "the data moved, the positions too", "XMP at the end", "XMP before the data"])
 def test_a_copy_with_other_metadata_is_the_same_movie(other):
     assert _content(other) == _content(_movie()) is not None
 
@@ -82,12 +95,17 @@ def test_a_copy_with_other_metadata_is_the_same_movie(other):
     _movie(starts_at=300),
     _movie(description=b"avc1"),
     _movie() + _box(b"uuid", b"edit"),
+    _movie() + _box(b"uuid", bytes(16), RATED),
+    _movie() + _box(b"uuid", XMP_NUMBER, b"no text of that kind"),
+    _movie() + _box(b"uuid", XMP_NUMBER, RATED.replace(b"http://ns.adobe.com/xap/1.0/", b"http://ns.google.com/photos/1.0/panorama/")),
+    _movie() + _box(b"uuid", XMP_NUMBER, RATED, b"something else"),
+    _movie() + _box(b"uuid", XMP_NUMBER, RATED, bytes(1 << 20)),
     _movie(more=_box(b"uuid", b"a view of 360 degrees")),
     _movie(offset=528),
     _movie() + _box(b"free", b"something"),
     _movie(more=_box(b"free", b"something")),
     _box(b"mdat", MEDIA[:9]) + _box(b"mdat", MEDIA[9:]) + _index(offset=8),
-], ids=["one byte of the picture", "turned", "trimmed", "another codec", "an unknown part", "an unknown part of the track",
+], ids=["one byte of the picture", "turned", "trimmed", "another codec", "an unknown part", "XMP under another number", "the number without XMP", "a 360 degree mark in XMP", "more behind the XMP", "an endless XMP", "an unknown part of the track",
         "plays from another place", "bytes in the free space", "bytes in the free space of the index",
         "another layout of the data"])
 def test_what_changes_the_movie_counts(other):
@@ -151,6 +169,13 @@ def test_the_photo_text_in_a_clip_comes_with_it(text):
     assert full.content == bare.content
     assert held_by(full.facts, bare.facts)
     assert not held_by(bare.facts, full.facts)
+
+
+def test_what_the_xmp_of_an_mp4_says_comes_with_it():
+    """It is not lost unseen when the file goes."""
+    plain, rated = _digest(_movie()), _digest(_movie() + _box(b"uuid", XMP_NUMBER, RATED), step=7)
+    assert rated.facts - plain.facts == {("rating", 4.0)}
+    assert held_by(rated.facts, plain.facts) and not held_by(plain.facts, rated.facts)
 
 
 def test_notes_around_the_photo_text_are_read_too():
