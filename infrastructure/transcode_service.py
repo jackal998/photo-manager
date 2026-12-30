@@ -78,8 +78,10 @@ TRANSCODE_RECIPE_VERSION = "1"
 # the #853 ffprobe verdict share it (#862).
 _TRANSCODE_SEM = threading.BoundedSemaphore(2)
 
-# Pictures of videos do not wait behind a transcode, which can take minutes.
-_FRAME_SEM = threading.BoundedSemaphore(2)
+# Pictures of videos do not wait behind a transcode, which can take minutes. A page can show 30
+# of them, each with a process of its own, and a browser asks for six at a time.
+_FRAMES_AT_ONCE = min(6, max(2, os.cpu_count() or 2))
+_FRAME_SEM = threading.BoundedSemaphore(_FRAMES_AT_ONCE)
 _FRAME_TIMEOUT_S = 10
 
 # Per-cache-key locks: serialise concurrent requests for the same source.
@@ -424,8 +426,9 @@ class TranscodeService:
         size = "scale='trunc(iw*sar)':ih,setsar=1"
         if side:
             size += f",scale='min({side},iw)':'min({side},ih)':force_original_aspect_ratio=decrease"
+        # One thread: ffmpeg starts one for each core, and all but one decode frames nobody wants.
         command = [
-            self._ffmpeg, "-nostdin", "-v", "error", "-i", source, "-map", "0:v:0", "-frames:v", "1", "-vf", size,
+            self._ffmpeg, "-nostdin", "-v", "error", "-threads", "1", "-filter_threads", "1", "-i", source, "-map", "0:v:0", "-frames:v", "1", "-vf", size,
             "-pix_fmt", "yuvj420p", "-q:v", "3", "-c:v", "mjpeg", "-f", "image2pipe", "-",
         ]
         while not _FRAME_SEM.acquire(timeout=0.25):

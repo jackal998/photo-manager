@@ -11,5 +11,7 @@ often wrong. `read_files.sqlite` has that type for each file that has not change
   and keeps nothing of that file. The next scan looks again.
 - The memory keeps its recipe, so nothing is read again after the update.
 
+After #1171 such a scan takes 192 s, and finding the files is 128 s of it.
+
 Not measured on the real library yet. That the 86 s are this opening is a guess: a virus
 scanner looks at a file when it is opened for reading. The local session measures the parts.
