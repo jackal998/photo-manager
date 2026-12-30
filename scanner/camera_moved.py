@@ -21,7 +21,7 @@ from scanner.grey_store import GREY_SIDE
 # another number (``tests/test_read_recipe.py``).
 SCENE_RECIPE = 1
 # 50 MB on the disk and 3 seconds to load.
-_REMEMBERED = 1_000_000
+REMEMBERED = 1_000_000
 
 _SIDE = 64
 _BLUR = 3
@@ -60,7 +60,7 @@ class Answers:
     know. The pictures do not change, only the groups they are in: half of the time for
     grouping a library went into the same comparisons as the day before.
 
-    After ``_REMEMBERED`` numbers it keeps no more: chance alone makes a hundred times the pairs
+    After ``REMEMBERED`` numbers it keeps no more: chance alone makes a hundred times the pairs
     in a library ten times larger. The rest is compared in every scan, as all of it once was."""
 
     def __init__(self, earlier: Mapping[bytes, float] | None = None) -> None:
@@ -74,7 +74,7 @@ class Answers:
             number = float(compare(a, b))
             if a.is_gone or b.is_gone:
                 return number
-        if len(self.asked) < _REMEMBERED:
+        if len(self.asked) < REMEMBERED:
             self.asked[key] = number
         return number
 

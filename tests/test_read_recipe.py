@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from infrastructure import read_files
 from infrastructure.read_files import SIMILARITY, SMALL_COPIES, ReadFile, ReadFiles
 from scanner import read_recipe
 from scanner.camera_moved import SCENE_RECIPE
@@ -27,8 +28,8 @@ COMPARES = ("camera_moved", "similarity")
 
 # (recipe, the code it stands for)
 READ_BY = ("8", "08296b72a24bac23")
-COMPARED_BY = (1, "a72aad571828a1c4")
-FITTED_BY = (1, "4d004e1073651d98")
+COMPARED_BY = (1, "604a3977342958b3")
+FITTED_BY = (1, "57eadde9ca4bcb89")
 SMALL_COPY_BY = (1, "162e76a34f27efbd")
 
 
@@ -67,7 +68,7 @@ def test_numbers_of_another_way_to_compare_are_not_used(tmp_path, monkeypatch, t
 def test_comparisons_of_another_way_to_lay_pictures_over_each_other_are_not_used(tmp_path, monkeypatch):
     monkeypatch.setenv("PHOTO_MANAGER_DATA_DIR", str(tmp_path))
     memory = ReadFiles(read_recipe.read_recipe())
-    memory.keep_scenes({b"a and b": 0.1 + 0.2}, 1)
+    memory.keep_scenes({b"a and b": 0.1 + 0.2}, 1, 9)
     assert memory.scenes(1) == {b"a and b": 0.1 + 0.2}
     assert memory.scenes(2) == {}
 
@@ -78,6 +79,19 @@ def test_another_way_to_find_smaller_copies_leaves_the_percentages_alone(tmp_pat
     memory.keep_numbers({("a", "b"): 88}, 1, SIMILARITY)
     memory.keep_numbers({("a", "b"): 1}, 2, SMALL_COPIES)
     assert memory.numbers(1, SIMILARITY) == {("a", "b"): 88}
+
+
+def test_the_comparisons_of_two_large_libraries_do_not_add_up(tmp_path, monkeypatch):
+    """Catches: scanned in turn, each scan loads and holds the numbers of both."""
+    monkeypatch.setenv("PHOTO_MANAGER_DATA_DIR", str(tmp_path))
+    memory = ReadFiles(read_recipe.read_recipe())
+    first, second = ({bytes([library, n]): n / 7 for n in range(5)} for library in (1, 2))
+    memory.keep_scenes(first, 1, 7)
+    today = read_files._today()
+    monkeypatch.setattr(read_files, "_today", lambda: today + 1)
+    memory.keep_scenes(second, 1, 7)
+    left = memory.scenes(1)
+    assert len(left) == 7 and second.items() <= left.items() <= (first | second).items()
 
 
 @pytest.mark.parametrize("name, value", [

@@ -132,7 +132,7 @@ def test_a_scan_that_is_over_holds_no_memory():
 def test_a_huge_library_is_compared_again_in_part(monkeypatch):
     """Chance alone makes a hundred times the pairs in a library ten times larger: hundreds of
     megabytes on the disk, and more in memory."""
-    monkeypatch.setattr("scanner.camera_moved._REMEMBERED", 7)
+    monkeypatch.setattr("scanner.camera_moved.REMEMBERED", 7)
     pictures = _pictures()[2:7]
     first = Answers()
     found = _all_numbers([Scene(grey, str(i), first) for i, grey in enumerate(pictures)])

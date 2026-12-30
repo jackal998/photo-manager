@@ -159,9 +159,10 @@ class ReadFiles:
             self._give_up("The comparisons of earlier scans cannot be used", error)
             return {}
 
-    def keep_scenes(self, numbers: Mapping[bytes, float], recipe: int) -> None:
+    def keep_scenes(self, numbers: Mapping[bytes, float], recipe: int, most: int) -> None:
         """All that a scan asked for, also those that were known. These are written again only
-        once in a while, to note that they are still in use."""
+        once in a while, to note that they are still in use. Above ``most`` the oldest go: with
+        two large libraries in turn, each scan would load the numbers of both."""
         day = _today()
         try:
             if not self._has_room():
@@ -174,6 +175,10 @@ class ReadFiles:
                     ((key, recipe, number, day, _proof((key, recipe, number))) for key, number in numbers.items()),
                 )
                 conn.execute("DELETE FROM scenes WHERE recipe <> ? OR day < ?", (recipe, day - _UNUSED_DAYS))
+                conn.execute(
+                    "DELETE FROM scenes WHERE pictures IN"
+                    " (SELECT pictures FROM scenes ORDER BY day DESC LIMIT -1 OFFSET ?)", (most,)
+                )
         except (OSError, sqlite3.Error) as error:
             self._give_up("The comparisons for the next scan cannot be saved", error)
 

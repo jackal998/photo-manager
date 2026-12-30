@@ -1497,7 +1497,7 @@ def decide_and_write(
     from core.app_service.similarity_pass import apply_similarity_to_rows
     from core.app_service.same_pixels_pass import name_same_pixels
     from core.app_service.small_copy_pass import name_reduced_copies
-    from scanner.camera_moved import SCENE_RECIPE, Answers
+    from scanner.camera_moved import REMEMBERED, SCENE_RECIPE, Answers
     from scanner.dedup import classify
     from scanner.manifest import write_manifest
     from scanner.scoring import apply_scoring_to_rows
@@ -1537,7 +1537,7 @@ def decide_and_write(
         answers=fits,
     )
     if known_files is not None:
-        known_files.keep_scenes(fits.asked, SCENE_RECIPE)
+        known_files.keep_scenes(fits.asked, SCENE_RECIPE, REMEMBERED)
     _emit_stage(bus, classify_tracker, 1, 1, force=True)
     _report_grey_failures(
         bus, grey_store.failures - grey_put_failures, "could not be read"
