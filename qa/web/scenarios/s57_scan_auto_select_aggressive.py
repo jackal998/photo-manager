@@ -51,6 +51,10 @@ Fifth scan, a photo and the same picture in a file of an online album (qa/web/_s
     (the suggestion in the list) offers it.
   - The other file shows another amount (one digit): no hint, and nothing is offered.
 
+Sixth scan, a video and the same one with a rating in it (qa/web/_movie_twins.py):
+  - The rated file stays and the plain one is marked.
+  - One byte of the picture differs: they are no group, and nothing is marked.
+
 Desktop source: the s57_scan_auto_select_aggressive driver (removed with #646)
 Fixture:        qa/sandbox/near-duplicates/ (5 JPEGs; q95 = keeper)
 """
@@ -66,6 +70,7 @@ from pathlib import Path
 
 from qa.web._lookalikes import write_lookalikes
 from qa.web._metadata_twins import write_metadata_twins
+from qa.web._movie_twins import write_movie_twins
 from qa.web._small_copy import write_same_pixels, write_small_copy
 from qa.web._pw import PWContext
 from qa.web._invariants import (
@@ -159,9 +164,31 @@ def _check_lookalikes(base_url: str, tmpdir: str, kind: str) -> None:
     assert state[other.name]["action"] == "EXACT", f"The pair no longer tests anything: {state}"
 
 
+def _check_movie_twins(base_url: str, tmpdir: str, *, other_take: bool) -> None:
+    """The video without the rating goes, and only when both play the same."""
+    name = "movie_other_take" if other_take else "movie_twins"
+    folder = Path(tmpdir) / name
+    folder.mkdir()
+    plain, rated = write_movie_twins(folder, other_take=other_take)
+    if other_take:
+        assert _scan(base_url, tmpdir, name, folder) == {}, "Two takes are no group."
+        return
+    _check_pair(base_url, tmpdir, name, kept=rated, other=plain, expected="delete")
+
+
 def _check_pair(base_url: str, tmpdir: str, name: str, *, kept: Path, other: Path, expected: str) -> dict[str, dict]:
     """Scan one pair of files with aggressive auto-select and the default rules."""
-    folder = kept.parent
+    state = _scan(base_url, tmpdir, name, kept.parent)
+    assert state[kept.name]["user_decision"] == "", "The kept file must stay."
+    assert state[other.name]["user_decision"] == expected, (
+        f"{name}: expected user_decision={expected!r} on {other.name}, got {state[other.name]}"
+    )
+    assert other.exists() and kept.exists(), "A scan only marks; it must delete nothing."
+    return state
+
+
+def _scan(base_url: str, tmpdir: str, name: str, folder: Path) -> dict[str, dict]:
+    """The files in the groups of a scan with aggressive auto-select and the default rules."""
     db_path = os.path.join(tmpdir, f"{name}.db")
     with PWContext(base_url=base_url) as ctx:
         page = ctx.new_page()
@@ -180,11 +207,6 @@ def _check_pair(base_url: str, tmpdir: str, name: str, *, kept: Path, other: Pat
 
         state = _collect(_get_manifest(base_url, db_path))
         print(f"probe_status: s57 {name}={state}")
-        assert state[kept.name]["user_decision"] == "", "The kept file must stay."
-        assert state[other.name]["user_decision"] == expected, (
-            f"{name}: expected user_decision={expected!r} on {other.name}, got {state[other.name]}"
-        )
-        assert other.exists() and kept.exists(), "A scan only marks; it must delete nothing."
         return state
 
 
@@ -292,5 +314,7 @@ def run(*, base_url: str) -> None:
         _check_same_pixels(base_url, tmpdir, changed=True)
         _check_lookalikes(base_url, tmpdir, "colour")
         _check_lookalikes(base_url, tmpdir, "quality")
+        _check_movie_twins(base_url, tmpdir, other_take=False)
+        _check_movie_twins(base_url, tmpdir, other_take=True)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)

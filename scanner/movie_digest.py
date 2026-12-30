@@ -31,6 +31,10 @@ _INDEX_NOTES = frozenset({_NOTES, b"meta"})
 # Free space may differ in size. Bytes in it count: nobody knows what they are,
 # and a damaged index can play from there.
 _FREE = frozenset({b"free", b"skip", b"wide"})
+# A box that only its number names. Under this one the XMP standard keeps the notes of an
+# MP4; in a MOV they are in the index.
+_NUMBERED = b"uuid"
+_XMP_NUMBER = bytes.fromhex("BE7ACFCB97A942E89C71999491E3AFAC")
 _CONTAINERS = frozenset({b"trak", b"mdia", b"minf", b"stbl"})
 # Where each piece of sound and picture starts in the file.
 _OFFSETS = {b"stco": "I", b"co64": "Q"}
@@ -72,8 +76,10 @@ class MovieDigest:
         self._left = 0  # bytes of the current box still to come; -1: up to the end
         self._index: bytearray | None = None
         self._notes: list[bytearray] = []
+        self._texts: list[bytearray] = []  # XMP that lies beside the notes
         self._free = hashlib.sha256()
         self._free_counts = False
+        self._numbered: bytearray | None = None  # the box of that kind that is being read
         self._at = 0  # position in the file
         self._places: list[tuple[int, int]] = []  # start and end of each ``mdat``
         self._valid = True
@@ -96,7 +102,7 @@ class MovieDigest:
         if not (self._valid and complete and self._places and self._index):
             return None
         try:
-            self._end_free()
+            self._end_box()
             index = memoryview(bytes(self._index))
             for name, part in _played(index, _in_the_data(self._places)):
                 self._data.update(name + struct.pack(">Q", len(part)))
@@ -104,7 +110,7 @@ class MovieDigest:
             created, notes = _created_and_notes(index)
             notes = [*((_NOTES, bytes(body)) for body in self._notes), *notes]
             facts = {fact for kind, body in notes for fact in movie_written(kind, body)}
-            facts.update(_noted(b"".join(body for _, body in notes), created))
+            facts.update(_noted(b"".join([*self._texts, *(body for _, body in notes)]), created))
             return fingerprint(self._data.digest(), facts)
         except Exception:  # pylint: disable=broad-exception-caught  # noqa: BLE001
             # Deliberately broad, as in ``picture_digest``. The fingerprint is an
@@ -128,13 +134,20 @@ class MovieDigest:
         self._start()
         return view
 
-    def _end_free(self) -> None:
+    def _end_box(self) -> None:
+        if self._numbered is not None:
+            whole, self._numbered = self._numbered, None
+            if whole.startswith(_XMP_NUMBER) and _XMP_OPENING.search(whole):
+                self._texts.append(whole[len(_XMP_NUMBER):])
+            else:
+                self._data.update(_NUMBERED + struct.pack(">q", len(whole)))
+                self._data.update(whole)
         if self._free_counts:
             self._data.update(b"free" + self._free.digest())
         self._free, self._free_counts = hashlib.sha256(), False
 
     def _start(self) -> None:
-        self._end_free()
+        self._end_box()
         kind = self._kind
         if not self._valid or any(letter not in _NAME for letter in kind) or kind == b"moof":
             self._valid = False
@@ -143,6 +156,8 @@ class MovieDigest:
             self._index = bytearray()
         elif kind == _NOTES:
             self._notes.append(bytearray())
+        elif kind == _NUMBERED and 0 <= self._left <= _NOTES_BYTES_MAX - sum(map(len, self._texts)):
+            self._numbered = bytearray()
         elif kind not in _IGNORED and kind not in _FREE:
             self._data.update(kind + struct.pack(">q", self._left))
             if kind == b"mdat":
@@ -155,6 +170,8 @@ class MovieDigest:
         elif self._kind == _NOTES:
             self._notes[-1] += part
             self._valid = sum(map(len, self._notes)) <= _NOTES_BYTES_MAX
+        elif self._numbered is not None:
+            self._numbered += part
         elif self._kind in _FREE:
             self._free.update(part)
             self._free_counts = self._free_counts or bool(bytes(part).strip(b"\0"))

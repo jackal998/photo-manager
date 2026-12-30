@@ -20,7 +20,7 @@ from typing import Any
 
 from core.services.auto_select import best_copy_plan, row_confidence_level
 from core.services import group_question
-from core.services.group_question import has_other_moments, is_settled_by, least_sure, open_files
+from core.services.group_question import has_other_moments, is_recording, is_settled_by, least_sure, open_files
 from scanner.dedup import BURST_PREFIX
 from scanner.media import is_video as _is_video
 from scanner.phash_distance import hamming_distance as _phash_hamming
@@ -191,6 +191,7 @@ def _build_file_row(
     suggestion: str | None = None,
     live_capture: str | None = None,
     photo_skipped: bool = False,
+    ref_is_recording: bool = False,
     still: str | None = None,
 ) -> dict[str, Any]:
     """Build a FileRow dict for one PhotoRecord. ``still``: the photo of the Live Photo whose
@@ -205,6 +206,14 @@ def _build_file_row(
     # copy of its own picture. Its relation to the Ref is only the group, so it must
     # not read as a copy of it (badge, delete confirmation).
     ref_action = "" if other_picture else action
+    similarity = (
+        measured_similarity(ref_action, record, is_ref_winner, ref_gone)
+        if measured
+        else compute_similarity(ref_action, record, is_ref_winner, ref_phash)
+    )
+    if ref_is_recording and is_recording(record) and not (other_picture or is_ref_winner or same_file):
+        # The same sound and picture with other notes (GROUPING 26). 100 % is for equal files.
+        similarity = {"kind": "percent", "percent": 99}
 
     return {
         "file_path": file_path,
@@ -214,11 +223,7 @@ def _build_file_row(
         "user_decision": _normalize_decision(raw_decision),
         "is_locked": record.is_locked,
         "is_ref_winner": is_ref_winner,
-        "similarity": (
-            measured_similarity(ref_action, record, is_ref_winner, ref_gone)
-            if measured
-            else compute_similarity(ref_action, record, is_ref_winner, ref_phash)
-        ),
+        "similarity": similarity,
         "score": record.score,
         # #680 — the per-dimension signals the composite ``score`` is built
         # from, so the web QA harness can assert extraction→scoring→storage
@@ -403,6 +408,7 @@ def serialize_groups(groups: list[Any]) -> list[dict[str, Any]]:
                 suggestions.get(record.file_path),
                 record.content_identifier if live_captures and record.content_identifier in live_captures else None,
                 getattr(record, "photo_skipped", False),
+                ref is not None and is_recording(ref),
                 stills.get(record.content_identifier) if record.file_path in live_clips else None,
             )
             for record in items_list
