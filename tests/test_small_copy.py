@@ -10,7 +10,7 @@ import pytest
 from PIL import Image, ImageCms, ImageDraw, ImageEnhance
 
 from qa.web._small_copy import camera_exif, receipt, write_small_copy
-from scanner.small_copy import copy_difference, is_reduced_copy
+from scanner.small_copy import NotCompared, copy_difference, is_reduced_copy
 
 
 def _saved(picture: Image.Image, path: Path, **save) -> Path:
@@ -158,17 +158,20 @@ class TestCannotTell:
     def test_a_picture_too_large_to_decode_does_not_stop_the_scan(self, photo, tmp_path, monkeypatch):
         copy = _saved(_reduced(receipt()), tmp_path / "c.jpg", quality=85)
         monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 1_000_000)
-        assert copy_difference(photo, copy) is None
+        with pytest.raises(NotCompared):  # the one error that the scan expects
+            copy_difference(photo, copy)
 
     def test_unreadable_or_cut_files(self, photo, tmp_path):
         copy = _saved(_reduced(receipt()), tmp_path / "c.jpg", quality=85)
         cut = tmp_path / "cut.jpg"
         cut.write_bytes(copy.read_bytes()[:-9000])
-        assert copy_difference(photo, cut) is None and not is_reduced_copy(photo, cut)
-        with pytest.raises(OSError):  # a drive that is away for a moment: no answer to keep
-            copy_difference(tmp_path / "gone.jpg", copy)
+        with pytest.raises(NotCompared):  # nobody can tell it from a drive that failed for a moment
+            is_reduced_copy(photo, cut)
+        with pytest.raises(NotCompared):
+            is_reduced_copy(tmp_path / "gone.jpg", copy)
         cut.write_bytes(photo.read_bytes()[:-60_000])
-        assert copy_difference(cut, copy) is None
+        with pytest.raises(NotCompared):
+            is_reduced_copy(cut, copy)
 
     def test_a_copy_too_large_to_come_from_a_messenger(self, tmp_path):
         """Its fine detail may be better than in the kept file."""

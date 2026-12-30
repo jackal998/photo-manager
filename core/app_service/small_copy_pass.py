@@ -20,7 +20,7 @@ from loguru import logger
 from core.services.auto_select import SMALLER_COPY_REASON, reduced_copy_candidates
 from scanner.dedup import ManifestRow
 from scanner.hasher import compute_sha256
-from scanner.small_copy import is_reduced_copy
+from scanner.small_copy import NotCompared, is_reduced_copy
 
 # Two full-size pictures are in memory per worker.
 _WORKERS = 4
@@ -61,11 +61,11 @@ def name_reduced_copies(
             return False
         try:
             same = is_reduced_copy(Path(kept.source_path), Path(copy.source_path))
-            if known is not None and _still_hold(kept, copy):
-                asked[pair] = int(same)
-        except (OSError, MemoryError) as error:
-            logger.warning("Not compared, the next scan tries again: {}: {}", type(error).__name__, copy.source_path)
+        except NotCompared as error:
+            logger.warning("Not compared, the next scan tries again: {}", error)
             return False
+        if known is not None and _still_hold(kept, copy):
+            asked[pair] = int(same)
         return same
 
     with ThreadPoolExecutor(_WORKERS) as pool:
@@ -86,4 +86,7 @@ def _pair(copy: ManifestRow, kept: ManifestRow) -> Pair:
 def _still_hold(*rows: ManifestRow) -> bool:
     """The answer is for what was just compared. A file can have changed since the scan read
     it, on some drives without a sign (``scanner/file_stamp.py``)."""
-    return all(compute_sha256(Path(row.source_path)) == row.source_hash for row in rows)
+    try:
+        return all(compute_sha256(Path(row.source_path)) == row.source_hash for row in rows)
+    except OSError:
+        return False

@@ -192,12 +192,16 @@ def test_a_smaller_copy_is_compared_once(library, compared, changed):
     assert compared == ["b_sent.jpg"]
 
 
-def test_a_smaller_copy_that_cannot_be_read_for_a_moment_is_compared_again(library, compared, monkeypatch):
+@pytest.mark.parametrize("trouble", [
+    OSError(errno.EIO, "Input/output error"), MemoryError(), RuntimeError("Out of memory"),
+    ValueError("Decoder plugin generated an error: out of memory"),
+], ids=["drive", "memory", "memory of the HEIC decoder", "memory of its plugin"])
+def test_a_smaller_copy_that_cannot_be_read_for_a_moment_is_compared_again(library, compared, monkeypatch, trouble):
     write_small_copy(library)
     full, _ = _scan(library, memory=False)
 
     def away(path):
-        raise OSError(errno.EIO, "Input/output error")
+        raise trouble
 
     with monkeypatch.context() as broken:
         broken.setattr("scanner.small_copy._check_kept", away)

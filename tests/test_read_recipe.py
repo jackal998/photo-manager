@@ -27,7 +27,7 @@ COMPARES = ("camera_moved", "similarity")
 # (recipe, the code it stands for)
 READ_BY = ("8", "4ebb5fe11e10bf49")
 COMPARED_BY = (1, "197d4bc6ae93c0d3")
-SMALL_COPY_BY = (1, "d619cb841a2fe2f2")
+SMALL_COPY_BY = (1, "162e76a34f27efbd")
 
 
 def _code(names: tuple[str, ...]) -> str:
@@ -59,6 +59,14 @@ def test_numbers_of_another_way_to_compare_are_not_used(tmp_path, monkeypatch, t
     memory.keep_numbers({("a", "b"): 88}, 1, table)
     assert memory.numbers(1, table) == {("a", "b"): 88}
     assert memory.numbers(2, table) == {}
+
+
+def test_another_way_to_find_smaller_copies_leaves_the_percentages_alone(tmp_path, monkeypatch):
+    monkeypatch.setenv("PHOTO_MANAGER_DATA_DIR", str(tmp_path))
+    memory = ReadFiles(read_recipe.read_recipe())
+    memory.keep_numbers({("a", "b"): 88}, 1, SIMILARITY)
+    memory.keep_numbers({("a", "b"): 1}, 2, SMALL_COPIES)
+    assert memory.numbers(1, SIMILARITY) == {("a", "b"): 88}
 
 
 @pytest.mark.parametrize("name, value", [
