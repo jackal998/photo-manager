@@ -133,12 +133,44 @@ what the word means, and the model has to see it. Tried on common jargon and nic
   typed word, never in place of it.
 - First to find out: does the real library give the photos for "Suzuki GSX-R150"? If not, knowing the meaning would not help.
 - Then the owner decides where the knowledge comes from: a list that ships with the app, a larger model, or looking up the word alone on the web, when asked to.
-- Lists that could ship with the app, from search results only (their own pages cannot be opened from the cloud, so sizes and how much jargon they
-  hold are not known):
+- Lists that could ship with the app (what they hold: next section; the size of a full copy is not known yet):
   - Wikidata, the other names of things: CC0, no conditions. The first to try.
   - The dictionaries of Taiwan's Ministry of Education: selling is allowed, changing them is not. So a list drawn from them is doubtful.
   - Wiktionary: has tags for region and use; its licence for a paid app is still to be read.
   - A list of our own, written once with a large model while building and checked word by word against the web: no model on the user's computer.
+
+#### Looked up: who knows the word, and does it help (2026-12-30)
+
+73 general words of many trades, none sent that the owner had typed. Only the words went out, no list was downloaded.
+
+| Source | Has the word | Notes |
+|---|---|---|
+| Chinese Wikipedia | 62 of 73, about 57 with the right meaning | 11 with several meanings. 大羊 is a town there; 怪手 has no page |
+| Wiktionary (kaikki.org) | 47 of 73 | adds 怪手, marks words as slang or as used in Taiwan. Meanings not checked one by one. With Wikipedia: 65 of 73 |
+| Wikidata | 22 of the 29 asked | gives several meanings, some useless (小白: a footballer, a duke, a writer). Stopped early, it limits requests |
+
+Does the meaning find more photos? On the 3,554 free photos; right are those whose descriptions, written by people, name the thing. 16 of the words
+have a source with an English name and at least one such photo (two kinds of train count as one):
+
+| Searched for | Right photos in the first 24 | Words with at least one there |
+|---|---|---|
+| the word as typed | 32% | 40% |
+| the title of its Chinese page | 46% | 60% |
+| the English name of that page | 59% | 87% |
+| the English name and the word together | 58% | 87% |
+
+- With the English name 9 words get better and none worse. The gain is 28 points, between 13 and 44 if other words had been drawn, and 22 without
+  the word that gains most. Both random halves say the same.
+- An earlier test had only compared words with descriptions, no photos, and showed nearly no gain (79% before, 75 to 82% after). It misled: what
+  counts is the photos.
+- Part of the gain is the language, not the knowledge: the model reads English better than Chinese. For the user it is the same step.
+- Limits: few words, 1 to 17 photos each, any train counts for a kind of train, and English names were chosen by a source, not by us. Photos of the
+  other words could not be fetched, the site limits requests. It says nothing yet about the real library.
+- Some words stay lost even with the right meaning (辦桌, 空拍機). There the model does not see it, and no list helps.
+
+What follows: possible meanings as choices beside the typed word. One click searches for the English name of that meaning. Nothing is added without
+the click, because a source also holds wrong meanings, and the user may want another one. The knowledge would come from a list inside the app, so
+nothing is sent out and no language model is needed. Naming one's own things (people, pets) comes much later.
 
 ## What decides
 
