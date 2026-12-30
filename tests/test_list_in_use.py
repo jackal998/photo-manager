@@ -112,7 +112,8 @@ def test_a_new_copy_is_not_mixed_with_what_an_older_list_of_that_name_left(tmp_p
 
 
 def test_an_execute_waits_once_for_a_list_that_stays_held(tmp_path, monkeypatch):
-    monkeypatch.setattr(list_file, "WAIT_SECONDS", 1)
+    # Long enough to tell one wait from two on a busy machine, where the rest took a second.
+    monkeypatch.setattr(list_file, "WAIT_SECONDS", 3)
     monkeypatch.setattr(list_file, "_WAIT_AGAIN_SECONDS", 0, raising=False)
     path = _list_of_one_pair(tmp_path)
     photo, copy = (tmp_path / name for name in ("a.jpg", "b.jpg"))
@@ -134,4 +135,4 @@ def test_an_execute_waits_once_for_a_list_that_stays_held(tmp_path, monkeypatch)
 
     assert (result["success_paths"], result["db_write_failed"], result["stopped"]) == ([str(copy)], [str(copy)], True)
     assert photo.exists()
-    assert took < 1.9
+    assert took < 5.9
