@@ -133,6 +133,12 @@ what the word means, and the model has to see it. Tried on common jargon and nic
   typed word, never in place of it.
 - First to find out: does the real library give the photos for "Suzuki GSX-R150"? If not, knowing the meaning would not help.
 - Then the owner decides where the knowledge comes from: a list that ships with the app, a larger model, or looking up the word alone on the web, when asked to.
+- Lists that could ship with the app, from search results only (their own pages cannot be opened from the cloud, so sizes and how much jargon they
+  hold are not known):
+  - Wikidata, the other names of things: CC0, no conditions. The first to try.
+  - The dictionaries of Taiwan's Ministry of Education: selling is allowed, changing them is not. So a list drawn from them is doubtful.
+  - Wiktionary: has tags for region and use; its licence for a paid app is still to be read.
+  - A list of our own, written once with a large model while building and checked word by word against the web: no model on the user's computer.
 
 ## What decides
 
@@ -322,7 +328,7 @@ The page uses it when it is there. If the real clues still fail, the next step i
 
 ### Memory of the page
 
-1.9 GB on the owner's computer, too much for a program to sell. Measured in the cloud with a made-up library of the same size (31,069 photos):
+1.9 GB on the owner's computer, too much for a program to sell; now 1.31 GB there, 1.60 while starting. Measured in the cloud with a made-up library of the same size (31,069 photos):
 
 | | Before | Now |
 |---|---|---|
