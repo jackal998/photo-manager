@@ -121,8 +121,8 @@ export const ENGLISH = {
     "Group {g} could not be saved: a file in it is locked. The decision from before still holds.",
   "web.decide.message.undo_failed_locked":
     "Group {g} could not be undone: a file in it is locked. Your decision still holds.",
-  "web.decide.message.rest_kept_singular": "The group that was left is kept. No other file was marked for delete.",
-  "web.decide.message.rest_kept_plural": "The {n} groups that were left are kept. No other file was marked for delete.",
+  "web.decide.message.rest_kept_singular": "1 group kept. Nothing more is marked for delete.",
+  "web.decide.message.rest_kept_plural": "{n} groups kept. Nothing more is marked for delete.",
   "web.decide.message.rest_failed": "The groups that were left could not be saved. They still need your look.",
   "web.decide.message.rest_not_known": "It is not known whether the groups that were left were saved.",
   "web.decide.top.freed": "up to {size} to free",

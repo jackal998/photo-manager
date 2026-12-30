@@ -81,7 +81,7 @@ describe("keep the rest", () => {
     expect([1, 2, 4].map(savedMarks)).toEqual(["kd", "kd", "kk"]);
     expect(savedRow("4-1.jpg").is_locked).toBe(false);
     expect(byId(DECIDE_SUMMARY)).toBeInTheDocument();
-    expect(byId(DECIDE_MESSAGE)).toHaveTextContent("The 2 groups that were left are kept.");
+    expect(byId(DECIDE_MESSAGE)).toHaveTextContent("2 groups kept.");
   });
 
   it.each([
@@ -128,7 +128,7 @@ describe("keep the rest", () => {
     await click(DECIDE_KEEP_REST);
     await wait(2000);
     expect([1, 2].map(savedMarks)).toEqual(["kk", "kk"]);
-    expect(byId(DECIDE_MESSAGE)).toHaveTextContent("The 2 groups that were left are kept.");
+    expect(byId(DECIDE_MESSAGE)).toHaveTextContent("2 groups kept.");
     await click(DECIDE_MESSAGE_UNDO);
     expect([1, 2].map(savedMarks)).toEqual(["?", "?"]);
   });
