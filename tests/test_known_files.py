@@ -116,6 +116,16 @@ def library(tmp_path) -> Path:
     return folder
 
 
+def _burst(folder: Path) -> None:
+    """One view, and the camera moves on: two shots fit, and the first and the last do not."""
+    wide = Image.frombytes("RGB", (24, 9), random.Random(40).randbytes(24 * 9 * 3)).resize((1600, 600), Image.Resampling.BICUBIC)
+    exif = Image.Exif()
+    exif[0x010F], exif[0x0110] = "maker", "phone"
+    for number in range(4):
+        exif[0x8769] = {0x9003: f"2024:05:06 10:00:0{number + 1}"}
+        wide.crop((number * 110, 0, number * 110 + 800, 600)).save(folder / f"burst {number}.jpg", quality=92, exif=exif)
+
+
 def _scan(library: Path, *, memory: bool = True, bus: _SpyBus | None = None, **config) -> tuple[dict, list[str]]:
     """All that the scan wrote into the list, and its log."""
     out, bus = library.parent / "list.sqlite", bus or _SpyBus()
@@ -254,6 +264,23 @@ def test_a_smaller_copy_is_compared_once(library, compared, changed):
     assert not any("smaller copies without a date" in line for line in log), "it says that it reads them"
     assert _scan(library, read_every_file=True)[0] == full
     assert compared == ["b_sent.jpg"]
+
+
+def test_two_pictures_are_laid_over_each_other_once(library, monkeypatch):
+    """Half of the time for grouping 40,000 files, in every scan."""
+    import scanner.camera_moved as moved
+
+    _burst(library)
+    asked, compare = [], moved._best
+    monkeypatch.setattr(moved, "_best", lambda a, b: asked.append(1) or compare(a, b))
+    full, _ = _scan(library, memory=False)
+    _scan(library)
+    assert asked, "nothing to compare: nothing is tested"
+    asked.clear()
+
+    assert (_scan(library)[0], asked) == (full, [])
+    assert _scan(library, read_every_file=True)[0] == full
+    assert asked
 
 
 @pytest.mark.parametrize("trouble", [
@@ -486,9 +513,11 @@ def test_a_photo_that_changed_during_the_scan_gives_no_picture(library):
     "UPDATE files SET extract = '\"x\"'",
     "UPDATE pictures SET grey128 = zeroblob(16384)",
     "UPDATE similarity SET number = 7",
-], ids=["a date", "no extract", "a picture", "a number"])
+    "UPDATE scenes SET number = 0",
+], ids=["a date", "no extract", "a picture", "a number", "how well two fit"])
 def test_a_value_that_the_disk_changed_is_not_believed(library, app_data, sql):
     """It is a value like any other: nothing else in the app could notice."""
+    _burst(library)
     full, _ = _scan(library)
     with closing(sqlite3.connect(app_data / "read_files.sqlite")) as conn, conn:
         assert conn.execute(sql).rowcount > 0
@@ -541,8 +570,16 @@ def test_a_full_disk_is_left_alone(library, app_data, monkeypatch):
 
 
 def test_files_that_no_scan_asks_for_are_forgotten(library, app_data, monkeypatch):
+    _burst(library)
     _scan(library)
     (library / "alone.jpg").unlink()
+    (library / "burst 3.jpg").unlink()
+
+    def compared() -> int:
+        with closing(sqlite3.connect(app_data / "read_files.sqlite")) as conn:
+            return conn.execute("SELECT COUNT(*) FROM scenes").fetchone()[0]
+
+    before = compared()
     real = read_files._today()
     monkeypatch.setattr(read_files, "_today", lambda: real + 60)
     _scan(library)
@@ -552,6 +589,7 @@ def test_files_that_no_scan_asks_for_are_forgotten(library, app_data, monkeypatc
         names = {Path(path).name for (path,) in conn.execute("SELECT path FROM files")}
         counts = {conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone() for t in ("files", "pictures", "used")}
     assert "one.jpg" in names and "alone.jpg" not in names
+    assert 0 < compared() < before
     assert len(counts) == 1
 
 

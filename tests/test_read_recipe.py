@@ -11,8 +11,10 @@ from pathlib import Path
 
 import pytest
 
+from infrastructure import read_files
 from infrastructure.read_files import SIMILARITY, SMALL_COPIES, ReadFile, ReadFiles
 from scanner import read_recipe
+from scanner.camera_moved import SCENE_RECIPE
 from scanner.hasher import HASH_RECIPE_VERSION
 from scanner.movie_notes import MOVIE_NOTES_RECIPE
 from scanner.similarity import SIMILARITY_RECIPE
@@ -26,8 +28,9 @@ READS = (
 COMPARES = ("camera_moved", "similarity")
 
 # (recipe, the code it stands for)
-READ_BY = ("8", "c7d7516e30e53072")
-COMPARED_BY = (1, "197d4bc6ae93c0d3")
+READ_BY = ("8", "3f3c7902f5611183")
+COMPARED_BY = (1, "604a3977342958b3")
+FITTED_BY = (1, "57eadde9ca4bcb89")
 MOVIE_NOTES_BY = (1, "aef65baf83a91491")
 SMALL_COPY_BY = (1, "162e76a34f27efbd")
 
@@ -45,9 +48,10 @@ def _code(names: tuple[str, ...]) -> str:
 @pytest.mark.parametrize("constant, now, pinned", [
     ("HASH_RECIPE_VERSION (scanner/hasher.py)", (HASH_RECIPE_VERSION, _code(READS)), READ_BY),
     ("SIMILARITY_RECIPE (scanner/similarity.py)", (SIMILARITY_RECIPE, _code(COMPARES)), COMPARED_BY),
+    ("SCENE_RECIPE (scanner/camera_moved.py)", (SCENE_RECIPE, _code(("camera_moved",))), FITTED_BY),
     ("MOVIE_NOTES_RECIPE (scanner/movie_notes.py)", (MOVIE_NOTES_RECIPE, _code(("movie_notes",))), MOVIE_NOTES_BY),
     ("SMALL_COPY_RECIPE (scanner/small_copy.py)", (SMALL_COPY_RECIPE, _code(("small_copy",))), SMALL_COPY_BY),
-], ids=["reading", "comparing", "notes of videos", "smaller copies"])
+], ids=["reading", "comparing", "one scene", "notes of videos", "smaller copies"])
 def test_code_that_changes_an_answer_comes_with_a_new_recipe(constant, now, pinned):
     assert now == pinned, (
         f"This code has changed. If any file can give another answer now, count up {constant}: the next scan "
@@ -64,12 +68,33 @@ def test_numbers_of_another_way_to_compare_are_not_used(tmp_path, monkeypatch, t
     assert memory.numbers(2, table) == {}
 
 
+def test_comparisons_of_another_way_to_lay_pictures_over_each_other_are_not_used(tmp_path, monkeypatch):
+    monkeypatch.setenv("PHOTO_MANAGER_DATA_DIR", str(tmp_path))
+    memory = ReadFiles(read_recipe.read_recipe())
+    memory.keep_scenes({b"a and b": 0.1 + 0.2}, 1, 9)
+    assert memory.scenes(1) == {b"a and b": 0.1 + 0.2}
+    assert memory.scenes(2) == {}
+
+
 def test_another_way_to_find_smaller_copies_leaves_the_percentages_alone(tmp_path, monkeypatch):
     monkeypatch.setenv("PHOTO_MANAGER_DATA_DIR", str(tmp_path))
     memory = ReadFiles(read_recipe.read_recipe())
     memory.keep_numbers({("a", "b"): 88}, 1, SIMILARITY)
     memory.keep_numbers({("a", "b"): 1}, 2, SMALL_COPIES)
     assert memory.numbers(1, SIMILARITY) == {("a", "b"): 88}
+
+
+def test_the_comparisons_of_two_large_libraries_do_not_add_up(tmp_path, monkeypatch):
+    """Catches: scanned in turn, each scan loads and holds the numbers of both."""
+    monkeypatch.setenv("PHOTO_MANAGER_DATA_DIR", str(tmp_path))
+    memory = ReadFiles(read_recipe.read_recipe())
+    first, second = ({bytes([library, n]): n / 7 for n in range(5)} for library in (1, 2))
+    memory.keep_scenes(first, 1, 7)
+    today = read_files._today()
+    monkeypatch.setattr(read_files, "_today", lambda: today + 1)
+    memory.keep_scenes(second, 1, 7)
+    left = memory.scenes(1)
+    assert len(left) == 7 and second.items() <= left.items() <= (first | second).items()
 
 
 @pytest.mark.parametrize("name, value", [

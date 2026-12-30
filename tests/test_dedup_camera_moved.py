@@ -95,6 +95,8 @@ def test_a_picture_that_cannot_be_compared_joins_nothing(other):
 
 
 class _BrokenStore:
+    name = "gone"
+
     def bytes(self) -> bytes:
         raise OSError("disk gone")
 
