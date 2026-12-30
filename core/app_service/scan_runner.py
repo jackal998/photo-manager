@@ -1495,6 +1495,8 @@ def decide_and_write(
     from scanner.manifest import write_manifest
     from scanner.scoring import apply_scoring_to_rows
     from scanner.similarity import SIMILARITY_RECIPE
+    from scanner.small_copy import SMALL_COPY_RECIPE
+    from infrastructure.read_files import SMALL_COPIES
 
     grey_put_failures = grey_store.failures
 
@@ -1564,11 +1566,17 @@ def decide_and_write(
             rule_trace,
         )
         confirm_below = config.auto_select_confirm_below
+        answers = None
+        if known_files is not None:
+            answers = {} if config.read_every_file else known_files.numbers(SMALL_COPY_RECIPE, SMALL_COPIES)
         looked_at, confirmed = name_reduced_copies(
             rows,
             cancel_token,
             lambda count: bus.log(f"Comparing {count:,} smaller copies without a date in full detail…"),
+            answers,
         ) if read_photos else (0, 0)
+        if answers and read_photos:
+            known_files.keep_numbers(answers, SMALL_COPY_RECIPE, SMALL_COPIES)
         if looked_at:
             bus.log(f"  {confirmed:,} of {looked_at:,} look like a smaller copy; they stay for you to decide.")
         if cancel_token():
@@ -1659,6 +1667,7 @@ def decide_and_write(
     numbers = {}
     if known_files is not None and not config.read_every_file:
         numbers = known_files.numbers(SIMILARITY_RECIPE)
+    earlier = set(numbers)
     measured = apply_similarity_to_rows(
         rows, hash_results, cancel_token,
         lambda done, total: _emit_stage(bus, similarity_tracker, done, total),
@@ -1667,6 +1676,8 @@ def decide_and_write(
     if known_files is not None:
         known_files.keep_numbers(numbers, SIMILARITY_RECIPE)
     bus.log(f"Similarity: measured {measured:,} picture(s) against their group's Ref.")
+    if earlier:
+        bus.log(f"  {len(earlier & set(numbers)):,} of {len(numbers):,} pairs were known from an earlier scan.")
     if thumb_store.failures:
         bus.log(
             f"  WARNING: {thumb_store.failures:,} thumbnail(s) could not be stored or"

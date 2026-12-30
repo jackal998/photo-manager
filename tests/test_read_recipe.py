@@ -11,10 +11,11 @@ from pathlib import Path
 
 import pytest
 
-from infrastructure.read_files import ReadFile, ReadFiles
+from infrastructure.read_files import SIMILARITY, SMALL_COPIES, ReadFile, ReadFiles
 from scanner import read_recipe
 from scanner.hasher import HASH_RECIPE_VERSION
 from scanner.similarity import SIMILARITY_RECIPE
+from scanner.small_copy import SMALL_COPY_RECIPE
 
 SCANNER = Path(read_recipe.__file__).parent
 READS = (
@@ -26,6 +27,7 @@ COMPARES = ("camera_moved", "similarity")
 # (recipe, the code it stands for)
 READ_BY = ("8", "4ebb5fe11e10bf49")
 COMPARED_BY = (1, "197d4bc6ae93c0d3")
+SMALL_COPY_BY = (1, "162e76a34f27efbd")
 
 
 def _code(names: tuple[str, ...]) -> str:
@@ -41,20 +43,30 @@ def _code(names: tuple[str, ...]) -> str:
 @pytest.mark.parametrize("constant, now, pinned", [
     ("HASH_RECIPE_VERSION (scanner/hasher.py)", (HASH_RECIPE_VERSION, _code(READS)), READ_BY),
     ("SIMILARITY_RECIPE (scanner/similarity.py)", (SIMILARITY_RECIPE, _code(COMPARES)), COMPARED_BY),
-], ids=["reading", "comparing"])
+    ("SMALL_COPY_RECIPE (scanner/small_copy.py)", (SMALL_COPY_RECIPE, _code(("small_copy",))), SMALL_COPY_BY),
+], ids=["reading", "comparing", "smaller copies"])
 def test_code_that_changes_an_answer_comes_with_a_new_recipe(constant, now, pinned):
     assert now == pinned, (
         f"This code has changed. If any file can give another answer now, count up {constant}: the next scan "
-        f"then reads everything again. If none can, leave it. Then write {now} here."
+        f"then does that work again. If none can, leave it. Then write {now} here."
     )
 
 
-def test_numbers_of_another_way_to_compare_are_not_used(tmp_path, monkeypatch):
+@pytest.mark.parametrize("table", [SIMILARITY, SMALL_COPIES])
+def test_numbers_of_another_way_to_compare_are_not_used(tmp_path, monkeypatch, table):
     monkeypatch.setenv("PHOTO_MANAGER_DATA_DIR", str(tmp_path))
     memory = ReadFiles(read_recipe.read_recipe())
-    memory.keep_numbers({("a", "b"): 88}, SIMILARITY_RECIPE)
-    assert memory.numbers(SIMILARITY_RECIPE) == {("a", "b"): 88}
-    assert memory.numbers(SIMILARITY_RECIPE + 1) == {}
+    memory.keep_numbers({("a", "b"): 88}, 1, table)
+    assert memory.numbers(1, table) == {("a", "b"): 88}
+    assert memory.numbers(2, table) == {}
+
+
+def test_another_way_to_find_smaller_copies_leaves_the_percentages_alone(tmp_path, monkeypatch):
+    monkeypatch.setenv("PHOTO_MANAGER_DATA_DIR", str(tmp_path))
+    memory = ReadFiles(read_recipe.read_recipe())
+    memory.keep_numbers({("a", "b"): 88}, 1, SIMILARITY)
+    memory.keep_numbers({("a", "b"): 1}, 2, SMALL_COPIES)
+    assert memory.numbers(1, SIMILARITY) == {("a", "b"): 88}
 
 
 @pytest.mark.parametrize("name, value", [

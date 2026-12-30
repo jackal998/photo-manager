@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from contextlib import closing
 from datetime import datetime
+import errno
 import json
 import os
 from pathlib import Path
@@ -19,18 +20,20 @@ import time
 from PIL import Image
 import pytest
 
-from core.app_service import known_files
+from core.app_service import known_files, small_copy_pass
 from core.app_service.cancel_token import _CancelToken
 from core.app_service.dtos import ScanConfig
 from core.app_service.scan_runner import run_pipeline
 from infrastructure import read_files
 from infrastructure.image_service import ImageService
 from infrastructure.read_files import ReadFiles
+from qa.web._small_copy import write_small_copy
 from scanner import hasher
 from scanner.exif import ExiftoolProcess
 from scanner.file_stamp import FileStamp, stamp_of
 from scanner.thumb_store import ThumbStore
 from scanner.walker import FileRecord
+from tests.test_cleaning import CID, _clip, _live_photo
 from tests.test_scan_runner import _SpyBus
 
 SANDBOX = Path(__file__).parents[1] / "qa" / "sandbox"
@@ -134,6 +137,76 @@ def test_a_second_scan_reads_nothing_and_writes_the_same_list(library, read):
     assert set(read) <= {"corrupted_truncated.jpg", "corrupted_garbage.jpg", "corrupted_empty.jpg"}
     assert len(everything) > 20
     assert any("have not changed since they were last read" in line for line in log)
+
+
+def test_a_photo_is_not_read_for_the_number_of_its_clip(tmp_path, read, monkeypatch):
+    """A video has no number. The second scan opened the photo of every Live Photo for it: three
+    minutes in a library where nothing had changed."""
+    monkeypatch.setattr(ExiftoolProcess, "execute", lambda _, args, **__: json.dumps(
+        [{"SourceFile": str(args[-1]), "QuickTime:ContentIdentifier": CID}]
+    ))
+    folder = tmp_path / "library"
+    folder.mkdir()
+    for trip in ("trip", "trip copy"):
+        _live_photo(folder / trip, _clip())
+    _scan(folder)
+    read.clear()
+
+    found, _ = _scan(folder)
+
+    assert len(found["migration_manifest"]) == 4
+    with closing(sqlite3.connect(tmp_path / "list.sqlite")) as conn:
+        groups = conn.execute("SELECT COUNT(DISTINCT group_id), COUNT(group_id) FROM migration_manifest").fetchone()
+    assert groups == (1, 4), "they are no group: nothing is tested"
+    assert read == []
+
+
+@pytest.fixture
+def compared(monkeypatch) -> list[str]:
+    """The names of the smaller copies that were compared in full detail."""
+    names: list[str] = []
+    real = small_copy_pass.is_reduced_copy
+
+    def noted(kept, copy):
+        names.append(copy.name)
+        return real(kept, copy)
+
+    monkeypatch.setattr(small_copy_pass, "is_reduced_copy", noted)
+    return names
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_a_smaller_copy_is_compared_once(library, compared, changed):
+    """Two minutes for 270 of them, in every scan of a library where nothing had changed."""
+    write_small_copy(library, changed=changed)
+    full, _ = _scan(library, memory=False)
+    _scan(library)
+    assert compared == ["b_sent.jpg"] * 2, "nothing to compare: nothing is tested"
+    compared.clear()
+
+    second, log = _scan(library)
+
+    assert (second, compared) == (full, [])
+    assert not any("smaller copies without a date" in line for line in log), "it says that it reads them"
+    assert _scan(library, read_every_file=True)[0] == full
+    assert compared == ["b_sent.jpg"]
+
+
+@pytest.mark.parametrize("trouble", [
+    OSError(errno.EIO, "Input/output error"), MemoryError(), RuntimeError("Out of memory"),
+    ValueError("Decoder plugin generated an error: out of memory"),
+], ids=["drive", "memory", "memory of the HEIC decoder", "memory of its plugin"])
+def test_a_smaller_copy_that_cannot_be_read_for_a_moment_is_compared_again(library, compared, monkeypatch, trouble):
+    write_small_copy(library)
+    full, _ = _scan(library, memory=False)
+
+    def away(path):
+        raise trouble
+
+    with monkeypatch.context() as broken:
+        broken.setattr("scanner.small_copy._check_kept", away)
+        assert _scan(library)[0] != full, "nothing is lost by it: nothing is tested"
+    assert _scan(library)[0] == full
 
 
 def _with_its_old_date(path: Path, change) -> None:

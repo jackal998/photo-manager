@@ -42,6 +42,8 @@ COPY_SIDE_MAX = 2560
 # STATE.md (2026-12-24): one changed digit in readable text starts at 0.69, real
 # copies have a median of 0.59, other shots of a scene start at 6.9.
 DIFFERENCE_MAX = 0.65
+# Count this up when any two files can get another answer than before: answers are kept.
+SMALL_COPY_RECIPE = 1
 # Levels of 255 that compression alone changes in a plain area.
 _NOISE = 4.0
 # Colour is stored coarser than brightness in a JPEG.
@@ -68,6 +70,15 @@ _MAKE, _MODEL, _EXIF_IFD, _EXPOSURE_TIME = 0x010F, 0x0110, 0x8769, 0x829A
 _SRGB = ImageCms.createProfile("sRGB")
 
 
+class NotCompared(Exception):
+    """A file is damaged, or could not be read at the moment. Decoders say the same for both,
+    also when the memory was short, so it is no answer."""
+
+
+class _NoCopy(Exception):
+    """What a file is rules it out."""
+
+
 class _Way(NamedTuple):
     """How an app reduced a picture; the shift is in pixels of the copy."""
 
@@ -83,16 +94,16 @@ def _decoded(path: Path, long_side: int | None) -> list[Image.Image]:
     and with its stored values. A messenger may do either to a copy."""
     with Image.open(path) as image:
         if getattr(image, "n_frames", 1) > 1 and image.format != "MPO":
-            raise ValueError("more than one picture")
+            raise _NoCopy("more than one picture")
         if image.mode not in _MODES:
-            raise ValueError("more than 8 bits per colour")
+            raise _NoCopy("more than 8 bits per colour")
         if long_side is not None:
             scale = long_side / max(image.size)
             image.draft("RGB", tuple(max(1, round(side * scale)) for side in image.size))
         profile = image.info.get("icc_profile")
         turn_upright(image)
         if image.has_transparency_data and image.convert("RGBA").getextrema()[3][0] < 255:
-            raise ValueError("transparent picture")
+            raise _NoCopy("transparent picture")
         picture = image.convert("RGB")
     versions = [picture]
     if profile:
@@ -108,19 +119,19 @@ def _check_kept(path: Path) -> None:
     with Image.open(path) as image:
         exif = image.getexif()
         if not (exif.get(_MAKE) and exif.get(_MODEL) and exif.get_ifd(_EXIF_IFD).get(_EXPOSURE_TIME)):
-            raise ValueError("not a camera photo")
+            raise _NoCopy("not a camera photo")
 
 
 def _check_copy(path: Path) -> None:
     """Refuse a copy that comparing the pictures could not judge."""
     with Image.open(path) as image:
         if not COPY_SIDE_MIN <= max(image.size) <= COPY_SIDE_MAX:
-            raise ValueError("not the size of a messenger copy")
+            raise _NoCopy("not the size of a messenger copy")
         if image.format == "MPO":
-            raise ValueError("carries a second picture")
+            raise _NoCopy("carries a second picture")
     content = path.read_bytes()
     if any(content.find(mark, _FILE_HEADER) >= 0 for mark in _CLIP_MARKS):
-        raise ValueError("carries a motion clip")
+        raise _NoCopy("carries a motion clip")
 
 
 def _mean_around(values: np.ndarray, side: int) -> np.ndarray:
@@ -218,9 +229,10 @@ def _worst_spot(kept: np.ndarray, copy: np.ndarray, spot: int, noise: float) -> 
 def copy_difference(kept: Path, copy: Path) -> float | None:
     """How far the worst spot of ``copy`` is from ``kept`` reduced to its size.
 
-    ``None`` when that cannot be told: no camera took ``kept``, a file does not decode completely, is
+    ``None`` when the two cannot be compared: no camera took ``kept``, a file is
     transparent or animated, has another shape, or the copy is not the size of a
-    messenger copy, is the larger one or holds more than a picture."""
+    messenger copy, is the larger one or holds more than a picture. Raises
+    ``NotCompared`` when a file does not decode completely."""
     try:
         _check_kept(kept)
         _check_copy(copy)
@@ -238,9 +250,11 @@ def copy_difference(kept: Path, copy: Path) -> float | None:
             if worst <= DIFFERENCE_MAX:
                 break
         return worst
-    except Exception as error:  # noqa: BLE001  (a damaged file raises almost anything)
-        logger.info("Not compared: {}: {}", type(error).__name__, copy)
+    except _NoCopy as reason:
+        logger.info("Not compared: {}: {}", reason, copy)
         return None
+    except Exception as error:  # noqa: BLE001  (a damaged file raises almost anything)
+        raise NotCompared(f"{type(error).__name__}: {copy}") from error
 
 
 def _difference(large: Image.Image, shown: list[np.ndarray], size: tuple[int, int]) -> float:
@@ -258,6 +272,7 @@ def _difference(large: Image.Image, shown: list[np.ndarray], size: tuple[int, in
 
 
 def is_reduced_copy(kept: Path, copy: Path) -> bool:
-    """True when ``copy`` shows nothing that ``kept`` does not show as well."""
+    """True when ``copy`` shows nothing that ``kept`` does not show as well. Raises
+    ``NotCompared``."""
     difference = copy_difference(kept, copy)
     return difference is not None and difference <= DIFFERENCE_MAX
