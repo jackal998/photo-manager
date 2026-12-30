@@ -26,7 +26,7 @@ READS = (
 COMPARES = ("camera_moved", "similarity")
 
 # (recipe, the code it stands for)
-READ_BY = ("8", "df95cd52f3e5cfc7")
+READ_BY = ("8", "c7d7516e30e53072")
 COMPARED_BY = (1, "197d4bc6ae93c0d3")
 MOVIE_NOTES_BY = (1, "aef65baf83a91491")
 SMALL_COPY_BY = (1, "162e76a34f27efbd")
