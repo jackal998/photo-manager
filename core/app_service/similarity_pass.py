@@ -147,12 +147,15 @@ def _read_pictures_wanted(
     wanted: dict[int, PictureLater] = {}
     for members in groups:
         for row, refs in _with_refs(members, hashed_by_path):
+            own = hashed_by_path.get(row.source_path)
+            if own is None or own.thumb is None:
+                continue  # a video, and there is one in the group of every Live Photo
             for ref in refs:
                 if ref is None or row.source_hash == ref.row.source_hash:
                     continue
                 if (ref.row.source_hash, row.source_hash) in earlier:
                     continue
-                for hashed in (ref.hashed, hashed_by_path.get(row.source_path)):
+                for hashed in (ref.hashed, own):
                     if hashed is not None and isinstance(hashed.thumb, PictureLater):
                         wanted[id(hashed.thumb)] = hashed.thumb
 

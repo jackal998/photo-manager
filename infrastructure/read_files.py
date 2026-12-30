@@ -19,6 +19,10 @@ from loguru import logger
 
 from infrastructure.app_data import app_data_root
 
+# What two pictures are to one another, each named by its SHA-256.
+SIMILARITY = "similarity"  # how alike they look: 0 to 99
+SMALL_COPIES = "small_copies"  # 1: the other is a smaller copy of the first
+
 _CREATE = (
     "CREATE TABLE IF NOT EXISTS about (recipe TEXT NOT NULL)",
     """CREATE TABLE IF NOT EXISTS files (
@@ -34,7 +38,7 @@ _CREATE = (
     "CREATE TABLE IF NOT EXISTS pictures (id INTEGER PRIMARY KEY, rgb32 BLOB, grey128 BLOB)",
     # The day a scan last asked for it.
     "CREATE TABLE IF NOT EXISTS used (id INTEGER PRIMARY KEY, day INTEGER NOT NULL)",
-    """CREATE TABLE IF NOT EXISTS similarity (
+    *(f"""CREATE TABLE IF NOT EXISTS {table} (
         ref    TEXT    NOT NULL,
         other  TEXT    NOT NULL,
         recipe INTEGER NOT NULL,
@@ -42,7 +46,7 @@ _CREATE = (
         day    INTEGER NOT NULL,
         proof  BLOB    NOT NULL,
         PRIMARY KEY (ref, other)
-    ) WITHOUT ROWID""",
+    ) WITHOUT ROWID""" for table in (SIMILARITY, SMALL_COPIES)),
 )
 _UNUSED_DAYS = 90
 # Other programs, and Windows itself, need room on this disk too.
@@ -109,11 +113,11 @@ class ReadFiles:
             return False
         return True
 
-    def numbers(self, recipe: int) -> dict[tuple[str, str], int]:
-        """How alike two pictures look (the SHA-256 of the Ref, of the other): 0 to 99."""
+    def numbers(self, recipe: int, table: str = SIMILARITY) -> dict[tuple[str, str], int]:
+        """What earlier scans found about two pictures (the kept one or the Ref, the other)."""
         try:
             with closing(self._open()) as conn:
-                rows = conn.execute("SELECT ref, other, number, proof FROM similarity WHERE recipe = ?", (recipe,))
+                rows = conn.execute(f"SELECT ref, other, number, proof FROM {table} WHERE recipe = ?", (recipe,))  # noqa: S608
                 return {
                     (ref, other): number for ref, other, number, proof in rows
                     if proof == _proof((ref, other, recipe, number))
@@ -122,16 +126,18 @@ class ReadFiles:
             self._give_up("The numbers of earlier scans cannot be used", error)
             return {}
 
-    def keep_numbers(self, numbers: Mapping[tuple[str, str], int], recipe: int) -> None:
+    def keep_numbers(self, numbers: Mapping[tuple[str, str], int], recipe: int, table: str = SIMILARITY) -> None:
         """All that a scan asked for, also those that were known."""
         day = _today()
         try:
             with closing(self._open()) as conn, conn:
                 conn.executemany(
-                    "INSERT OR REPLACE INTO similarity VALUES (?, ?, ?, ?, ?, ?)",
+                    f"INSERT OR REPLACE INTO {table} VALUES (?, ?, ?, ?, ?, ?)",  # noqa: S608
                     [(*pair, recipe, number, day, _proof((*pair, recipe, number))) for pair, number in numbers.items()],
                 )
-                conn.execute("DELETE FROM similarity WHERE recipe <> ? OR day < ?", (recipe, day - _UNUSED_DAYS))
+                conn.execute(
+                    f"DELETE FROM {table} WHERE recipe <> ? OR day < ?", (recipe, day - _UNUSED_DAYS)  # noqa: S608
+                )
         except (OSError, sqlite3.Error) as error:
             self._give_up("The numbers for the next scan cannot be saved", error)
 
