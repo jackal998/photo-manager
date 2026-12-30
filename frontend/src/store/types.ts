@@ -335,9 +335,15 @@ export interface UndoOpts {
 // Decisions about a whole group
 // ---------------------------------------------------------------------------
 
-/** "view" is the full-window view, which shows its own message, not the toast. So does
- *  "page": many groups decided at once. */
-export type GroupDecisionSource = "keep-best" | "keep-all" | "as-marked" | "view" | "page";
+/** "view" is the full-window view, which shows its own message, not the toast. So do
+ *  "page" (many groups decided at once) and "rest" (all groups that were left, kept). */
+export type GroupDecisionSource =
+  | "keep-best"
+  | "keep-all"
+  | "as-marked"
+  | "view"
+  | "page"
+  | "rest";
 
 /** What the user wants for one group of a page. */
 export interface GroupChoice {
@@ -1048,9 +1054,15 @@ export interface AppActions {
    * The same for several groups in one step: all of them are saved, or none. Their Undo
    * is one step too. It never asks about locks; when one is in the way, nothing is saved.
    */
-  decidePage(
+  decidePage(manifestPath: string, choices: readonly GroupChoice[]): Promise<GroupDecisionResult>;
+
+  /**
+   * The groups of these files are done, and every file stays as it is marked and locked in
+   * the list file, also where this window shows something older. Undo opens them again.
+   */
+  keepRestAsMarked(
     manifestPath: string,
-    choices: readonly GroupChoice[]
+    groups: readonly (readonly string[])[]
   ): Promise<GroupDecisionResult>;
 
   /**

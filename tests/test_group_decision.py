@@ -243,6 +243,56 @@ def test_a_page_saves_each_group_like_a_decision_of_its_own(lib):
     assert lib.stored() == page
 
 
+def test_all_groups_that_are_left_are_one_page(lib, tmp_path):
+    """"Keep the rest": some hundred groups, and a mark from before stays."""
+    names = [(tmp_path / f"{n}a.jpg", tmp_path / f"{n}b.jpg") for n in range(1200)]
+    path = tmp_path / "many.sqlite"
+    write_manifest([_row(name, group=f"g{n}") for n, pair in enumerate(names) for name in pair], path)
+    lib.manifest = str(path)
+    lib.set("7b", user_decision="delete")
+    answer = lib.client.post("/api/action/decide-groups", json={
+        "manifest_path": lib.manifest,
+        "as_marked": True,
+        "groups": [{"file_paths": [str(a), str(b)]} for a, b in names],
+    })
+    assert answer.status_code == 200
+    with closing(sqlite3.connect(path)) as conn:
+        states = conn.execute(
+            "SELECT user_decision, group_handled, count(*) FROM migration_manifest GROUP BY 1, 2 ORDER BY 3"
+        ).fetchall()
+    assert states == [("delete", 1, 1), ("", 1, 2399)]
+    opened = [path for group in answer.json()["groups"] for path in group["opened_by_undo"]]
+    assert opened == [str(path) for pair in names for path in pair]
+
+
+def _as_marked(lib, *groups):
+    return lib.client.post("/api/action/decide-groups", json={
+        "manifest_path": lib.manifest, "as_marked": True, "groups": [{"file_paths": lib.paths(files)} for files in groups],
+    })
+
+
+def test_as_marked_changes_no_mark_whatever_the_window_shows(lib):
+    """The window only names the files, for what it shows can be older than the list file."""
+    lib.set("a1", user_decision="delete")
+    lib.set("a2", user_decision="ignore")
+    lib.set("b1", user_decision="delete", is_locked=1)
+    before = lib.stored()
+    answer = _as_marked(lib, "a1 a2 a3", "b1 b2")
+    assert answer.status_code == 200
+    states = {name: state[:2] for name, state in before.items()}
+    assert {name: state[:2] for name, state in lib.stored().items()} == states
+    assert all(group["before"] == group["after"] for group in answer.json()["groups"])
+    assert {name for name, state in lib.stored().items() if state[2]} >= {"a1", "a2", "a3", "b1", "b2"}
+
+
+def test_as_marked_is_no_answer_for_a_group_in_which_nothing_would_stay(lib):
+    lib.set("b1", user_decision="delete")
+    lib.set("b2", user_decision="delete")
+    before = lib.stored()
+    assert _as_marked(lib, "a1 a2 a3", "b1 b2").status_code == 409
+    assert lib.stored() == before
+
+
 def test_undo_of_a_page_is_one_request_and_brings_back_all_of_it(lib):
     lib.set("a3", user_decision="ignore")
     before = lib.stored()

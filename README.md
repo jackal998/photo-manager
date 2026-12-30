@@ -301,7 +301,9 @@ or **Unlock & Apply**.
   status bar, or **Enter** on a row or a group header, shows one group in the
   whole window with a suggestion already chosen. **Enter** saves it and opens
   the next group, **1**–**9** change it, **A** keeps all, **U** takes the last
-  decision back and **?** shows all keys. It only marks files; they are deleted
+  decision back and **?** shows all keys. The groups that can free the most
+  space come first, and **Keep the rest** ends it when the others are not worth
+  a look: it marks nothing for delete. It only marks files; they are deleted
   later, from the list. **Space** collapses and expands a group in the list.
 - *In bulk*: the toolbar's **Set Action…** button, **Action › Set Action by
   Field…**, or the right-click **Set Action by Field…** (which pre-fills the

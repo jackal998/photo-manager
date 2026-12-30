@@ -333,11 +333,13 @@ class GroupChoiceModel(BaseModel):
 
 
 class DecideGroupsRequest(BaseModel):
-    """Body for POST /api/action/decide-groups: one page of groups, all or nothing."""
+    """Body for POST /api/action/decide-groups: a page of groups, or all that are left. All
+    or nothing."""
 
     manifest_path: str
-    # A page shows 12 at most (frontend/src/lib/decideMany/layout.ts).
-    groups: list[GroupChoiceModel] = Field(min_length=1, max_length=50)
+    groups: list[GroupChoiceModel] = Field(min_length=1)
+    # Every file stays as the list file has it: the window may show an older mark.
+    as_marked: bool = False
 
 
 class DecideGroupsResult(BaseModel):

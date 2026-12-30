@@ -2,8 +2,10 @@
 // belongs to another group after a change of the way of grouping (R-REVIEW-11), so a decision
 // is known by its files. The number is only for what the messages say.
 
+import { current, isDraft } from "immer";
+
 import type { Group } from "../api/types";
-import { findGroup, onePerFile } from "../lib/groupState";
+import { groupsOfFirst, onePerFile } from "../lib/groupState";
 import type { AppStore, GroupDecision, UndoToast } from "./types";
 
 /** The message on the screen is about the last group decision, and so is its Undo. */
@@ -34,8 +36,11 @@ export const isAboutGroup = (
 export function renumberDecision(state: AppStore, groups: readonly Group[]): boolean {
   const decision = state.groupDecision;
   if (decision === null) return true;
-  const now = groupsOf(decision).map((paths) => {
-    const group = findGroup(groups, 0, paths);
+  // Not through the draft: reading some hundred groups there takes seconds.
+  const lists = groupsOf(isDraft(decision) ? current(decision) : decision);
+  const found = groupsOfFirst(groups, lists);
+  const now = lists.map((paths, at) => {
+    const group = found[at];
     const has = onePerFile(group?.items ?? []).map((row) => row.file_path);
     return sameFiles(has, paths) ? group : undefined;
   });

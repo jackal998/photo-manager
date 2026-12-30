@@ -526,7 +526,10 @@ export interface DecideGroupResult {
 /** Several groups in one step: all of them are saved, or none. */
 export interface DecideGroupsRequest {
   manifest_path: string;
-  groups: Pick<DecideGroupRequest, "file_paths" | "delete_paths" | "lock_paths">[];
+  groups: (Pick<DecideGroupRequest, "file_paths"> &
+    Partial<Pick<DecideGroupRequest, "delete_paths" | "lock_paths">>)[];
+  /** Every file stays as it is marked and locked in the list file. */
+  as_marked?: boolean;
 }
 
 /** In the order of the request. */

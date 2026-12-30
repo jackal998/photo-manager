@@ -386,6 +386,9 @@ ALL_SCENARIOS = [
     # WEB-ONLY — the same folder scanned four times: a second scan reads nothing again and
     # gives the same list, a new photo is found, and "Read every file again" skips none.
     "s92_unchanged_files",
+    # WEB-ONLY — the largest group opens first, one click keeps all that are left without a
+    # mark, and Undo opens them again after a visit to the list.
+    "s93_largest_first",
 ]
 
 # Scenario ids that exist ONLY as qa/web/ Playwright drivers — the removed
@@ -418,4 +421,5 @@ WEB_ONLY_SCENARIOS: frozenset[str] = frozenset({
     "s90_two_shots",
     "s91_simple_cleaning",
     "s92_unchanged_files",
+    "s93_largest_first",
 })

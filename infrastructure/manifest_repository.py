@@ -96,13 +96,13 @@ WHERE  outcome = 'ignored' AND group_id <> '' AND content_identifier <> ''
 
 # One group's rows in the review, for a decision on the whole group.
 _GROUP_ROWS_SQL = """
-SELECT source_path, user_decision, is_locked, group_handled
+SELECT {key}, source_path, user_decision, is_locked, group_handled, outcome = ''
 FROM   migration_manifest
-WHERE  {key} = ? AND outcome = ''
+WHERE  {key} IN ({marks})
 """
 
-_SET_GROUP_HANDLED_SQL = """
-UPDATE migration_manifest SET group_handled = 1 WHERE {key} = ?
+_SET_GROUPS_HANDLED_SQL = """
+UPDATE migration_manifest SET group_handled = 1 WHERE {key} IN ({marks})
 """
 
 # The marks that Execute runs.
@@ -110,6 +110,19 @@ _EXECUTED = ("delete", "ignore")
 
 # Paths per query: SQLite before 3.32 takes at most 999 variables.
 _PATH_CHUNK = 900
+
+
+def _chunks(values: Iterable[str]) -> Iterator[list[str]]:
+    """Each value once, in pieces that one query can take."""
+    wanted = list(dict.fromkeys(values))
+    for start in range(0, len(wanted), _PATH_CHUNK):
+        yield wanted[start:start + _PATH_CHUNK]
+
+
+def _marks(values: Collection[str]) -> str:
+    """The places for these values in a query."""
+    return ", ".join("?" * len(values))
+
 
 # The order of the review.
 _REVIEW_ORDER_SQL = """ORDER  BY
@@ -875,6 +888,16 @@ class DecisionWrite:
     lock_after: bool | None = None
 
 
+class GroupRow(NamedTuple):
+    """One row of a group, as a decision about the group needs it."""
+
+    path: str
+    decision: str
+    locked: bool
+    handled: bool
+    in_review: bool
+
+
 class ManifestTxn:
     """The open IMMEDIATE transaction handed out by ``write_txn``."""
 
@@ -960,22 +983,19 @@ class ManifestTxn:
         )
         append_changes(self._conn, self._ctx)
 
-    def groups_of(self, paths: Iterable[str], *, in_review: bool = False) -> set[str]:
-        """The groups of the rows with these paths, in the way in use; ``in_review``:
-        only the rows the review shows. source_path has no index, so each query reads the
-        whole table: many paths go into one.
+    def groups_by_file(self, paths: Iterable[str]) -> dict[str, set[str]]:
+        """The groups of these files in the way in use, of the rows the review shows.
+        source_path has no index, so each query reads the whole table: many paths go into one.
         """
-        wanted = list(dict.fromkeys(paths))
-        found: set[str] = set()
-        for start in range(0, len(wanted), _PATH_CHUNK):
-            chunk = wanted[start:start + _PATH_CHUNK]
-            sql = (
-                f"SELECT DISTINCT {group_key(self.grouping)} FROM migration_manifest "
-                f"WHERE group_id <> '' AND source_path IN ({', '.join('?' * len(chunk))})"
-            )
-            if in_review:
-                sql += " AND outcome = ''"
-            found.update(row[0] for row in self._conn.execute(sql, chunk))
+        found: dict[str, set[str]] = defaultdict(set)
+        key = group_key(self.grouping)
+        for chunk in _chunks(paths):
+            for path, group in self._conn.execute(
+                f"SELECT source_path, {key} FROM migration_manifest "  # noqa: S608
+                f"WHERE group_id <> '' AND outcome = '' AND source_path IN ({_marks(chunk)})",
+                chunk,
+            ):
+                found[path].add(group)
         return found
 
     def in_review(self, paths: Iterable[str], decision: str) -> list[str]:
@@ -992,32 +1012,25 @@ class ManifestTxn:
             found.update(row[0] for row in self._conn.execute(sql, (decision, *chunk)))
         return [path for path in wanted if path in found]
 
-    def group_rows(self, group_id: str) -> list[tuple[str, str, bool, bool]]:
-        """``(path, decision, locked, handled)`` of the group's rows in the review."""
-        sql = _GROUP_ROWS_SQL.format(key=group_key(self.grouping))
-        return [
-            (path, decision or "", bool(locked), bool(handled))
-            for path, decision, locked, handled in self._conn.execute(sql, (group_id,))
-        ]
+    def rows_by_group(self, group_ids: Iterable[str]) -> dict[str, list[GroupRow]]:
+        """All rows of these groups, also those that have left the review."""
+        found: dict[str, list[GroupRow]] = defaultdict(list)
+        for chunk in _chunks(group_ids):
+            sql = _GROUP_ROWS_SQL.format(key=group_key(self.grouping), marks=_marks(chunk))
+            for group, path, decision, locked, handled, shown in self._conn.execute(sql, chunk):
+                found[group].append(GroupRow(path, decision or "", bool(locked), bool(handled), bool(shown)))
+        return found
 
-    def set_group_handled(self, group_id: str) -> None:
-        """Remember that the user decided this group.
+    def set_groups_handled(self, group_ids: Iterable[str]) -> None:
+        """Remember that the user decided these groups.
 
         On every row, whatever its outcome: a file restored to the review later
         must not find its group half decided. The decision log does not record it,
         because no file's decision, lock or outcome changes.
         """
-        self._conn.execute(
-            _SET_GROUP_HANDLED_SQL.format(key=group_key(self.grouping)), (group_id,)
-        )
-
-    def files_not_handled(self, group_id: str) -> list[str]:
-        """The files of this group that are not marked handled, whatever their outcome."""
-        sql = (
-            "SELECT source_path FROM migration_manifest "
-            f"WHERE {group_key(self.grouping)} = ? AND group_handled = 0"
-        )
-        return [path for (path,) in self._conn.execute(sql, (group_id,))]
+        for chunk in _chunks(group_ids):
+            sql = _SET_GROUPS_HANDLED_SQL.format(key=group_key(self.grouping), marks=_marks(chunk))
+            self._conn.execute(sql, chunk)
 
     def set_files_handled(self, paths: Iterable[str], value: bool) -> None:
         """Remember (or forget) that the user decided the groups of these files.

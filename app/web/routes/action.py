@@ -180,7 +180,8 @@ async def post_decide_groups(body: DecideGroupsRequest) -> DecideGroupsResult:
     """Save the decisions for one page of groups, and mark these groups handled.
 
     Each group as in POST /api/action/decide-group, with the same refusals. All or
-    nothing: when one group is refused, none is saved.
+    nothing: when one group is refused, none is saved. With as_marked no mark and no lock
+    changes, and 409 group_changed also stands for a group in which every file is marked.
     """
     return DecideGroupsResult(groups=await _answer_of(_run_decide_groups, body))
 
@@ -223,4 +224,4 @@ def _run_decide_groups(body: DecideGroupsRequest) -> list[dict]:
     from core.app_service.group_decision import GroupChoice, decide_groups
 
     choices = [GroupChoice(**group.model_dump()) for group in body.groups]
-    return decide_groups(body.manifest_path, choices)
+    return decide_groups(body.manifest_path, choices, as_marked=body.as_marked)

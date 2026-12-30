@@ -9,10 +9,16 @@
 import { create } from "zustand";
 
 import type { RowState } from "@/api/types";
-import { isUnchanged, keepAll, needsSecondEnter, orderFiles } from "@/lib/decide/choice";
+import {
+  isUnchanged,
+  keepAll,
+  needsSecondEnter,
+  orderFiles,
+} from "@/lib/decide/choice";
 import type { Point } from "@/lib/decide/closeUp";
 import { decidedMessage } from "@/lib/decide/counts";
 import { followList, groupWith, movesBetween } from "@/lib/decide/followList";
+import { undoneMessage } from "@/lib/decideMany/totals";
 import { listedGroups } from "@/lib/listed";
 import { listIndex, toDecideGroup, type ListIndex, type Round } from "@/lib/decide/listIndex";
 import { firstLeft, goNext, goPrevious, nextLeft } from "@/lib/decide/navigation";
@@ -37,6 +43,10 @@ import {
   openOrSummary,
   openSummary,
   remember,
+  REST_CHANGED,
+  REST_FAILED,
+  REST_NOT_KNOWN,
+  restLeftText,
   saysNotKnown,
   undoFailedText,
   undoneText,
@@ -53,7 +63,7 @@ import { sameFiles } from "./decidedGroup";
 import { createGoOn, type From } from "./decideGoOn";
 import { createLooked, type Seen } from "./decideLooked";
 import { decidedAgain, undoNow } from "./groupDecision";
-import type { GroupDecision, GroupDecisionResult, UndoOpts } from "./types";
+import type { GroupDecision, GroupDecisionResult, GroupUndo, UndoOpts } from "./types";
 import { useAppStore } from "./useAppStore";
 
 export type LockAnswer = "unlock" | "unlocked-only" | "cancel";
@@ -106,6 +116,8 @@ export interface DecideView {
   /** The group whose large pictures can all be seen; null when one is missing. */
   picturesVisible(seen: Seen | null): void;
   decide(key: Pressed["key"]): void;
+  /** All groups left are done, and every file in them stays as it is marked now. */
+  keepRest(): void;
   /** @param opts The answer to the lock question of this Undo. */
   undo(opts?: UndoOpts): void;
   next(): void;
@@ -154,10 +166,11 @@ const groupToShow = ({ before, after, opens }: GroupDecision): DecideGroup | nul
   return groupOfFiles(paths(changed)) ?? groupOfFiles(opens) ?? groupOfFiles(paths(after));
 };
 
-/** After a decision: the next group left, starting again at the top. */
-const goOn = (session: Session, from: number): Session => {
+/** After a decision: the next group left, starting again at the top. In the `order` of before
+ *  it, for the decision can change what the group counts for. */
+const goOn = (session: Session, from: number, order = currentIndex().order): Session => {
   const list = currentIndex();
-  return openOrSummary(session, list, nextLeft(list.order, list.isLeft, from));
+  return openOrSummary(session, list, nextLeft(order, list.isLeft, from));
 };
 
 /** The first group left, or the summary. */
@@ -238,6 +251,7 @@ export const useDecideView = create<DecideView>()((set, get) => {
     set({ cameFrom: null }); // From here on Undo is about decisions.
     const saved = options.unlockedOnly ? withoutLocked(group.items, wanted) : wanted;
     const idBefore = useAppStore.getState().groupDecision?.id;
+    const { order } = currentIndex();
     const answer = useAppStore.getState().decideGroup(decideArgs(pressed, group, options));
     const id = useAppStore.getState().groupDecision?.id;
     if (id !== undefined && id !== idBefore) undoable = { id, choice: shown };
@@ -249,7 +263,7 @@ export const useDecideView = create<DecideView>()((set, get) => {
     );
     step((now) => {
       const told: Session = { ...forget(now, groupNumber), message, note: null };
-      return now.isOpen && now.group === groupNumber ? goOn(told, groupNumber) : told;
+      return now.isOpen && now.group === groupNumber ? goOn(told, groupNumber, order) : told;
     });
     void answer.then((result) => settled(pressed, result, { id, groupNumber, message }));
   }
@@ -322,6 +336,64 @@ export const useDecideView = create<DecideView>()((set, get) => {
     });
   }
 
+  /** "Leave the rest as is" was not saved, or nobody knows yet. */
+  function restSettled(
+    asked: { listPath: string; said: Message; opened: number | null },
+    result: GroupDecisionResult
+  ): void {
+    const { listPath, said, opened } = asked;
+    if (listPath !== useAppStore.getState().manifest.path) return;
+    // The summary, or the group that was opened as the only one left, is not the next one any
+    // more. Where the user went since stays on the screen.
+    const open = (now: Session) =>
+      now.isOpen && (now.group === null || now.group === opened) ? openFirstLeft(now) : now;
+    if (result.ok) {
+      // The list file can have other marks than this window showed.
+      const { groupDecision } = useAppStore.getState();
+      const isLast = groupDecision?.source === "rest";
+      const marked = groupDecision?.after.filter((row) => row.decision === "delete").length ?? 0;
+      const told = isLast
+        ? messageOf("decided", restLeftText(groupDecision.groups?.length ?? 0, marked))
+        : said;
+      step((now) => {
+        if (now.message === said) return { ...now, message: told };
+        if (!saysNotKnown(now, null, ["rest"])) return now;
+        const isDone = now.isOpen && !currentIndex().isLeft(now.group ?? 0);
+        const settled = withoutNotKnown(isDone ? openFirstLeft(now) : now, null, ["rest"]);
+        return { ...settled, message: told };
+      });
+    } else if (result.reason === "not_known") {
+      step((now) => withFailure(open(now), REST_NOT_KNOWN));
+      void result.later?.then((later) => restSettled(asked, later));
+    } else if (result.reason !== "replaced") {
+      const why = result.reason === "group_changed" ? REST_CHANGED : REST_FAILED;
+      step((now) => withFailure(withoutNotKnown(open(now), null, ["rest"]), why));
+    }
+  }
+
+  function undoRest(decision: GroupDecision, opts?: UndoOpts): void {
+    const { manifest, undoGroupDecision } = useAppStore.getState();
+    const isOtherWay = decision.grouping !== manifest.grouping;
+    const n = isOtherWay ? null : (decision.groups?.length ?? 0);
+    const words = (does: GroupUndo) => messageOf("undone", undoneMessage(n, does).texts);
+    const answer = undoGroupDecision(opts);
+    const said = words(undoNow(decision, manifest, opts?.excludePaths));
+    step((now) => ({ ...openFirstLeft(now), message: said, note: null }));
+    const tell = (result: GroupDecisionResult): void => {
+      if (manifest.path !== useAppStore.getState().manifest.path) return;
+      if (result.ok) {
+        const done = result.undo ? words(result.undo) : said;
+        step((now) => (now.message === said || saysNotKnown(now, null) ? { ...now, message: done } : now));
+      } else if (result.reason === "not_known") {
+        step((now) => withFailure(now, undoNotKnownText(null)));
+        void result.later?.then(tell);
+      } else if (result.reason !== "nothing" && result.reason !== "replaced") {
+        step((now) => withFailure(now, undoFailedText(null, result.isLocked)));
+      }
+    };
+    void answer.then(tell);
+  }
+
   /** All the view knows is about the list that was open until now. */
   function leaveList(): void {
     asked = null;
@@ -378,7 +450,8 @@ export const useDecideView = create<DecideView>()((set, get) => {
       set({ returnTo: null });
       step((now) => {
         // The list may have decided a group since: then this is not the last one.
-        const isLast = now.message?.kind === "decided" && groupDecision?.source === "view";
+        const isLast = 
+          now.message?.kind === "decided" && ["view", "rest"].includes(groupDecision?.source ?? "");
         // It came while the view was closed; see `closed`.
         const isUntold = now.message?.kind === "failed";
         const opened = openOrSummary(
@@ -432,10 +505,30 @@ export const useDecideView = create<DecideView>()((set, get) => {
       }
     },
 
+    keepRest() {
+      const { path } = useAppStore.getState().manifest;
+      const list = currentIndex("left");
+      // One in which every file is marked would lose them all, so it still asks.
+      const rest = list.rest.map((groupNumber) => toDecideGroup(list.find(groupNumber)!));
+      if (path === null || rest.length === 0) return;
+      set({ cameFrom: null });
+      const said = messageOf("decided", restLeftText(rest.length, list.restMarked));
+      const answer = useAppStore.getState().keepRestAsMarked(
+        path,
+        rest.map(({ items }) => items.map((row) => row.file_path))
+      );
+      const from = session().group;
+      step((now) => ({ ...openFirstLeft(now), message: said, note: null }));
+      const { group } = session();
+      const opened = group === from ? null : group;
+      void answer.then((result) => restSettled({ listPath: path, said, opened }, result));
+    },
+
     undo(opts) {
       if (wider.undo()) return;
       const { groupDecision, undoGroupDecision } = useAppStore.getState();
       if (!canTakeBack(groupDecision)) return;
+      if (groupDecision.source === "rest") return undoRest(groupDecision, opts);
       const { id, manifestPath } = groupDecision;
       const { excludePaths = [] } = opts ?? {};
       const wasUnsure = unsureId === id;

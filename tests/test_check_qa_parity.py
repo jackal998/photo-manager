@@ -50,14 +50,15 @@ def test_phase4_target_matches_todays_real_registry() -> None:
     86 -> 87 by "Decide many at once", which added s88_decide_many;
     87 -> 88 by the two shots told by what moved, which added s90_two_shots;
     88 -> 89 by the simple way, which added s91_simple_cleaning;
-    89 -> 90 by the files that are not read again, which added s92_unchanged_files.
+    89 -> 90 by the files that are not read again, which added s92_unchanged_files;
+    90 -> 91 by the largest groups first, which added s93_largest_first.
 
     Not a tautology — this would fail if the formula stopped deriving from
     the live registry count.
     """
     all_scenarios = parity._load_all_scenarios()
-    assert len(all_scenarios) == 90
-    assert parity._phase4_target(len(all_scenarios)) == 90
+    assert len(all_scenarios) == 91
+    assert parity._phase4_target(len(all_scenarios)) == 91
 
 
 def test_new_todo_scenario_fails_phase4_gate(monkeypatch) -> None:

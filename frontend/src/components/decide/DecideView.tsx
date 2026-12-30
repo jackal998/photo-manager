@@ -17,7 +17,7 @@ import { factsOf } from "@/lib/decide/caption";
 import { orderFiles, toggle } from "@/lib/decide/choice";
 import { placeInWhole, type Point } from "@/lib/decide/closeUp";
 import { arrowTarget } from "@/lib/decide/keys";
-import { listIndex, toDecideGroup, type ListIndex } from "@/lib/decide/listIndex";
+import { freedBy, listIndex, toDecideGroup, type ListIndex } from "@/lib/decide/listIndex";
 import { closeUpPair } from "@/lib/decide/pair";
 import { largePaths, largePicture } from "@/lib/decide/pictures";
 import { choiceIn, type Session } from "@/lib/decide/session";
@@ -286,6 +286,10 @@ function OpenView() {
         group={group}
         message={session.note ?? session.message}
         left={index.left}
+        rest={index.rest.length}
+        restMarked={index.restMarked}
+        freed={index.freed}
+        groupFreed={inList !== undefined && index.lookOf(inList.group_number) === "left" ? freedBy(inList) : null}
         round={session.round}
         isSimilar={isSimilar}
         handled={index.handled}
