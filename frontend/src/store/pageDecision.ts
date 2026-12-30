@@ -2,7 +2,7 @@
 // not at all, and it is the last decision like any other: its Undo is `undoGroupDecision`.
 
 import { decideGroups as postDecideGroups } from "../api/client";
-import { findGroup, lockedThatWouldChange, onePerFile, rowsAfter, rowState } from "../lib/groupState";
+import { groupsOfFirst, lockedThatWouldChange, onePerFile, rowsAfter, rowState } from "../lib/groupState";
 import { isGroupToast, sameFiles } from "./decidedGroup";
 import type { ListOnScreen } from "./listOnScreen";
 import type { Presses } from "./presses";
@@ -16,11 +16,12 @@ export function createPageDecision(
   nextId: () => number
 ): Pick<AppActions, "decidePage"> {
   return {
-    async decidePage(manifestPath, choices) {
+    async decidePage(manifestPath, choices, source = "page") {
       const { path, groups, grouping } = get().manifest;
       if (path !== manifestPath || choices.length === 0) return { ok: false, reason: "no_list" };
-      const parts = choices.map(({ filePaths, deletePaths, lockPaths }) => ({
-        items: onePerFile(findGroup(groups, 0, filePaths)?.items ?? []),
+      const found = groupsOfFirst(groups, choices.map(({ filePaths }) => filePaths));
+      const parts = choices.map(({ deletePaths, lockPaths }, i) => ({
+        items: onePerFile(found[i]?.items ?? []),
         wanted: { deletePaths, lockPaths },
       }));
       const isAsShown = choices.every(({ filePaths }, i) =>
@@ -41,7 +42,7 @@ export function createPageDecision(
         grouping,
         groupNumber: null,
         groups: parts.map(({ items }) => items.map((row) => row.file_path)),
-        source: "page",
+        source,
         before,
         after: parts.flatMap(({ items, wanted }) => rowsAfter(items, wanted)),
         handledBefore: false,

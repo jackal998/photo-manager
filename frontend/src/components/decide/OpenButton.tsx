@@ -18,6 +18,10 @@ function groupAtCursor(): number | null {
 }
 
 /**
+ * It begins with the group that frees the most, or shows that none is left. While the list
+ * shows the decided groups or the similar photos only, it opens the one at the cursor, as
+ * Enter in the list always does.
+ *
  * In a narrow window the strip has no room for it: the summary would vanish and
  * the last switch be cut off. So first the key goes, then the button; Enter in
  * the list opens the view at any width.
@@ -35,8 +39,8 @@ export function OpenButton({ disabled }: { disabled: boolean }) {
       data-testid={MAIN_STATUS_DECIDE}
       disabled={disabled || isLoading}
       onClick={() => {
-        const { similarOnly } = useAppStore.getState().resultView;
-        open(groupAtCursor(), similarOnly ? "similar" : "left");
+        const { similarOnly, handledOnly } = useAppStore.getState().resultView;
+        open(similarOnly || handledOnly ? groupAtCursor() : null, similarOnly ? "similar" : "left");
       }}
       className={
         "inline-flex h-[24px] flex-shrink-0 items-center gap-2 whitespace-nowrap rounded-[8px] " +

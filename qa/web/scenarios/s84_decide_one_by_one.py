@@ -102,7 +102,7 @@ def _make_list(folder: Path, db_path: str) -> None:
                     hamming_distance=None if place == 0 else 2,
                     duplicate_of=None,
                     reason=SMALLER_COPY_REASON,
-                    file_size_bytes=path.stat().st_size,
+                    file_size_bytes=10 ** (9 - group),  # What frees the most opens first: 1, 2, 3 ...
                     shot_date=f"2026-03-0{group}T10:00:00",
                     mtime=f"2026-03-0{group}T10:00:00",
                     group_id=f"group-{group}",

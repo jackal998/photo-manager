@@ -9,10 +9,18 @@
 import { create } from "zustand";
 
 import type { RowState } from "@/api/types";
-import { isUnchanged, keepAll, needsSecondEnter, orderFiles } from "@/lib/decide/choice";
+import {
+  isUnchanged,
+  keepAll,
+  needsSecondEnter,
+  noneKept,
+  orderFiles,
+  savedChoice,
+} from "@/lib/decide/choice";
 import type { Point } from "@/lib/decide/closeUp";
 import { decidedMessage } from "@/lib/decide/counts";
 import { followList, groupWith, movesBetween } from "@/lib/decide/followList";
+import { undoneMessage } from "@/lib/decideMany/totals";
 import { listedGroups } from "@/lib/listed";
 import { listIndex, toDecideGroup, type ListIndex, type Round } from "@/lib/decide/listIndex";
 import { firstLeft, goNext, goPrevious, nextLeft } from "@/lib/decide/navigation";
@@ -37,6 +45,9 @@ import {
   openOrSummary,
   openSummary,
   remember,
+  REST_FAILED,
+  REST_NOT_KNOWN,
+  restKeptText,
   saysNotKnown,
   undoFailedText,
   undoneText,
@@ -53,7 +64,7 @@ import { sameFiles } from "./decidedGroup";
 import { createGoOn, type From } from "./decideGoOn";
 import { createLooked, type Seen } from "./decideLooked";
 import { decidedAgain, undoNow } from "./groupDecision";
-import type { GroupDecision, GroupDecisionResult, UndoOpts } from "./types";
+import type { GroupDecision, GroupDecisionResult, GroupUndo, UndoOpts } from "./types";
 import { useAppStore } from "./useAppStore";
 
 export type LockAnswer = "unlock" | "unlocked-only" | "cancel";
@@ -106,6 +117,8 @@ export interface DecideView {
   /** The group whose large pictures can all be seen; null when one is missing. */
   picturesVisible(seen: Seen | null): void;
   decide(key: Pressed["key"]): void;
+  /** All groups left are done, and every file in them stays as it is marked now. */
+  keepRest(): void;
   /** @param opts The answer to the lock question of this Undo. */
   undo(opts?: UndoOpts): void;
   next(): void;
@@ -322,6 +335,47 @@ export const useDecideView = create<DecideView>()((set, get) => {
     });
   }
 
+  /** "Keep the rest" was not saved, or nobody knows yet. */
+  function restSettled(listPath: string, said: Message, result: GroupDecisionResult): void {
+    if (listPath !== useAppStore.getState().manifest.path) return;
+    if (result.ok) {
+      step((now) =>
+        saysNotKnown(now, null, ["rest"]) ? { ...withoutNotKnown(now, null, ["rest"]), message: said } : now
+      );
+    } else if (result.reason === "not_known") {
+      step((now) => withFailure(now, REST_NOT_KNOWN));
+      void result.later?.then((later) => restSettled(listPath, said, later));
+    } else if (result.reason !== "replaced") {
+      step((now) => {
+        const open = now.isOpen && now.group === null ? openFirstLeft(now) : now;
+        return withFailure(withoutNotKnown(open, null, ["rest"]), REST_FAILED);
+      });
+    }
+  }
+
+  function undoRest(decision: GroupDecision, opts?: UndoOpts): void {
+    const { manifest, undoGroupDecision } = useAppStore.getState();
+    const isOtherWay = decision.grouping !== manifest.grouping;
+    const n = isOtherWay ? null : (decision.groups?.length ?? 0);
+    const words = (does: GroupUndo) => messageOf("undone", undoneMessage(n, does).texts);
+    const answer = undoGroupDecision(opts);
+    const said = words(undoNow(decision, manifest, opts?.excludePaths));
+    step((now) => ({ ...openFirstLeft(now), message: said, note: null }));
+    const tell = (result: GroupDecisionResult): void => {
+      if (manifest.path !== useAppStore.getState().manifest.path) return;
+      if (result.ok) {
+        const done = result.undo ? words(result.undo) : said;
+        step((now) => (now.message === said || saysNotKnown(now, null) ? { ...now, message: done } : now));
+      } else if (result.reason === "not_known") {
+        step((now) => withFailure(now, undoNotKnownText(null)));
+        void result.later?.then(tell);
+      } else if (result.reason !== "nothing" && result.reason !== "replaced") {
+        step((now) => withFailure(now, undoFailedText(null, result.isLocked)));
+      }
+    };
+    void answer.then(tell);
+  }
+
   /** All the view knows is about the list that was open until now. */
   function leaveList(): void {
     asked = null;
@@ -378,7 +432,8 @@ export const useDecideView = create<DecideView>()((set, get) => {
       set({ returnTo: null });
       step((now) => {
         // The list may have decided a group since: then this is not the last one.
-        const isLast = now.message?.kind === "decided" && groupDecision?.source === "view";
+        const isLast = 
+          now.message?.kind === "decided" && ["view", "rest"].includes(groupDecision?.source ?? "");
         // It came while the view was closed; see `closed`.
         const isUntold = now.message?.kind === "failed";
         const opened = openOrSummary(
@@ -432,10 +487,37 @@ export const useDecideView = create<DecideView>()((set, get) => {
       }
     },
 
+    keepRest() {
+      const { path } = useAppStore.getState().manifest;
+      const list = currentIndex("left");
+      // One in which every file is marked would lose them all, so it still asks.
+      const rest = list.order
+        .filter(list.isLeft)
+        .map((groupNumber) => toDecideGroup(list.find(groupNumber)!))
+        .filter(({ items }) => !noneKept(savedChoice(items)));
+      if (path === null || rest.length === 0) return;
+      set({ cameFrom: null });
+      const said = messageOf("decided", [restKeptText(rest.length)]);
+      const answer = useAppStore.getState().decidePage(
+        path,
+        rest.map(({ items }) => ({
+          filePaths: items.map((row) => row.file_path),
+          deletePaths: items
+            .filter((row) => row.user_decision === "delete")
+            .map((row) => row.file_path),
+          lockPaths: [],
+        })),
+        "rest"
+      );
+      step((now) => ({ ...openFirstLeft(now), message: said, note: null }));
+      void answer.then((result) => restSettled(path, said, result));
+    },
+
     undo(opts) {
       if (wider.undo()) return;
       const { groupDecision, undoGroupDecision } = useAppStore.getState();
       if (!canTakeBack(groupDecision)) return;
+      if (groupDecision.source === "rest") return undoRest(groupDecision, opts);
       const { id, manifestPath } = groupDecision;
       const { excludePaths = [] } = opts ?? {};
       const wasUnsure = unsureId === id;

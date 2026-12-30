@@ -124,10 +124,11 @@ const NOT_KNOWN = {
   save: "message.save_not_known",
   undo: "message.undo_not_known",
   undo_files: "message.undo_not_known_files",
+  rest: "message.rest_not_known",
 } as const;
 
 /** The answer got lost, and the list could not be read either. */
-export const notKnownText = (what: keyof typeof NOT_KNOWN, g: number): Text =>
+export const notKnownText = (what: "save" | "undo", g: number): Text =>
   text(NOT_KNOWN[what], { g });
 
 /** An Undo that did not work. @param g Null: no group has exactly the files it is about. */
@@ -137,12 +138,18 @@ export const undoFailedText = (g: number | null, isLocked = false): Text =>
 export const undoNotKnownText = (g: number | null): Text =>
   g === null ? text(NOT_KNOWN.undo_files) : notKnownText("undo", g);
 
+/** "Keep all that are left". */
+export const REST_NOT_KNOWN = text(NOT_KNOWN.rest);
+export const REST_FAILED = text("message.rest_failed");
+export const restKeptText = (n: number): Text =>
+  text(`message.rest_kept_${n === 1 ? "singular" : "plural"}`, { n });
+
 /** Then it was found in the list. */
 export const afterAllText = (g: number): Text => text("message.saved_after_all", { g });
 
 type Unknown = readonly (keyof typeof NOT_KNOWN)[];
 
-export const isNotKnown = (value: Text, what: Unknown = ["save", "undo", "undo_files"]): boolean =>
+export const isNotKnown = (value: Text, what: Unknown = ["save", "undo", "undo_files", "rest"]): boolean =>
   what.some((one) => value.key === text(NOT_KNOWN[one]).key);
 
 /**

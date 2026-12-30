@@ -11,6 +11,7 @@ import {
   asMarkedState,
   changedRows,
   findGroup,
+  groupsHaving,
   keepBestState,
   lockedThatWouldChange,
   onePerFile,
@@ -29,7 +30,6 @@ import { filesAlone } from "./filesAlone";
 import { aboutFiles, stoppedByLock, type Presses } from "./presses";
 import { showUndone } from "./undoneMessage";
 import {
-  groupOf,
   lastDecision,
   pathOf,
   resultOf,
@@ -367,7 +367,7 @@ export function createGroupDecisionActions(
           const { rows } = undo.send(alone.withThem(groups));
           isReopened = isOpenedBy(saved, { groups, grouping: get().manifest.grouping });
           // Of a group that a Skip took out of the list, only the file knows it.
-          const isThere = groupsOf(decision).every((files) => groupOf(groups, files) !== undefined);
+          const isThere = !groupsHaving(groups, groupsOf(decision)).includes(undefined);
           const mayReopen = isReopened || (!isThere && saved.opens.length > 0);
           if (rows.length === 0 && !mayReopen) return saved;
           await patchDecisions(
@@ -450,7 +450,7 @@ function isOpenedBy(
   list: Pick<ManifestState, "groups" | "grouping">
 ): boolean {
   if (list.grouping !== grouping) return opens.length > 0;
-  return (groups ?? [opens]).some((files) => groupOf(list.groups, files)?.handled === true);
+  return groupsHaving(list.groups, groups ?? [opens]).some((group) => group?.handled === true);
 }
 
 /**

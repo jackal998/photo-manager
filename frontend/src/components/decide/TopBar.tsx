@@ -6,12 +6,16 @@ import { filesInGroupText, groupSizeText } from "@/lib/decide/counts";
 import type { Round } from "@/lib/decide/listIndex";
 import type { Message } from "@/lib/decide/session";
 import type { DecideGroup } from "@/lib/decide/types";
+import { formatBytes } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { useDecideView } from "@/store/decideView";
 import {
   DECIDE_BACK,
   DECIDE_FILES,
+  DECIDE_FREED,
   DECIDE_GROUP,
   DECIDE_HANDLED,
+  DECIDE_KEEP_REST,
   DECIDE_LEFT,
 } from "@/testids";
 import { MessageLine } from "./MessageLine";
@@ -23,6 +27,9 @@ interface TopBarProps {
   group: DecideGroup | null;
   message: Message | null;
   left: number;
+  /** How much the groups left can free, and how much this one can; null: it is not left. */
+  freed: number;
+  groupFreed: number | null;
   round: Round;
   isSimilar: boolean;
   handled: number;
@@ -31,7 +38,8 @@ interface TopBarProps {
 
 /**
  * How much has to go so that the message and the group number stay whole:
- * 1 = the small pictures, 2 = also the count of files.
+ * 1 = the small pictures, 2 = also the count of files, 3 = also the message in the middle,
+ * it goes where room is, 4 = also the handled groups, 5 = also what this group can free.
  */
 function useShed(...changes: readonly unknown[]) {
   const bar = useRef<HTMLDivElement>(null);
@@ -44,7 +52,7 @@ function useShed(...changes: readonly unknown[]) {
   }
   useLayoutEffect(() => {
     const element = bar.current;
-    if (element === null || shed.level >= 2) return;
+    if (element === null || shed.level >= 5) return;
     const sides = [...element.children].filter((child) => child.scrollWidth > child.clientWidth);
     if (sides.length > 0 || element.scrollWidth > element.clientWidth) {
       setShed({ level: shed.level + 1 });
@@ -66,20 +74,24 @@ export function TopBar({
   group,
   message,
   left,
+  freed,
+  groupFreed,
   round,
   isSimilar,
   handled,
   onSeeHandled,
 }: TopBarProps) {
   const { say, render } = useDecideText();
-  const close = useDecideView((s) => s.close);
-  const { bar, level } = useShed(group, message, left, handled, say("top.back"));
+  const { close, keepRest } = useDecideView.getState();
+  const { bar, level } = useShed(group, message, left, freed, handled, say("top.back"));
+  // Nothing in a side is right-aligned: what sticks out to the left has no scrollWidth.
+  const side = cn("flex min-w-0 flex-1 items-center gap-3 overflow-hidden whitespace-nowrap", level < 3 && "basis-0");
   return (
     <div
       ref={bar}
       className="flex h-[52px] flex-shrink-0 items-center gap-4 overflow-hidden border-b border-group-line bg-toolbar px-3"
     >
-      <div className="flex min-w-0 flex-1 basis-0 items-center gap-3 overflow-hidden whitespace-nowrap">
+      <div className={side}>
         <button
           type="button"
           data-testid={DECIDE_BACK}
@@ -108,26 +120,48 @@ export function TopBar({
                 {render(filesInGroupText(group.items, groupSizeText(group.items)))}
               </span>
             )}
+            {groupFreed !== null && level < 5 && (
+              <span
+                data-testid={DECIDE_FREED}
+                title={say("top.freed_tip")}
+                className="flex-shrink-0 text-[12px] font-semibold"
+              >
+                {say("top.freed", { size: formatBytes(groupFreed) })}
+              </span>
+            )}
           </>
         )}
       </div>
       {(group !== null || message !== null) && (
         <MessageLine message={message} isSimilar={isSimilar} withPictures={level < 1} />
       )}
-      <div className="flex min-w-0 flex-1 basis-0 items-center justify-end gap-3 overflow-hidden whitespace-nowrap text-[14px]">
-        <span data-testid={DECIDE_LEFT} className="flex flex-shrink-0 items-center gap-1.5 font-bold">
+      <div className={cn(side, "text-[14px]")}>
+        <span data-testid={DECIDE_LEFT} className="ml-auto flex flex-shrink-0 items-center gap-1.5 font-bold">
           <Sign of={round === "similar" ? "clock" : "flag"} />
           {say(round === "similar" ? "top.similar" : "top.left", { n: left })}
         </span>
-        <button
-          type="button"
-          data-testid={DECIDE_HANDLED}
-          onClick={onSeeHandled}
-          className={`${BUTTON} text-[12px]`}
-        >
-          <Sign of="check" />
-          {say("top.handled", { n: handled })}
-        </button>
+        {round === "left" && left > 1 && (
+          <button
+            type="button"
+            data-testid={DECIDE_KEEP_REST}
+            title={say("top.keep_rest_tip", { size: formatBytes(freed) })}
+            onClick={keepRest}
+            className={`${BUTTON} text-[12px]`}
+          >
+            {say("top.keep_rest", { n: left })}
+          </button>
+        )}
+        {level < 4 && (
+          <button
+            type="button"
+            data-testid={DECIDE_HANDLED}
+            onClick={onSeeHandled}
+            className={`${BUTTON} text-[12px]`}
+          >
+            <Sign of="check" />
+            {say("top.handled", { n: handled })}
+          </button>
+        )}
       </div>
     </div>
   );

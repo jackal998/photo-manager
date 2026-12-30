@@ -335,9 +335,15 @@ export interface UndoOpts {
 // Decisions about a whole group
 // ---------------------------------------------------------------------------
 
-/** "view" is the full-window view, which shows its own message, not the toast. So does
- *  "page": many groups decided at once. */
-export type GroupDecisionSource = "keep-best" | "keep-all" | "as-marked" | "view" | "page";
+/** "view" is the full-window view, which shows its own message, not the toast. So do
+ *  "page" (many groups decided at once) and "rest" (all groups that were left, kept). */
+export type GroupDecisionSource =
+  | "keep-best"
+  | "keep-all"
+  | "as-marked"
+  | "view"
+  | "page"
+  | "rest";
 
 /** What the user wants for one group of a page. */
 export interface GroupChoice {
@@ -1050,7 +1056,8 @@ export interface AppActions {
    */
   decidePage(
     manifestPath: string,
-    choices: readonly GroupChoice[]
+    choices: readonly GroupChoice[],
+    source?: "page" | "rest"
   ): Promise<GroupDecisionResult>;
 
   /**

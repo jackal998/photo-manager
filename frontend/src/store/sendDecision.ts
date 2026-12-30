@@ -3,10 +3,10 @@
 // and for what the Undo restores, and there is one last decision to take back.
 
 import { ApiConflictError } from "../api/client";
-import type { DecideGroupResult, FileRow, Group, RowState } from "../api/types";
+import type { DecideGroupResult, FileRow, RowState } from "../api/types";
 import { filesNotSaved } from "../lib/apiErrorText";
 import { clipsMarkedAlone, withoutFreedClips } from "../lib/clipsInList";
-import type { GroupState } from "../lib/groupState";
+import { groupsHaving, type GroupState } from "../lib/groupState";
 import { decideGroupsOf, setRows } from "../lib/patchGroups";
 import { rowsOf, withoutUnseenDeletes } from "../lib/undoRows";
 import { groupsOf, isGroupToast } from "./decidedGroup";
@@ -29,15 +29,6 @@ export const lastDecision: { sent: SentDecision | null } = { sent: null };
 
 export const pathOf = (row: RowState) => row.file_path;
 const isDelete = (row: RowState) => row.decision === "delete";
-
-/** The group of these files. Some of them can have been skipped since. */
-export function groupOf(
-  groups: readonly Group[],
-  filePaths: readonly string[]
-): Group | undefined {
-  const paths = new Set(filePaths);
-  return groups.find((group) => group.items.some((row) => paths.has(row.file_path)));
-}
 
 /**
  * `set` without what was on its way when the group was decided and did not get there.
@@ -144,7 +135,7 @@ export async function sendDecision(
     ),
     mustKnow: parts.some(({ items, wanted }) => clipsMarkedAlone(items, wanted.deletePaths).length > 0),
     send: async (now, undoTo, isKnown): Promise<GroupDecision> => {
-      const groupsNow = files.map((paths) => groupOf(now, paths));
+      const groupsNow = groupsHaving(now, files); // Some files can have been skipped since.
       had = rowsOf(undoTo, filePaths);
       hadHandled = groupsNow.every((group) => group?.handled === true);
       // A lock that may have been there before is not one that this decision has set.

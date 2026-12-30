@@ -7,16 +7,20 @@ import type { ConfirmBelow, Group } from "@/api/types";
 import { onePerFile } from "@/lib/groupState";
 import { listedGroups } from "@/lib/listed";
 import { groupLook, type Look } from "@/lib/needsLook";
+import { mostFreed } from "./freed";
 import type { DecideGroup } from "./types";
 
 /** What the view goes through: the groups that need a look, or the similar photos. */
 export type Round = "left" | "similar";
 
 export interface ListIndex {
-  /** The group numbers in the order of the list. */
+  /** The group numbers. Those that need a look: what frees the most comes first. The
+   *  similar photos: the order of the list. */
   order: readonly number[];
   /** How many groups of this round are left. */
   left: number;
+  /** How many bytes those can free at most. */
+  freed: number;
   handled: number;
   find(groupNumber: number): Group | undefined;
   lookOf(groupNumber: number): Look;
@@ -37,6 +41,16 @@ function lookAt(group: Group, below: ConfirmBelow): Look {
   return look;
 }
 
+const freed = new WeakMap<Group, number>();
+
+export function freedBy(group: Group): number {
+  const known = freed.get(group);
+  if (known !== undefined) return known;
+  const most = mostFreed(group);
+  freed.set(group, most);
+  return most;
+}
+
 function build(groups: readonly Group[], below: ConfirmBelow, round: Round): ListIndex {
   const byNumber = new Map<number, Group>();
   const count = { left: 0, handled: 0, similar: 0, none: 0 };
@@ -44,13 +58,18 @@ function build(groups: readonly Group[], below: ConfirmBelow, round: Round): Lis
     byNumber.set(group.group_number, group);
     count[lookAt(group, below)] += 1;
   }
+  const listed = [...byNumber.values()];
+  const inOrder =
+    round === "left" ? [...listed].sort((a, b) => freedBy(b) - freedBy(a)) : listed;
+  const isOpen = (group: Group) => lookAt(group, below) === round;
   const lookOf = (groupNumber: number): Look => {
     const group = byNumber.get(groupNumber);
     return group === undefined ? "none" : lookAt(group, below);
   };
   return {
-    order: [...byNumber.keys()],
+    order: inOrder.map((group) => group.group_number),
     left: count[round],
+    freed: listed.filter(isOpen).reduce((sum, group) => sum + freedBy(group), 0),
     handled: count.handled,
     find: (groupNumber) => byNumber.get(groupNumber),
     lookOf,

@@ -243,6 +243,26 @@ def test_a_page_saves_each_group_like_a_decision_of_its_own(lib):
     assert lib.stored() == page
 
 
+def test_all_groups_that_are_left_are_one_page(lib, tmp_path):
+    """"Keep the rest": some hundred groups, and a mark from before stays."""
+    names = [(tmp_path / f"{n}a.jpg", tmp_path / f"{n}b.jpg") for n in range(1200)]
+    path = tmp_path / "many.sqlite"
+    write_manifest([_row(name, group=f"g{n}") for n, pair in enumerate(names) for name in pair], path)
+    lib.manifest = str(path)
+    lib.set("7b", user_decision="delete")
+    answer = lib.client.post("/api/action/decide-groups", json={"manifest_path": lib.manifest, "groups": [
+        {"file_paths": [str(a), str(b)], "delete_paths": [str(b)] if n == 7 else []} for n, (a, b) in enumerate(names)
+    ]})
+    assert answer.status_code == 200
+    with closing(sqlite3.connect(path)) as conn:
+        states = conn.execute(
+            "SELECT user_decision, group_handled, count(*) FROM migration_manifest GROUP BY 1, 2 ORDER BY 3"
+        ).fetchall()
+    assert states == [("delete", 1, 1), ("", 1, 2399)]
+    opened = [path for group in answer.json()["groups"] for path in group["opened_by_undo"]]
+    assert opened == [str(path) for pair in names for path in pair]
+
+
 def test_undo_of_a_page_is_one_request_and_brings_back_all_of_it(lib):
     lib.set("a3", user_decision="ignore")
     before = lib.stored()

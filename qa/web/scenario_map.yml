@@ -570,3 +570,7 @@ scenarios:
     playwright_module: qa.web.scenarios.s92_unchanged_files
     status: done
     notes: "WEB-ONLY. No Qt driver: the desktop client was removed in #646. One folder of 5 photos scanned four times. (1) The second scan logs that 5 files have not changed, and its list is the same. (2) One more photo is found and read, the 5 are not. (3) With 'Read every file again' none is skipped, and the list is the same. (4) The tick is gone the next time."
+  - scenario: s93_largest_first
+    playwright_module: qa.web.scenarios.s93_largest_first
+    status: done
+    notes: "WEB-ONLY. No Qt driver: the desktop client was removed in #646. Six groups in a list file written by the scenario, the largest in the middle; the SQLite file is read after every step. (1) 'Decide one by one' opens the group that frees the most, and Enter goes on with the next largest. (2) At 1440, 1280, 1024 and 960 pixels nothing in the top bar is cut off. (3) 'Keep the rest' decides the five other groups in one request, marks nothing, and leaves the mark from before. (4) After a visit to the list, Undo opens them all again."

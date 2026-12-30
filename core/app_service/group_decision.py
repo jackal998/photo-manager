@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from core.app_service.lock_gate import apply_gated_writes, verdict_from_named
-from infrastructure.manifest_repository import DecisionWrite, ManifestRepository, ManifestTxn
+from infrastructure.manifest_repository import DecisionWrite, GroupRow, ManifestRepository, ManifestTxn
 
 
 @dataclass(frozen=True)
@@ -29,19 +29,26 @@ class GroupChoice:
 _DECISIONS = ("", "ignore", "delete")
 
 
-def _group_now(tx: ManifestTxn, file_paths: Collection[str]) -> tuple[str, dict[str, dict[str, Any]], bool]:
-    """``(group, its files as they are now by path, handled)``.
+def _groups_of(tx: ManifestTxn, choices: Sequence[GroupChoice]) -> list[str]:
+    """The group each choice is about. Raises ValueError("group_changed") when the files of
+    one are in no group, or in several: a new scan or another window may have changed it."""
+    by_file = tx.groups_by_file(path for choice in choices for path in choice.file_paths)
+    group_ids = []
+    for choice in choices:
+        named = set().union(*(by_file.get(path, ()) for path in choice.file_paths))
+        if len(named) != 1:
+            raise ValueError("group_changed")
+        group_ids += named
+    return group_ids
 
-    Raises ValueError("group_changed") unless the files are exactly the ones the review
-    shows in one group: a new scan or another window may have changed it since.
-    """
-    group_ids = tx.groups_of(file_paths, in_review=True)
-    if len(group_ids) != 1:
-        raise ValueError("group_changed")
-    group_id = group_ids.pop()
-    rows = tx.group_rows(group_id)
+
+def _files_of(rows: Collection[GroupRow], file_paths: Collection[str]) -> dict[str, dict[str, Any]]:
+    """The files of the group as they are now, by path. Raises ValueError("group_changed")
+    unless they are exactly these."""
     state: dict[str, dict[str, Any]] = {}
-    for path, decision, locked, _ in rows:
+    for path, decision, locked, _, in_review in rows:
+        if not in_review:
+            continue
         # Old manifests store "keep" for what is "" everywhere else (#425).
         decision = "" if decision == "keep" else decision
         if path in state:  # a mark or a lock on either row holds for the file
@@ -50,7 +57,7 @@ def _group_now(tx: ManifestTxn, file_paths: Collection[str]) -> tuple[str, dict[
         state[path] = {"file_path": path, "decision": decision, "locked": locked}
     if state.keys() != set(file_paths):
         raise ValueError("group_changed")
-    return group_id, state, all(handled for *_, handled in rows)
+    return state
 
 
 def _change(row: dict[str, Any], deletes: Collection[str], locks: Collection[str]) -> DecisionWrite | None:
@@ -131,25 +138,24 @@ def decide_groups(
 
     verdict, named = verdict_from_named(confirmed_locked, False)
     with ManifestRepository().write_txn(manifest_path, verb="decide_group") as tx:
-        found = [_group_now(tx, choice.file_paths) for choice in choices]
-        opened = [tx.files_not_handled(group_id) for group_id, *_ in found]
+        group_ids = _groups_of(tx, choices)
+        rows = tx.rows_by_group(group_ids)
+        found = [_files_of(rows[group], choice.file_paths) for group, choice in zip(group_ids, choices, strict=True)]
         changes = [
             _change(row, set(choice.delete_paths), set(choice.lock_paths))
-            for choice, (_, before, _) in zip(choices, found, strict=True)
+            for choice, before in zip(choices, found, strict=True)
             for row in before.values()
         ]
         apply_gated_writes(tx, [write for write in changes if write], verdict, named=named)
-        for group_id, *_ in found:
-            tx.set_group_handled(group_id)
-        now = [_group_now(tx, choice.file_paths)[1] for choice in choices]
+        tx.set_groups_handled(group_ids)
+        rows_now = tx.rows_by_group(group_ids)
+        now = [_files_of(rows_now[group], choice.file_paths) for group, choice in zip(group_ids, choices, strict=True)]
     return [
         {
             "before": [before[path] for path in choice.file_paths],
             "after": [after[path] for path in choice.file_paths],
-            "handled_before": handled_before,
-            "opened_by_undo": opened_by_undo,
+            "handled_before": all(row.handled for row in rows[group] if row.in_review),
+            "opened_by_undo": [row.path for row in rows[group] if not row.handled],
         }
-        for choice, (_, before, handled_before), after, opened_by_undo in zip(
-            choices, found, now, opened, strict=True
-        )
+        for choice, group, before, after in zip(choices, group_ids, found, now, strict=True)
     ]
