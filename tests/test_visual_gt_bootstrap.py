@@ -321,7 +321,7 @@ class TestExiftoolParsing:
         assert bs._parse_exiftool_json(text)[0]["ExposureTime"] == 0.5
 
     def test_a_bracket_in_the_appended_stderr_does_not_lose_the_batch(self):
-        """execute() appends stderr; slicing to the LAST ']' drops 200 records."""
+        """Slicing to the LAST ']' drops 200 records."""
         text = (
             '[{"SourceFile":"a.jpg","ISO":100}]\n'
             "Warning: [minor] Bad IFD in a.jpg\n    1 image files read"

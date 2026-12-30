@@ -348,10 +348,8 @@ def normalise_path(path: str) -> str:
 def _parse_exiftool_json(text: str) -> list[dict]:
     """Decode the JSON array at the head of exiftool's output.
 
-    ``ExiftoolProcess.execute`` appends captured stderr after the JSON, so
-    slicing to the LAST ``]`` swallows the warning text and fails the whole
-    batch. ``raw_decode`` stops at the end of the array and ignores the
-    rest, which is what loses 200 records at a time otherwise.
+    ``raw_decode`` stops at the end of the array, so text behind it, also one
+    with brackets of its own, does not lose the batch of 200.
     """
     start = text.find("[")
     if start < 0:

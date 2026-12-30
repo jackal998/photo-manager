@@ -5,14 +5,12 @@ Coverage scope (post photo-manager#145 JSON migration):
 * ``parse_exif_date`` — value-level parsing of EXIF date strings.
 * ``_parse_exiftool_json`` — robust extraction of the JSON array from
   ``exiftool -j -G`` output, even when the surrounding text contains
-  status messages or stderr noise.
+  status messages.
 * ``_read_chunk`` — binds JSON records to input paths by ``SourceFile``
   identity (not position), so reordered / missing / extra records cannot
   misalign the parser. The drift bug class is structurally eliminated.
-* ``ExiftoolProcess`` — separated stdout/stderr pipes (a daemon thread
-  drains stderr) so byte-level interleaving is impossible for any output
-  size. ``execute()`` appends captured stderr after stdout for
-  backward-compatible text-grep callers.
+* ``ExiftoolProcess`` — only stdout is read, so nothing that exiftool warns
+  about gets into an answer.
 
 Static fixtures in ``tests/fixtures/exiftool_outputs/`` snapshot real
 exiftool ``-j -G`` output captured against ``qa/sandbox/`` files.
@@ -27,6 +25,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from scanner import exif as exif_module
 from scanner.exif import (
     parse_exif_date as _parse_exif_date,
     batch_read_dates,
@@ -148,10 +147,8 @@ class TestParseExifDateEdgeCases:
 
 class TestParseExiftoolJson:
     """The JSON slicer is responsible for finding the ``[ ... ]`` blob
-    in the middle of arbitrary surrounding text (stderr appended by
-    ``ExiftoolProcess.execute()``, status messages, leading whitespace,
-    etc.). Each test pins one shape that real exiftool / wrapper code
-    is known to produce."""
+    in the middle of arbitrary surrounding text (status messages, leading
+    whitespace, etc.)."""
 
     def test_clean_json_array(self):
         out = '[{"SourceFile": "/a.jpg", "EXIF:DateTimeOriginal": "2024:01:01 12:00:00"}]'
@@ -162,10 +159,7 @@ class TestParseExiftoolJson:
         }]
 
     def test_trailing_status_message_ignored(self):
-        """Real exiftool with stderr separated emits the JSON, then the
-        ``    N image files read`` summary (now from stderr, appended after
-        stdout in execute()). The slicer must ignore everything after the
-        last ``]``."""
+        """The slicer must ignore everything after the last ``]``."""
         out = (
             '[{"SourceFile": "/a.jpg", "EXIF:DateTimeOriginal": "2024:01:01 12:00:00"}]\n'
             '    1 image files read'
@@ -175,8 +169,7 @@ class TestParseExiftoolJson:
         assert result[0]["EXIF:DateTimeOriginal"] == "2024:01:01 12:00:00"
 
     def test_leading_status_message_ignored(self):
-        """Defensive: warning lines on stderr could end up before the JSON
-        in pathological orderings. The slicer finds ``[`` no matter where
+        """The slicer finds ``[`` no matter where
         it sits in the output."""
         out = (
             'Warning: some non-fatal warning here\n'
@@ -236,8 +229,6 @@ class TestParseExiftoolJson:
 
 def _make_mock_et(
     paths_and_dates: list[tuple[Path | str, dict | None]],
-    trailing_summary: bool = True,
-    extra_stderr: str = "",
 ) -> MagicMock:
     """Build a mock ExiftoolProcess that returns realistic ``-j -G`` JSON.
 
@@ -257,13 +248,6 @@ def _make_mock_et(
           ...record fields...
         },
         ...]
-            N image files read
-
-    The trailing summary is appended via the ``ExiftoolProcess.execute()``
-    stderr-merge mechanism in the real code; here we simulate that by
-    appending it directly to the mock return value. Set
-    ``trailing_summary=False`` to omit (e.g. for testing what happens when
-    exiftool produced no progress message).
 
     History: this helper used to emit a flat ``3 * N`` line-positional
     shape with no headers, matching the pre-#145 buggy parser's mental
@@ -282,15 +266,8 @@ def _make_mock_et(
             record.update(rec)
         records.append(record)
 
-    json_text = _json.dumps(records, indent=2)
-    output = json_text
-    if trailing_summary:
-        output += f"\n    {len(paths_and_dates)} image files read"
-    if extra_stderr:
-        output += "\n" + extra_stderr
-
     et = MagicMock()
-    et.execute.return_value = output
+    et.execute.return_value = _json.dumps(records, indent=2)
     return et
 
 
@@ -390,38 +367,19 @@ class TestExiftoolProcess:
     These tests exercise the lifecycle without requiring exiftool on PATH —
     important because windows-latest CI runners don't have it installed,
     while a local dev box typically does.
-
-    Post photo-manager#145: stderr is now drained on a daemon thread, so
-    every mock proc must provide a stderr.readline that returns "" (EOF)
-    immediately. Otherwise the drain thread spins on a MagicMock, leaks
-    memory, and pollutes other tests.
     """
 
     def _make_mock_proc(
         self,
         stdout_lines: list[str],
-        stderr_lines: list[str] | None = None,
     ) -> MagicMock:
-        """Build a mock subprocess with stdout AND stderr behaviour.
-
-        stderr_lines defaults to [] (immediate EOF) so the drain thread
-        exits cleanly. Pass a list to simulate exiftool emitting messages
-        on stderr (progress reports, warnings).
-        """
         proc = MagicMock()
         proc.stdin = MagicMock()
         proc.stdout = MagicMock()
-        proc.stderr = MagicMock()
 
         # stdout: lines + {ready} sentinel.
         stdout_iter = iter(stdout_lines + ["{ready}\n"])
         proc.stdout.readline.side_effect = lambda: next(stdout_iter, "")
-
-        # stderr: lines + EOF (so drain thread exits).
-        if stderr_lines is None:
-            stderr_lines = []
-        stderr_iter = iter(stderr_lines + [""])
-        proc.stderr.readline.side_effect = lambda: next(stderr_iter, "")
 
         return proc
 
@@ -443,27 +401,35 @@ class TestExiftoolProcess:
         assert len(captured) == 1
         assert captured[0][:3] == ["exiftool", "-stay_open", "True"]
 
-    def test_init_uses_separate_stderr_pipe(self, monkeypatch):
-        """Regression for photo-manager#145 Bug B (stream interleaving).
-
-        ``stderr=subprocess.STDOUT`` merges the streams into a single OS
-        pipe, allowing byte-level interleaving when the buffer fills.
-        ``stderr=subprocess.PIPE`` keeps them on separate pipes.
-        """
-        from scanner import exif
-
-        captured_kwargs: list[dict] = []
-
-        def fake_popen(args, **kwargs):
-            captured_kwargs.append(kwargs)
-            return self._make_mock_proc([])
-
-        monkeypatch.setattr(exif.subprocess, "Popen", fake_popen)
-        exif.ExiftoolProcess()
-
-        # stderr must be PIPE (separate), NOT STDOUT (merged).
-        assert captured_kwargs[0]["stderr"] is exif.subprocess.PIPE
-        assert captured_kwargs[0]["stderr"] is not exif.subprocess.STDOUT
+    @pytest.mark.parametrize("warns", ["before", "behind"])
+    def test_a_warning_costs_no_answer(self, monkeypatch, warns):
+        """A real process that warns about each file on stderr, as exiftool does
+        for a PNG with something behind its end. Its brackets are no JSON, and
+        that file, or the next one, then had no metadata in every scan."""
+        fake = f"""
+import json, sys, time
+def warn():
+    print("Warning: [minor] Trailer data after PNG IEND chunk", file=sys.stderr, flush=True)
+    time.sleep(0.05)
+last = ""
+for line in map(str.strip, sys.stdin):
+    if line == "False":
+        break
+    if line == "-execute":
+        if {warns == "before"}: warn()
+        print(json.dumps([{{"SourceFile": last, "EXIF:GPSLatitude": 1}}]), flush=True)
+        if {warns == "behind"}: warn()
+        print("{{ready}}", flush=True)
+    last = line
+"""
+        real = exif_module.subprocess.Popen
+        monkeypatch.setattr(
+            exif_module.subprocess, "Popen", lambda args, **how: real([sys.executable, "-c", fake], **how)
+        )
+        paths = [Path("a.png"), Path("b.png"), Path("c.png")]
+        with exif_module.ExiftoolProcess() as et:
+            found = exif_module.batch_read_extracts(paths, et)
+        assert [found[path].extraction_errors for path in paths] == [[], [], []]
 
     def test_init_passes_create_no_window_on_windows(self, monkeypatch):
         """Regression for #427: PyInstaller ``--noconsole`` build (PR #420)
@@ -533,29 +499,6 @@ class TestExiftoolProcess:
         # Output is the joined readline lines (sans the {ready} sentinel)
         assert "2024:06:15 10:30:00" in out
         assert "{ready}" not in out
-
-    def test_execute_appends_stderr_after_stdout(self, monkeypatch):
-        """If exiftool emitted on stderr, execute() must append that text
-        after stdout (on a new line) so callers grepping for 'error' /
-        'warning' still see them. JSON parsers slicing on ``[ ... ]``
-        ignore the trailing text; this is the backward-compat shim."""
-        import time
-        from scanner import exif
-
-        proc = self._make_mock_proc(
-            stdout_lines=['[{"SourceFile": "/a.jpg"}]\n'],
-            stderr_lines=["    1 image files read\n"],
-        )
-        monkeypatch.setattr(exif.subprocess, "Popen", lambda *a, **k: proc)
-
-        et = exif.ExiftoolProcess()
-        # Give the daemon thread a tick to drain the mock stderr line.
-        time.sleep(0.05)
-        out = et.execute(["-j", "-G", "-DateTimeOriginal", "/a.jpg"])
-
-        assert "[" in out
-        # The stderr line should be appended somewhere in the output.
-        assert "image files read" in out
 
     def test_execute_stops_on_empty_readline(self, monkeypatch):
         """If readline returns '' (EOF), execute breaks out of the loop."""
@@ -638,8 +581,6 @@ class TestExiftoolProcess:
         proc.stdin = MagicMock()
         proc.stdout = MagicMock()
         proc.stdout.readline.side_effect = blocking_readline
-        proc.stderr = MagicMock()
-        proc.stderr.readline.side_effect = lambda: ""   # immediate EOF
 
         monkeypatch.setattr(exif.subprocess, "Popen", lambda *a, **k: proc)
         et = exif.ExiftoolProcess()
@@ -749,17 +690,6 @@ class TestReadChunkJSONStructural:
         assert result[paths[0]] == datetime(2024, 1, 1, 9, 0, 0)
         assert result[paths[1]] is None  # missing record
         assert result[paths[2]] == datetime(2024, 3, 3, 9, 0, 0)  # NOT shifted
-
-    def test_status_message_in_output_does_not_break_parser(self):
-        """When the wrapper has properly separated stdout/stderr, status
-        messages appear AFTER the JSON. The slicer must ignore them."""
-        paths = [Path("/fake/a.jpg")]
-        et = _make_mock_et(
-            [(paths[0], {"EXIF:DateTimeOriginal": "2024:01:01 09:00:00"})],
-            extra_stderr="    1 image files read\n",
-        )
-        result = _read_chunk(paths, et)
-        assert result[paths[0]] == datetime(2024, 1, 1, 9, 0, 0)
 
     def test_iphone_batch_all_three_tags_each_gets_own_date(self):
         """The signature failure mode of the pre-#145 parser: iPhone HEIC
@@ -1372,8 +1302,6 @@ def _per_file_block_buffered_proc(delay_for) -> MagicMock:
     proc.stdin.write.side_effect = write
     proc.stdout = MagicMock()
     proc.stdout.readline.side_effect = out.get
-    proc.stderr = MagicMock()
-    proc.stderr.readline.side_effect = lambda: ""
     return proc
 
 
@@ -1965,15 +1893,12 @@ def test_process_in_any_job_failsafe_without_pywin32(monkeypatch):
 
 def _fake_exiftool_proc(pid: int) -> MagicMock:
     """Minimal stand-in for the exiftool Popen object: stdout yields the
-    ``{ready}`` sentinel then EOF and stderr EOFs immediately, so the reader /
-    drain threads exit and ``ExiftoolProcess.__init__`` completes without a
-    real exiftool spawn."""
+    ``{ready}`` sentinel then EOF, so the reader thread exits and
+    ``ExiftoolProcess.__init__`` completes without a real exiftool spawn."""
     proc = MagicMock()
     proc.pid = pid
     stdout_iter = iter(["{ready}\n", ""])
     proc.stdout.readline.side_effect = lambda: next(stdout_iter, "")
-    stderr_iter = iter([""])
-    proc.stderr.readline.side_effect = lambda: next(stderr_iter, "")
     return proc
 
 
