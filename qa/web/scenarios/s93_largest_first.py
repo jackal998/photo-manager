@@ -9,7 +9,8 @@ group 5 is marked for delete already.
 
   1. **Decide one by one** opens group 3, the largest, and says how much it can free. Enter
      saves it and the next largest opens.
-  2. In windows of 1440, 1280, 1024 and 960 px nothing of the top bar is cut off.
+  2. In windows of 1440, 1280, 1024 and 960 px nothing of the top bar is cut off, also with
+     the wider letters another computer may have.
   3. **Keep the rest**: the groups are decided, no mark is added, and the one from
      before stays.
   4. Back in the list and in again: Undo is still there, and opens them all again.
@@ -95,12 +96,15 @@ def _wait_for_group(page, group: int, size: str) -> None:
 
 
 def _nothing_is_cut_off(page, when: str) -> None:
-    for width in _WIDTHS:
-        page.set_viewport_size({"width": width, "height": 720})
-        page.wait_for_timeout(150)
-        cut_off = page.get_by_test_id(DECIDE_VIEW).evaluate(_CUT_OFF)
-        print(f"probe_status: s93 {when} at {width}: cut off {cut_off}")
-        assert cut_off == [], f"{when}, {width} px wide: {cut_off}"
+    for letters in ("0px", "0.6px"):
+        page.evaluate("letters => document.body.style.letterSpacing = letters", letters)
+        for width in _WIDTHS:
+            page.set_viewport_size({"width": width, "height": 720})
+            page.wait_for_timeout(150)
+            cut_off = page.get_by_test_id(DECIDE_VIEW).evaluate(_CUT_OFF)
+            print(f"probe_status: s93 {when} at {width}, letters +{letters}: cut off {cut_off}")
+            assert cut_off == [], f"{when}, {width} px wide, letters +{letters}: {cut_off}"
+    page.evaluate("document.body.style.letterSpacing = ''")
     page.set_viewport_size({"width": 1280, "height": 720})
 
 

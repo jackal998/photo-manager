@@ -39,7 +39,8 @@ interface TopBarProps {
 /**
  * How much has to go so that the message and the group number stay whole:
  * 1 = the small pictures, 2 = also the count of files, 3 = also the message in the middle,
- * it goes where room is, 4 = also the handled groups, 5 = also what this group can free.
+ * it goes where room is, 4 = also the handled groups, 5 = also what this group can free,
+ * 6 = also the words beside the number of groups left.
  */
 function useShed(...changes: readonly unknown[]) {
   const bar = useRef<HTMLDivElement>(null);
@@ -52,7 +53,7 @@ function useShed(...changes: readonly unknown[]) {
   }
   useLayoutEffect(() => {
     const element = bar.current;
-    if (element === null || shed.level >= 5) return;
+    if (element === null || shed.level >= 6) return;
     const sides = [...element.children].filter((child) => child.scrollWidth > child.clientWidth);
     if (sides.length > 0 || element.scrollWidth > element.clientWidth) {
       setShed({ level: shed.level + 1 });
@@ -86,6 +87,7 @@ export function TopBar({
   const { bar, level } = useShed(group, message, left, freed, handled, say("top.back"));
   // Nothing in a side is right-aligned: what sticks out to the left has no scrollWidth.
   const side = cn("flex min-w-0 flex-1 items-center gap-3 overflow-hidden whitespace-nowrap", level < 3 && "basis-0");
+  const leftText = say(round === "similar" ? "top.similar" : "top.left", { n: left });
   return (
     <div
       ref={bar}
@@ -136,9 +138,10 @@ export function TopBar({
         <MessageLine message={message} isSimilar={isSimilar} withPictures={level < 1} />
       )}
       <div className={cn(side, "text-[14px]")}>
-        <span data-testid={DECIDE_LEFT} className="ml-auto flex flex-shrink-0 items-center gap-1.5 font-bold">
+        <span data-testid={DECIDE_LEFT} title={leftText} className="ml-auto flex flex-shrink-0 items-center gap-1.5 font-bold">
           <Sign of={round === "similar" ? "clock" : "flag"} />
-          {say(round === "similar" ? "top.similar" : "top.left", { n: left })}
+          <span className={cn(level >= 6 && "sr-only")}>{leftText}</span>
+          {level >= 6 && <span aria-hidden="true">{left}</span>}
         </span>
         {round === "left" && left > 1 && (
           <button
