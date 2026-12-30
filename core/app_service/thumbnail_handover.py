@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 
@@ -20,6 +21,8 @@ from scanner.thumbnail import DRAFT_UNDERSHOOT, SCAN_ONLY, THUMBNAIL_SIDE
 
 #: ``(resolved path, source mtime in ns, what gives the JPEG bytes or None) -> stored?``
 KeepThumbnail = Callable[[str, int, Callable[[], bytes | None]], bool]
+# Each folder is a question to the drive, and a network drive answers many in one go.
+_AT_ONCE = 50
 
 
 def _picture(hashed: HashResult) -> bytes | None:
@@ -60,25 +63,39 @@ def hand_over_thumbnails(
     The path is resolved first, because the image route keys its cache on the
     resolved path: a mapped drive becomes its network form there, and an
     unresolved key would never be found. The folder is resolved once for all
-    its files (a network round trip each); the walk skips links and returns
+    its files (a network round trip each), many at a time; the walk skips links and returns
     names as they are on disk, so the last part needs no resolving.
     """
     grouped = {row.source_path for row in rows if row.group_id}
+    wanted = [
+        hashed for hashed in hash_results
+        if hashed.thumb is not None and hashed.record.mtime_ns is not None and str(hashed.record.path) in grouped
+    ]
     # Keyed on text: two Windows paths that differ only in case compare equal,
     # but a NAS can hold both folders (#170).
-    folders: dict[str, Path] = {}
+    folders = {str(hashed.record.path.parent): hashed.record.path.parent for hashed in wanted}
+
+    def resolved(folder: Path) -> Path | None:
+        if cancelled():
+            return None
+        try:
+            return folder.resolve()
+        except (OSError, ValueError, RuntimeError):
+            return None
+
+    with ThreadPoolExecutor(_AT_ONCE) as pool:
+        folders = dict(zip(folders, pool.map(resolved, folders.values()), strict=True))
     stored = failed = 0
-    for hashed in hash_results:
+    for hashed in wanted:
         if cancelled():
             break
         record = hashed.record
-        if hashed.thumb is None or record.mtime_ns is None or str(record.path) not in grouped:
+        folder = folders[str(record.path.parent)]
+        if folder is None:
+            failed += 1
             continue
         try:
-            parent = str(record.path.parent)
-            if parent not in folders:
-                folders[parent] = record.path.parent.resolve()
-            stored += keep(str(folders[parent] / record.path.name), record.mtime_ns, partial(_picture, hashed))
+            stored += keep(str(folder / record.path.name), record.mtime_ns, partial(_picture, hashed))
         except (OSError, ValueError, IndexError, RuntimeError):
             failed += 1
     return stored, failed

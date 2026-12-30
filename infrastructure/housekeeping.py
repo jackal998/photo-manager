@@ -37,11 +37,12 @@ _UNFINISHED_FILE = re.compile(r"[0-9a-f]{40}(\.[0-9a-f]{32}\.tmp|_tmp\.mp4)")
 _DELETION_LINE = b"Deleted file:"
 
 
-def mark_used(path: Path) -> None:
+def mark_used(path: Path, last: float | None = None) -> None:
     """Note that a cached file was used, at most one write a day. Windows does
-    not reliably keep access times, so the modification time stands in."""
+    not reliably keep access times, so the modification time stands in. ``last`` is that
+    time when it is known, which saves a look at the disk."""
     try:
-        if time.time() - path.stat().st_mtime > _DAY_S:
+        if time.time() - (path.stat().st_mtime if last is None else last) > _DAY_S:
             os.utime(path)
     except OSError as exc:
         logger.debug("could not mark {} as used: {}", path, exc)

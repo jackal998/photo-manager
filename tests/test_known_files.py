@@ -21,15 +21,15 @@ import time
 from PIL import Image
 import pytest
 
-from core.app_service import known_files, small_copy_pass
+from core.app_service import known_files, same_pixels_pass, small_copy_pass
 from core.app_service.cancel_token import _CancelToken
 from core.app_service.dtos import ScanConfig
 from core.app_service.scan_runner import run_pipeline
 from infrastructure import read_files
 from infrastructure.image_service import ImageService
 from infrastructure.read_files import ReadFiles
-from qa.web._small_copy import write_small_copy
-from scanner import hasher, media, walker
+from qa.web._small_copy import write_same_pixels, write_small_copy
+from scanner import dedup, hasher, media, walker
 from scanner.exif import ExiftoolProcess
 from scanner.file_stamp import FileStamp, stamp_of
 from scanner.thumb_store import ThumbStore
@@ -237,33 +237,39 @@ def test_a_photo_is_not_read_for_the_number_of_its_clip(tmp_path, read, monkeypa
 
 @pytest.fixture
 def compared(monkeypatch) -> list[str]:
-    """The names of the smaller copies that were compared in full detail."""
+    """The names of the copies that were compared in full detail."""
     names: list[str] = []
-    real = small_copy_pass.is_reduced_copy
 
-    def noted(kept, copy):
-        names.append(copy.name)
-        return real(kept, copy)
+    def note(module, question):
+        real = getattr(module, question)
 
-    monkeypatch.setattr(small_copy_pass, "is_reduced_copy", noted)
+        def noted(kept, copy):
+            names.append(copy.name)
+            return real(kept, copy)
+
+        monkeypatch.setattr(module, question, noted)
+
+    note(small_copy_pass, "is_reduced_copy")
+    note(same_pixels_pass, "show_the_same")
     return names
 
 
 @pytest.mark.parametrize("changed", [False, True])
-def test_a_smaller_copy_is_compared_once(library, compared, changed):
-    """Two minutes for 270 of them, in every scan of a library where nothing had changed."""
-    write_small_copy(library, changed=changed)
+@pytest.mark.parametrize("write, copy", [(write_small_copy, "b_sent.jpg"), (write_same_pixels, "b_saved.jpg")])
+def test_a_copy_is_compared_in_full_detail_once(library, compared, write, copy, changed):
+    """Two minutes for 270 smaller ones, in every scan of a library where nothing had changed."""
+    write(library, changed=changed)
     full, _ = _scan(library, memory=False)
     _scan(library)
-    assert compared == ["b_sent.jpg"] * 2, "nothing to compare: nothing is tested"
+    assert compared.count(copy) == 2, "nothing to compare: nothing is tested"
     compared.clear()
 
     second, log = _scan(library)
 
     assert (second, compared) == (full, [])
-    assert not any("smaller copies without a date" in line for line in log), "it says that it reads them"
+    assert not any(line.startswith("Comparing") for line in log), "it says that it reads them"
     assert _scan(library, read_every_file=True)[0] == full
-    assert compared == ["b_sent.jpg"]
+    assert copy in compared
 
 
 def test_two_pictures_are_laid_over_each_other_once(library, monkeypatch):
@@ -296,6 +302,37 @@ def test_a_smaller_copy_that_cannot_be_read_for_a_moment_is_compared_again(libra
 
     with monkeypatch.context() as broken:
         broken.setattr("scanner.small_copy._check_kept", away)
+        assert _scan(library)[0] != full, "nothing is lost by it: nothing is tested"
+    assert _scan(library)[0] == full
+
+
+@pytest.mark.parametrize("write, name", [
+    (write_same_pixels, "a_photo.jpg"), (write_same_pixels, "b_saved.jpg"),
+    (write_small_copy, "a_photo.jpg"), (write_small_copy, "b_sent.jpg"),
+])
+def test_a_copy_that_is_saved_again_during_the_scan_is_compared_anew(library, compared, monkeypatch, write, name):
+    """The answer of the scan before is about what the file was. Keep best would mark a photo
+    that shows something else by now."""
+    copy = write(library)[1].name
+    _scan(library)
+    assert copy in compared
+    compared.clear()
+    real = dedup.classify
+
+    def save_first(*args, **options):
+        _photo(library / name, 9)
+        return real(*args, **options)
+
+    monkeypatch.setattr(dedup, "classify", save_first)
+    _scan(library)
+    assert compared == [copy]
+
+
+def test_the_same_picture_that_cannot_be_read_for_a_moment_is_compared_again(library, monkeypatch):
+    write_same_pixels(library)
+    full, _ = _scan(library, memory=False)
+    with monkeypatch.context() as broken:
+        broken.setattr("scanner.same_pixels.beside_the_jpeg", lambda *_: 1 / 0)
         assert _scan(library)[0] != full, "nothing is lost by it: nothing is tested"
     assert _scan(library)[0] == full
 
@@ -600,7 +637,7 @@ def test_pictures_that_the_review_threw_away_are_not_made_from_all_photos(librar
 
     def scan() -> None:
         run_pipeline(ScanConfig(sources={"src": library}, output_path=tmp_path / "x.sqlite"),
-                     _CancelToken(), _SpyBus(), service.keep_thumbnail, known_files=ReadFiles("this version"))
+                     _CancelToken(), _SpyBus(), service.thumbnail_keeper(), known_files=ReadFiles("this version"))
 
     scan()
     pictures = list((tmp_path / "cache").rglob("*.jpg"))

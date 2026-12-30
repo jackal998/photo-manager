@@ -130,12 +130,12 @@ class TestPostScan:
             bus.finished("/fake/out.sqlite")
             started.set()
 
-        service = SimpleNamespace(keep_thumbnail=object())
+        service = SimpleNamespace(thumbnail_keeper=lambda: "keeps")
         client.app.state.image_service = service
         with _scans_by(_capture):
             assert client.post("/api/scan", json=_valid_scan_body()).status_code == 201
             assert started.wait(5)
-        assert received == [(service.keep_thumbnail, TwoShotsMemory, ReadFiles)]
+        assert received == [("keeps", TwoShotsMemory, ReadFiles)]
 
     @pytest.mark.parametrize(
         "body, locale",
