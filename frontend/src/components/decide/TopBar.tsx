@@ -4,7 +4,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 
 import { filesInGroupText, groupSizeText } from "@/lib/decide/counts";
 import type { Round } from "@/lib/decide/listIndex";
-import type { Message } from "@/lib/decide/session";
+import { restMarkedText, type Message } from "@/lib/decide/session";
 import type { DecideGroup } from "@/lib/decide/types";
 import { formatBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -27,8 +27,9 @@ interface TopBarProps {
   group: DecideGroup | null;
   message: Message | null;
   left: number;
-  /** How many of those "Keep the rest" would keep. */
+  /** How many of those "Leave the rest as is" is about, and their files marked for delete. */
   rest: number;
+  restMarked: number;
   /** How much the groups left can free, and how much this one can; null: it is not left. */
   freed: number;
   groupFreed: number | null;
@@ -78,6 +79,7 @@ export function TopBar({
   message,
   left,
   rest,
+  restMarked,
   freed,
   groupFreed,
   round,
@@ -154,11 +156,14 @@ export function TopBar({
           <button
             type="button"
             data-testid={DECIDE_KEEP_REST}
-            title={say("top.keep_rest_tip", { size: formatBytes(freed) })}
+            title={[
+              say("top.leave_rest_tip", { size: formatBytes(freed) }),
+              ...(restMarked > 0 ? [render(restMarkedText(restMarked))] : []),
+            ].join(" ")}
             onClick={keepRest}
             className={`${BUTTON} text-[12px]`}
           >
-            {say("top.keep_rest", { n: rest })}
+            {say("top.leave_rest", { n: rest })}
           </button>
         )}
         {level < 4 && (

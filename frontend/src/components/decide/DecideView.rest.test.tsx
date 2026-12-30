@@ -102,7 +102,7 @@ describe("keep the rest", () => {
     expect([1, 2, 4].map(savedMarks)).toEqual(["kd", "kd", "kk"]);
     expect(savedRow("4-1.jpg").is_locked).toBe(false);
     expect(byId(DECIDE_SUMMARY)).toBeInTheDocument();
-    expect(byId(DECIDE_MESSAGE)).toHaveTextContent("2 groups kept.");
+    expect(byId(DECIDE_MESSAGE)).toHaveTextContent("2 groups left as they are.");
   });
 
   it.each([
@@ -130,7 +130,7 @@ describe("keep the rest", () => {
     await show([sized(1, MB), sized(2, MB, [0, 1]), sized(3, MB)]);
     await click(DECIDE_KEEP_REST);
     expect([1, 2, 3].map(savedMarks)).toEqual(["kk", "?", "kk"]);
-    expect(byId(DECIDE_MESSAGE)).toHaveTextContent("2 groups kept.");
+    expect(byId(DECIDE_MESSAGE)).toHaveTextContent("2 groups left as they are.");
     expect(openGroup()).toBe("2");
   });
 
@@ -144,6 +144,7 @@ describe("keep the rest", () => {
     await click(DECIDE_KEEP_REST);
     expect(marks()).toEqual(["", "", "delete", ""]);
     expect([1, 2].map(savedMarks)).toEqual(["kk", "dk"]);
+    expect(byId(DECIDE_MESSAGE)).toHaveTextContent("Still marked for delete: 1 file.");
     await click(DECIDE_MESSAGE_UNDO);
     expect(marks()).toEqual(["", "", "delete", ""]);
     expect([1, 2].map(savedMarks)).toEqual(["?", "?"]);
@@ -183,7 +184,7 @@ describe("keep the rest", () => {
     server.isUnreadable = false;
     await readAgain();
     await wait(2000);
-    expect(byId(DECIDE_MESSAGE)).toHaveTextContent("2 groups kept.");
+    expect(byId(DECIDE_MESSAGE)).toHaveTextContent("2 groups left as they are.");
     expect(byId(DECIDE_SUMMARY)).toBeInTheDocument();
   });
 
@@ -194,6 +195,22 @@ describe("keep the rest", () => {
     await click(DECIDE_MESSAGE_UNDO);
     expect([1, 2].map(savedMarks)).toEqual(["kk", "kk"]);
     expect(byId(DECIDE_MESSAGE)).toHaveTextContent("Your last decision could not be undone. It still holds.");
+  });
+
+  // "Keep" would promise that none of them is deleted.
+  it("says before and after how many files are marked for delete and stay so", async () => {
+    await show([sized(1, 5 * MB, [1]), group(2, 4), sized(3, MB, [0, 1])]);
+    expect(byId(DECIDE_KEEP_REST).title).toContain("Still marked for delete: 1 file.");
+    expect(byId(DECIDE_KEEP_REST)).not.toHaveTextContent(/keep/i);
+    await click(DECIDE_KEEP_REST);
+    expect(byId(DECIDE_MESSAGE)).toHaveTextContent("2 groups left as they are. Still marked for delete: 1 file.");
+  });
+
+  it("says nothing about marks when there are none", async () => {
+    await show([sized(1, MB), sized(2, MB)]);
+    expect(byId(DECIDE_KEEP_REST).title).not.toContain("Still marked");
+    await click(DECIDE_KEEP_REST);
+    expect(byId(DECIDE_MESSAGE)).not.toHaveTextContent("marked");
   });
 
   it("is not there when every file of all groups left is marked", async () => {
@@ -259,7 +276,7 @@ describe("keep the rest", () => {
     await click(DECIDE_KEEP_REST);
     await wait(2000);
     expect([1, 2].map(savedMarks)).toEqual(["kk", "kk"]);
-    expect(byId(DECIDE_MESSAGE)).toHaveTextContent("2 groups kept.");
+    expect(byId(DECIDE_MESSAGE)).toHaveTextContent("2 groups left as they are.");
     await click(DECIDE_MESSAGE_UNDO);
     expect([1, 2].map(savedMarks)).toEqual(["?", "?"]);
   });

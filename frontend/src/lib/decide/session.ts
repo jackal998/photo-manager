@@ -142,8 +142,13 @@ export const undoNotKnownText = (g: number | null): Text =>
 export const REST_NOT_KNOWN = text(NOT_KNOWN.rest);
 export const REST_FAILED = text("message.rest_failed");
 export const REST_CHANGED = text("message.rest_changed");
-export const restKeptText = (n: number): Text =>
-  text(`message.rest_kept_${n === 1 ? "singular" : "plural"}`, { n });
+/** @param marked How many files of these groups are marked for delete, and stay so. */
+export const restMarkedText = (marked: number): Text =>
+  text(`message.rest_marked_${marked === 1 ? "singular" : "plural"}`, { n: marked });
+export const restLeftText = (n: number, marked: number): Text[] => [
+  text(`message.rest_left_${n === 1 ? "singular" : "plural"}`, { n }),
+  ...(marked > 0 ? [restMarkedText(marked)] : []),
+];
 
 /** Then it was found in the list. */
 export const afterAllText = (g: number): Text => text("message.saved_after_all", { g });

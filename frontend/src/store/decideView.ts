@@ -46,7 +46,7 @@ import {
   REST_CHANGED,
   REST_FAILED,
   REST_NOT_KNOWN,
-  restKeptText,
+  restLeftText,
   saysNotKnown,
   undoFailedText,
   undoneText,
@@ -336,7 +336,7 @@ export const useDecideView = create<DecideView>()((set, get) => {
     });
   }
 
-  /** "Keep the rest" was not saved, or nobody knows yet. */
+  /** "Leave the rest as is" was not saved, or nobody knows yet. */
   function restSettled(
     asked: { listPath: string; said: Message; opened: number | null },
     result: GroupDecisionResult
@@ -348,11 +348,19 @@ export const useDecideView = create<DecideView>()((set, get) => {
     const open = (now: Session) =>
       now.isOpen && (now.group === null || now.group === opened) ? openFirstLeft(now) : now;
     if (result.ok) {
+      // The list file can have other marks than this window showed.
+      const { groupDecision } = useAppStore.getState();
+      const isLast = groupDecision?.source === "rest";
+      const marked = groupDecision?.after.filter((row) => row.decision === "delete").length ?? 0;
+      const told = isLast
+        ? messageOf("decided", restLeftText(groupDecision.groups?.length ?? 0, marked))
+        : said;
       step((now) => {
+        if (now.message === said) return { ...now, message: told };
         if (!saysNotKnown(now, null, ["rest"])) return now;
         const isDone = now.isOpen && !currentIndex().isLeft(now.group ?? 0);
-        const told = withoutNotKnown(isDone ? openFirstLeft(now) : now, null, ["rest"]);
-        return { ...told, message: said };
+        const settled = withoutNotKnown(isDone ? openFirstLeft(now) : now, null, ["rest"]);
+        return { ...settled, message: told };
       });
     } else if (result.reason === "not_known") {
       step((now) => withFailure(open(now), REST_NOT_KNOWN));
@@ -504,7 +512,7 @@ export const useDecideView = create<DecideView>()((set, get) => {
       const rest = list.rest.map((groupNumber) => toDecideGroup(list.find(groupNumber)!));
       if (path === null || rest.length === 0) return;
       set({ cameFrom: null });
-      const said = messageOf("decided", [restKeptText(rest.length)]);
+      const said = messageOf("decided", restLeftText(rest.length, list.restMarked));
       const answer = useAppStore.getState().keepRestAsMarked(
         path,
         rest.map(({ items }) => items.map((row) => row.file_path))

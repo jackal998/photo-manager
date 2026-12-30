@@ -20,8 +20,10 @@ export interface ListIndex {
   order: readonly number[];
   /** How many groups of this round are left. */
   left: number;
-  /** Those in which some file stays as they are marked now: "Keep the rest" is about these. */
+  /** Those in which some file stays as they are marked now: "Leave the rest as is" is about these. */
   rest: readonly number[];
+  /** How many files of the `rest` are marked for delete, and stay so. */
+  restMarked: number;
   /** How many bytes the groups left can free at most. */
   freed: number;
   handled: number;
@@ -54,6 +56,9 @@ export function freedBy(group: Group): number {
   return most;
 }
 
+const markedIn = (group: Group) =>
+  toDecideGroup(group).items.filter((row) => row.user_decision === "delete").length;
+
 /** The pictures decide: a clip that stays without its photo is no file kept. */
 const keepsAFile = (group: Group) => !noneKept(savedChoice(toDecideGroup(group).items));
 
@@ -72,10 +77,12 @@ function build(groups: readonly Group[], below: ConfirmBelow, round: Round): Lis
     const group = byNumber.get(groupNumber);
     return group === undefined ? "none" : lookAt(group, below);
   };
+  const rest = open.filter(keepsAFile);
   return {
     order: inOrder.map((group) => group.group_number),
     left: count[round],
-    rest: open.filter(keepsAFile).map((group) => group.group_number),
+    rest: rest.map((group) => group.group_number),
+    restMarked: rest.reduce((sum, group) => sum + markedIn(group), 0),
     freed: open.reduce((sum, group) => sum + freedBy(group), 0),
     handled: count.handled,
     find: (groupNumber) => byNumber.get(groupNumber),

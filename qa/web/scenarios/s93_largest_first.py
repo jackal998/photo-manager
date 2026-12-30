@@ -1,4 +1,4 @@
-"""Web scenario s93 — the groups that free the most come first, and the rest is kept in one step.
+"""Web scenario s93 — the groups that free the most come first, and the rest is done in one step.
 
 WEB-ONLY. What only a live run settles: the button in the status strip opens the largest
 group whatever the order of the list is, one click decides all groups that are left in the
@@ -11,7 +11,7 @@ group 5 is marked for delete already.
      saves it and the next largest opens.
   2. In windows of 1440, 1280, 1024 and 960 px nothing of the top bar is cut off, also with
      the wider letters another computer may have.
-  3. **Keep the rest**: the groups are decided, no mark is added, and the one from
+  3. **Leave the rest as is**: the groups are decided, no mark is added, and the one from
      before stays.
   4. Back in the list and in again: Undo is still there, and opens them all again.
 """
@@ -113,7 +113,7 @@ def _nothing_is_cut_off(page, when: str) -> None:
 
 
 def run(*, base_url: str) -> None:
-    """Decide the largest group, keep the others in one step, and take that back."""
+    """Decide the largest group, leave the others as they are in one step, and take that back."""
     tmpdir = tempfile.mkdtemp(prefix="qa_s93_")
     db_path = os.path.join(tmpdir, "manifest.db")
     folder = Path(tmpdir) / "pictures"
@@ -144,9 +144,9 @@ def run(*, base_url: str) -> None:
                 page.get_by_test_id(DECIDE_KEEP_REST).click()
             assert answer.value.ok, answer.value.text()
             expect(page.get_by_test_id(DECIDE_SUMMARY)).to_be_visible()
-            _nothing_is_cut_off(page, "with the rest kept")
+            _nothing_is_cut_off(page, "with the rest done")
             stored = _stored(db_path)
-            print(f"probe_status: s93 the rest kept = {stored}")
+            print(f"probe_status: s93 the rest done = {stored}")
             assert stored == (["3b.jpg", _MARKED], [1, 2, 3, 4, 5, 6])
 
             page.keyboard.press("Escape")
