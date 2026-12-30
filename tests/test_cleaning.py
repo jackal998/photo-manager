@@ -284,7 +284,8 @@ def test_the_numbers_of_a_large_list_take_no_longer_than_finding_its_pairs(tmp_p
     assert len(cleaning.overview(str(out))["pairs"]) == 10_000
     # In turns and more than once: other work on the machine must not hit only one of them.
     took = [(seconds(cleaning.overview), seconds(cleaning.find)) for _ in range(5)]
-    assert min(one for one, _ in took) < 4 * min(other for _, other in took), took
+    # 2.5 times as long, and 3.5 while the coverage is measured; with one such step more than 40.
+    assert min(one for one, _ in took) < 10 * min(other for _, other in took), took
 
 
 def test_a_list_from_a_scan_that_asked_for_less_proof_needs_a_new_search(tmp_path, monkeypatch):

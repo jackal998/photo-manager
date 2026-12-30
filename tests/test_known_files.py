@@ -15,6 +15,7 @@ from pathlib import Path
 import random
 import shutil
 import sqlite3
+import threading
 import time
 
 from PIL import Image
@@ -443,6 +444,45 @@ def test_each_part_of_the_stamp_counts(library, read, monkeypatch, what):
     read.clear()
     _scan(library)
     assert "one.jpg" in read
+
+
+def test_what_is_known_is_taken_over_while_a_slow_server_still_answers(library, read, monkeypatch):
+    """Real cost: with 27,000 files on a NAS, one after the other is about twice as long."""
+    _scan(library)
+    taken, all_seen = threading.Event(), []
+    real = known_files._taken_over
+
+    def noted(*args):
+        taken.set()
+        return real(*args)
+
+    def slow(path):
+        if path.name == "two.png":  # the last one
+            all_seen.append(taken.wait(20))
+        return stamp_of(path)
+
+    monkeypatch.setattr(known_files, "_taken_over", noted)
+    monkeypatch.setattr(known_files, "stamp_of", slow)
+    read.clear()
+
+    _scan(library)
+
+    assert all_seen == [True]
+    assert "one.jpg" not in read
+
+
+def test_the_drive_is_asked_for_many_files_at_a_time_also_in_a_small_library(library, monkeypatch):
+    """A network drive that takes a tenth of a second for each: 5 s for 50 files, not 1 s."""
+    _scan(library)
+    many = threading.Barrier(4, timeout=20)
+
+    def slow(path):
+        if path.name in ("one.jpg", "one copy.jpg", "alone.jpg", "two.png"):
+            many.wait()  # raises when the four are not under way at the same time
+        return stamp_of(path)
+
+    monkeypatch.setattr(known_files, "stamp_of", slow)
+    assert _scan(library)[0]["migration_manifest"]
 
 
 def test_a_memory_that_is_in_use_for_a_moment_is_used_again(library, read, monkeypatch):
