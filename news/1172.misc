@@ -1,0 +1,1 @@
+A scan no longer opens files that have not changed since the last one, not even to look at their type.

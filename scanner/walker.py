@@ -6,9 +6,9 @@ import os
 import re
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Callable, Iterable, Iterator, Optional
+from typing import Callable, Iterator, Optional
 
 from loguru import logger
 
@@ -20,6 +20,8 @@ from scanner.media import (
     SKIP_DIRECTORIES,
     SKIP_FILENAMES,
     get_file_type,
+    is_type_in_file,
+    type_by_name,
     parse_media_filename,
 )
 
@@ -119,6 +121,8 @@ class FileRecord:
     size: int | None = None  # in bytes; taken with ``mtime_ns``
     # Taken with ``mtime_ns``. None: this file cannot be known again without reading it.
     stamp: FileStamp | None = field(default=None, metadata=NO_FACT)
+    # False: ``file_type`` is only what the ending says, and that one is often wrong.
+    is_type_sure: bool = field(default=True, metadata=NO_FACT)
 
 
 def scan_sources(
@@ -127,6 +131,7 @@ def scan_sources(
     recursive_map: dict[str, bool] | None = None,
     progress_callback: Callable[[], None] | None = None,
     cancel_check: Callable[[], bool] | None = None,
+    types_later: bool = False,
 ) -> list[FileRecord]:
     """Walk each source directory and return all discovered FileRecords.
 
@@ -150,6 +155,8 @@ def scan_sources(
             QThread polling its own ``isInterruptionRequested``) stop
             a long NAS walk within one file-tick instead of waiting
             for ``rglob`` to exhaust. See #491.
+        types_later: Open no file. The caller finds the types that are not sure in its
+            memory, or with :func:`with_types`.
     """
     records: list[FileRecord] = []
     for label, root in sources.items():
@@ -162,7 +169,41 @@ def scan_sources(
             root, label, limit=limit, recursive=recursive,
             progress_callback=progress_callback, cancel_check=cancel_check,
         ))
-    return records
+    return records if types_later else with_types(records, cancel_check)
+
+
+def with_types(
+    records: list[FileRecord], cancel_check: Callable[[], bool] | None = None
+) -> list[FileRecord]:
+    """``records`` with the types that the files themselves tell.
+
+    Most types but JPEG are opened for their first bytes. On a NAS that is some
+    milliseconds of waiting for each, and it answers several at once. Each source has its own
+    threads, so that a slow one does not hold up the others.
+    """
+
+    def look(record: FileRecord) -> FileRecord:
+        if record.is_type_sure or (cancel_check is not None and cancel_check()):
+            return record
+        try:
+            file_type, misnamed = get_file_type(record.path)
+        except OSError:
+            return record  # the scan goes on with the ending, and the next one looks again
+        return replace(record, file_type=file_type, misnamed=misnamed, is_type_sure=True)
+
+    typed = list(records)
+    sources: dict[str, list[int]] = {}
+    for at, record in enumerate(records):
+        sources.setdefault(record.source_label, []).append(at)
+
+    def look_at_source(places: list[int]) -> None:
+        with ThreadPoolExecutor(_TYPE_LOOKERS) as pool:
+            for at, record in zip(places, pool.map(look, [records[at] for at in places]), strict=True):
+                typed[at] = record
+
+    with ThreadPoolExecutor(max(1, len(sources))) as pool:
+        list(pool.map(look_at_source, sources.values()))
+    return typed
 
 
 _TYPE_LOOKERS = 8
@@ -375,21 +416,13 @@ def _scan_dir(
         if limit and total >= limit:
             break
 
-    # Most types but JPEG are opened for their first bytes. On a NAS that is some
-    # milliseconds of waiting for each, and it answers several at once.
-    with ThreadPoolExecutor(_TYPE_LOOKERS) as pool:
-        types = {
-            directory: pool.map(get_file_type, files) for directory, files in by_dir.items()
-        }
-        records: list[FileRecord] = []
-        for directory, files in by_dir.items():
-            records.extend(_process_directory(files, label, types[directory]))
+    records: list[FileRecord] = []
+    for files in by_dir.values():
+        records.extend(_process_directory(files, label))
     return records
 
 
-def _process_directory(
-    files: list[Path], label: str, types: Iterable[tuple[str, bool]]
-) -> list[FileRecord]:
+def _process_directory(files: list[Path], label: str) -> list[FileRecord]:
     """Build FileRecords for one directory, computing Live Photo clusters.
 
     Every media file gets its own FileRecord. Live Photo grouping is
@@ -431,7 +464,8 @@ def _process_directory(
         cluster_map.setdefault((mf.clean_stem, mf.number), []).append(path)
 
     records: list[FileRecord] = []
-    for path, (file_type, misnamed) in zip(files, types, strict=True):
+    for path in files:
+        file_type = type_by_name(path)
         if file_type == "skip":
             continue
         mf = parse_media_filename(path)
@@ -445,7 +479,7 @@ def _process_directory(
             source_label=label,
             file_type=file_type,
             pair_cluster=cluster,
-            misnamed=misnamed,
+            is_type_sure=not is_type_in_file(path),
         ))
     return records
 
