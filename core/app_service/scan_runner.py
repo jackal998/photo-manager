@@ -1513,7 +1513,7 @@ def decide_and_write(
         logger.warning("Scan cancelled by user before classify pass")
         bus.failed("Scan cancelled.")
         return
-    from core.services.auto_select import prefer_what_people_wrote
+    from core.services.auto_select import prefer_the_fuller_copy
     from core.services.auto_select_rules import describe_rules
     from core.services.burst_grouping import start_way
 
@@ -1556,11 +1556,11 @@ def decide_and_write(
     score_tracker = _StageTracker(STAGE_SCORE)
     _emit_stage(bus, score_tracker, 0, 0, force=True)
     apply_scoring_to_rows(rows, extracts)
-    preferred = prefer_what_people_wrote(rows)
+    preferred = prefer_the_fuller_copy(rows)
     if preferred:
         bus.log(
-            f"{preferred:,} file(s) rank first among equal pictures, because they hold a"
-            " rating, a keyword, another text or the clip of a Live Photo that the others lack."
+            f"{preferred:,} file(s) rank first among equal pictures, because they hold"
+            " a rating, a text, a date, a place or the clip of a Live Photo that the others lack."
         )
     _emit_stage(bus, score_tracker, 1, 1, force=True)
 

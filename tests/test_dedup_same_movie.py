@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.services.auto_select import best_copy_plan, doubt_unproven_copies, plan_auto_select, prefer_what_people_wrote
+from core.services.auto_select import best_copy_plan, doubt_unproven_copies, plan_auto_select, prefer_the_fuller_copy
 from core.services.auto_select_rules import DEFAULT_RULES
 from scanner.dedup import HashResult, classify
 from scanner.facts import Fingerprint
@@ -45,7 +45,7 @@ def _groups(rows: dict) -> set[frozenset[str]]:
 def _marked(rows: dict, press: str) -> set[str]:
     listed = list(rows.values())
     apply_scoring_to_rows(listed, {})
-    prefer_what_people_wrote(listed)
+    prefer_the_fuller_copy(listed)
     level = {"confirm_below": "medium", "rules": DEFAULT_RULES}
     doubted = doubt_unproven_copies(listed, **level)
     if press == "the scan":

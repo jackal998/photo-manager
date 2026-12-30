@@ -38,7 +38,7 @@ from typing import Callable, Collection, Iterable
 from core.services.auto_select_rules import LEGACY_RULES, RuleToggles
 from core.services.live_photo import content_identifier, live_photo_stills
 from infrastructure.copies_facts import SAME_FILE, SAME_PHOTO, SMALLER, Copy
-from scanner.facts import adds_a_text, held_by
+from scanner.facts import held_by
 from scanner.media import RAW_EXTENSIONS, is_video
 
 # #824 — extensions the scanner types as ``raw``. This is
@@ -419,12 +419,12 @@ def _loses_no_fact(row: object, keeper: object) -> bool:
     return size is not None and kept is not None and size <= kept + TWIN_EXTRA_BYTES_MAX
 
 
-def prefer_what_people_wrote(rows: list) -> int:
-    """Among files with the same picture data, let one that holds more of what people wrote
-    take the place of the best one, when it also holds everything that one holds. Return
-    how many did.
+def prefer_the_fuller_copy(rows: list) -> int:
+    """Among files with the same picture data, let one that holds more take the place of the
+    best one, when it also holds everything that one holds. Return how many did.
 
-    Then the copy without the stars goes, instead of both staying. It is done to the score,
+    More is all that must not be lost: what people wrote, dates, places, and in a video also
+    what the app does not understand. Then the copy without the stars goes, instead of both staying. It is done to the score,
     once and before anything reads it: the scan, "Keep best" and the list all name the file
     with the highest one. A best one that the scan had called the original becomes the copy.
     Files of different pictures or qualities keep their order. When each of the two holds
@@ -473,7 +473,7 @@ def _fullest(files: list, clips: dict[str, list]) -> object:
     for row in files:
         if (
             (
-                adds_a_text(row.picture_digest.facts, best.picture_digest.facts)
+                not _holds_all_of(best, row)
                 or not _has_the_clips(row, best, clips, ())
             )
             and _same_picture(best, row)

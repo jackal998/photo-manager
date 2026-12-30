@@ -1574,8 +1574,8 @@ class ManifestRepository:
         against. Live Photo MOV passengers receive score=NULL by the
         scorer's own rule and that NULL is written back.
 
-        The scan ranks a file that holds more of what people wrote first among equal
-        pictures (``core.services.auto_select.prefer_what_people_wrote``). That needs the
+        The scan ranks the file that holds more first among equal
+        pictures (``core.services.auto_select.prefer_the_fuller_copy``). That needs the
         fingerprints, which the list does not have, so this forgets it.
         """
         from collections import defaultdict

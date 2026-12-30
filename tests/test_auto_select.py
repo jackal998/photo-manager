@@ -1144,11 +1144,11 @@ class TestTheFileWithTheStarsStays:
     def _deleted(self, *rows: _File) -> set[str]:
         """What a scan marks, in the order in which it does things."""
         from core.services.auto_select import (
-            doubt_unproven_copies, plan_auto_select, prefer_what_people_wrote,
+            doubt_unproven_copies, plan_auto_select, prefer_the_fuller_copy,
         )
         from core.services.auto_select_rules import DEFAULT_RULES
 
-        prefer_what_people_wrote(rows)
+        prefer_the_fuller_copy(rows)
         given = {"confirm_below": "high", "rules": DEFAULT_RULES}
         doubted = doubt_unproven_copies(rows, **given)
         return plan_auto_select(rows, aggressive=True, doubted=doubted, **given)[1]
@@ -1175,10 +1175,17 @@ class TestTheFileWithTheStarsStays:
         assert self._deleted(*rows) == set()
         assert top_score_path_per_group(rows) == {"/first.jpg"}
 
-    def test_without_such_a_text_nothing_changes(self):
-        """A place is no text that somebody wrote: which file stays is for the score."""
-        rows = self._pair(_held(), _held(("lat", 25.0), ("lon", 121.0)))
-        assert self._deleted(*rows) == set()
+    @pytest.mark.parametrize("facts", [[("lat", 25.0), ("lon", 121.0)], [("date", 87.0)], [("note", "chapters")]])
+    def test_a_date_or_a_place_counts_like_a_text(self, facts):
+        """Catches: the original video stays only as a question beside its copy, because a tool
+        gave the copy new dates in its header and a higher score."""
+        date = ("date", 1.0)
+        assert self._deleted(*self._pair(_held(date), _held(date, *facts))) == {"/first.jpg"}
+
+    def test_a_date_or_a_place_that_was_only_rewritten_changes_nothing(self):
+        """The score decides between two files that hold the same."""
+        rows = self._pair(_held(("date", 1.0), ("lat", 25.0)), _held(("date", 28801.0), ("lat", 25.0003)))
+        assert self._deleted(*rows) == {"/second.jpg"}
         assert [row.score for row in rows] == [0.9, 0.5]
 
     def test_of_several_the_one_that_holds_most_stays(self):
@@ -1248,13 +1255,13 @@ class TestTheFileWithTheStarsStays:
     def test_a_similar_photo_does_not_become_the_copy(self):
         """Catches: with exact copies spared and similar photos let go, the scan marks the
         file with the stars, as it took over the word "similar"."""
-        from core.services.auto_select import plan_auto_select, prefer_what_people_wrote
+        from core.services.auto_select import plan_auto_select, prefer_the_fuller_copy
         from core.services.auto_select_rules import DEFAULT_RULES
 
         first, second = self._pair(_held(), _held(STARS))
         first.action, first.match_confidence = "REVIEW_DUPLICATE", "high"
         rows = [_File("/other.jpg", "g1", 0.95, picture_digest=b"other"), first, second]
-        prefer_what_people_wrote(rows)
+        prefer_the_fuller_copy(rows)
         rules = replace(DEFAULT_RULES, b3=False, b8=False)
         assert plan_auto_select(rows, aggressive=True, confirm_below="medium", rules=rules)[1] == {"/first.jpg"}
 
