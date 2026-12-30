@@ -168,9 +168,26 @@ have a source with an English name and at least one such photo (two kinds of tra
   other words could not be fetched, the site limits requests. It says nothing yet about the real library.
 - Some words stay lost even with the right meaning (辦桌, 空拍機). There the model does not see it, and no list helps.
 
-What follows: possible meanings as choices beside the typed word. One click searches for the English name of that meaning. Nothing is added without
-the click, because a source also holds wrong meanings, and the user may want another one. The knowledge would come from a list inside the app, so
-nothing is sent out and no language model is needed. Naming one's own things (people, pets) comes much later.
+The dictionary measured the same way. It holds the diversity a vague word has: 小黃 is a yellow dog, an excavator, or in Taiwan a taxi. 16 words it has
+with a meaning and at least one photo here (partly the same words as above, so the two tables do not compare with each other):
+
+| Searched for | Right photos in the first 24 | Words better / worse than the word alone |
+|---|---|---|
+| the word as typed | 40% | |
+| its first meaning alone, without asking | 54% | 6 / 2 |
+| the right meaning alone | 60% | 7 / 2 |
+| the right meaning and the word together | 61%, 8 to 35 points more | 6 / 0 |
+
+What follows: possible meanings as choices beside the typed word. A click adds that meaning to the word and never replaces it: together no word got
+worse in either test, while a meaning alone lost some. Nothing is added without the click, because a source also holds wrong meanings, and the user may
+want another one. The knowledge would come from a list inside the app, so nothing is sent out and no language model is needed. Naming one's own
+things (people, pets) comes much later.
+
+Still open:
+
+- Whether any list knows words as narrow as the owner's. That can only be looked up in a downloaded copy, so that the word is not sent out.
+  Full Chinese dictionary at kaikki.org: 1.2 GB of text (2026-10-30), of which the list for the app would keep word, meanings and region.
+- The licence of Wiktionary and of the names in Wikipedia for a paid app: to be read on their own pages before anything ships.
 
 ## What decides
 
