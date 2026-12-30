@@ -44,6 +44,10 @@ class Memory(Protocol):
 
     def keep_numbers(self, numbers: Mapping[tuple[str, str], int], recipe: int, table: str = ...) -> None: ...
 
+    def scenes(self, recipe: int) -> dict[bytes, float]: ...
+
+    def keep_scenes(self, numbers: Mapping[bytes, float], recipe: int) -> None: ...
+
 
 class PictureLater:
     """The review thumbnail of a photo that this scan has not read. Hardly ever wanted, as

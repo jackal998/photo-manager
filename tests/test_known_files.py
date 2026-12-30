@@ -192,6 +192,24 @@ def test_a_smaller_copy_is_compared_once(library, compared, changed):
     assert compared == ["b_sent.jpg"]
 
 
+def test_two_pictures_are_laid_over_each_other_once(library, monkeypatch):
+    """Half of the time for grouping 40,000 files, in every scan."""
+    import scanner.camera_moved as moved
+
+    for number, name in enumerate(("a.jpg", "b.jpg", "c.jpg")):
+        _photo(library / f"burst {name}", 40 + number, second=number + 1)
+    asked, compare = [], moved._best
+    monkeypatch.setattr(moved, "_best", lambda a, b: asked.append(1) or compare(a, b))
+    full, _ = _scan(library, memory=False)
+    _scan(library)
+    assert asked, "nothing to compare: nothing is tested"
+    asked.clear()
+
+    assert (_scan(library)[0], asked) == (full, [])
+    assert _scan(library, read_every_file=True)[0] == full
+    assert asked
+
+
 @pytest.mark.parametrize("trouble", [
     OSError(errno.EIO, "Input/output error"), MemoryError(), RuntimeError("Out of memory"),
     ValueError("Decoder plugin generated an error: out of memory"),

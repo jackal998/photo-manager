@@ -13,6 +13,7 @@ import pytest
 
 from infrastructure.read_files import SIMILARITY, SMALL_COPIES, ReadFile, ReadFiles
 from scanner import read_recipe
+from scanner.camera_moved import SCENE_RECIPE
 from scanner.hasher import HASH_RECIPE_VERSION
 from scanner.similarity import SIMILARITY_RECIPE
 from scanner.small_copy import SMALL_COPY_RECIPE
@@ -26,7 +27,8 @@ COMPARES = ("camera_moved", "similarity")
 
 # (recipe, the code it stands for)
 READ_BY = ("8", "4ebb5fe11e10bf49")
-COMPARED_BY = (1, "197d4bc6ae93c0d3")
+COMPARED_BY = (1, "e7001cc703d78b44")
+FITTED_BY = (1, "cf3d1a567dd0d8e3")
 SMALL_COPY_BY = (1, "162e76a34f27efbd")
 
 
@@ -43,8 +45,9 @@ def _code(names: tuple[str, ...]) -> str:
 @pytest.mark.parametrize("constant, now, pinned", [
     ("HASH_RECIPE_VERSION (scanner/hasher.py)", (HASH_RECIPE_VERSION, _code(READS)), READ_BY),
     ("SIMILARITY_RECIPE (scanner/similarity.py)", (SIMILARITY_RECIPE, _code(COMPARES)), COMPARED_BY),
+    ("SCENE_RECIPE (scanner/camera_moved.py)", (SCENE_RECIPE, _code(("camera_moved",))), FITTED_BY),
     ("SMALL_COPY_RECIPE (scanner/small_copy.py)", (SMALL_COPY_RECIPE, _code(("small_copy",))), SMALL_COPY_BY),
-], ids=["reading", "comparing", "smaller copies"])
+], ids=["reading", "comparing", "one scene", "smaller copies"])
 def test_code_that_changes_an_answer_comes_with_a_new_recipe(constant, now, pinned):
     assert now == pinned, (
         f"This code has changed. If any file can give another answer now, count up {constant}: the next scan "
@@ -59,6 +62,14 @@ def test_numbers_of_another_way_to_compare_are_not_used(tmp_path, monkeypatch, t
     memory.keep_numbers({("a", "b"): 88}, 1, table)
     assert memory.numbers(1, table) == {("a", "b"): 88}
     assert memory.numbers(2, table) == {}
+
+
+def test_comparisons_of_another_way_to_lay_pictures_over_each_other_are_not_used(tmp_path, monkeypatch):
+    monkeypatch.setenv("PHOTO_MANAGER_DATA_DIR", str(tmp_path))
+    memory = ReadFiles(read_recipe.read_recipe())
+    memory.keep_scenes({b"a and b": 0.1 + 0.2}, 1)
+    assert memory.scenes(1) == {b"a and b": 0.1 + 0.2}
+    assert memory.scenes(2) == {}
 
 
 def test_another_way_to_find_smaller_copies_leaves_the_percentages_alone(tmp_path, monkeypatch):

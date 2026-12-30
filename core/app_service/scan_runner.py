@@ -1491,6 +1491,7 @@ def decide_and_write(
     from core.app_service.similarity_pass import apply_similarity_to_rows
     from core.app_service.same_pixels_pass import name_same_pixels
     from core.app_service.small_copy_pass import name_reduced_copies
+    from scanner.camera_moved import SCENE_RECIPE, Answers
     from scanner.dedup import classify
     from scanner.manifest import write_manifest
     from scanner.scoring import apply_scoring_to_rows
@@ -1515,6 +1516,7 @@ def decide_and_write(
     bus.log("Classifying…")
     classify_tracker = _StageTracker(STAGE_CLASSIFY)
     _emit_stage(bus, classify_tracker, 0, 0, force=True)
+    fits = Answers({} if known_files is None or config.read_every_file else known_files.scenes(SCENE_RECIPE))
     rows = classify(
         hash_results,
         threshold=config.threshold,
@@ -1526,7 +1528,10 @@ def decide_and_write(
         screenshot_demotion=config.auto_select_rules.b7,
         cancelled=cancel_token,
         progress=lambda done, total: _emit_stage(bus, classify_tracker, done, total),
+        answers=fits,
     )
+    if known_files is not None:
+        known_files.keep_scenes(fits.asked, SCENE_RECIPE)
     _emit_stage(bus, classify_tracker, 1, 1, force=True)
     _report_grey_failures(
         bus, grey_store.failures - grey_put_failures, "could not be read"

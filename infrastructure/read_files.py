@@ -47,6 +47,14 @@ _CREATE = (
         proof  BLOB    NOT NULL,
         PRIMARY KEY (ref, other)
     ) WITHOUT ROWID""" for table in (SIMILARITY, SMALL_COPIES)),
+    # How well two pictures fit on one another (scanner/camera_moved.py), by a hash of both.
+    """CREATE TABLE IF NOT EXISTS scenes (
+        pictures BLOB    PRIMARY KEY,
+        recipe   INTEGER NOT NULL,
+        number   REAL    NOT NULL,
+        day      INTEGER NOT NULL,
+        proof    BLOB    NOT NULL
+    ) WITHOUT ROWID""",
 )
 _UNUSED_DAYS = 90
 # Other programs, and Windows itself, need room on this disk too.
@@ -140,6 +148,29 @@ class ReadFiles:
                 )
         except (OSError, sqlite3.Error) as error:
             self._give_up("The numbers for the next scan cannot be saved", error)
+
+    def scenes(self, recipe: int) -> dict[bytes, float]:
+        """How well pictures fit, for ``scanner.camera_moved.Answers``."""
+        try:
+            with closing(self._open()) as conn:
+                rows = conn.execute("SELECT pictures, number, proof FROM scenes WHERE recipe = ?", (recipe,))
+                return {key: number for key, number, proof in rows if proof == _proof((key, recipe, number))}
+        except (OSError, sqlite3.Error) as error:
+            self._give_up("The comparisons of earlier scans cannot be used", error)
+            return {}
+
+    def keep_scenes(self, numbers: Mapping[bytes, float], recipe: int) -> None:
+        """All that a scan asked for, also those that were known."""
+        day = _today()
+        try:
+            with closing(self._open()) as conn, conn:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO scenes VALUES (?, ?, ?, ?, ?)",
+                    [(key, recipe, number, day, _proof((key, recipe, number))) for key, number in numbers.items()],
+                )
+                conn.execute("DELETE FROM scenes WHERE recipe <> ? OR day < ?", (recipe, day - _UNUSED_DAYS))
+        except (OSError, sqlite3.Error) as error:
+            self._give_up("The comparisons for the next scan cannot be saved", error)
 
     def _forget_unused(self, conn: sqlite3.Connection) -> None:
         with conn:
