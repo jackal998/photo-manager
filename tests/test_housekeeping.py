@@ -182,6 +182,7 @@ def test_starting_the_app_cleans_up(tmp_path, monkeypatch):
     ]
     _file(tmp_path / "thumbs" / "v1" / f"{_key('new')}.jpg", 0)
     _file(tmp_path / "transcodes" / "v1" / f"{_key('new')}.mp4", 0)
+    _file(tmp_path / "video_looks" / "v1" / f"{_key('new')}.look", 0)
     record = _file(tmp_path / "delete_logs" / "delete_20250101_000000.csv", 400)
     from app.web.main import create_app
 
