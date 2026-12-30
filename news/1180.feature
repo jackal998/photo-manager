@@ -1,0 +1,1 @@
+**Decide one by one** now begins with the groups that can free the most space and says how much. **Keep the rest** ends it for all others in one step: nothing more is marked for delete, and one Undo opens them again.
