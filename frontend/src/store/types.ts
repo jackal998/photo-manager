@@ -1054,10 +1054,15 @@ export interface AppActions {
    * The same for several groups in one step: all of them are saved, or none. Their Undo
    * is one step too. It never asks about locks; when one is in the way, nothing is saved.
    */
-  decidePage(
+  decidePage(manifestPath: string, choices: readonly GroupChoice[]): Promise<GroupDecisionResult>;
+
+  /**
+   * The groups of these files are done, and every file stays as it is marked and locked in
+   * the list file, also where this window shows something older. Undo opens them again.
+   */
+  keepRestAsMarked(
     manifestPath: string,
-    choices: readonly GroupChoice[],
-    source?: "page" | "rest"
+    groups: readonly (readonly string[])[]
   ): Promise<GroupDecisionResult>;
 
   /**

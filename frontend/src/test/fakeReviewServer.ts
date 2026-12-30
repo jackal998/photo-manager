@@ -276,9 +276,10 @@ export class SavedList {
       case "/api/action/decide-group":
         return this.decideGroup(body as DecideGroupRequest);
       case "/api/action/decide-groups":
+        if ((body as DecideGroupsRequest).as_marked) throw new Error("as_marked is not in this fake");
         return {
           groups: (body as DecideGroupsRequest).groups.map((group) =>
-            this.decideGroup({ ...group, manifest_path: "", confirmed_locked: [] })
+            this.decideGroup({ delete_paths: [], lock_paths: [], ...group, manifest_path: "", confirmed_locked: [] })
           ),
         };
       case "/api/action/bulk-decide":

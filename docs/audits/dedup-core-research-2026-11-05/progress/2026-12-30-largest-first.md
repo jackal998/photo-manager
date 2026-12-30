@@ -21,5 +21,10 @@ looked up by going through the whole list.
 With 408 groups in the list the click and its Undo take about 0.05 s. All on made-up lists in the
 cloud; not measured on the owner's list yet.
 
+A review found what the first version got wrong: it sent the marks this window showed, as every
+decision does. With a mark changed in another window meanwhile, or one whose answer was lost, "Keep
+the rest" would have set a delete mark again that the owner had taken away. Now the request only
+names the files, and the server leaves every mark and lock as the list file has it.
+
 Found on the way: in a narrow window the right half of the top bar was cut off at its left edge, and
 the bar did not notice, because what sticks out to the left is not in `scrollWidth`.

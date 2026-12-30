@@ -124,6 +124,7 @@ export const ENGLISH = {
   "web.decide.message.rest_kept_singular": "1 group kept. Nothing more is marked for delete.",
   "web.decide.message.rest_kept_plural": "{n} groups kept. Nothing more is marked for delete.",
   "web.decide.message.rest_failed": "The groups that were left could not be saved. They still need your look.",
+  "web.decide.message.rest_changed": "The list has changed meanwhile, so nothing was saved. You can press again.",
   "web.decide.message.rest_not_known": "It is not known whether the groups that were left were saved.",
   "web.decide.top.freed": "up to {size} to free",
   "web.decide.top.freed_tip": "The size of all files here but the largest, if you kept only that one. Files marked already do not count. The groups that can free the most come first.",

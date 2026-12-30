@@ -338,6 +338,8 @@ class DecideGroupsRequest(BaseModel):
 
     manifest_path: str
     groups: list[GroupChoiceModel] = Field(min_length=1)
+    # Every file stays as the list file has it: the window may show an older mark.
+    as_marked: bool = False
 
 
 class DecideGroupsResult(BaseModel):

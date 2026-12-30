@@ -14,12 +14,15 @@ import {
   DECIDE_SUMMARY,
 } from "@/testids";
 import { useDecideView } from "@/store/decideView";
+import { useAppStore } from "@/store/useAppStore";
 import {
   broken,
+  changeServer,
   group,
   look,
   openGroup,
   press,
+  readAgain,
   savedMarks,
   savedRow,
   server,
@@ -71,6 +74,24 @@ describe("the largest first", () => {
   });
 });
 
+describe("the largest first, with marks from before", () => {
+  // Such a group counts for more once it is decided, and moved up in the order.
+  it("goes on with a smaller one, and not back to one that was passed over", async () => {
+    const third = group(3, 4);
+    third.items.forEach((item) => (item.file_size_bytes = 3 * MB));
+    third.items[3].user_decision = "delete";
+    await show([sized(1, 8 * MB), sized(2, 7 * MB), third, sized(4, MB)]);
+    press("n");
+    await look();
+    press("n");
+    await look();
+    expect(openGroup()).toBe("3");
+    press("a");
+    await look();
+    expect(openGroup()).toBe("4");
+  });
+});
+
 describe("keep the rest", () => {
   it("decides them in one step, and changes no mark", async () => {
     await show([sized(1, 5 * MB), sized(2, MB, [1]), group(3, 2, true), sized(4, 2 * MB)]);
@@ -109,7 +130,75 @@ describe("keep the rest", () => {
     await show([sized(1, MB), sized(2, MB, [0, 1]), sized(3, MB)]);
     await click(DECIDE_KEEP_REST);
     expect([1, 2, 3].map(savedMarks)).toEqual(["kk", "?", "kk"]);
+    expect(byId(DECIDE_MESSAGE)).toHaveTextContent("2 groups kept.");
     expect(openGroup()).toBe("2");
+  });
+
+  // A review found it: what this window showed was written over the list file.
+  it("changes no mark that another window has changed, and neither does its Undo", async () => {
+    const list = [sized(1, 5 * MB, [1]), sized(2, MB)];
+    await show(list);
+    const [cleared, marked] = [sized(1, 5 * MB), sized(2, MB, [0])];
+    changeServer([cleared, marked]);
+    const marks = () => ["1-1", "1-2", "2-1", "2-2"].map((name) => savedRow(`${name}.jpg`).user_decision);
+    await click(DECIDE_KEEP_REST);
+    expect(marks()).toEqual(["", "", "delete", ""]);
+    expect([1, 2].map(savedMarks)).toEqual(["kk", "dk"]);
+    await click(DECIDE_MESSAGE_UNDO);
+    expect(marks()).toEqual(["", "", "delete", ""]);
+    expect([1, 2].map(savedMarks)).toEqual(["?", "?"]);
+  });
+
+  it("does not mark a file again whose mark was taken away while nobody could read the list", async () => {
+    await show([sized(1, 5 * MB, [1]), sized(2, MB)]);
+    server.loseNext = true;
+    server.isUnreadable = true;
+    void useAppStore.getState().setDecisions(["/p/1-2.jpg"], "");
+    await wait(2000);
+    changeServer([sized(1, 5 * MB), sized(2, MB)]);
+    server.isUnreadable = false;
+    await click(DECIDE_KEEP_REST);
+    expect([1, 2].map(savedMarks)).toEqual(["kk", "kk"]);
+  });
+
+  it("leaves a group alone in which another window has marked every file, and says why", async () => {
+    await show([sized(1, 5 * MB), sized(2, MB)]);
+    changeServer([sized(1, 5 * MB), sized(2, MB, [0, 1])]);
+    await click(DECIDE_KEEP_REST);
+    await wait(100);
+    expect([1, 2].map(savedMarks)).toEqual(["?", "?"]);
+    expect(byId(DECIDE_MESSAGE)).toHaveTextContent("The list has changed meanwhile, so nothing was saved.");
+    await click(DECIDE_KEEP_REST);
+    expect([1, 2].map(savedMarks)).toEqual(["kk", "?"]);
+  });
+
+  it("does not say that no group is left while nobody knows whether it was saved", async () => {
+    await show([sized(1, MB), sized(2, 5 * MB)]);
+    server.loseNext = true;
+    server.isUnreadable = true;
+    await click(DECIDE_KEEP_REST);
+    await wait(2000);
+    expect(byId(DECIDE_MESSAGE)).toHaveTextContent("It is not known whether the groups that were left were saved.");
+    expect(openGroup()).toBe("2");
+    server.isUnreadable = false;
+    await readAgain();
+    await wait(2000);
+    expect(byId(DECIDE_MESSAGE)).toHaveTextContent("2 groups kept.");
+    expect(byId(DECIDE_SUMMARY)).toBeInTheDocument();
+  });
+
+  it("tells it when its Undo could not be saved", async () => {
+    await show([sized(1, MB), sized(2, 5 * MB)]);
+    await click(DECIDE_KEEP_REST);
+    server.refuseNext = broken();
+    await click(DECIDE_MESSAGE_UNDO);
+    expect([1, 2].map(savedMarks)).toEqual(["kk", "kk"]);
+    expect(byId(DECIDE_MESSAGE)).toHaveTextContent("Your last decision could not be undone. It still holds.");
+  });
+
+  it("is not there when every file of all groups left is marked", async () => {
+    await show([sized(1, MB, [0, 1]), sized(2, MB, [0, 1])]);
+    expect(screen.queryByTestId(DECIDE_KEEP_REST)).toBeNull();
   });
 
   it("says so when it could not be saved, and opens the largest again", async () => {

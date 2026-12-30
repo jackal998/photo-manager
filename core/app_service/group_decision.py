@@ -118,11 +118,20 @@ def decide_group(
 
 
 def decide_groups(
-    manifest_path: str, choices: Sequence[GroupChoice], *, confirmed_locked: Collection[str] = ()
+    manifest_path: str,
+    choices: Sequence[GroupChoice],
+    *,
+    confirmed_locked: Collection[str] = (),
+    as_marked: bool = False,
 ) -> list[dict[str, Any]]:
     """:func:`decide_group` for several groups at once, with one answer for each.
 
     One transaction for all of them: when one group is refused, none is saved.
+
+    With ``as_marked`` every file stays as it is marked and locked in the list file, which
+    can be newer than what the window shows. The choices only say which files a group has.
+    ValueError("group_changed") then also when every file of a group is marked: nobody has
+    said that none of it stays.
     """
     if not Path(manifest_path).is_file():  # sqlite would create the file
         raise FileNotFoundError(f"Manifest not found: {manifest_path!r}")
@@ -131,6 +140,8 @@ def decide_groups(
         raise ValueError("file_paths names a file twice")
     for choice in choices:
         deletes, locks = set(choice.delete_paths), set(choice.lock_paths)
+        if as_marked and deletes | locks:
+            raise ValueError("as_marked changes no file")
         if deletes & locks:
             raise ValueError("a file cannot be in both delete_paths and lock_paths")
         if not deletes | locks <= set(choice.file_paths):
@@ -141,7 +152,9 @@ def decide_groups(
         group_ids = _groups_of(tx, choices)
         rows = tx.rows_by_group(group_ids)
         found = [_files_of(rows[group], choice.file_paths) for group, choice in zip(group_ids, choices, strict=True)]
-        changes = [
+        if as_marked and any(all(row["decision"] == "delete" for row in before.values()) for before in found):
+            raise ValueError("group_changed")
+        changes = [] if as_marked else [
             _change(row, set(choice.delete_paths), set(choice.lock_paths))
             for choice, before in zip(choices, found, strict=True)
             for row in before.values()

@@ -62,7 +62,8 @@ export function resultOf(outcome: Outcome): GroupDecisionResult {
 /** One group: its rows as the user saw them, and what they are to be. */
 export interface DecisionPart {
   items: readonly FileRow[];
-  wanted: GroupState;
+  /** Null: all stay as they are marked and locked in the list file. */
+  wanted: GroupState | null;
 }
 
 interface DecisionToSend extends Pick<Press<GroupDecision>, "name" | "ask" | "pressed"> {
@@ -87,6 +88,9 @@ export async function sendDecision(
   const filePaths = files.flat();
   const shownAs = new Map(after.map((row) => [row.file_path, row]));
   const endsLocked = ({ file_path }: RowState) => shownAs.get(file_path)?.locked === true;
+  // Then the marks are not of this decision: its Undo changes none, and it never tells what
+  // became of another press.
+  const isAsMarked = parts.every(({ wanted }) => wanted === null);
   const sent: SentDecision = { id, saved: null, lost: null };
   if (isReported) lastDecision.sent = sent;
   let [had, hadHandled] = [before, wasHandled];
@@ -102,6 +106,7 @@ export async function sendDecision(
     // With the answer: the files that are now as the window showed them. When its
     // Undo is on its way, only what that one will bring back as shown.
     sets: (saved = decision) => {
+      if (isAsMarked) return files.map(lookAt);
       const { groupDecision } = get();
       const isUndoing = groupDecision?.id === id && groupDecision.undoing;
       const set = saved.after.filter(
@@ -120,7 +125,7 @@ export async function sendDecision(
     landed: (state) => {
       sent.saved = {
         ...decision,
-        before: withoutUnseenDeletes(had, before),
+        before: isAsMarked ? after : withoutUnseenDeletes(had, before),
         handledBefore: wasHandled && hadHandled,
         opens: wasHandled && hadHandled ? [] : filePaths,
       };
@@ -133,7 +138,7 @@ export async function sendDecision(
       parts.map(({ wanted }, i) => ({ filePath: files[i][0], wanted })),
       confirmedLocked
     ),
-    mustKnow: parts.some(({ items, wanted }) => clipsMarkedAlone(items, wanted.deletePaths).length > 0),
+    mustKnow: parts.some(({ items, wanted }) => clipsMarkedAlone(items, wanted?.deletePaths ?? []).length > 0),
     send: async (now, undoTo, isKnown): Promise<GroupDecision> => {
       const groupsNow = groupsHaving(now, files); // Some files can have been skipped since.
       had = rowsOf(undoTo, filePaths);
@@ -141,7 +146,7 @@ export async function sendDecision(
       // A lock that may have been there before is not one that this decision has set.
       if (!isKnown) had = had.map((row) => ({ ...row, locked: row.locked || endsLocked(row) }));
       const deletePaths = parts.map(({ items, wanted }, i) =>
-        withoutFreedClips(items, groupsNow[i]?.items ?? [], wanted.deletePaths)
+        withoutFreedClips(items, groupsNow[i]?.items ?? [], wanted?.deletePaths ?? [])
       );
       const saved = await press.post(deletePaths).catch((error: unknown) => {
         if (!(error instanceof ApiConflictError)) sent.lost = error;
@@ -149,10 +154,11 @@ export async function sendDecision(
       });
       // The window had not shown it handled: then its Undo opens it again.
       const handledBefore = wasHandled && saved.every((group) => group.handled_before);
+      const rows = saved.flatMap((group) => group.after);
       sent.saved = {
         ...decision,
-        before: withoutUnseenDeletes(saved.flatMap((group) => group.before), before),
-        after: saved.flatMap((group) => group.after),
+        before: isAsMarked ? rows : withoutUnseenDeletes(saved.flatMap((group) => group.before), before),
+        after: rows,
         handledBefore,
         // A part of the group that was answered by itself stays answered.
         opens: saved.flatMap((group, i) =>
@@ -167,6 +173,7 @@ export async function sendDecision(
       // Another way of grouping can have given the group another number meanwhile.
       const { groupNumber, undoing } = state.groupDecision;
       state.groupDecision = { ...saved, groupNumber, undoing };
+      if (isAsMarked) return;
       const isMarked = new Set(saved.after.filter(isDelete).map(pathOf));
       const freed = after.filter((row) => isDelete(row) && !isMarked.has(row.file_path));
       if (freed.length > 0) state.manifest.error ??= filesNotSaved(freed.length);

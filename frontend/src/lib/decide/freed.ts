@@ -12,7 +12,7 @@ const bytes = (row: FileRow) => (Number.isFinite(row.file_size_bytes) ? row.file
 /**
  * All files of the group but the largest picture, for one stays at least. The clip of a Live
  * Photo counts with its photo. What is marked already is no question any more, and is left
- * out; in a decided group it counts, so that the group keeps its place in the order.
+ * out; in a decided group it counts, for there the marks are the answer.
  */
 export function mostFreed({ items, handled }: { items: Rows; handled?: boolean }): number {
   const open = onePerFile(items).filter((row) => handled || row.user_decision !== "delete");

@@ -286,6 +286,7 @@ function OpenView() {
         group={group}
         message={session.note ?? session.message}
         left={index.left}
+        rest={index.rest.length}
         freed={index.freed}
         groupFreed={inList !== undefined && index.lookOf(inList.group_number) === "left" ? freedBy(inList) : null}
         round={session.round}

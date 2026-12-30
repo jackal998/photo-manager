@@ -27,6 +27,8 @@ interface TopBarProps {
   group: DecideGroup | null;
   message: Message | null;
   left: number;
+  /** How many of those "Keep the rest" would keep. */
+  rest: number;
   /** How much the groups left can free, and how much this one can; null: it is not left. */
   freed: number;
   groupFreed: number | null;
@@ -40,7 +42,7 @@ interface TopBarProps {
  * How much has to go so that the message and the group number stay whole:
  * 1 = the small pictures, 2 = also the count of files, 3 = also the message in the middle,
  * it goes where room is, 4 = also the handled groups, 5 = also what this group can free,
- * 6 = also the words beside the number of groups left.
+ * 6 = also the words beside the number of groups left, 7 = also the one line of the message.
  */
 function useShed(...changes: readonly unknown[]) {
   const bar = useRef<HTMLDivElement>(null);
@@ -53,7 +55,7 @@ function useShed(...changes: readonly unknown[]) {
   }
   useLayoutEffect(() => {
     const element = bar.current;
-    if (element === null || shed.level >= 6) return;
+    if (element === null || shed.level >= 7) return;
     const sides = [...element.children].filter((child) => child.scrollWidth > child.clientWidth);
     if (sides.length > 0 || element.scrollWidth > element.clientWidth) {
       setShed({ level: shed.level + 1 });
@@ -75,6 +77,7 @@ export function TopBar({
   group,
   message,
   left,
+  rest,
   freed,
   groupFreed,
   round,
@@ -84,9 +87,13 @@ export function TopBar({
 }: TopBarProps) {
   const { say, render } = useDecideText();
   const { close, keepRest } = useDecideView.getState();
-  const { bar, level } = useShed(group, message, left, freed, handled, say("top.back"));
+  const { bar, level } = useShed(group, message, left, rest, freed, handled, say("top.back"));
   // Nothing in a side is right-aligned: what sticks out to the left has no scrollWidth.
-  const side = cn("flex min-w-0 flex-1 items-center gap-3 overflow-hidden whitespace-nowrap", level < 3 && "basis-0");
+  const side = cn(
+    "flex min-w-0 items-center gap-3 overflow-hidden whitespace-nowrap",
+    level < 7 ? "flex-1" : "flex-none",
+    level < 3 && "basis-0"
+  );
   const leftText = say(round === "similar" ? "top.similar" : "top.left", { n: left });
   return (
     <div
@@ -135,7 +142,7 @@ export function TopBar({
         )}
       </div>
       {(group !== null || message !== null) && (
-        <MessageLine message={message} isSimilar={isSimilar} withPictures={level < 1} />
+        <MessageLine message={message} isSimilar={isSimilar} withPictures={level < 1} isTight={level >= 7} />
       )}
       <div className={cn(side, "text-[14px]")}>
         <span data-testid={DECIDE_LEFT} title={leftText} className="ml-auto flex flex-shrink-0 items-center gap-1.5 font-bold">
@@ -143,7 +150,7 @@ export function TopBar({
           <span className={cn(level >= 6 && "sr-only")}>{leftText}</span>
           {level >= 6 && <span aria-hidden="true">{left}</span>}
         </span>
-        {round === "left" && left > 1 && (
+        {round === "left" && left > 1 && rest > 0 && (
           <button
             type="button"
             data-testid={DECIDE_KEEP_REST}
@@ -151,7 +158,7 @@ export function TopBar({
             onClick={keepRest}
             className={`${BUTTON} text-[12px]`}
           >
-            {say("top.keep_rest", { n: left })}
+            {say("top.keep_rest", { n: rest })}
           </button>
         )}
         {level < 4 && (

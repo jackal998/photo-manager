@@ -64,10 +64,12 @@ interface MessageBoxProps {
   words: string;
   /** Null: there is nothing to take back. */
   onUndo: (() => void) | null;
+  /** There is no room for it in one line. */
+  isTight?: boolean;
 }
 
 /** The box in the middle of the top bar; also of "Decide many at once". */
-export function MessageBox({ kind, pictures, words, onUndo }: MessageBoxProps) {
+export function MessageBox({ kind, pictures, words, onUndo, isTight = false }: MessageBoxProps) {
   const { say } = useDecideText();
   const isQuiet = kind === null || kind === "note";
   return (
@@ -77,7 +79,8 @@ export function MessageBox({ kind, pictures, words, onUndo }: MessageBoxProps) {
       data-testid={DECIDE_MESSAGE}
       data-kind={kind ?? "nothing"}
       className={cn(
-        "flex h-9 flex-shrink-0 items-center gap-2.5 whitespace-nowrap rounded-[8px] border pl-3 pr-1.5 text-[13px]",
+        "flex h-9 items-center gap-2.5 rounded-[8px] border pl-3 pr-1.5",
+        isTight ? "min-w-0 flex-1 text-[11px] leading-[12px]" : "flex-shrink-0 whitespace-nowrap text-[13px]",
         isQuiet
           ? "border-transparent text-ink-muted"
           : "border-[#d8c9ae] bg-white text-ink",
@@ -92,7 +95,7 @@ export function MessageBox({ kind, pictures, words, onUndo }: MessageBoxProps) {
           type="button"
           data-testid={DECIDE_MESSAGE_UNDO}
           onClick={onUndo}
-          className="inline-flex h-[26px] items-center gap-2 rounded-[6px] border border-[#d8c9ae] bg-white pl-2.5 pr-1.5 text-[12px] hover:bg-panel-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-warm"
+          className="inline-flex h-[26px] flex-shrink-0 items-center gap-2 rounded-[6px] border border-[#d8c9ae] bg-white pl-2.5 pr-1.5 text-[12px] hover:bg-panel-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-warm"
         >
           {say("button.undo")}
           <Keycap className="h-5 min-w-5 px-[5px]">U</Keycap>
@@ -111,9 +114,10 @@ interface MessageLineProps {
   isSimilar: boolean;
   /** There is no room for them otherwise. */
   withPictures: boolean;
+  isTight: boolean;
 }
 
-export function MessageLine({ message, isSimilar, withPictures }: MessageLineProps) {
+export function MessageLine({ message, isSimilar, withPictures, isTight }: MessageLineProps) {
   const { say, render } = useDecideText();
   const undo = useDecideView((s) => s.undo);
   const canUndo = useCanUndo();
@@ -126,6 +130,7 @@ export function MessageLine({ message, isSimilar, withPictures }: MessageLinePro
   const count = message?.pictures.length ?? 0;
   return (
     <MessageBox
+      isTight={isTight}
       kind={message?.kind ?? null}
       pictures={
         message !== null &&

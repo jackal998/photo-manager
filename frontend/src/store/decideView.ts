@@ -13,9 +13,7 @@ import {
   isUnchanged,
   keepAll,
   needsSecondEnter,
-  noneKept,
   orderFiles,
-  savedChoice,
 } from "@/lib/decide/choice";
 import type { Point } from "@/lib/decide/closeUp";
 import { decidedMessage } from "@/lib/decide/counts";
@@ -45,6 +43,7 @@ import {
   openOrSummary,
   openSummary,
   remember,
+  REST_CHANGED,
   REST_FAILED,
   REST_NOT_KNOWN,
   restKeptText,
@@ -167,10 +166,11 @@ const groupToShow = ({ before, after, opens }: GroupDecision): DecideGroup | nul
   return groupOfFiles(paths(changed)) ?? groupOfFiles(opens) ?? groupOfFiles(paths(after));
 };
 
-/** After a decision: the next group left, starting again at the top. */
-const goOn = (session: Session, from: number): Session => {
+/** After a decision: the next group left, starting again at the top. In the `order` of before
+ *  it, for the decision can change what the group counts for. */
+const goOn = (session: Session, from: number, order = currentIndex().order): Session => {
   const list = currentIndex();
-  return openOrSummary(session, list, nextLeft(list.order, list.isLeft, from));
+  return openOrSummary(session, list, nextLeft(order, list.isLeft, from));
 };
 
 /** The first group left, or the summary. */
@@ -251,6 +251,7 @@ export const useDecideView = create<DecideView>()((set, get) => {
     set({ cameFrom: null }); // From here on Undo is about decisions.
     const saved = options.unlockedOnly ? withoutLocked(group.items, wanted) : wanted;
     const idBefore = useAppStore.getState().groupDecision?.id;
+    const { order } = currentIndex();
     const answer = useAppStore.getState().decideGroup(decideArgs(pressed, group, options));
     const id = useAppStore.getState().groupDecision?.id;
     if (id !== undefined && id !== idBefore) undoable = { id, choice: shown };
@@ -262,7 +263,7 @@ export const useDecideView = create<DecideView>()((set, get) => {
     );
     step((now) => {
       const told: Session = { ...forget(now, groupNumber), message, note: null };
-      return now.isOpen && now.group === groupNumber ? goOn(told, groupNumber) : told;
+      return now.isOpen && now.group === groupNumber ? goOn(told, groupNumber, order) : told;
     });
     void answer.then((result) => settled(pressed, result, { id, groupNumber, message }));
   }
@@ -338,18 +339,21 @@ export const useDecideView = create<DecideView>()((set, get) => {
   /** "Keep the rest" was not saved, or nobody knows yet. */
   function restSettled(listPath: string, said: Message, result: GroupDecisionResult): void {
     if (listPath !== useAppStore.getState().manifest.path) return;
+    // "No group is left" would not be true any more. A group on the screen stays there.
+    const open = (now: Session) => (now.isOpen && now.group === null ? openFirstLeft(now) : now);
     if (result.ok) {
-      step((now) =>
-        saysNotKnown(now, null, ["rest"]) ? { ...withoutNotKnown(now, null, ["rest"]), message: said } : now
-      );
+      step((now) => {
+        if (!saysNotKnown(now, null, ["rest"])) return now;
+        const isDone = now.isOpen && !currentIndex().isLeft(now.group ?? 0);
+        const told = withoutNotKnown(isDone ? openFirstLeft(now) : now, null, ["rest"]);
+        return { ...told, message: said };
+      });
     } else if (result.reason === "not_known") {
-      step((now) => withFailure(now, REST_NOT_KNOWN));
+      step((now) => withFailure(open(now), REST_NOT_KNOWN));
       void result.later?.then((later) => restSettled(listPath, said, later));
     } else if (result.reason !== "replaced") {
-      step((now) => {
-        const open = now.isOpen && now.group === null ? openFirstLeft(now) : now;
-        return withFailure(withoutNotKnown(open, null, ["rest"]), REST_FAILED);
-      });
+      const why = result.reason === "group_changed" ? REST_CHANGED : REST_FAILED;
+      step((now) => withFailure(withoutNotKnown(open(now), null, ["rest"]), why));
     }
   }
 
@@ -491,23 +495,13 @@ export const useDecideView = create<DecideView>()((set, get) => {
       const { path } = useAppStore.getState().manifest;
       const list = currentIndex("left");
       // One in which every file is marked would lose them all, so it still asks.
-      const rest = list.order
-        .filter(list.isLeft)
-        .map((groupNumber) => toDecideGroup(list.find(groupNumber)!))
-        .filter(({ items }) => !noneKept(savedChoice(items)));
+      const rest = list.rest.map((groupNumber) => toDecideGroup(list.find(groupNumber)!));
       if (path === null || rest.length === 0) return;
       set({ cameFrom: null });
       const said = messageOf("decided", [restKeptText(rest.length)]);
-      const answer = useAppStore.getState().decidePage(
+      const answer = useAppStore.getState().keepRestAsMarked(
         path,
-        rest.map(({ items }) => ({
-          filePaths: items.map((row) => row.file_path),
-          deletePaths: items
-            .filter((row) => row.user_decision === "delete")
-            .map((row) => row.file_path),
-          lockPaths: [],
-        })),
-        "rest"
+        rest.map(({ items }) => items.map((row) => row.file_path))
       );
       step((now) => ({ ...openFirstLeft(now), message: said, note: null }));
       void answer.then((result) => restSettled(path, said, result));

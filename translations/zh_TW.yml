@@ -802,6 +802,7 @@ web:
       rest_kept_singular: "其餘 1 組已全部保留，沒有多標記任何檔案。"
       rest_kept_plural: "其餘 {n} 組已全部保留，沒有多標記任何檔案。"
       rest_failed: "其餘的群組無法儲存，仍然需要你看。"
+      rest_changed: "清單剛剛有變動，所以沒有儲存。可以再按一次。"
       rest_not_known: "不確定其餘的群組有沒有儲存。"
     top:
       back: "清單"

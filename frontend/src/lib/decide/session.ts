@@ -141,6 +141,7 @@ export const undoNotKnownText = (g: number | null): Text =>
 /** "Keep all that are left". */
 export const REST_NOT_KNOWN = text(NOT_KNOWN.rest);
 export const REST_FAILED = text("message.rest_failed");
+export const REST_CHANGED = text("message.rest_changed");
 export const restKeptText = (n: number): Text =>
   text(`message.rest_kept_${n === 1 ? "singular" : "plural"}`, { n });
 

@@ -47,6 +47,10 @@ from scanner.manifest import write_manifest
 _SIZES = {1: 2, 2: 40, 3: 900, 4: 7, 5: 1, 6: 300}
 _MARKED = "5b.jpg"
 _WIDTHS = (1440, 1280, 1024, 960)
+_LONGEST = (
+    "Files have left this group, so its best copy is being worked out again. Nothing was marked. "
+    "Press Enter again in a moment, or choose the files yourself."
+)
 # What is cut off at the edge of one of the three parts of the top bar.
 _CUT_OFF = """view => [...view.firstElementChild.children]
     .filter(part => part.scrollWidth > part.clientWidth + 1)
@@ -154,5 +158,10 @@ def run(*, base_url: str) -> None:
             expect(page.get_by_test_id(DECIDE_MESSAGE)).to_contain_text("The 5 groups are open again")
             assert _stored(db_path) == (["3b.jpg", _MARKED], [3])
             _nothing_is_cut_off(page, "with all open again")
+            # The longest message comes when files have left the group on the screen.
+            page.get_by_test_id(DECIDE_MESSAGE).locator("span").first.evaluate(
+                "(words, text) => { words.textContent = text; }", _LONGEST
+            )
+            _nothing_is_cut_off(page, "with the longest message")
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)

@@ -944,6 +944,7 @@ web:
       rest_kept_singular: "1 group kept. Nothing more is marked for delete."
       rest_kept_plural: "{n} groups kept. Nothing more is marked for delete."
       rest_failed: "The groups that were left could not be saved. They still need your look."
+      rest_changed: "The list has changed meanwhile, so nothing was saved. You can press again."
       rest_not_known: "It is not known whether the groups that were left were saved."
     top:
       back: "List"

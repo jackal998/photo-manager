@@ -7,6 +7,7 @@ import type { ConfirmBelow, Group } from "@/api/types";
 import { onePerFile } from "@/lib/groupState";
 import { listedGroups } from "@/lib/listed";
 import { groupLook, type Look } from "@/lib/needsLook";
+import { noneKept, savedChoice } from "./choice";
 import { mostFreed } from "./freed";
 import type { DecideGroup } from "./types";
 
@@ -19,7 +20,9 @@ export interface ListIndex {
   order: readonly number[];
   /** How many groups of this round are left. */
   left: number;
-  /** How many bytes those can free at most. */
+  /** Those in which some file stays as they are marked now: "Keep the rest" is about these. */
+  rest: readonly number[];
+  /** How many bytes the groups left can free at most. */
   freed: number;
   handled: number;
   find(groupNumber: number): Group | undefined;
@@ -51,6 +54,9 @@ export function freedBy(group: Group): number {
   return most;
 }
 
+/** The pictures decide: a clip that stays without its photo is no file kept. */
+const keepsAFile = (group: Group) => !noneKept(savedChoice(toDecideGroup(group).items));
+
 function build(groups: readonly Group[], below: ConfirmBelow, round: Round): ListIndex {
   const byNumber = new Map<number, Group>();
   const count = { left: 0, handled: 0, similar: 0, none: 0 };
@@ -61,7 +67,7 @@ function build(groups: readonly Group[], below: ConfirmBelow, round: Round): Lis
   const listed = [...byNumber.values()];
   const inOrder =
     round === "left" ? [...listed].sort((a, b) => freedBy(b) - freedBy(a)) : listed;
-  const isOpen = (group: Group) => lookAt(group, below) === round;
+  const open = inOrder.filter((group) => lookAt(group, below) === round);
   const lookOf = (groupNumber: number): Look => {
     const group = byNumber.get(groupNumber);
     return group === undefined ? "none" : lookAt(group, below);
@@ -69,7 +75,8 @@ function build(groups: readonly Group[], below: ConfirmBelow, round: Round): Lis
   return {
     order: inOrder.map((group) => group.group_number),
     left: count[round],
-    freed: listed.filter(isOpen).reduce((sum, group) => sum + freedBy(group), 0),
+    rest: open.filter(keepsAFile).map((group) => group.group_number),
+    freed: open.reduce((sum, group) => sum + freedBy(group), 0),
     handled: count.handled,
     find: (groupNumber) => byNumber.get(groupNumber),
     lookOf,
