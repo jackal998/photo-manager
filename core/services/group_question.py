@@ -15,6 +15,7 @@ from itertools import combinations
 from typing import Any, NamedTuple
 
 from core.services.auto_select import row_confidence_level
+from scanner.media import is_video
 from scanner.other_shot import differ_below_a_second
 
 _ASKED = ("low", "medium")
@@ -53,6 +54,11 @@ def _is_other_moment(first: _Moment | None, second: _Moment | None) -> bool:
     if gap > _ZONE_MAX_S or gap % _ZONE_STEP_S != 0:
         return True
     return differ_below_a_second(first.below, second.below)
+
+
+def is_recording(record: Any) -> bool:
+    """True for a video that is no clip of a Live Photo."""
+    return is_video(record.file_path) and not record.content_identifier
 
 
 class _Staying(NamedTuple):

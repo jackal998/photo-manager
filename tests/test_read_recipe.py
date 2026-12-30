@@ -16,6 +16,7 @@ from infrastructure.read_files import SIMILARITY, SMALL_COPIES, ReadFile, ReadFi
 from scanner import read_recipe
 from scanner.camera_moved import SCENE_RECIPE
 from scanner.hasher import HASH_RECIPE_VERSION
+from scanner.movie_notes import MOVIE_NOTES_RECIPE
 from scanner.similarity import SIMILARITY_RECIPE
 from scanner.small_copy import SMALL_COPY_RECIPE
 
@@ -27,9 +28,10 @@ READS = (
 COMPARES = ("camera_moved", "similarity")
 
 # (recipe, the code it stands for)
-READ_BY = ("8", "08296b72a24bac23")
+READ_BY = ("8", "3f3c7902f5611183")
 COMPARED_BY = (1, "604a3977342958b3")
 FITTED_BY = (1, "57eadde9ca4bcb89")
+MOVIE_NOTES_BY = (1, "aef65baf83a91491")
 SMALL_COPY_BY = (1, "162e76a34f27efbd")
 
 
@@ -47,8 +49,9 @@ def _code(names: tuple[str, ...]) -> str:
     ("HASH_RECIPE_VERSION (scanner/hasher.py)", (HASH_RECIPE_VERSION, _code(READS)), READ_BY),
     ("SIMILARITY_RECIPE (scanner/similarity.py)", (SIMILARITY_RECIPE, _code(COMPARES)), COMPARED_BY),
     ("SCENE_RECIPE (scanner/camera_moved.py)", (SCENE_RECIPE, _code(("camera_moved",))), FITTED_BY),
+    ("MOVIE_NOTES_RECIPE (scanner/movie_notes.py)", (MOVIE_NOTES_RECIPE, _code(("movie_notes",))), MOVIE_NOTES_BY),
     ("SMALL_COPY_RECIPE (scanner/small_copy.py)", (SMALL_COPY_RECIPE, _code(("small_copy",))), SMALL_COPY_BY),
-], ids=["reading", "comparing", "one scene", "smaller copies"])
+], ids=["reading", "comparing", "one scene", "notes of videos", "smaller copies"])
 def test_code_that_changes_an_answer_comes_with_a_new_recipe(constant, now, pinned):
     assert now == pinned, (
         f"This code has changed. If any file can give another answer now, count up {constant}: the next scan "

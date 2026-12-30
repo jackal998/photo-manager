@@ -56,6 +56,7 @@ class _FakeRecord:
     # GROUPING 20 — which picture of a burst-joined group this is.
     content_group_id: str | None = None
     source_hash: str | None = None
+    content_identifier: str | None = None
     other_shots: frozenset[str] = frozenset()
     group_handled: bool = False
 

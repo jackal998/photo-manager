@@ -468,6 +468,9 @@ def classify(
     # Pass 1: exact SHA-256 duplicates
     _classify_exact(records, rows, source_priority)
 
+    # Then videos that differ in their notes only
+    _classify_same_movie(records, rows, source_priority)
+
     # Pass 2: pHash-based (cross-format + near-duplicate). Returns the pHash
     # union-find edges (#538 — a true transitive closure, decoupled from
     # classification so a genuine near-dup is never orphaned; #824 — plus the
@@ -579,6 +582,47 @@ def _classify_exact(
                 duplicate_of=str(keeper.record.path),
                 reason=f"exact duplicate of {keeper.record.path.name}",
                 match_confidence="high",  # #517 — byte-identical SHA match is certain
+            )
+
+
+def plain_videos(records: list[HashResult]) -> list[HashResult]:
+    """The videos that are no clip of a Live Photo. A clip belongs to its photo, by the
+    identifier both carry, and must not pull the groups of two photos together. So does an
+    equal file whose identifier could not be read, and a video with the name of a photo beside
+    it: that is a guess, and it only makes files stay. Nor a video with the name of a picture,
+    which the review does not call a video."""
+    photos = {_without_suffix(hr) for hr in records if not is_video(str(hr.record.path))}
+    clips = {hr.sha256 for hr in records if hr.content_identifier is not None or _without_suffix(hr) in photos}
+    return [
+        hr for hr in records
+        if hr.record.file_type in ("mp4", "mov") and is_video(str(hr.record.path)) and hr.sha256 not in clips
+    ]
+
+
+def _without_suffix(hr: HashResult) -> str:
+    return os.path.splitext(hr.record.path)[0].casefold()
+
+
+def _classify_same_movie(
+    records: list[HashResult],
+    rows: dict[str, ManifestRow],
+    source_priority: dict[str, int],
+) -> None:
+    """GROUPING 26: a tool wrote other notes into a copy of a video, a date or a title. The
+    sound and the picture are the same to the last byte (``scanner.movie_digest``), so it is
+    a copy as one with the same bytes is. What the notes say (``scanner.movie_notes``) is
+    looked at before one of them is marked (``core.services.auto_select``)."""
+    movies: dict[bytes, list[HashResult]] = {}
+    for hr in plain_videos(records):
+        if hr.picture_digest is not None and str(hr.record.path) not in rows:
+            movies.setdefault(hr.picture_digest.content, []).append(hr)
+    for movie in movies.values():
+        movie.sort(key=lambda h: (_priority(h.record.source_label, source_priority), str(h.record.path)))
+        for copy in movie[1:]:
+            rows[str(copy.record.path)] = _make_row(
+                copy, "EXACT", duplicate_of=str(movie[0].record.path),
+                reason=f"the same sound and picture as {movie[0].record.path.name}, in another file",
+                match_confidence="high",
             )
 
 
@@ -1300,7 +1344,9 @@ def _mean_color_passes(a: HashResult, b: HashResult, threshold: int) -> bool:
 # of one screen, had one group because of the frame they share. Pictures shot more than a
 # minute apart now need detail that agrees nearly everywhere (``only_a_frame`` for the content
 # groups, ``links_that_hold`` for the rest). A pair refused by the first is no duplicate.
-GROUPING_STRATEGY_VERSION = "25"
+# "26": two videos whose sound and picture are the same to the last byte are copies, also
+# when a tool wrote a date or a title into one of them (scanner/movie_digest.py).
+GROUPING_STRATEGY_VERSION = "26"
 
 
 def _classify_near_duplicates(

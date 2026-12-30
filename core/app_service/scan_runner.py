@@ -1492,14 +1492,16 @@ def decide_and_write(
     The second half of a scan. It works on what the first half learned, so
     ``scripts/scan_replay.py`` runs the same code on stored facts. With
     ``read_photos`` off, no photo is opened again: the small copies keep their first
-    reason, and no two photos are found to be two shots. Nothing else depends on these
-    steps."""
+    reason, no two photos are found to be two shots, and what a video notes under a name that
+    is not known here does not count. Nothing else depends on these steps."""
+    from core.app_service.movie_notes_pass import add_all_notes
     from core.app_service.similarity_pass import apply_similarity_to_rows
     from core.app_service.same_pixels_pass import name_same_pixels
     from core.app_service.small_copy_pass import name_reduced_copies
     from scanner.camera_moved import REMEMBERED, SCENE_RECIPE, Answers
     from scanner.dedup import classify
     from scanner.manifest import write_manifest
+    from scanner.movie_notes import MOVIE_NOTES_RECIPE
     from scanner.scoring import apply_scoring_to_rows
     from scanner.similarity import SIMILARITY_RECIPE
     from scanner.small_copy import SMALL_COPY_RECIPE
@@ -1523,6 +1525,12 @@ def decide_and_write(
     classify_tracker = _StageTracker(STAGE_CLASSIFY)
     _emit_stage(bus, classify_tracker, 0, 0, force=True)
     fits = Answers({} if known_files is None or config.read_every_file else known_files.scenes(SCENE_RECIPE))
+    if read_photos:
+        notes = {} if known_files is None or config.read_every_file else known_files.movie_notes(MOVIE_NOTES_RECIPE)
+        if count := add_all_notes(hash_results, cancel_token, notes):
+            bus.log(f"  Read the notes of {count:,} videos that play the same as another file.")
+        if known_files is not None:
+            known_files.keep_movie_notes(notes, MOVIE_NOTES_RECIPE)
     rows = classify(
         hash_results,
         threshold=config.threshold,

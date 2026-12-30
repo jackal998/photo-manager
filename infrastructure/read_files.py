@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from contextlib import closing
 import hashlib
+import json
 import shutil
 import sqlite3
 import time
@@ -54,6 +55,14 @@ _CREATE = (
         number   REAL    NOT NULL,
         day      INTEGER NOT NULL,
         proof    BLOB    NOT NULL
+    ) WITHOUT ROWID""",
+    # All that stands in the notes of a video (scanner/movie_notes.py), by its SHA-256.
+    """CREATE TABLE IF NOT EXISTS movie_notes (
+        video  TEXT    PRIMARY KEY,
+        recipe INTEGER NOT NULL,
+        facts  TEXT    NOT NULL,
+        day    INTEGER NOT NULL,
+        proof  BLOB    NOT NULL
     ) WITHOUT ROWID""",
 )
 _UNUSED_DAYS = 90
@@ -188,6 +197,34 @@ class ReadFiles:
             return True
         logger.warning("The disk is too full to save for the next scan what this one finds out")
         return False
+
+    def movie_notes(self, recipe: int) -> dict[str, frozenset]:
+        """What earlier scans found in the notes of videos."""
+        try:
+            with closing(self._open()) as conn:
+                rows = conn.execute("SELECT video, facts, proof FROM movie_notes WHERE recipe = ?", (recipe,))
+                return {
+                    video: frozenset((kind, value) for kind, value in json.loads(facts))
+                    for video, facts, proof in rows if proof == _proof((video, recipe, facts))
+                }
+        except (OSError, sqlite3.Error) as error:
+            self._give_up("The notes of videos that earlier scans read cannot be used", error)
+            return {}
+
+    def keep_movie_notes(self, notes: Mapping[str, Iterable[tuple[str, float | str]]], recipe: int) -> None:
+        """All that a scan asked for, also those that were known."""
+        day = _today()
+        rows = [(video, recipe, json.dumps(sorted(facts, key=repr))) for video, facts in notes.items()]
+        try:
+            if not self._has_room():
+                return
+            with closing(self._open()) as conn, conn:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO movie_notes VALUES (?, ?, ?, ?, ?)", [(*row, day, _proof(row)) for row in rows]
+                )
+                conn.execute("DELETE FROM movie_notes WHERE recipe <> ? OR day < ?", (recipe, day - _UNUSED_DAYS))
+        except (OSError, sqlite3.Error) as error:
+            self._give_up("The notes of videos cannot be saved for the next scan", error)
 
     def _forget_unused(self, conn: sqlite3.Connection) -> None:
         with conn:
