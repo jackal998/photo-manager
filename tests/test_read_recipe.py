@@ -104,8 +104,8 @@ def test_an_update_of_a_decoder_forgets_what_the_old_one_read(tmp_path, monkeypa
     monkeypatch.setenv("PHOTO_MANAGER_DATA_DIR", str(tmp_path))
     before = ReadFiles(read_recipe.read_recipe())
     assert before.keep([ReadFile("a.jpg", "stamp", "jpeg", "{}", "{}", None, None)])
-    assert len(list(before.find({"a.jpg": "stamp"}))) == 1
+    assert len(list(before.find([("a.jpg", "stamp")]))) == 1
 
     monkeypatch.setattr(f"scanner.read_recipe.{name}", value)
 
-    assert list(ReadFiles(read_recipe.read_recipe()).find({"a.jpg": "stamp"})) == []
+    assert list(ReadFiles(read_recipe.read_recipe()).find([("a.jpg", "stamp")])) == []

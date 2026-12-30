@@ -88,13 +88,13 @@ class ReadFiles:
         self._path = app_data_root() / "read_files.sqlite"
         self._recipe = recipe
 
-    def find(self, wanted: Mapping[str, str]) -> Iterable[ReadFile]:
-        """What is known of the files (path: stamp) that still have this stamp."""
+    def find(self, wanted: Iterable[tuple[str, str]]) -> Iterable[ReadFile]:
+        """What is known of the files (path, stamp) that still have this stamp."""
         try:
             with closing(self._open()) as conn:
                 self._forget_unused(conn)
                 day, asked = _today(), []
-                for path, stamp in wanted.items():
+                for path, stamp in wanted:
                     row = conn.execute(
                         "SELECT id, proof, path, stamp, file_type, facts, extract, rgb32, grey128"
                         " FROM files JOIN pictures USING (id) WHERE path = ? AND stamp = ?", (path, stamp)
