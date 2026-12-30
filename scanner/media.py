@@ -80,7 +80,7 @@ EDITED_SUFFIXES = ["-已編輯", "(已編輯)", "-edited", "-Edit", "_edited", "
 # ---------------------------------------------------------------------------
 
 def _magic_type(path: Path) -> Optional[str]:
-    """Detect actual file type from magic bytes (first 12 bytes). Raises ``OSError``.
+    """What the first 12 bytes of the file say. Raises ``OSError``.
 
     Stream-reads only the 12 header bytes — earlier versions used
     ``path.read_bytes()[:12]`` which pulled the entire file over the
@@ -89,7 +89,11 @@ def _magic_type(path: Path) -> Optional[str]:
     the file again for the SHA / pHash single-pass (#446).
     """
     with open(path, "rb") as fh:
-        header = fh.read(12)
+        return _type_told(fh.read(12))
+
+
+def _type_told(header: bytes) -> Optional[str]:
+    """The type that the first 12 bytes of a file tell; None when they tell none."""
     if header[:2] == b"\xff\xd8":
         return "jpeg"
     if header[:8] == b"\x89PNG\r\n\x1a\n":
@@ -143,6 +147,12 @@ def type_by_name(path: Path) -> str:
 def is_type_in_file(path: Path) -> bool:
     """Whether :func:`get_file_type` opens the file, as this ending is often wrong."""
     return type_by_name(path) in ("heic", "raw", "png", "gif", "webp")
+
+
+def is_type_of(path: Path, header: bytes, file_type: str) -> bool:
+    """Whether :func:`get_file_type` finds this type in a file that begins with ``header``."""
+    told = _type_told(header[:12]) if is_type_in_file(path) else None
+    return (told or type_by_name(path)) == file_type
 
 
 def get_file_type(path: Path) -> tuple[str, bool]:

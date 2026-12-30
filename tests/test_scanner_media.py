@@ -142,6 +142,11 @@ class TestGetFileType:
         assert kind == "jpeg"
         assert mismatch is True
 
+    @pytest.mark.parametrize("ending", ["heic", "heif", "gif", "webp", "dng", "tif"])
+    def test_a_jpeg_with_another_ending_is_a_jpeg(self, tmp_path, ending):
+        """Chat apps and converters save them so. Taken for a GIF, it is never compared."""
+        assert get_file_type(_write(tmp_path, f"a.{ending}", JPEG_MAGIC)) == ("jpeg", True)
+
     def test_heic_extension_with_mp4_magic_flags_mismatch(self, tmp_path):
         path = _write(tmp_path, "fake.heic", MP4_MAGIC)
         kind, mismatch = get_file_type(path)
