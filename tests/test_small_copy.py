@@ -165,7 +165,8 @@ class TestCannotTell:
         cut = tmp_path / "cut.jpg"
         cut.write_bytes(copy.read_bytes()[:-9000])
         assert copy_difference(photo, cut) is None and not is_reduced_copy(photo, cut)
-        assert copy_difference(tmp_path / "gone.jpg", copy) is None
+        with pytest.raises(OSError):  # a drive that is away for a moment: no answer to keep
+            copy_difference(tmp_path / "gone.jpg", copy)
         cut.write_bytes(photo.read_bytes()[:-60_000])
         assert copy_difference(cut, copy) is None
 

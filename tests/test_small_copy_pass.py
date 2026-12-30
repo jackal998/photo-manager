@@ -1,10 +1,13 @@
 """core.app_service.small_copy_pass — the step that reads the few smaller copies."""
 from __future__ import annotations
 
+from pathlib import Path
+
 from core.app_service.small_copy_pass import REASON, name_reduced_copies
 from qa.web._small_copy import write_small_copy
 from scanner.dedup import ManifestRow
 from scanner.facts import Fingerprint
+from scanner.hasher import compute_sha256
 
 
 def _rows(folder) -> list[ManifestRow]:
@@ -32,3 +35,18 @@ def test_after_a_cancel_nothing_is_read_or_changed(tmp_path):
     rows = _rows(tmp_path)
     assert name_reduced_copies(rows, lambda: True) == (1, 0)
     assert rows[1].reason == "similar"
+
+
+def test_an_answer_for_a_photo_that_changed_unnoticed_is_not_kept(tmp_path):
+    """Some drives do not tell of a change, so the hash can be that of the old bytes. The
+    answer would come back with an old copy of the file."""
+    rows, known = _rows(tmp_path), {}
+    for row in rows:
+        row.source_hash = compute_sha256(Path(row.source_path))
+    name_reduced_copies(rows, known=known)
+    assert list(known.values()) == [1]
+
+    rows, known = _rows(tmp_path), {}
+    rows[0].source_hash, rows[1].source_hash = "of the old bytes", compute_sha256(Path(rows[1].source_path))
+    name_reduced_copies(rows, known=known)
+    assert known == {}

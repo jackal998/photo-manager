@@ -42,6 +42,8 @@ COPY_SIDE_MAX = 2560
 # STATE.md (2026-12-24): one changed digit in readable text starts at 0.69, real
 # copies have a median of 0.59, other shots of a scene start at 6.9.
 DIFFERENCE_MAX = 0.65
+# Count this up when any two files can get another answer than before: answers are kept.
+SMALL_COPY_RECIPE = 1
 # Levels of 255 that compression alone changes in a plain area.
 _NOISE = 4.0
 # Colour is stored coarser than brightness in a JPEG.
@@ -220,7 +222,8 @@ def copy_difference(kept: Path, copy: Path) -> float | None:
 
     ``None`` when that cannot be told: no camera took ``kept``, a file does not decode completely, is
     transparent or animated, has another shape, or the copy is not the size of a
-    messenger copy, is the larger one or holds more than a picture."""
+    messenger copy, is the larger one or holds more than a picture. A file that cannot be
+    read at the moment raises ``OSError`` or ``MemoryError``: that is no answer."""
     try:
         _check_kept(kept)
         _check_copy(copy)
@@ -239,6 +242,9 @@ def copy_difference(kept: Path, copy: Path) -> float | None:
                 break
         return worst
     except Exception as error:  # noqa: BLE001  (a damaged file raises almost anything)
+        # What the system says has a number, what Pillow says about a damaged file has none.
+        if isinstance(error, MemoryError) or getattr(error, "errno", None) is not None:
+            raise
         logger.info("Not compared: {}: {}", type(error).__name__, copy)
         return None
 
