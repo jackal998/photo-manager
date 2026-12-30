@@ -40,6 +40,8 @@ def test_equal_files_are_read_once_and_live_clips_never():
     files = [
         _video("b.mp4", "1"), _video("a.mp4", "1"), _video("c.mov", "2", kind="mov"),
         _video("live.mov", "3", cid="X", kind="mov"), _video("photo.jpg", "4", kind="jpeg"),
+        # An equal copy of the clip whose identifier was not read, and a chat app's "GIF".
+        _video("a live copy.mov", "3", kind="mov"), _video("party.gif", "5"),
     ]
     assert [v.record.path.name for v in videos_to_compare(files)] == ["a.mp4", "c.mov"]
 

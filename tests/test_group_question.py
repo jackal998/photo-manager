@@ -246,6 +246,27 @@ def test_the_question_of_a_converted_video_ends_with_the_decision():
     assert open_files([FILM, small], {small.file_path}) == {}, "nothing is left beside it"
 
 
+    parts = [FILM, small, replace(small, file_path="/p/old.mp4", content_group_id="c", group_handled=True)]
+    assert set(open_files(parts, ())) == {FILM.file_path, small.file_path}, "asked again about an answered one"
+
+
+def test_the_question_stays_when_the_best_file_has_gone():
+    """The user deleted it and kept its byte copy. The converted file is the best one now, and
+    the copy was never in question: no row asked, so the group was under no switch."""
+    copy = _file("film2.mov", NOON, "EXACT", match_confidence="high", source_hash="a",
+                 content_group_id="a", score=0.1)
+    [shown] = serialize_groups([PhotoGroup(group_number=1, items=[_film("film.mp4", NOON, "b"), copy])])
+    assert shown["question"] == "medium"
+    assert [row["confidence_level"] for row in shown["items"]] == [None, "medium"]
+
+
+def test_a_video_beside_a_photo_is_not_near_to_it():
+    """A clip whose identifier was not read, in a burst with other photos."""
+    clip = _film("a.mov", NOON, "clip", score=0.1)
+    [shown] = serialize_groups([PhotoGroup(group_number=1, items=[replace(BEST, content_group_id="a"), clip])])
+    assert (shown["question"], shown["items"][1]["similarity"]["kind"]) == (None, "none")
+
+
 def test_no_comparison_of_photos_answers_for_a_video():
     assert pairs_in_question([FILM, _film("film.mp4", NOON, "b")], ()) == []
 

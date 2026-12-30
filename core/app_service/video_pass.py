@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 from loguru import logger
 
+from scanner.media import is_video
 from scanner.thumb_store import ThumbStore
 from scanner.video_look import StoredLook, VideoLook, same_recordings
 
@@ -41,10 +42,13 @@ class LookCache(Protocol):
 def videos_to_compare(results: list[HashResult]) -> list[HashResult]:
     """One of every group of equal files, because its copies follow it. A clip of a Live
     Photo is left out: it belongs to its photo, by the identifier both carry, and must not
-    pull the groups of two photos together."""
+    pull the groups of two photos together. So is an equal file whose identifier could not
+    be read, and a video with the name of a picture, which the review does not call a video."""
+    clips = {result.sha256 for result in results if result.content_identifier is not None}
     by_content: dict[str, HashResult] = {}
     for result in sorted(results, key=lambda r: str(r.record.path)):
-        if result.record.file_type in ("mp4", "mov") and result.content_identifier is None:
+        is_plain_video = result.record.file_type in ("mp4", "mov") and is_video(str(result.record.path))
+        if is_plain_video and result.sha256 not in clips:
             by_content.setdefault(result.sha256, result)
     return list(by_content.values()) if len(by_content) > 1 else []
 

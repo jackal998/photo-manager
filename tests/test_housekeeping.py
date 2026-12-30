@@ -178,6 +178,7 @@ def test_starting_the_app_cleans_up(tmp_path, monkeypatch):
         _file(tmp_path / "logs" / "app_20260101.log", 40),
         _file(tmp_path / "thumbs" / "v1" / f"{_key('a')}.jpg", 40),
         _file(tmp_path / "transcodes" / "v1" / f"{_key('b')}.mp4", 40),
+        _file(tmp_path / "video_looks" / "v1" / f"{_key('c')}.look", 40),
     ]
     _file(tmp_path / "thumbs" / "v1" / f"{_key('new')}.jpg", 0)
     _file(tmp_path / "transcodes" / "v1" / f"{_key('new')}.mp4", 0)

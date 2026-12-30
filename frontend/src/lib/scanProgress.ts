@@ -16,7 +16,7 @@
  * fallback that matches the desktop's `scan_dialog.stage_*` wording
  * (translations/en.yml).
  */
-const STAGE_LABELS: Record<string, { key: string; fallback: string }> = {
+export const STAGE_LABELS: Record<string, { key: string; fallback: string }> = {
   WALK: { key: "web.scan.stage_walk", fallback: "Walking sources" },
   HASH: { key: "web.scan.stage_hash", fallback: "Hashing files" },
   EXIFTOOL: {

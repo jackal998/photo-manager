@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 
 import { listOf, searchedAt, size, timeLeft } from "./format";
+import { STAGE_LABELS } from "@/lib/scanProgress";
 import { examplesOf, ofKind } from "./looking";
 import { homeOf, totalsOf } from "./numbers";
 import { allPlaces, choiceOf, firstChoice, holderOf, outerPlaces } from "./places";
@@ -193,6 +194,14 @@ describe("the search", () => {
     expect(readOf(search)).toEqual({ done: 300, total: 1000 });
     expect(search.stageAt).toBe(2000);
     expect(secondsLeft(search, 32_000)).toBeCloseTo(70);
+  });
+
+  // Real failure mode: "less than a minute left" for as long as the videos were read.
+  it("knows every stage of a scan", () => {
+    const reading = noteStage(newSearch(0), at("HASH", 9, 9), 0);
+    const stages = Object.keys(STAGE_LABELS).map((name) => [name, noteStage(reading, at(name, 1, 9), 1).stage]);
+    const later = Object.fromEntries(stages.filter(([, stage]) => stage !== 2));
+    expect(later).toEqual({ VIDEO: 3, CLASSIFY: 3, SCORE: 3, SIMILARITY: 3, TWO_SHOTS: 3, WRITE: 4 });
   });
 
   it("never goes back", () => {

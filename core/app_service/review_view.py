@@ -200,9 +200,12 @@ def _build_file_row(
     photo_skipped: bool = False,
     ref_is_recording: bool = False,
     still: str | None = None,
+    open_level: str | None = None,
 ) -> dict[str, Any]:
     """Build a FileRow dict for one PhotoRecord. ``still``: the photo of the Live Photo whose
-    clip this is; its small picture is there at once, and one of the clip has to be made."""
+    clip this is; its small picture is there at once, and one of the clip has to be made.
+    ``open_level``: what the user has to decide about it (``open_files``). The window asks
+    only when a row says so too."""
     action = record.action or ""
     raw_decision = record.user_decision or ""
     file_path = record.file_path
@@ -218,12 +221,10 @@ def _build_file_row(
         if measured
         else compute_similarity(ref_action, record, is_ref_winner, ref_phash)
     )
-    level = row_confidence_level(record)
     if ref_is_recording and other_picture and is_recording(record):
         # Only the look of the recording joins two videos that are no clips of a Live Photo
         # (GROUPING 26). No number says how alike they are.
         similarity = {"kind": "near_dup", "percent": None}
-        level = level or "medium"  # the user decides which one stays
 
     return {
         "file_path": file_path,
@@ -265,7 +266,7 @@ def _build_file_row(
         "match_confidence": record.match_confidence,
         # PR-3 — the threshold level ("high" | "medium" | "low" | None), which
         # adds the classifier-action medium tier that match_confidence lacks.
-        "confidence_level": level,
+        "confidence_level": open_level or row_confidence_level(record),
         "keep_all": reason.startswith(BURST_PREFIX),
         # GROUPING 20. A video is never a burst frame: a Live clip came with its still.
         "burst_joined": other_picture and not video,
@@ -411,6 +412,7 @@ def serialize_groups(groups: list[Any]) -> list[dict[str, Any]]:
         live_clips = _live_clips(items_list, live_captures)
         stills = _stills(items_list) if live_clips else {}
 
+        open_levels = open_files(items_list, deletes, live_clips)
         file_rows = [
             _build_file_row(
                 record, record is ref, ref_phash, measured, ref_gone,
@@ -420,11 +422,11 @@ def serialize_groups(groups: list[Any]) -> list[dict[str, Any]]:
                 getattr(record, "photo_skipped", False),
                 ref is not None and is_recording(ref),
                 stills.get(record.content_identifier) if record.file_path in live_clips else None,
+                None if record is ref else open_levels.get(record.file_path),
             )
             for record in items_list
         ]
 
-        open_levels = open_files(items_list, deletes, live_clips)
         result.append({
             "group_number": group_number,
             "member_count": len(items_list),

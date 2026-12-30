@@ -1065,6 +1065,20 @@ class TestVideosOfOneRecording:
         names = [s[0] for s in bus.stages]
         assert names.index("HASH") < names.index("VIDEO") < names.index("CLASSIFY")
 
+    def test_the_clip_of_a_live_photo_is_known_before_videos_are_chosen(self, tmp_path, monkeypatch):
+        """Exiftool tells which videos are clips. Compared, they would pull the groups of
+        two photos together."""
+        from core.app_service import scan_runner
+
+        def all_are_clips(results, _extracts):
+            for result in results:
+                result.content_identifier = result.sha256
+
+        monkeypatch.setattr(scan_runner, "_backfill_content_identifier", all_are_clips)
+        bus, groups = self._scan(tmp_path, monkeypatch, lambda cancelled: pytest.fail("a clip was read"))
+        assert groups == {"a.mp4": None, "b.mp4": None, "c.mp4": None}
+        assert "VIDEO" not in [stage[0] for stage in bus.stages]
+
     def test_without_ffmpeg_the_scan_says_so_and_goes_on(self, tmp_path, monkeypatch):
         bus, groups = self._scan(tmp_path, monkeypatch, lambda cancelled: None)
         assert groups == {"a.mp4": None, "b.mp4": None, "c.mp4": None}

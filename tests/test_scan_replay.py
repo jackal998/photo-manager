@@ -229,6 +229,20 @@ def test_it_says_when_videos_were_not_compared(tmp_path, capfd, monkeypatch):
     assert "NOT compared: 2" in said(*replay, "--read-videos", "--out", tmp_path / "4")
 
 
+def test_the_pairs_of_videos_in_the_facts_are_grouped(tmp_path):
+    """Left out, a replay would show no change where the real scan makes groups."""
+    films = [
+        HashResult(FileRecord(Path(name), "src", "mp4", size=9), name, None, datetime(2024, 1, 1))
+        for name in ("one.mp4", "two.mp4", "another.mp4")
+    ]
+    config = ScanConfig(sources={}, output_path=tmp_path / "x")
+    tool.write_facts(tmp_path / "facts", config, films, {}, SameVideos([("one.mp4", "two.mp4")], 0))
+    assert _run("replay", "--facts", tmp_path / "facts", "--out", tmp_path / "list") == 0
+    groups = {name: row["group_id"] for name, row in _rows(tmp_path / "list").items()}
+    assert groups["one.mp4"] == groups["two.mp4"] is not None
+    assert groups["another.mp4"] is None
+
+
 @pytest.mark.parametrize("damage", [
     "UPDATE about SET shape = replace(shape, '\"hash_recipe\": \"', '\"hash_recipe\": \"0')",
     "UPDATE about SET shape = replace(shape, '\"subsec\", ', '')",

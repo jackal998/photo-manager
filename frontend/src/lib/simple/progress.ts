@@ -1,4 +1,4 @@
-// Eight stages of the scan, told as four. Reading and the ExifTool stage run at the same
+// Nine stages of the scan, told as four. Reading and the ExifTool stage run at the same
 // time, and their messages come mixed.
 
 interface Part {
@@ -28,7 +28,7 @@ export const newSearch = (now: number): SearchProgress => ({
   stageAt: now,
 });
 
-const COMPARING = ["CLASSIFY", "SCORE", "SIMILARITY", "TWO_SHOTS"];
+const COMPARING = ["VIDEO", "CLASSIFY", "SCORE", "SIMILARITY", "TWO_SHOTS"];
 const STAGE: Readonly<Record<string, number>> = { WALK: 1, HASH: 2, EXIFTOOL: 2, WRITE: 4 };
 
 export interface StageMessage {
