@@ -8,7 +8,9 @@ answers that the scan before had already found.
   has. A test with a Live Photo and a copy of it reads one photo before and none now.
 - 110 s: 270 undated, smaller pictures were compared with the kept one in full detail. The answer
   depends on the bytes of the two files only, so it is kept with them (`small_copies` in
-  `read_files.sqlite`). An error of the drive is no answer. Both files are hashed after the
+  `read_files.sqlite`). Only a finished comparison is an answer, or a
+  rule of our own such as "no camera took it": a drive that fails and a decoder without memory
+  say the same as a damaged file. Both files are hashed after the
   comparison, so that no answer stands under the name of bytes it is not about.
 
 The memory keeps its recipe: after the update nothing is read again but those 270 pairs, once.
