@@ -45,6 +45,10 @@ class Memory(Protocol):
 
     def keep_numbers(self, numbers: Mapping[tuple[str, str], int], recipe: int, table: str = ...) -> None: ...
 
+    def movie_notes(self, recipe: int) -> dict[str, frozenset]: ...
+
+    def keep_movie_notes(self, notes: Mapping[str, Iterable[tuple[str, float | str]]], recipe: int) -> None: ...
+
 
 class PictureLater:
     """The review thumbnail of a photo that this scan has not read. Hardly ever wanted, as

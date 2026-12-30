@@ -217,6 +217,11 @@ def iptc_facts(block: bytes) -> Iterator[Fact]:
             yield from date_facts(day)
 
 
+def movie_date(seconds: int) -> Fact:
+    """A date in the headers of a video. They count from 1904."""
+    return "date", seconds - (_EPOCH - _SINCE_1904).total_seconds()
+
+
 def video_facts(notes: bytes, created: int) -> Iterator[Fact]:
     """The dates and places in the notes of a video (``udta``, ``meta``).
 
@@ -225,7 +230,7 @@ def video_facts(notes: bytes, created: int) -> Iterator[Fact]:
     dates = {fact for text in _VIDEO_DATE.findall(notes) for fact in date_facts(text)}
     yield from dates
     if created and not any(kind == "date" for kind, _ in dates):
-        yield "date", created - (_EPOCH - _SINCE_1904).total_seconds()
+        yield movie_date(created)
     for lat, lon in _VIDEO_PLACE.findall(notes):
         yield from _place_facts(float(lat), float(lon))
     texts, places = _VIDEO_TEXT.findall(notes), _VIDEO_BINARY_PLACE.findall(notes)

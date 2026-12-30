@@ -319,6 +319,12 @@ _MOBILE = {
 _LISTED = _MOBILE | _NOTES
 _MOBILE_KEYWORDS, _MOBILE_RATING, _WINDOWS, _LIST, _KEYS = b"kywd", b"urat", b"Xtra", b"ilst", b"keys"
 _READ = (*_NOTES, *_MOBILE, _MOBILE_KEYWORDS, _MOBILE_RATING, _WINDOWS, _LIST)
+# For ``scanner.movie_notes``: the names whose text is read here, those of phones, and what is a
+# list or a number there. What the Explorer writes is read in part only, and so is a genre that
+# is a number.
+MOBILE_NAMES = frozenset(_MOBILE)
+MOVIE_TEXTS = frozenset(_NOTES)
+MOVIE_NUMBERS = frozenset({_MOBILE_KEYWORDS, _MOBILE_RATING})
 _NESTED_MAX = 5
 _XTRA_TEXT, _XTRA_NUMBER = 8, 19
 _FLOAT, _DOUBLE, _SIGNED, _UNSIGNED = 23, 24, (21, 65, 66, 67, 74), (22, 75, 76, 77, 78)
@@ -372,6 +378,11 @@ def _meant(name: bytes) -> tuple[bool, str | None]:
     """Whether a long name speaks of a rating, and the kind of its text."""
     words = _named([name.decode("latin-1").lower()])
     return "rating" in words, _kind(words)
+
+
+def is_read(name: bytes) -> bool:
+    """Whether what stands under this long name is among the facts."""
+    return _meant(name) != (False, None)
 
 
 def _listed(body: bytes, keys: list[tuple[bool, str | None]]) -> Iterator[Fact]:
