@@ -52,7 +52,7 @@ Fifth scan, a photo and the same picture in a file of an online album (qa/web/_s
   - The other file shows another amount (one digit): no hint, and nothing is offered.
 
 Sixth scan, a video and the same one with a rating in it (qa/web/_movie_twins.py):
-  - The rated file stays and the plain one is marked.
+  - The rated file stays and the plain one is marked. Without exiftool both stay.
   - One byte of the picture differs: they are no group, and nothing is marked.
 
 Desktop source: the s57_scan_auto_select_aggressive driver (removed with #646)
@@ -173,7 +173,10 @@ def _check_movie_twins(base_url: str, tmpdir: str, *, other_take: bool) -> None:
     if other_take:
         assert _scan(base_url, tmpdir, name, folder) == {}, "Two takes are no group."
         return
-    _check_pair(base_url, tmpdir, name, kept=rated, other=plain, expected="delete")
+    # Without exiftool (the CI job) nobody knows the date of a video, so both stay.
+    expected = "delete" if shutil.which("exiftool") else ""
+    state = _check_pair(base_url, tmpdir, name, kept=rated, other=plain, expected=expected)
+    assert "same sound and picture" in state[rated.name]["reason"] + state[plain.name]["reason"], state
 
 
 def _check_pair(base_url: str, tmpdir: str, name: str, *, kept: Path, other: Path, expected: str) -> dict[str, dict]:
