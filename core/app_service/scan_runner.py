@@ -618,7 +618,7 @@ def _run_pipeline(
     )
     from collections import OrderedDict
     from scanner.repeats import without_repeats
-    from scanner.walker import scan_sources
+    from scanner.walker import scan_sources, with_types
     from scanner.hasher import (
         HashFailure,
         init_hash_worker,
@@ -680,6 +680,9 @@ def _run_pipeline(
         # rglob hits on a fast SSD don't spam the event bus.
         _emit_stage(bus, walk_tracker, snapshot, 0)
 
+    # What the first bytes of a file say of its type is known of one that has not changed.
+    remembers = saver is not None and not config.read_every_file
+
     def _walk_one_source(label: str, root) -> tuple:
         mode = "flat" if config.recursive_map.get(label) is False else "recursive"
         bus.log(f"  Walking {label} ({mode}): {root} …")
@@ -693,6 +696,7 @@ def _run_pipeline(
             recursive_map={label: config.recursive_map.get(label, True)},
             progress_callback=_on_walk_file_seen,
             cancel_check=cancel_token,
+            types_later=remembers,
         )
         bus.log(f"  → {len(partial):,} files")
         return label, partial
@@ -735,12 +739,14 @@ def _run_pipeline(
 
     # --- 1.5: what an earlier scan read of the files that have not changed since ---
     found_records, known, unread = records, {}, []
-    if saver is not None and not config.read_every_file:
+    if remembers:
         bus.log("Looking which files have changed since they were last read…")
         recalled = recall(records, saver.memory, grey_store, thumb_store, cancel_token)
         known, unread = recalled.results, recalled.not_sure
         extracts.update(recalled.extracts)
-        records = [record for at, record in enumerate(found_records) if at not in known]
+        records = with_types(
+            [record for at, record in enumerate(found_records) if at not in known], cancel_token
+        )
         if known:
             bus.log(
                 f"{len(known):,} files have not changed since they were last read;"

@@ -21,6 +21,7 @@ from scanner.dedup import HashResult
 from scanner.file_stamp import FileStamp, stamp_of
 from scanner.grey_store import GreySigStore
 from scanner.hasher import is_no_raw, run_hash_for_record
+from scanner.media import type_by_name
 from scanner.media_extract import MediaExtract
 from scanner.read_recipe import CODEC
 from scanner.thumb_store import Thumb, ThumbStore
@@ -111,7 +112,7 @@ def recall(
         if cancelled():
             break
         for at in places[found.path]:
-            if records[at].file_type != found.file_type:
+            if records[at].is_type_sure and records[at].file_type != found.file_type:
                 continue
             try:
                 result, extract = _taken_over(found, records[at], stamps[at], greys, thumbs)
@@ -131,6 +132,11 @@ def _taken_over(
     extract = CODEC.real(json.loads(found.extract))
     if extract is not None:
         extract.path = record.path
+    if not record.is_type_sure:  # the bytes are the same, so what they told is as well
+        record = replace(
+            record, file_type=found.file_type, misnamed=found.file_type != type_by_name(record.path),
+            is_type_sure=True,
+        )
     result = HashResult(record=_stamped(record, stamp), rgb32=found.rgb32, **facts)
     if found.grey128 is not None:
         result.grey128 = greys.add(found.grey128)
@@ -197,7 +203,7 @@ class Saver:
 
 def _can_be_known_again(result: HashResult) -> bool:
     record = result.record
-    if record.stamp is None or not _can_be_text(record.path):
+    if record.stamp is None or not record.is_type_sure or not _can_be_text(record.path):
         return False
     if record.file_type in _WITHOUT_PICTURE:
         return True
