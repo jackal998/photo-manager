@@ -178,8 +178,8 @@ def with_types(
     """``records`` with the types that the files themselves tell.
 
     Most types but JPEG are opened for their first bytes. On a NAS that is some
-    milliseconds of waiting for each, and it answers several at once. A slow source does not
-    hold up the others: there are as many threads as if each source had its own.
+    milliseconds of waiting for each, and it answers several at once. Each source has its own
+    threads, so that a slow one does not hold up the others.
     """
 
     def look(record: FileRecord) -> FileRecord:
@@ -191,9 +191,19 @@ def with_types(
             return record  # the scan goes on with the ending, and the next one looks again
         return replace(record, file_type=file_type, misnamed=misnamed, is_type_sure=True)
 
-    sources = {record.source_label for record in records}
-    with ThreadPoolExecutor(_TYPE_LOOKERS * max(1, len(sources))) as pool:
-        return list(pool.map(look, records))
+    typed = list(records)
+    sources: dict[str, list[int]] = {}
+    for at, record in enumerate(records):
+        sources.setdefault(record.source_label, []).append(at)
+
+    def look_at_source(places: list[int]) -> None:
+        with ThreadPoolExecutor(_TYPE_LOOKERS) as pool:
+            for at, record in zip(places, pool.map(look, [records[at] for at in places]), strict=True):
+                typed[at] = record
+
+    with ThreadPoolExecutor(max(1, len(sources))) as pool:
+        list(pool.map(look_at_source, sources.values()))
+    return typed
 
 
 _TYPE_LOOKERS = 8
