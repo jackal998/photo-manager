@@ -15,6 +15,7 @@ from pathlib import Path
 import random
 import shutil
 import sqlite3
+import threading
 import time
 
 from PIL import Image
@@ -397,6 +398,32 @@ def test_each_part_of_the_stamp_counts(library, read, monkeypatch, what):
     read.clear()
     _scan(library)
     assert "one.jpg" in read
+
+
+def test_what_is_known_is_taken_over_while_a_slow_server_still_answers(library, read, monkeypatch):
+    """Real cost: with 27,000 files on a NAS, one after the other is about twice as long."""
+    _scan(library)
+    taken, all_seen = threading.Event(), []
+    real = known_files._taken_over
+
+    def noted(*args):
+        taken.set()
+        return real(*args)
+
+    def slow(path):
+        if path.name == "two.png":  # the last one
+            all_seen.append(taken.wait(20))
+        return stamp_of(path)
+
+    monkeypatch.setattr(known_files, "_AT_ONCE", 1)
+    monkeypatch.setattr(known_files, "_taken_over", noted)
+    monkeypatch.setattr(known_files, "stamp_of", slow)
+    read.clear()
+
+    _scan(library)
+
+    assert all_seen == [True]
+    assert "one.jpg" not in read
 
 
 def test_a_memory_that_is_in_use_for_a_moment_is_used_again(library, read, monkeypatch):
