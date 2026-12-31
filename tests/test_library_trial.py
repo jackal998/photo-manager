@@ -15,7 +15,7 @@ from PIL import Image
 import pytest
 
 from infrastructure.transcode_service import _resolve_media_tool
-from scripts.library_trial import build_meanings, letters, page, selftest, simulate, traces
+from scripts.library_trial import build_meanings, letters, page, selftest, simulate, traces, write
 from scripts.library_trial.meanings import Meaning, Meanings
 from scripts.library_trial.places import Places
 from scripts.library_trial.search import Answer, Clue, Library
@@ -314,6 +314,44 @@ def test_cards_are_written_picture_by_picture_and_a_short_memory_is_enough(tmp_p
         selftest.score(db, into, ["now"], lambda _: lambda clue: ask("/api/search", json=clue).json())
     said = capsys.readouterr().out
     assert "all words: 100%" in said and "and one more" not in said
+
+
+def test_a_model_writes_the_cards_goes_on_after_a_stop_and_no_clue_is_printed(tmp_path, photos, capsys):
+    _read(tmp_path, photos, ColourModel())
+    card = lambda n, **other: json.dumps({"first": "海邊", "scraps": [f"夕陽{n}", f"石頭{n}", f"一個人{n}"], "subject": "風景", "exact": "一個人坐在海邊"} | other, ensure_ascii=False)
+    asked = []
+
+    def look(picture, attempt):
+        asked.append((picture.name, attempt))
+        if len(asked) == 2:
+            raise KeyboardInterrupt
+        # The second picture is answered in Simplified Chinese at first, the third never in a way that can be used.
+        return {"01.jpg": card(1), "02.jpg": card(2, first="海边") if not attempt else f"好的：{card(2)}", "03.jpg": "我看不出來"}[picture.name]
+
+    with closing(traces.open_store(tmp_path, "colours")) as db:
+        db.execute("UPDATE photo SET taken = '2015-0' || id || '-01T10:00:00'")
+        into = selftest.draw(tmp_path, db, 3)
+        with pytest.raises(KeyboardInterrupt):
+            write.write(db, into, look)
+        assert selftest.clues(into) == []
+        write.write(db, into, look)
+        once = (into / "cards.json").read_bytes()
+        write.write(db, into, look)
+    assert [name for name, _ in asked] == ["01.jpg", "02.jpg", "02.jpg", "02.jpg", "03.jpg", "03.jpg"]
+    assert (into / "cards.json").read_bytes() == once  # the dice fall the same way for the same draw
+    first, second, third = json.loads(once)
+    assert (first["first"], second["subject"], third["first"]) == ("海邊", "風景", "")
+    assert all(2013 <= int(one["years"][:4]) <= 2017 and one["years"].endswith("年左右") for one in (first, second))
+    for one, own, other in ((first, "1", "2"), (second, "2", "1")):
+        assert [scrap[-1] for scrap in one["scraps"]] == [other if one["wrong"] == at else own for at in (1, 2, 3)]
+    said = capsys.readouterr().out
+    assert "cards written 2 of 3" in said and "海" not in said
+
+
+def test_only_the_tested_model_is_asked(tmp_path):
+    (tmp_path / write.MODEL[0]).write_bytes(b"another model")
+    with pytest.raises(write.NotThere):
+        write.writer(tmp_path)
 
 
 def test_the_page_can_look_before_and_after_a_date_and_only_at_written_words(tmp_path):

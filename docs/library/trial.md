@@ -285,6 +285,25 @@ python -m scripts.library_trial cards DRAW
 opens a page (port 8768) that shows one picture after the other with a box for the first word, three for what else comes to mind, and the year. It saves after each picture and can be closed and
 opened again. One thing that comes to mind is enough; `subject` and `exact` stay empty there and are left out of the score.
 
+```bash
+python -m scripts.library_trial write DRAW
+```
+
+lets a small model on this computer write the cards (the owner's choice, 2026-12-31): Qwen3-VL-2B-Instruct, 4 bit, 1.11 GB, and its half for pictures, 445 MB, Apache 2.0, run by llama.cpp without a
+graphics card. The files and the unpacked llama.cpp stand in `library-trial/writer`; a model file with another SHA-256 is refused. It is given the small pictures only and no address, runs at low priority,
+goes on after a stop, and prints numbers only. One wrong thing in a third of the cards and the year that is a little off are put in by dice.
+
+**When the model may write the cards.** Set before its first answer was seen, and not lowered afterwards. What the model is asked may be changed on one draw of 50 free pictures. Then it is asked once
+about another draw of 100, photos and made-up documents, and that decides:
+
+1. at least 95 of 100 cards can be used: four different short things in Traditional Chinese, a subject and a sentence;
+2. at least 90 of 100 name no main thing that is not in the picture, judged by somebody who sees picture and card;
+3. they are as vague as cards made from what people wrote about the same photos: for the first word, three words and all words the share in the first 24 differs by 15 points at most, on the
+   version `0c67cdd`. Easier cards make the test worthless, harder ones say nothing;
+4. they put two versions in the same order as the cards from people: `0c67cdd` before `7aa91a8`, better for more photos than worse, beyond chance (sign test, 5%).
+
+What people wrote are descriptions made in front of the photo, not memories, so 3 compares with the nearest thing there is. For the made-up documents nobody wrote any: there only 1 and 2 count.
+
 A photo does not leave the computer for this. Who may see the pictures is the owner's to say: a cloud AI may not, by the owner's decision in `CLAUDE.md`.
 
 ```bash

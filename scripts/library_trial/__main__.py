@@ -10,6 +10,7 @@
     python -m scripts.library_trial places [LIST]     read where photos were taken, from the heads of the files
     python -m scripts.library_trial draw              random photos for a self-test, with empty cards
     python -m scripts.library_trial cards DRAW        a page to write the cards: picture by picture
+    python -m scripts.library_trial write DRAW        a small model on this computer writes the cards, can be stopped and goes on
     python -m scripts.library_trial test DRAW         the page with the cards of a draw and notes of its own
     python -m scripts.library_trial score DRAW PAGE.. how far in front the photos come on each running page
     python -m scripts.library_trial sheets DRAW PAGE..  the first photos for each subject, page by page, unnamed
@@ -26,14 +27,14 @@ import webbrowser
 
 from infrastructure.app_data import app_data_root
 from scripts.library_trial import model as models
-from scripts.library_trial import letters, page, selftest, traces
+from scripts.library_trial import letters, page, selftest, traces, write
 
 _PORT = 8766
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("what", choices=("model", "read", "parts", "page", "judge", "count", "places", "letters", "draw", "cards", "test", "score", "sheets"))
+    parser.add_argument("what", choices=("model", "read", "parts", "page", "judge", "count", "places", "letters", "draw", "cards", "write", "test", "score", "sheets"))
     parser.add_argument("source", nargs="?", type=Path)
     parser.add_argument("pages", nargs="*", help="with score and sheets: such as http://127.0.0.1:8766, the version before first")
     parser.add_argument("--count", type=int, default=selftest.COUNT, help="with draw: how many photos")
@@ -42,8 +43,9 @@ def main() -> int:
     parser.add_argument("--folder", type=Path, default=app_data_root() / "library-trial")
     parser.add_argument("--full", action="store_true", help="with model: also the large text half, 1.1 GB")
     parser.add_argument("--originals", action="store_true", help="with letters: also in the originals")
+    parser.add_argument("--writer", type=Path, help="with write: the folder with the model and the unpacked llama.cpp")
     asked = parser.parse_args()
-    if asked.what in ("read", "parts", "letters", "places"):
+    if asked.what in ("read", "parts", "letters", "places", "write"):
         _give_way()
     folder = asked.folder.resolve()
     model = models.Model(folder / "model")
@@ -79,7 +81,7 @@ def main() -> int:
         if asked.what == "draw":
             print(selftest.draw(folder, db, asked.count, asked.seed))
             return 0
-        if asked.what in ("cards", "test", "score", "sheets") and not (asked.source and (asked.source / "cards.json").is_file()):
+        if asked.what in ("cards", "write", "test", "score", "sheets") and not (asked.source and (asked.source / "cards.json").is_file()):
             print("There is no such draw.")
             return 1
         if asked.what in ("score", "sheets"):
@@ -90,6 +92,8 @@ def main() -> int:
         if asked.what == "cards":
             _serve(selftest.form(asked.source), asked.port or _PORT + 2, True)
             return 0
+        if asked.what == "write":
+            return _write(db, asked.source, asked.writer or folder / "writer")
         library = page.load(folder, models.WIDTH)
         print(f"{len(library.ids):,} photos and videos, {library.traces:,} traces")
         if asked.what == "judge":
@@ -121,6 +125,17 @@ def _give_way() -> None:
         kernel.SetPriorityClass(ctypes.c_void_p(kernel.GetCurrentProcess()), 0x4000)  # below normal
     else:
         os.nice(10)
+
+
+def _write(db, into: Path, folder: Path) -> int:
+    try:
+        write.write(db, into, write.writer(folder))
+    except write.NotThere as missing:
+        print(f"{missing} is not there, or is not the file that was tested.")
+        return 1
+    except KeyboardInterrupt:
+        print("Stopped. The same command goes on from here.")
+    return 0
 
 
 def _letters(db, folder: Path, originals: bool) -> int:
