@@ -58,6 +58,7 @@
   #topics b { padding-top:6px } figcaption small { flex:1 0 100%; color:var(--muted); font-size:13px }
   h2 { font-size:15px; font-weight:600; margin:0 0 8px }
   .kind { position:absolute; right:6px; bottom:6px; padding:1px 7px; border-radius:6px; background:#1d1b19cc; color:#fff; font-size:12px }
+  #test { font-size:16px; padding:4px 0 10px; color:var(--ink) } #test[hidden] { display:none } #test b { padding:3px 10px; border-radius:8px; background:#f6d66f }
   #hint { font-size:16px; padding:7px 12px }
   .chip { border-radius:99px; background:var(--ink); color:var(--panel); display:inline-flex; gap:6px; align-items:center; padding:4px 12px }
   .chip img { width:26px; height:26px; object-fit:cover; border-radius:50% }
@@ -67,6 +68,7 @@
   #note { padding:30px 20px 0; color:var(--muted) } #note:empty { display:none }
 </style>
 <header>
+  <div class="row" id="test" hidden></div>
   <form id="ask"><input id="text" autocomplete="off" autofocus><button id="go"></button><button type="button" id="swap" hidden></button><button type="button" id="clear"></button></form>
   <div class="row" id="clues"><span id="cluesLabel"></span><span id="chips" style="display:contents"></span>
     <form id="add"><input id="hint" autocomplete="off" size="26"><button id="addGo"></button></form><button type="button" id="back"></button></div>
@@ -94,6 +96,7 @@ const WORDS = {
         chosen:(n,m)=>[n ? `要找這種：${n} 張` : "", m ? `不要這種：${m} 張` : ""].filter(Boolean).join("，"), again:(n,more)=>n ? `${more ? "加上" : "照"}這 ${n} 張再找` : "再找一次", none:"取消這次選的",
         changed:(n,of)=>n ? `前 ${of} 張裡，除了補上你選走的，另外換了 ${n} 張` : `前 ${of} 張沒有變，這一步沒有幫上忙`, told:(p,all,last)=>`${all ? "共" : "剩"} ${p} 張，${last ? "符合的裡面最近的在前面" : "最像的在前面"}`, about:p=>`共 ${p} 張照片和影片`, close:"關閉", other:"English",
         somewhere:"地點不明", lettered:"圖中有這些字", there:(name,n)=>`只看在${name}拍的（${n} 張）`, thereNow:(name,n)=>`只看在${name}拍的，共 ${n} 張，別處拍的已排除`,
+        onlyWritten:n=>`圖片裡寫著這個詞的：${n} 張，只看這些`, notOnlyWritten:"不限寫著這個詞的", loosen:"年份或日期記不準？前後也一起找", exact:"只要剛好那段時間的", test:(n,all)=>`測試 ${n}／${all}，你記得的是：`, recall:"又想到一點", tested:"測試做完了，謝謝。",
         named:n=>`資料夾或檔名有這個詞：${n} 張`, undated:(n,last)=>`${last ? "" : "另有 "}${n} 張沒有日期，${last ? "排在最後" : "沒有列入"}`, found:"找到了，換下一題", lost:"找不到，換下一題", noted:"記下了，換下一個主題吧。",
         day:"加上條件：同一天", month:"加上條件：同一個月", year:"加上條件：同一年",
         means:"可能的意思，點了就多找這種，可以點好幾個：", moreMeanings:n=>`還有 ${n} 個`, where:{ tw:"台灣說法", hk:"香港說法", cn:"中國說法" },
@@ -112,6 +115,7 @@ const WORDS = {
         chosen:(n,m)=>[n ? `this kind: ${n}` : "", m ? `not this kind: ${m}` : ""].filter(Boolean).join(", "), again:(n,more)=>n ? `${more ? "Add these" : "Find more like these"} ${n}` : "Find again", none:"Clear these",
         changed:(n,of)=>n ? `${n} of the first ${of} are new, beside those that fill the gaps` : `the first ${of} are the same, this did not help`, told:(p,all,last)=>`${p} photos and videos${all ? "" : " left"}, ${last ? "the latest that fit" : "the closest"} first`, about:p=>`${p} photos and videos`, close:"Close", other:"中文",
         somewhere:"place unknown", lettered:"written in it", there:(name,n)=>`Only taken in ${name} (${n})`, thereNow:(name,n)=>`Only taken in ${name}: ${n}, others are left out`,
+        onlyWritten:n=>`These words are written in ${n} pictures: show only those`, notOnlyWritten:"Not only where the words are written", loosen:"Not sure of the date? Look before and after it too", exact:"Only exactly that time", test:(n,all)=>`Test ${n} of ${all}. You remember:`, recall:"Something else comes to mind", tested:"The test is done. Thank you.",
         named:n=>`in the name of a folder or file: ${n}`, undated:(n,last)=>`${n} without a date ${last ? "come last" : "are left out"}`, found:"Found it, next topic", lost:"Not found, next topic", noted:"Noted. On to the next topic.",
         day:"Add: same day", month:"Add: same month", year:"Add: same year",
         means:"Possible meanings. Click one or more to look for those too:", moreMeanings:n=>`${n} more`, where:{ tw:"in Taiwan", hk:"in Hong Kong", cn:"in China" },
@@ -124,7 +128,9 @@ const WORDS = {
         colours:["red","orange","yellow","green","teal","blue","purple","pink","brown","black","grey","white"] } };
 const NAMES = WORDS.en.colours, PAINT = ["#d33a2c","#ee8a26","#f2cf3b","#4c9a49","#2fa7a0","#3470c4","#8353b5","#f09dbb","#8a5a35","#1d1b19","#949494","#ffffff"];
 const NOTHING = { groups:[], kinds:{}, lost:[], lettered:[], next:0, newest:false, named:[], places:[], meanings:{}, around:[], minutes:{}, undated:0, ms:null, left:0, taken:{}, days:[], on_days:0 }, $ = id => document.getElementById(id);
-const fresh = (text = "") => ({ text, hints:[], answers:[], places:{}, colour:"", days:[], meanings:{}, out:[], without:false });
+// The cards of a self-test: which one it is, and how many of its clues are shown. An ordinary page has none.
+let cardsOf = [], cardAt = 0, cluesShown = 1;
+const fresh = (text = "") => ({ loose:false, written:false, card:cardsOf[cardAt]?.card || 0, text, hints:[], answers:[], places:{}, colour:"", days:[], meanings:{}, out:[], without:false });
 const LOOKED = 24, MEANINGS = 4;
 let words = WORDS[navigator.language.startsWith("zh") ? "zh" : "en"], photos = 0, turn = 0, seen = NOTHING, clue = fresh(), message = "";
 // Picked on this page, and changed among those picked before; neither is used yet. The photos in front before the last step; the steps to go back to.
@@ -239,6 +245,9 @@ function draw() {
   document.documentElement.lang = words === WORDS.zh ? "zh-Hant" : "en"; document.title = words.title;
   for (const [id, text] of [["clear", words.clear], ["addGo", words.add], ["colourLabel", words.colour], ["cluesLabel", words.clues], ["back", words.back], ["close", words.close], ["language", words.other], ["found1", words.found], ["lost", words.lost]]) $(id).textContent = text;
   for (const [id, text] of [["text", words.hint], ["hint", words.more]]) { $(id).placeholder = text; $(id).ariaLabel = text; }
+  const card1 = cardsOf[cardAt]; $("test").hidden = !cardsOf.length;
+  $("test").replaceChildren(make("span", { textContent:card1 ? words.test(cardAt + 1, cardsOf.length) : words.tested }), ...(card1 ? [...card1.said.slice(0, cluesShown).map(text => make("b", { textContent:text })),
+    ...(cluesShown < card1.said.length ? [make("button", { type:"button", textContent:words.recall, onclick:() => { cluesShown++; draw(); } })] : [])] : []));
   $("clues").style.display = asked() || past.length ? "" : "none"; $("back").hidden = !past.length; $("found1").hidden = $("lost").hidden = !clue.text;
   $("colours").replaceChildren(...NAMES.map((name, i) => { const b = make("button", { type:"button", className:"dot", title:words.colours[i], ariaLabel:words.colours[i],
     ariaPressed:String(clue.colour === name), onclick:() => step(() => { clue.colour = clue.colour === name ? "" : name; }) }); b.style.background = PAINT[i]; return b; }));
@@ -248,6 +257,8 @@ function draw() {
     ...(clue.text && (others || clue.without) ? [make("button", { type:"button", textContent:clue.without ? words.backWord : words.dropWord, onclick:() => step(() => { clue.without = !clue.without; }) })] : []), ...clue.hints.map((text, i) => chip(() => step(() => { clue.hints = without(clue.hints, i); }), text)));
   $("chips").append(...seen.places.map(({ name, strict, inside }) => make("button", { type:"button", className:strict ? "chip" : "",
     ariaPressed:String(strict), onclick:() => step(() => { clue.places = { ...clue.places, [name]:!strict }; }) }, `📍 ${(strict ? words.thereNow : words.there)(name, inside.toLocaleString())}`)));
+  if (seen.written || clue.written) $("chips").append(make("button", { type:"button", textContent:clue.written ? words.notOnlyWritten : words.onlyWritten(seen.written.toLocaleString()), onclick:() => step(() => { clue.written = !clue.written; }) }));
+  if (seen.timed) $("chips").append(make("button", { type:"button", textContent:clue.loose ? words.exact : words.loosen, onclick:() => step(() => { clue.loose = !clue.loose; }) }));
   const known = Object.entries(seen.meanings);
   $("meanings").replaceChildren(...(known.length ? [make("span", { textContent:words.means }), ...known.map(([word, all]) => meaning(word, all))] : []));
   if (clue.days.length) $("chips").append(chip(() => step(() => { clue.days = []; }), `📅 ${words.daysNow(clue.days.length)}`));
@@ -331,7 +342,8 @@ async function topics() {
 async function end(found) {
   // Photos ticked last belong to what was found, although nothing is looked for with them any more.
   if (picks.size || edits.size) { settle(); await post("/api/search", clue).catch(() => {}); }
-  try { if (!(await post("/api/verdict", { text:clue.text, found, steps:steps() })).ok) throw 0; } catch { $("told").textContent = words.failed; return; }
+  try { if (!(await post("/api/verdict", { text:clue.text, found, steps:steps(), card:clue.card })).ok) throw 0; } catch { $("told").textContent = words.failed; return; }
+  if (cardsOf.length) { cardAt++; cluesShown = 1; }
   turn++; clue = fresh(); seen = NOTHING; past = []; picks = new Map(); edits = new Map(); before = null; message = words.noted; $("text").value = $("hint").value = ""; draw(); $("text").focus();
 }
 // Another topic is another search: what narrowed the last one would only disturb it.
@@ -349,7 +361,7 @@ $("open").onclick = () => { $("mine").classList.toggle("open"); mine(); };
 $("days").onclick = () => step(() => { clue.days = seen.days; });
 $("close").onclick = () => $("big").close();
 $("big").onclick = e => { if (e.target === $("big")) $("big").close(); };
-fetch("/api/about").then(r => r.json()).then(a => { photos = a.photos; draw(); });
+fetch("/api/about").then(r => r.json()).then(a => { photos = a.photos; cardsOf = a.cards; clue.card = cardsOf[0]?.card || 0; draw(); });
 draw();
 </script>
 </html>

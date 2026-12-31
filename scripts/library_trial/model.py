@@ -5,6 +5,7 @@ revision and checked against the hashes below. Nothing is sent anywhere but the 
 """
 from __future__ import annotations
 
+from functools import lru_cache
 import hashlib
 from pathlib import Path
 import urllib.request
@@ -25,6 +26,9 @@ _FILES = {
 _FULL_TEXT = {"onnx/text_model.onnx": "baf12d941beabafafb14f7b4adb38dc15be18681b964a84410ec53d9d65e6293"}
 # Names the traces. Both sizes of the text half fit to the same traces, so it does not change with them.
 NAME = f"siglip2-base-patch16-224 q4/q8 {_REVISION[:12]}"
+# What the vectors of all words have in common: a row for clues in English, one for all others. A screenshot fits any word a
+# little better than a photo does, so without taking this off screenshots crowd out the photos. See build_any_word.py.
+ANY_WORD = Path(__file__).with_name("any_word.npy")
 SIDE = 224
 WIDTH = 768
 _WORDS = 64
@@ -66,6 +70,9 @@ class Model:
         self._folder = folder
         self._text = self._vision = self._words = self._table = None
         self._rows = ""
+        # The next photos and the next round ask for the same sentences again.
+        self.sentence = lru_cache(maxsize=2000)(self.sentence)
+        self._any_word = np.load(ANY_WORD) if ANY_WORD.is_file() else np.zeros((2, WIDTH), np.float32)
 
     @staticmethod
     def _session(model: str | bytes, small: bool = False):
@@ -88,6 +95,10 @@ class Model:
         return _unit(self._vision.run(["pooler_output"], {"pixel_values": pixels})[0])
 
     def sentence(self, text: str) -> np.ndarray:
+        """What the text says beyond what any text says. Its product with a picture is no number between -1 and 1."""
+        return self.plain(text) - self._any_word[0 if text.isascii() else 1]
+
+    def plain(self, text: str) -> np.ndarray:
         if self._text is None:
             from tokenizers import Tokenizer  # pylint: disable=import-outside-toplevel
 

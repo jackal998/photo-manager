@@ -26,7 +26,7 @@ import numpy as np
 
 from scripts.library_trial import model as models
 from scripts.library_trial import page
-from scripts.library_trial.search import Answer, Clue, Library
+from scripts.library_trial.search import Answer, Clue, Library, one_sentence
 
 ROUNDS, SHOWN, LOOKED_AT = 4, 20, 24
 _COLUMNS = 1 << 14
@@ -153,16 +153,18 @@ def play(library: Library, world: World, wanted: Wanted, vector, picks: float, s
 
     ``picks`` is how many of the right photos in sight the user picks. A hint comes after two rounds.
     """
-    dice, sentences, answers, done, shares = np.random.default_rng(seed), [vector(wanted.topic)], [], set(), []
+    dice, words, answers, done, shares = np.random.default_rng(seed), [wanted.topic], [], set(), []
     hidden = dice.random(world.size) < 0.5
     rows = wanted.photos
     row_of = {photo: row for row, photo in enumerate(library.ids.tolist())}
     for step in range(ROUNDS + 1):
         if step == 2 and wanted.hint:
             rows = wanted.both
-            sentences += [vector(wanted.hint), vector(f"{wanted.topic} {wanted.hint}")]
+            words.append(wanted.hint)
         right = np.isin(np.arange(world.size), rows)
-        order = np.array([row_of[photo] for photo in library.rank(Clue(sentences, answers=answers))])
+        sentences, weights = one_sentence(words)
+        clue = Clue([vector(sentence) for sentence in sentences], answers=answers, weights=weights)
+        order = np.array([row_of[photo] for photo in library.rank(clue)])
         order = order[~np.isin(order, wanted.unsure)]
         shares.append(right[order[hidden[order]][:SHOWN]].sum() / min(SHOWN, max(1, (right & hidden).sum())))
         close = world.meaning @ world.meaning[rows].mean(axis=0)

@@ -58,6 +58,11 @@ class Meanings:
             end -= 1
         return dict(reversed(found.items()))
 
+    def words(self) -> list[str]:
+        """The words that have meanings of their own, not those that are another way of writing one."""
+        return [word.decode() for word, _, rest in (line.partition(b"\t") for line in self._lines.split(b"\n"))
+                if rest and not rest.startswith(b"=")]
+
     def _line(self, word: str) -> str:
         key = word.encode()
         low, high = 0, len(self)

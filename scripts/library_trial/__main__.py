@@ -8,6 +8,10 @@
     python -m scripts.library_trial page              open the page on this computer
     python -m scripts.library_trial judge             print how well it did, numbers only
     python -m scripts.library_trial places [LIST]     read where photos were taken, from the heads of the files
+    python -m scripts.library_trial draw              random photos for a self-test, with empty cards
+    python -m scripts.library_trial test DRAW         the page with the cards of a draw and notes of its own
+    python -m scripts.library_trial score DRAW PAGE.. how far in front the photos come on each running page
+    python -m scripts.library_trial sheets DRAW PAGE..  the first photos for each subject, page by page, unnamed
     python -m scripts.library_trial count [LIST]      print what was read, by kind of file
 """
 from __future__ import annotations
@@ -21,15 +25,19 @@ import webbrowser
 
 from infrastructure.app_data import app_data_root
 from scripts.library_trial import model as models
-from scripts.library_trial import letters, page, traces
+from scripts.library_trial import letters, page, selftest, traces
 
 _PORT = 8766
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("what", choices=("model", "read", "parts", "page", "judge", "count", "places", "letters"))
+    parser.add_argument("what", choices=("model", "read", "parts", "page", "judge", "count", "places", "letters", "draw", "test", "score", "sheets"))
     parser.add_argument("source", nargs="?", type=Path)
+    parser.add_argument("pages", nargs="*", help="with score and sheets: such as http://127.0.0.1:8766, the version before first")
+    parser.add_argument("--count", type=int, default=selftest.COUNT, help="with draw: how many photos")
+    parser.add_argument("--seed", type=int, help="with draw: the same number draws the same photos")
+    parser.add_argument("--port", type=int, help=f"of the page, {_PORT} or {_PORT + 1} for a test")
     parser.add_argument("--folder", type=Path, default=app_data_root() / "library-trial")
     parser.add_argument("--full", action="store_true", help="with model: also the large text half, 1.1 GB")
     parser.add_argument("--originals", action="store_true", help="with letters: also in the originals")
@@ -67,6 +75,17 @@ def main() -> int:
             for kind, (count, twins) in page.load(folder, models.WIDTH).folded().items():
                 print(f"{kind}: on the page {count:,}, looks the same as a file of another kind {twins:,}")
             return 0
+        if asked.what == "draw":
+            print(selftest.draw(folder, db, asked.count, asked.seed))
+            return 0
+        if asked.what in ("test", "score", "sheets") and not (asked.source and (asked.source / "cards.json").is_file()):
+            print("There is no such draw.")
+            return 1
+        if asked.what in ("score", "sheets"):
+            if not asked.pages:
+                parser.error("say which pages to ask")
+            getattr(selftest, asked.what)(db, asked.source, asked.pages)
+            return 0
         library = page.load(folder, models.WIDTH)
         print(f"{len(library.ids):,} photos and videos, {library.traces:,} traces")
         if asked.what == "judge":
@@ -75,9 +94,13 @@ def main() -> int:
         import uvicorn  # pylint: disable=import-outside-toplevel
 
         model.sentence("a photo")  # the first sentence loads the model
-        webbrowser.open(f"http://127.0.0.1:{_PORT}/")
-        print(f"http://127.0.0.1:{_PORT}/  Stop with Ctrl+C.")
-        uvicorn.run(page.build(folder, db, library, model), host="127.0.0.1", port=_PORT, log_level="warning")
+        test = asked.what == "test"
+        port = asked.port or (_PORT + 1 if test else _PORT)
+        if not test:
+            webbrowser.open(f"http://127.0.0.1:{port}/")
+        print(f"http://127.0.0.1:{port}/  Stop with Ctrl+C.")
+        site = page.build(asked.source, db, library, model, selftest.clues(asked.source)) if test else page.build(folder, db, library, model)
+        uvicorn.run(site, host="127.0.0.1", port=port, log_level="warning")
     return 0
 
 

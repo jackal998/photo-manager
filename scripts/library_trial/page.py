@@ -1,6 +1,7 @@
 """The trial page: type a clue, look, pick the photos of the right kind. Only on this computer."""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from contextlib import closing
 import io
 import json
@@ -22,7 +23,7 @@ from app.web.security import OriginHostGuard
 from scanner.media import is_video
 from scripts.library_trial.meanings import Meanings
 from scripts.library_trial.places import Places
-from scripts.library_trial.search import Answer, Clue, Library
+from scripts.library_trial.search import Answer, Clue, Library, one_sentence
 from scripts.library_trial.traces import original_at
 from scripts.library_trial.when import split_time
 
@@ -30,8 +31,6 @@ from scripts.library_trial.when import split_time
 _SHOWN = 120
 # How many of the first ones a user looks at before picking. For the notes, to see whether the next ones get better.
 _LOOKED_AT = 24
-# What the typed word itself still counts once the user said what it means. See docs/library/trial.md.
-_WORD_WITH_MEANING = 0.5
 # How many photos from around the time of the picked ones stand in a row of their own.
 _AROUND = 12
 # The longest side of an original on the page.
@@ -61,15 +60,23 @@ class Asked(BaseModel):
     out: list[int] = Field([], max_length=1000)
     # The first words do not count any more. They still say which topic this is.
     without: bool = False
+    # The user is not sure of the time: photos from shortly before and after it are wanted too.
+    loose: bool = False
+    # Only pictures in which the words are written.
+    written: bool = False
+    # Which card of a self-test this is. See selftest.py.
+    card: int = 0
 
 
 class Verdict(BaseModel):
     text: str = Field(max_length=300)
     found: bool
     steps: int
+    card: int = 0
 
 
-def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> FastAPI:
+def build(folder: Path, db: sqlite3.Connection, library: Library, model, cards: Sequence[dict] = ()) -> FastAPI:
+    """``folder`` takes the notes. ``cards`` are the clues of a self-test, which the page then shows one after the other."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(OriginHostGuard)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
@@ -82,15 +89,17 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
 
     @app.get("/api/about")
     def about() -> dict:
-        return {"photos": len(library.ids), "traces": library.traces}
+        return {"photos": len(library.ids), "traces": library.traces, "cards": list(cards)}
 
     @app.post("/api/search")
     def search(asked: Asked) -> dict:
-        start = time.perf_counter()
-        times, names, newest, places = [], [], False, []
+        start, timed = time.perf_counter(), False
+        times, about, names, newest, places = [], [], [], False, []
         for text in (*(() if asked.without else (asked.text,)), *asked.hints):
             words, when = split_time(text)
-            times += when.times
+            timed |= bool(when.times)
+            (about if asked.loose else times).extend(when.times)
+            about += when.about
             newest |= when.newest
             if library.places is not None:
                 words, here = library.places.named(words, lambda place: library.taken_in(place)[0].any(), asked.places)
@@ -102,14 +111,17 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
         if asked.days:
             times.append([(day, day) for day in asked.days])
         with one_at_a_time:
-            # What was typed, piece by piece, and as one sentence. Nothing is added to it.
-            sentences = names if len(names) < 2 else [*names, " ".join(names)]
+            # All that was typed, as one sentence. Nothing is added to it.
+            sentences, weights = one_sentence(names, bool(meant))
             clue = Clue([model.sentence(sentence) for sentence in sentences], names, times, newest,
                         [Answer(said.photo, said.kind) for said in asked.answers], asked.colour,
                         [(place, model.sentence(place.name)) for place in places],
-                        weights=[_WORD_WITH_MEANING if name in meant else 1.0 for name in names],
+                        weights=weights, about=about,
                         meant=[[(meaning, model.sentence(meaning.english)) for meaning in chosen] for chosen in meant.values()])
             ranked = library.rank(clue)
+            written = set().union(*map(library.showing, names))
+            if asked.written:
+                ranked = [photo for photo in ranked if photo in written]
             done = {photo for said in asked.answers for photo in (said.photo, *said.alike)}
             unwanted = [said.photo for said in asked.answers if said.kind == "not"]
             wanted = [photo for said in asked.answers if said.kind == "right" for photo in (said.photo, *said.alike)]
@@ -120,7 +132,7 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
             groups, then = library.moments(ranked, _SHOWN, done, unwanted, asked.start, set(asked.out))
             kinds = {photo: library.kind(photo) for group in (*around, *groups) for photo in group}
             named = [int(library.named(name).sum()) for name in names]
-            lettered = sorted(set().union(*map(library.showing, names)).intersection(kinds))
+            lettered = sorted(written.intersection(kinds))
             days = sorted({library.day(said.photo) for said in asked.answers if said.kind == "right"} - {0})
             bound = [place for place in places if place.strict]
             lost = sorted(library.unknown_place(bound).intersection(kinds)) if bound else []
@@ -131,8 +143,8 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
                 _note(folder / "answers.jsonl", asked.model_dump() | {
                     "looked_at": [group[0] for group in groups[:_LOOKED_AT]], "around": [group[0] for group in around]})
         return {"days": days, "on_days": library.taken_on(days), "taken": {photo: library.day(photo) for photo in kinds},
-                "groups": groups, "around": around, "minutes": {group[0]: minutes[group[0]] for group in around}, "lost": lost, "lettered": lettered, "kinds": kinds, "next": then, "places": told, "meanings": offered,
-                "newest": newest, "ms": round(took), "left": len(ranked),
+                "groups": groups, "around": around, "minutes": {group[0]: minutes[group[0]] for group in around}, "lost": lost, "lettered": lettered, "written": len(written), "kinds": kinds, "next": then, "places": told, "meanings": offered,
+                "newest": newest, "timed": timed, "ms": round(took), "left": len(ranked),
                 "named": [[name, count] for name, count in zip(names, named) if count],
                 "undated": library.undated() if times or newest else 0}
 
@@ -149,7 +161,7 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
             # The same words typed afresh do not wipe out what was picked for them before.
             if wanted or (answers or text in ended) and not any(said["kind"] == "right" for said in last.get(text, {}).get("answers", ())):
                 last.pop(text, None)
-                last[text] = {key: one[key] for key in ("text", "hints", "places", "colour", "days", "meanings", "out", "without") if key in one} | {
+                last[text] = {key: one[key] for key in ("text", "hints", "places", "colour", "days", "meanings", "out", "without", "loose", "written") if key in one} | {
                     "answers": answers, "found": ended.get(text)}
         return list(last.values())[::-1]
 

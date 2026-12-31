@@ -257,6 +257,66 @@ typed afresh do not wipe out what was picked for them before.
 **The motorcycle by its full name (Suzuki GSX-R150): not found.** Most of the first 40 are motorcycles, so the model knows the kind, but none could be seen to be of that make. Whether
 the library has such a photo is not known yet, so this does not tell whether the model can recognise a make.
 
+### The self-test: a gate before the owner tries a version (2026-12-31)
+
+Nearly every time the owner tried a few topics, something large had to be changed. So random photos are looked for now, from what somebody half remembers of them,
+and **no version goes to the owner before it beats the version before on photos drawn anew**.
+
+```bash
+python -m scripts.library_trial draw --count 48
+```
+
+makes a folder in `library-trial/selftest`: small pictures `01.jpg` ... and `cards.json`. The draw is random, one photo of a day at most, none of an earlier draw. Somebody who
+sees a picture fills in its card, as one who saw the photo years ago and not today:
+
+| Field | |
+|---|---|
+| `first` | the lazy first word or two |
+| `scraps` | three more things, in the order in which they come to mind. In a third of the cards one of them is wrong; `wrong` says which (1 to 3, else 0) |
+| `years` | such as `2015年左右`, up to two years off; empty when nobody would know |
+| `subject` | a broad subject for which somebody would collect such photos |
+| `exact` | a full description, to compare with |
+| `nobody` | `true` for a photo nobody would look for |
+
+A photo does not leave the computer for this. Who may see the pictures is the owner's to say: a cloud AI may not, by the owner's decision in `CLAUDE.md`.
+
+```bash
+python -m scripts.library_trial test DRAW
+```
+
+opens a page of its own (port 8767), which shows one card after the other, a clue at a time, and keeps its notes in the folder of the draw. For people or programs that never saw the photos.
+
+```bash
+python -m scripts.library_trial score DRAW http://127.0.0.1:8766 http://127.0.0.1:8767
+```
+
+asks two running pages for the same cards, the version before first, and prints numbers only. It also plays the rounds with marks from `test` again on both. It can ask any version, also
+an old one from another folder of the project, and leaves no notes there. Look at the odd cards; of the even ones only sums are printed. Do not change anything to suit them. `sheets DRAW
+PAGE PAGE` makes unnamed sheets of the first photos for each subject; whoever counts the fitting ones writes `fine.json`, and `score` then prints the shares.
+
+### Vague clues: three causes (2026-12-31)
+
+A first self-test on the owner's library found them. Each was tried again on free pictures: the 3,554 photos, and among them 900 made-up screenshots and documents of 15 kinds (20%). 1,000 vague clues were
+made from what people wrote: four short pieces, one of them wrong in a third. Half A was looked at, half B kept back. Shares are of clues whose photo is in the first 24.
+
+| Cause | Before | Now |
+|---|---|---|
+| Words were added up one by one, and each counted as much as the sentence of all | four words 48% (A), 53% (B) | only the sentence: 71%, 74% |
+| A screenshot fits any word a little better than a photo does | words for things to be seen: 44% screenshots and 39% right (A), 42% and 40% (B) | what all words have in common is taken off the clue: 17% and 53%, 13% and 57% |
+| A word somewhere in a long text counted like a name on a sign | ordinary words with letters: 52% screenshots | it counts by its part of the text: 26% |
+| A year that is remembered wrongly hid the photo | first word and year: 32%, and 54% of all photos gone (A) | "around 2015" takes one point a year off, four at most: 47%, none gone |
+
+- With all of it four words bring 74% (A) and 77% (B). With one wrong word 38% became 64% (B). Chinese gains most: 41% to 73%, English 81% to 87%.
+- Searches for documents and screenshots stay: the right kind makes up 70% to 72% of the first 24 in Chinese, 74% to 76% in English. Names on signs stay (73% to 74%), and so do places and "recent".
+- What words have in common is one vector for English clues and one for all others (`any_word.npy`, 6 KB). 64 random words give the same as 1,600. Taking Chinese
+  by itself would remove still more screenshots, but costs documents (69% to 59%), so it is not done.
+- Several words weigh three times one word, against picks and names. 2 and 3 differ by a few points in the simulation, 1 is clearly worse.
+- A date typed without "around" stays exact. Beside it stands "not sure of the date?", which makes it loose. The words are 大概, 大約, 可能, 好像, 左右, 前後, around, about and the like.
+- A word remembered out of a long text comes less far in front now (in the first 24: 93% to 69%, 96% to 79%). For that a button shows only the pictures in which the words are written; in 9 of 10 cases these are 24 or fewer.
+- How often people miss the year is made up here (half of them, by one or two), and the screenshots are drawn, so the levels say nothing about a real library.
+
+The whole program, old page against new, on two draws from these pictures (145 cards, dates made up): all words 45% to 59% before and 68% to 79% now; with the years 17% to 29% before and 75% to 83% now.
+
 ## What decides
 
 | Number | Good enough | If not |
@@ -312,7 +372,7 @@ What was wrong, and what is done now:
 | Fault | Now |
 |---|---|
 | Two photos were compared mostly by what all photos share, so a pick said little | What many photos share counts little, what is rare counts much |
-| Every pick added more weight, so a later word drowned: it changed 8% of the page | All picks together weigh less than two sentences, however many they are. A word is compared alone and as one sentence with the topic |
+| Every pick added more weight, so a later word drowned: it changed 8% of the page | All picks together weigh less than two sentences, however many they are. A word that is added makes one sentence with the topic |
 | "Right" also meant "more than the others on the page", which pushed away right photos not pressed yet | A photo that is not picked means nothing |
 | One press at a time, and the page moved after each | Many are picked, then one button |
 | Photos nearly the same as a right one vanished, so the page always showed what was left over | Only the picked ones move to the row at the top |

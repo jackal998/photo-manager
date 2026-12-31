@@ -15,7 +15,7 @@ from PIL import Image
 import pytest
 
 from infrastructure.transcode_service import _resolve_media_tool
-from scripts.library_trial import build_meanings, letters, page, simulate, traces
+from scripts.library_trial import build_meanings, letters, page, selftest, simulate, traces
 from scripts.library_trial.meanings import Meaning, Meanings
 from scripts.library_trial.places import Places
 from scripts.library_trial.search import Answer, Clue, Library
@@ -262,6 +262,53 @@ def test_a_photo_taken_around_a_picked_one_stands_in_its_own_row_and_nowhere_els
         assert ask(answers=[refused])["around"] == []
 
 
+def test_a_self_test_draws_each_photo_once_and_compares_two_pages_without_naming_one(tmp_path, photos, capsys):
+    library, names = _read(tmp_path, photos, ColourModel())
+    number = {name: photo for photo, name in names.items()}
+    with closing(traces.open_store(tmp_path, "colours")) as db:
+        into = selftest.draw(tmp_path, db, 2, seed=1)
+        assert (len(list(into.glob("*.jpg"))), selftest.clues(into)) == (2, [])  # nobody has filled in a card yet
+        drawn = [card["photo"] for folder in (into, selftest.draw(tmp_path, db, 99)) for card in json.loads((folder / "cards.json").read_text())]
+        assert sorted(drawn) == sorted(names)
+        (into / "cards.json").write_text(json.dumps([
+            {"card": 1, "photo": number["a.jpg"], "first": "red", "scraps": ["red"] * 3, "wrong": 0, "years": "", "subject": "red", "exact": "red", "nobody": False},
+            {"card": 2, "photo": number["c.jpg"], "first": "blue", "scraps": ["blue"] * 3, "wrong": 0, "years": "", "subject": "", "exact": "", "nobody": True}]))
+        assert selftest.clues(into) == [{"card": 1, "said": ["red"] * 4}]
+
+        class OneWord(ColourModel):
+            def sentence(self, text):
+                return super().sentence(text.split()[0])
+
+        site = TestClient(page.build(into, db, library, OneWord(), selftest.clues(into)))
+        right = lambda clue: site.post("/api/search", json=clue).json()
+        wrong = lambda clue: right(clue | {"hints": ["blue"]})
+        right({"text": "red", "card": 1})
+        right({"text": "red", "card": 1, "answers": [{"photo": number["a.jpg"], "kind": "right"}]})
+        site.post("/api/verdict", json={"text": "red", "found": True, "steps": 1, "card": 1})
+        notes = (into / "answers.jsonl").read_text()
+        capsys.readouterr()
+        selftest.score(db, into, ["before", "now"], {"before": wrong, "now": right}.get)
+        selftest.sheets(db, into, ["before", "now"], {"before": wrong, "now": right}.get)
+    said = capsys.readouterr().out
+    assert "all words: 100% / 100% / 100% / 100%, 4  |  100% / 100% / 100% / 100%, 1  |  the last page is better for 1, worse for 0" in said
+    assert "1 cards, 2 searches; picked the photo itself 1, said found 1" in said
+    assert "a.jpg" not in said and "red" not in said
+    assert (into / "answers.jsonl").read_text() == notes  # scoring leaves no trace in the notes
+    assert len(list(into.glob("sheet-*.jpg"))) == 2
+
+
+def test_the_page_can_look_before_and_after_a_date_and_only_at_written_words(tmp_path):
+    library = _library_of_times("2014-05-01T10:00:00", "2015-05-01T10:00:00", "2019-05-01T10:00:00")
+    with closing(traces.open_store(tmp_path, "colours")) as db:
+        ask = lambda **clue: TestClient(page.build(tmp_path, db, library, ColourModel())).post("/api/search", json=clue).json()
+        shown = lambda found: [photo for group in found["groups"] for photo in group]
+        exact, loose = ask(text="2015"), ask(text="2015", loose=True)
+        assert (shown(exact), exact["timed"]) == ([2], True)
+        assert (shown(loose), loose["timed"]) == ([2, 1, 3], True)
+        assert not ask()["timed"]
+        assert (shown(ask(text="red", written=True)), ask(text="red")["written"]) == ([], 0)
+
+
 def test_the_first_words_can_be_left_out_and_the_topic_keeps_its_name_and_its_photos(tmp_path, photos):
     store = tmp_path / "store"
     library, names = _read(store, photos, ColourModel())
@@ -318,6 +365,22 @@ def test_words_that_only_look_like_a_time_stay_words(text):
     ("最近的聚餐", "聚餐"), ("最近幾年的旅行", "旅行"), ("聚餐 最近", "聚餐"), ("recent dinners", "dinners"), ("最新", "")])
 def test_recent_asks_for_the_newest_and_not_for_a_picture_of_it(text, words):
     assert split_time(text, TODAY) == (words, When(newest=True))
+
+
+@pytest.mark.parametrize("text, words, span", [
+    ("大概2015年的海邊", "海邊", (20150000, 20159999)),
+    ("海邊 2015年左右", "海邊", (20150000, 20159999)),
+    ("party around 2015", "party", (20150000, 20159999)),
+    ("好像是2013-2014前後 露營", "露營", (20130000, 20149999)),
+])
+def test_a_time_that_is_said_loosely_is_no_wall(text, words, span):
+    assert split_time(text, TODAY) == (words, When(about=[[span]]))
+
+
+def test_a_loose_year_puts_the_near_years_first_and_loses_no_photo():
+    library = _library_of_times("2010-06-01T10:00:00", "2014-12-20T10:00:00", None, "2015-05-01T10:00:00", "2017-06-01T10:00:00")
+    assert library.rank(Clue(about=[[(20150000, 20159999)]])) == [4, 2, 5, 3, 1]
+    assert library.rank(Clue(times=[[(20150000, 20159999)]])) == [4]
 
 
 def test_a_month_without_a_year_means_that_month_of_every_year():
@@ -434,7 +497,7 @@ def test_picks_lead_to_their_days_and_a_topic_can_be_opened_again(tmp_path, phot
         same = client.post("/api/search", json=clue | {"days": found["days"]}).json()
         assert (same["around"], same["groups"]) == ([[number["b.jpg"]]], [])  # an hour later, so in the row of its own
         assert client.get("/api/topics").json() == [clue | {"places": {}, "colour": "", "days": [20250517], "meanings": {},
-                                                             "out": [], "without": False, "found": None}]
+                                                             "out": [], "without": False, "loose": False, "written": False, "found": None}]
         both = clue["answers"] + [{"photo": number["b.jpg"], "kind": "right"}]
         client.post("/api/search", json=clue | {"answers": both})
     capsys.readouterr()
@@ -683,6 +746,14 @@ def test_a_word_that_is_written_in_a_photo_brings_it_first(world, words, photo):
     # The look speaks for the odd photos.
     assert library.rank(Clue([np.eye(4, dtype=np.float32)[1] * 0.02], [words]))[0] == photo
     assert library.showing(words) == {photo}
+
+
+def test_a_name_on_a_sign_says_more_than_the_same_word_in_a_page_of_text(world):
+    library = _library_of_letters(world, ["", "今天一起去吃飯然後去看展覽再搭車回家" * 20 + "萬博", "", "萬博 入口", *["禁止停車"] * 40])
+    _, page_of_text, _, sign, *_ = library._lettered("萬博")
+    assert sign > 1 and page_of_text < 0.1  # a page of text gains next to nothing
+    assert library.rank(Clue(names=["萬博"]))[:2] == [4, 2]
+    assert library.showing("萬博") == {2, 4}
 
 
 def test_a_word_that_is_written_nowhere_changes_nothing(world):

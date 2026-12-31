@@ -46,6 +46,23 @@ _NAME_SHARE = 0.5
 # Two pictures at least this near are shown as one.
 _SAME_MOMENT = 0.93
 _LOAD_ROWS = 20_000
+# What several words weigh together. They are one sentence and never compared one by one: of 1,000 vague clues with four words
+# 75% bring the photo into the first 24 that way, and 50% when each word is added up as well.
+_SEVERAL = 3.0
+# What the typed word itself still counts once the user said what it means. See docs/library/trial.md.
+_WORD_WITH_MEANING = 0.5
+# What a photo loses for each year (or month, for a clue about a month) outside a time that is said loosely, the most it can lose, and
+# how far away one without a date is taken to be. People are often wrong by a year or two.
+_OFF, _MOST_OFF, _UNDATED_OFF = 1.0, 4.0, 1.5
+
+
+def one_sentence(words: Sequence[str], explained: bool = False) -> tuple[list[str], list[float]]:
+    """What is looked for when all of this was said, and what it weighs. ``explained``: the user said what a word means."""
+    if not words:
+        return [], []
+    return [" ".join(words)], [_SEVERAL if len(words) > 1 else _WORD_WITH_MEANING if explained else 1.0]
+
+
 @dataclass
 class Answer:
     """What the user said of a photo: "right" or "not"."""
@@ -70,6 +87,8 @@ class Clue:
     weights: Sequence[float] = ()
     # For each word of which the user said what it means: those meanings, each with the vector of its English.
     meant: Sequence[Sequence[tuple[Meaning, np.ndarray]]] = ()
+    # Times that were said loosely.
+    about: Sequence[Sequence[Span]] = ()
 
 
 class Library:
@@ -126,13 +145,15 @@ class Library:
             score += np.max([fit - fit.mean() for fit in fits], axis=0) / _WORDS
             for meaning, _ in chosen:
                 # A path is searched for parts of words, and a short English word is part of many.
-                score += _NAME * self.named(meaning.chinese) + self._lettered(self.written(meaning.chinese))
-                score += self._lettered(self.written(meaning.english))
+                score += _NAME * self.named(meaning.chinese) + self._lettered(meaning.chinese)
+                score += self._lettered(meaning.english)
         if clue.colour in COLOURS:
             score += np.log(self._colours[:, COLOURS.index(clue.colour)] + 0.02)
         for name in clue.names:
-            score += _NAME * self.named(name) + self._lettered(self.written(name))
+            score += _NAME * self.named(name) + self._lettered(name)
         score += self._alike(clue.answers)
+        for spans in clue.about:
+            score -= _OFF * np.minimum(self._years_off(spans), _MOST_OFF)
         left = np.ones(len(self.ids), bool)
         for place, _ in clue.places:
             if not place.strict:
@@ -175,11 +196,23 @@ class Library:
         """The photos in which most of the words are written."""
         return set(self.ids[self.written(words) > 0.5].tolist())
 
-    def _lettered(self, share: np.ndarray) -> np.ndarray:
-        """What it says for a photo that so much of the clue is written in it: more, the fewer have as much."""
-        told = np.zeros(len(share), np.float32)
+    def _lettered(self, words: str) -> np.ndarray:
+        """What it says for a photo that so much of the clue is written in it: more, the fewer have as much.
+
+        And more, the larger the part of all its letters: a name on a sign tells what the photo is about, one word in a page of
+        text does not.
+        """
+        share, told = self.written(words), np.zeros(len(self.ids), np.float32)
+        pieces, length = _pieces(self._plain(words)), len(_NO_SIGN.sub("", words))
+        of_text = np.zeros(len(share))
+        for row, text in zip(self._with_letters.tolist(), self._signs_in):
+            if share[row]:
+                times = max(1, min(text.count(piece) for piece in pieces))
+                of_text[row] = min(1, times * length / len(text))
         for part in np.unique(share[share > 0]):
-            told[share == part] = np.log(1 - _WRITTEN * part + _WRITTEN * part / (share >= part).mean())
+            at = share == part
+            likely = _WRITTEN * part * of_text[at]
+            told[at] = np.log(1 - likely + likely / (share >= part).mean())
         return told
 
     def taken_in(self, place: Place) -> tuple[np.ndarray, np.ndarray]:
@@ -317,6 +350,15 @@ class Library:
         order = np.lexsort((apart, turn))
         return {int(self.ids[rows[at]]): round(apart[at] * 1440) for at in order}
 
+    def _years_off(self, spans: Sequence[Span]) -> np.ndarray:
+        """How far each photo is outside the nearest of the spans: in years, or in the length of a span that is shorter, a month at least."""
+        taken, off = _in_years(self._days), np.full(len(self._days), np.inf)
+        for first, last in spans:
+            start, end = _in_years(np.array([first, last]))
+            unit = np.clip(end - start, 1 / 12, 1)
+            off = np.minimum(off, np.maximum(0, np.maximum(start - taken, taken - end)) / unit)
+        return np.where(self._days == 0, _UNDATED_OFF, off)
+
     def _newest(self, score: np.ndarray) -> np.ndarray:
         """"Recent" is no number of days: it means the last times this happened.
 
@@ -362,6 +404,11 @@ def _day(taken: str | None) -> int:
     """20120503 from a date in any of the forms a list has; 0 without one."""
     found = re.match(r"(\d{4})\D?(\d\d)\D?(\d\d)", taken or "")
     return int("".join(found.groups())) if found else 0
+
+
+def _in_years(days: np.ndarray) -> np.ndarray:
+    """20120503 as 2012.34. The open ends of a span, 20120000 and 20129999, are the ends of that year."""
+    return days // 10000 + (np.clip(days // 100 % 100, 1, 12) - 1) / 12 + (np.clip(days % 100, 1, 31) - 1) / 372
 
 
 def _pieces(words: str) -> list[str]:

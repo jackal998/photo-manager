@@ -17,6 +17,8 @@ Span = tuple[int, int]  # first and last day, such as 20120503
 class When:
     # A photo has to fit every one of these, and fits one by being in any of its spans.
     times: list[list[Span]] = field(default_factory=list)
+    # The same, but said loosely ("around 2015"): a photo from outside loses a little, the more the further away it is.
+    about: list[list[Span]] = field(default_factory=list)
     newest: bool = False
 
 
@@ -40,9 +42,11 @@ def split_time(text: str, today: date | None = None) -> tuple[str, When]:
             spans = read(found, today)
             if spans is None:
                 return found[0]
-            when.times += [spans]
-            return "\0"
+            loose = _LOOSE_BEFORE.search(found.string[:found.start()]) or _LOOSE_AFTER.match(found.string[found.end():])
+            (when.about if loose else when.times).append(spans)
+            return "\1" if loose else "\0"
         text = pattern.sub(take, text)
+    text = re.sub(rf"(?:{_LOOSE_BEFORE.pattern[:-1]})?\x01(?:{_LOOSE_AFTER.pattern})?", "\0", text, flags=re.IGNORECASE)
     kept = _RECENT.sub("\0", text)
     when.newest = kept != text
     # What tied the time to the words: "last year's", "最近的".
@@ -141,5 +145,8 @@ _RULES: list[tuple[re.Pattern, Callable]] = [(re.compile(pattern, re.IGNORECASE)
     (r"(?<!\d)(\d{1,2})\s?月(?:份|(?!\s?\d))", lambda found, today: _month_of_any_year(int(found[1]), today)),
     (rf"\bin\s({'|'.join(_MONTHS)})\b", lambda found, today: _month_of_any_year(_MONTHS.index(found[1].lower()) + 1, today)),
 )]
+_LOOSE_BEFORE = re.compile(r"(?:大概|大約|大约|差不多|可能|好像|應該|应该|\b(?:around|about|circa|maybe|probably|roughly))\s*(?:是|在|\bin\b)?\s*$",
+                           re.IGNORECASE)
+_LOOSE_AFTER = re.compile(r"\s*的?(?:左右|前後|前后|上下|\bor so\b)", re.IGNORECASE)
 _RECENT = re.compile(r"最近[幾几][天週周年]|最近[幾几][個个]月|最近|近期|近來|近来|最新|\b(?:most\s)?recent(?:ly)?\b|\blatest\b|\bnewest\b",
                      re.IGNORECASE)
