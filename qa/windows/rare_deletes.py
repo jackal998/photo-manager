@@ -222,6 +222,7 @@ class Said:
     result: str
     # Execute only: the files that it names as still there.
     named: set[str] | None = None
+    trouble: str = ""  # files that are gone, but not as they should be
     # The simple way only.
     went: int | None = None
     stayed: int | None = None
@@ -266,10 +267,10 @@ class Execute:
         expect(page.get_by_test_id(EXECUTE_BTN_EXECUTE)).not_to_have_text("Executing…", timeout=10_000)
         texts = {one: _text(page, one) for one in (
             EXECUTE_RESULT_GONE, EXECUTE_RESULT_MISSING, EXECUTE_RESULT_FAILED, EXECUTE_RESULT_KEPT)}
-        assert not texts[EXECUTE_RESULT_GONE] and not texts[EXECUTE_RESULT_MISSING], texts
         stays = f"{texts[EXECUTE_RESULT_FAILED]}\n{texts[EXECUTE_RESULT_KEPT]}"
         named = {line.split(" — ")[0].strip() for line in stays.splitlines() if ".jpg" in line}
-        return Said(question, stays.strip() or "(nothing)", named=named)
+        trouble = f"{texts[EXECUTE_RESULT_GONE]}\n{texts[EXECUTE_RESULT_MISSING]}".strip()
+        return Said(question, stays.strip() or "(nothing)", named=named, trouble=trouble)
 
 
 class Simple:
@@ -461,6 +462,8 @@ def _one_step(way: Execute | Simple, step: Step, books: Books, url: str, deleted
         wrong.append(f"{in_bin} went to a bin, not {'some' if wanted is None else wanted}")
     if went - marked:
         wrong.append(f"not marked, and gone: {sorted(went - marked)}")
+    if said.trouble:
+        wrong.append(f"the page tells of trouble: {said.trouble}")
     if said.named is not None and said.named != marked - went:
         wrong.append(f"the page names others than stay: {sorted(said.named ^ (marked - went))}")
     if said.went is not None and said.went != len(went):

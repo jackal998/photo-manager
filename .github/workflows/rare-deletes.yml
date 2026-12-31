@@ -3,10 +3,24 @@ name: rare-deletes
 # Deletes made-up photos on made-up disks of a real Windows: a full Recycle Bin, one that is off,
 # a drive letter for a folder, links, a share, a disk that is taken away. See the first lines of
 # qa/windows/rare_deletes.py. By hand before a release, and when the code that deletes changes.
+# It takes five minutes. The disks are made on the runner and go away with it.
 on:
   workflow_dispatch:
-  push:
-    branches: [claude/rare-deletes]
+  pull_request:
+    paths:
+      - ".github/workflows/rare-deletes.yml"
+      - "app/web/routes/cleaning.py"
+      - "app/web/routes/execute.py"
+      - "core/app_service/bin_room.py"
+      - "core/app_service/cleaning.py"
+      - "core/app_service/deleted_files.py"
+      - "core/app_service/execute_places.py"
+      - "core/app_service/execute_service.py"
+      - "infrastructure/delete_service.py"
+      - "infrastructure/deleted_places.py"
+      - "infrastructure/to_bin.py"
+      - "qa/windows/**"
+      - "requirements.txt"
 
 permissions:
   contents: read
@@ -52,10 +66,7 @@ jobs:
         env:
           PYTHONUNBUFFERED: "1"
           PYTHONIOENCODING: utf-8
-        run: |
-          python broken.py asks_nothing "$env:RUNNER_TEMP\rare\1"
-          python broken.py only_windows_refuses "$env:RUNNER_TEMP\rare\2"
-          python broken.py room_for_all "$env:RUNNER_TEMP\rare\3"
+        run: python -m qa.windows.rare_deletes --out "$env:RUNNER_TEMP\rare"
 
       - name: Keep the pictures and the logs
         if: always()
