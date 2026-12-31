@@ -1,51 +1,67 @@
 name: rare-deletes
 
+# Deletes made-up photos on made-up disks of a real Windows: a full Recycle Bin, one that is off,
+# a drive letter for a folder, links, a share, a disk that is taken away. See the first lines of
+# qa/windows/rare_deletes.py. By hand before a release, and when the code that deletes changes.
 on:
+  workflow_dispatch:
   push:
     branches: [claude/rare-deletes]
 
 permissions:
   contents: read
 
+concurrency:
+  group: rare-deletes-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  probe:
+  rare-deletes:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
-      - name: What the runner can do
-        shell: pwsh
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build frontend
+        working-directory: frontend
         run: |
-          $ErrorActionPreference = 'Continue'
-          "admin: " + ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators')
-          whoami; "session: " + (Get-Process -Id $PID).SessionId; (Get-CimInstance Win32_OperatingSystem).Caption
-          Get-CimInstance Win32_LogicalDisk | Format-Table DeviceID,DriveType,FileSystem,Size,FreeSpace | Out-String
-          Get-Service LanmanServer,LanmanWorkstation | Format-Table | Out-String
-          "explorer: " + (Get-Process explorer -ErrorAction SilentlyContinue).Count
-          $v = "$env:RUNNER_TEMP\one.vhdx"
-          @"
-          create vdisk file="$v" maximum=400 type=expandable
-          select vdisk file="$v"
-          attach vdisk
-          create partition primary
-          format fs=ntfs quick label=one
-          assign letter=R
-          "@ | Out-File -Encoding ascii d.txt
-          Measure-Command { diskpart /s d.txt | Out-Host } | % TotalSeconds
-          Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='R:'" | Format-List DriveType,FileSystem,Size
-          "volume: " + (mountvol R: /L)
-          New-Item -ItemType Directory "$env:RUNNER_TEMP\share" | Out-Null
-          New-SmbShare -Name photos -Path "$env:RUNNER_TEMP\share" -FullAccess Everyone | Out-Host
-          Set-Content "\\localhost\photos\a.txt" x; "share: " + (Test-Path "\\localhost\photos\a.txt")
-          net use S: \\localhost\photos; Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='S:'" | Format-List DriveType
-          subst T: "$env:RUNNER_TEMP"; "subst: " + (Test-Path T:\share)
-          cmd /c mklink /J "$env:RUNNER_TEMP\link" R:\
-          Set-Content R:\b.txt yy
-          python -c "import sys;print(sys.version)"
-          @"
-          select vdisk file="$v"
-          detach vdisk
-          "@ | Out-File -Encoding ascii e.txt
-          Measure-Command { diskpart /s e.txt | Out-Host } | % TotalSeconds
-          "after: " + (Test-Path R:\)
-          Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V* | Format-Table FeatureName,State | Out-String
-          exit 0
+          npm ci
+          npm run build
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            dev-requirements.txt
+
+      - name: Install Python dependencies and a browser
+        run: |
+          pip install -r requirements.txt
+          pip install playwright
+          python -m playwright install chromium
+
+      - name: Delete where it can go wrong
+        env:
+          PYTHONUNBUFFERED: "1"
+          PYTHONIOENCODING: utf-8
+        run: python -m qa.windows.rare_deletes --out "$env:RUNNER_TEMP\rare"
+
+      - name: Keep the pictures and the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rare-deletes
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}/rare/*.png
+            ${{ runner.temp }}/rare/*/server.log
+            ${{ runner.temp }}/rare/*/data/delete_logs
+            ${{ runner.temp }}/rare/*/data/history
