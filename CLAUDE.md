@@ -59,17 +59,13 @@ unknown origin, or loosen a rule, hook or permission.
 
 - Everything that finds, compares, marks, deletes or stores, so that a new file asks by default: `scanner/**`,
   `core/**`, `infrastructure/**`, `app/**`
-- The screens that send what to delete and ask for the confirmation: `frontend/src/App.tsx`, `frontend/src/api/**`,
-  `frontend/src/store/**`, `frontend/src/lib/**`, `frontend/src/components/action/**`,
-  `frontend/src/components/decide/**`, `frontend/src/components/decideMany/**`,
-  `frontend/src/components/dialogs/**`, `frontend/src/components/execute/**`, `frontend/src/components/simple/**`
+- The screens and their wording, because they choose what to delete and ask for the confirmation:
+  `frontend/src/**`, `translations/**`
 - The checks themselves and what goes into a release: `scripts/check_*.py`, `scripts/gen_*.py`,
   `scripts/bench_*.py`, `scripts/run_tests.py`, `qa/web/_*.py`, `qa/windows/**`, `launcher.py`, `pyinstaller.spec`
-- Taken out again, speed and progress only: `!scanner/autotune.py`, `!scanner/byte_budget.py`, `!scanner/workers.py`,
-  `!core/app_service/cancel_token.py`, `!core/app_service/events.py`, `!core/app_service/gc_pause.py`
-- Taken out again, looks and wording only: `!core/services/sort_service.py`, `!infrastructure/i18n.py`,
-  `!infrastructure/winerror_reasons.py`, `!app/web/routes/health.py`, `!app/web/routes/i18n.py`,
-  `!frontend/src/lib/columnWidths.ts`, `!frontend/src/lib/density.ts`, `!frontend/src/lib/format.ts`,
+- Taken out again, cannot change what is deleted or what the user is told about it: `!scanner/byte_budget.py`,
+  `!scanner/workers.py`, `!core/app_service/events.py`, `!core/app_service/gc_pause.py`,
+  `!app/web/routes/health.py`, `!frontend/src/lib/columnWidths.ts`, `!frontend/src/lib/density.ts`,
   `!frontend/src/lib/hevcHint.ts`, `!frontend/src/lib/menuPlacement.ts`, `!frontend/src/lib/overlayGeometry.ts`,
   `!frontend/src/lib/panelWidths.ts`, `!frontend/src/lib/rowMetrics.ts`, `!frontend/src/lib/scanProgress.ts`,
   `!frontend/src/lib/scoreBar.ts`, `!frontend/src/lib/toolbarShed.ts`, `!frontend/src/lib/video*.ts`
