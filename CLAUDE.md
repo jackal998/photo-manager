@@ -23,6 +23,27 @@ unknown origin, or loosen a rule, hook or permission.
 - Help one person tidy a large photo library: find the copies, look at them, remove the extras.
 - Deleting never surprises: nothing goes without the user's confirmation, the app says where it goes,
   and when it is unsure it keeps the file.
+- The app has two main parts: a main screen to browse and search all media (planned), and separate screens
+  for each extra function. Finding copies is built; the main screen and sorting and managing the library
+  come next.
+
+## What the owner decided about the app
+
+Changing one of these needs the owner's yes.
+
+- **Photos stay on the computer.** The app and its scripts never send photos, thumbnails, file names or
+  folder names to a cloud AI; they use only models small enough to run locally. (2026-12-29; replaces the
+  decision of 2026-11-06 that allowed thumbnails after an opt-in, so build nothing on
+  `scan.cloud_analysis_opt_in`.)
+- **Originals stay as they are.** Tags are not written into the original files. (2026-12-29)
+- **Groups come from what is in the picture.** Capture time is no reason to put pictures in one group,
+  except in a burst. (2026-11-08, bursts 2026-11-14)
+- **Capture time may make the app more careful.** A picture taken again some time later is always kept
+  (2026-12-27). So `R-SCAN-19` (another shot is not an exact copy) and `R-SCAN-24` (shots more than a minute
+  apart must agree in more detail) do not break the rule above; keep them.
+- **Rules are general.** No rule is written to fit single photos or the test set. (2026-11-07)
+- **This repo is public.** Real paths, computer names and photo file names from the owner's library never go
+  into files, commits, pull requests or issues; use made-up ones. (2026-12-31)
 
 ## Rules routing — read the file when the trigger fires
 
@@ -68,7 +89,7 @@ unknown origin, or loosen a rule, hook or permission.
   `!app/web/routes/health.py`, `!frontend/src/lib/columnWidths.ts`, `!frontend/src/lib/density.ts`,
   `!frontend/src/lib/hevcHint.ts`, `!frontend/src/lib/menuPlacement.ts`, `!frontend/src/lib/overlayGeometry.ts`,
   `!frontend/src/lib/panelWidths.ts`, `!frontend/src/lib/rowMetrics.ts`, `!frontend/src/lib/scanProgress.ts`,
-  `!frontend/src/lib/scoreBar.ts`, `!frontend/src/lib/toolbarShed.ts`, `!frontend/src/lib/video*.ts`
+  `!frontend/src/lib/scoreBar.ts`, `!frontend/src/lib/toolbarShed.ts`
 
 ## Project exceptions
 
