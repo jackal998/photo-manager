@@ -229,6 +229,16 @@ The owner looked for one thing in 27 searches, took 9 picked photos out again on
 `judge` leaves out photos that the user took out in the end; before, they counted as right. Its line "the words alone" still uses the first words, also when the
 user left them out later. Notes of earlier versions open as before.
 
+Two ideas from that round, tried on free photos and not built:
+
+- **Saying "there is nothing more".** 1,359 tries: some right photos are picked, and the rest is either in the library or taken out of it. The page
+  sees only how near the next photos are. That tells the two apart badly: if it may be wrong in 5% of the cases in which more is there, it speaks up in only 12% of
+  those in which nothing is left. A wrong "nothing more" makes the user stop too early, so it says nothing.
+- **A choice "the same thing" beside "this kind".** 30 things with 4 to 6 photos each (158) among the 3,554: with 1 to 3 picks every other photo of the
+  same thing is in the first 24, with today's ranking as with four others. A first word that does not fit disturbs only while there is a single pick (75%), and 80 unwanted
+  picks do no harm. So no choice is needed for things. These photos are easy, one clear thing each and taken within a short time. A place seen from another side years
+  later was not tried.
+
 ## What decides
 
 | Number | Good enough | If not |
