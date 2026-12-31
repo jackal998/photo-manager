@@ -337,7 +337,8 @@ def test_a_model_writes_the_cards_goes_on_after_a_stop_and_no_clue_is_printed(tm
         write.write(db, into, look)
         once = (into / "cards.json").read_bytes()
         write.write(db, into, look)
-    assert [name for name, _ in asked] == ["01.jpg", "02.jpg", "02.jpg", "02.jpg", "03.jpg", "03.jpg"]
+    assert [name for name, _ in asked] == ["01.jpg", "02.jpg", "02.jpg", "02.jpg", "03.jpg", "03.jpg", "03.jpg"]
+    assert not write._understood(card(1, scraps=["顏色", "夕陽", "石頭"]))  # a word of the question given back
     assert (into / "cards.json").read_bytes() == once  # the dice fall the same way for the same draw
     first, second, third = json.loads(once)
     assert (first["first"], second["subject"], third["first"]) == ("海邊", "風景", "")
