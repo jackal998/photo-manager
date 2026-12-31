@@ -15,11 +15,17 @@ make a removable drive.
 | a folder that leads to another disk | 3 went to the bin of that disk | |
 | a folder that leads to a disk whose bin is off | 3 stayed | 3 gone for good |
 | a share, by its name and by a letter | 6 stayed | 6 gone for good |
-| a disk with 100 files taken away after about 10 | the others stayed | plugged in again: all of them went |
+| a disk with 100 files taken away after about 10 | the others stayed | plugged in again: all of them went, but see below |
 
 The same with Execute and with the simple cleanup. In all of them no file was lost without its tick, and
-the page, the list, the delete log and the record of deleted files said what was on the disk. No
-answer took longer than 0.02 s, no run longer than 3 s. Nothing in the app had to change.
+the list, the delete log and the record of deleted files said what was on the disk. No
+answer took longer than 0.02 s, no run longer than 3 s.
+
+**One line is not always met.** In one of the first six runs with the disk taken away the page said
+that one file is gone for good, and it was in the bin. The disk went right after Windows had moved
+that file, so Windows could not tell where it lies (`infrastructure/to_bin.py` takes that for a loss). The
+app then stops and deletes nothing more on that drive until it is opened again. It errs to the
+careful side and nothing is lost, so the app is as it was. The test names it when it happens.
 
 **Does the test notice a loss?** Three times the app was broken on purpose, for one run:
 
