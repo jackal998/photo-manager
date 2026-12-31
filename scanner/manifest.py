@@ -13,6 +13,7 @@ from infrastructure.list_settings import write_grouping
 from infrastructure.copies_facts import Copy, read_kept, write_copies
 from infrastructure.two_shots_facts import write_two_shots
 from infrastructure.unread_files import write_unread
+from infrastructure.unreadable_files import Unreadable, write_unreadable
 from scanner.dedup import ManifestRow
 from scanner.look_alikes import look_alike_groups_of_scan
 
@@ -90,6 +91,7 @@ def write_manifest(
     copies: Collection[Copy] | None = None,
     folders: Collection[str] = (),
     unread: Collection[str] = (),
+    unreadable: Collection[Unreadable] | None = None,
 ) -> None:
     """Create (or overwrite) the SQLite manifest at ``output``.
 
@@ -139,6 +141,8 @@ def write_manifest(
             None when the scan did not look for copies.
         folders: Where the scan looked; written down with ``copies``.
         unread: The files to read before one is deleted (``infrastructure/unread_files.py``).
+        unreadable: The files that are not in ``rows``, as they could not be read
+            (``infrastructure/unreadable_files.py``). None when that is not known.
     """
     output.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = output.with_name(output.name + ".tmp.sqlite")
@@ -253,6 +257,8 @@ def write_manifest(
             write_grouping(conn, grouping)
         if unread:
             write_unread(conn, unread)
+        if unreadable is not None:
+            write_unreadable(conn, unreadable)
         if two_shots:
             write_two_shots(conn, two_shots)
         if copies is not None:

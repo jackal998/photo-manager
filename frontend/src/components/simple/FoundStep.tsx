@@ -10,6 +10,7 @@ import { useSimple } from "@/store/simple";
 import { SIMPLE_AGAIN, SIMPLE_CLEAR, SIMPLE_KEPT, SIMPLE_KIND, SIMPLE_OTHER, SIMPLE_SEE } from "@/testids";
 import { Glyph, Heading, NoteLine, Sure, TopBar } from "./parts";
 import { PairPicture } from "./Pictures";
+import { UnreadableLine } from "./UnreadableLine";
 import { useSimpleText } from "./useSimpleText";
 
 function StayBox({ result }: { result: Overview }) {
@@ -44,20 +45,23 @@ function SourceLine({ result, hasOther }: { result: Overview; hasOther: boolean 
   const otherPlaces = useSimple((s) => s.otherPlaces);
   const { folders, at: when } = result.scanned;
   return (
-    <div className="src">
-      <span className="dim el">
-        {say("found_src", { n: result.looked_at, places: searched(folders), date: at(when) })}
-      </span>
-      <button type="button" className="bt sm" data-testid={SIMPLE_AGAIN} onClick={() => void startSearch(folders)}>
-        <Glyph name="again" />
-        {say("found_again")}
-      </button>
-      {hasOther && (
-        <button type="button" className="bt sm" data-testid={SIMPLE_OTHER} onClick={otherPlaces}>
-          <Glyph name="folder" size={16} />
-          {say("found_other")}
+    <div className="top-lines">
+      <div className="src">
+        <span className="dim el">
+          {say("found_src", { n: result.looked_at, places: searched(folders), date: at(when) })}
+        </span>
+        <button type="button" className="bt sm" data-testid={SIMPLE_AGAIN} onClick={() => void startSearch(folders)}>
+          <Glyph name="again" />
+          {say("found_again")}
         </button>
-      )}
+        {hasOther && (
+          <button type="button" className="bt sm" data-testid={SIMPLE_OTHER} onClick={otherPlaces}>
+            <Glyph name="folder" size={16} />
+            {say("found_other")}
+          </button>
+        )}
+      </div>
+      <UnreadableLine result={result} />
     </div>
   );
 }

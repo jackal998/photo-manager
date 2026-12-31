@@ -88,6 +88,9 @@ export interface Overview {
   is_older?: boolean;
   scanned: { folders: string[]; at: string | null };
   looked_at: number;
+  /** Files that could not be read, and are not among those looked at. Null when the scan did
+   *  not write that down: then nothing is said about them. */
+  unreadable: number | null;
   deleted: number;
   alike: number;
   unsure: number;
@@ -107,6 +110,13 @@ export interface Overview {
   /** Only the answer to the "question" knows all of them. */
   drives: Record<string, Drive>;
   last: Cleared | null;
+}
+
+/** A file that the scan could not read: "damaged", or of a kind the app does not know; "not_read", it could
+ *  not be opened. It is only shown. */
+export interface Unreadable {
+  path: string;
+  why: "damaged" | "not_read";
 }
 
 export interface Places {

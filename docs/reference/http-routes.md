@@ -19,6 +19,7 @@ Every operation in the OpenAPI document, sorted by path then method. Generated a
 | GET | /api/cleaning/progress | Get Progress |
 | GET | /api/cleaning/room | Get Room |
 | POST | /api/cleaning/stop | Post Stop |
+| GET | /api/cleaning/unreadable | Get Unreadable |
 | PATCH | /api/decision | Patch Decision |
 | POST | /api/execute | Post Execute |
 | POST | /api/execute/question | Post Execute Question |

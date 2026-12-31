@@ -75,14 +75,29 @@ def get_overview(request: Request, list_path: str = "", part: cleaning.Part = "q
         if found is None:
             return JSONResponse({"found": cleaning.older_list(path)})
     except Exception as error:
-        logger.warning("The list cannot be read: {}", error)
-        if _may_pass(error):
-            raise HTTPException(status_code=503, detail={"code": "list_unreadable"}) from error
-        raise HTTPException(status_code=422, detail={"code": "list_damaged"}) from error
+        raise _cannot_read(error) from error
     _merge_roots(request, found.pop("folders"))
     request.app.state.opened_lists.add(list_key(path))
     # Not the dictionary: FastAPI would look at each value of it, which takes longer than all else.
     return JSONResponse({"found": found})
+
+
+@router.get("/api/cleaning/unreadable")
+def get_unreadable(request: Request, list_path: str) -> dict[str, list[dict[str, str]]]:
+    """The files that the scan of this list could not read, in the order of their paths, with ``why``:
+    "damaged" (or of a kind the app does not know) or "not_read". Errors as for GET /api/cleaning."""
+    _validate(list_path, request)
+    try:
+        return {"files": cleaning.unreadable_files(list_path)}
+    except Exception as error:
+        raise _cannot_read(error) from error
+
+
+def _cannot_read(error: Exception) -> HTTPException:
+    logger.warning("The list cannot be read: {}", error)
+    if _may_pass(error):
+        return HTTPException(status_code=503, detail={"code": "list_unreadable"})
+    return HTTPException(status_code=422, detail={"code": "list_damaged"})
 
 
 def _may_pass(error: Exception) -> bool:

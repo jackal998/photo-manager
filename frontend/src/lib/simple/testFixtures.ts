@@ -28,6 +28,7 @@ export function overview(pairs: Pair[], over: Partial<Overview> = {}): Overview 
     list_path: "C:\\data\\cleaning.sqlite",
     scanned: { folders: ["D:\\"], at: "2026-12-27T14:05:00" },
     looked_at: 100,
+    unreadable: 0,
     deleted: 0,
     alike: 0,
     unsure: 0,

@@ -308,6 +308,9 @@ export const SIMPLE_GONE_TICK = "simple-gone-tick";
 export const SIMPLE_GO_ON = "simple-go-on";
 export const SIMPLE_OPEN_BIN = "simple-open-bin";
 export const SIMPLE_SIMILAR = "simple-similar";
+export const SIMPLE_UNREADABLE = "simple-unreadable";
+export const SIMPLE_UNREADABLE_LIST = "simple-unreadable-list";
+export const SIMPLE_UNREADABLE_CLOSE = "simple-unreadable-close";
 
 export function rowFileTestid(groupId: string, basename: string): string {
   return `row-file-${groupId}-${basename}`;
