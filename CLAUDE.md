@@ -21,7 +21,8 @@ unknown origin, or loosen a rule, hook or permission.
 ## Goals
 
 - Help one person tidy a large photo library: find the copies, look at them, remove the extras.
-- Deleting never surprises: only what the user marked goes, and the app says where it goes.
+- Deleting never surprises: nothing goes without the user's confirmation, the app says where it goes,
+  and when it is unsure it keeps the file.
 
 ## Rules routing — read the file when the trigger fires
 
@@ -49,32 +50,30 @@ unknown origin, or loosen a rule, hook or permission.
 
 ## Ask before merging
 
-- What deletes photos or decides what may be deleted: `app/web/routes/execute.py`, `app/web/routes/cleaning.py`,
-  `core/app_service/execute_*.py`, `core/app_service/bin_room.py`, `core/app_service/cleaning.py`,
-  `core/app_service/deleted_files.py`, `core/app_service/lock_gate.py`, `infrastructure/delete_service.py`,
-  `infrastructure/deleted_places.py`, `infrastructure/to_bin.py`, `infrastructure/housekeeping.py`
-- What marks a photo for deletion, and the proof that two photos are the same: `core/services/auto_select*.py`,
-  `core/services/live_photo.py`, `core/app_service/read_again.py`, `core/app_service/live_clips.py`,
-  `core/app_service/scan_runner.py`, `core/app_service/action_*.py`, `core/app_service/group_decision.py`,
-  `core/app_service/review_service.py`, `core/app_service/known_files.py`, `core/app_service/pair_answers.py`,
-  `core/app_service/*_pass.py`, `app/web/routes/action.py`, `app/web/routes/review.py`, `scanner/dedup.py`,
-  `scanner/file_stamp.py`, `scanner/hasher.py`, `scanner/picture_digest.py`, `scanner/same_pixels.py`,
-  `scanner/scoring.py`, `scanner/small_copy.py`
-- The user's saved lists, decisions and settings, and their layout: `scanner/manifest.py`, `scanner/*_store.py`,
-  `infrastructure/manifest_repository.py`, `infrastructure/decision_log.py`, `infrastructure/list_*.py`,
-  `infrastructure/*_facts.py`, `infrastructure/*_files.py`, `infrastructure/settings.py`,
-  `infrastructure/app_data.py`, `core/app_service/settings_migration.py`
-- What keeps other web pages and paths out: `app/web/security.py`, `app/web/routes/_path_guard.py`,
-  `core/app_service/path_safety.py`
+- Everything that finds, compares, marks, deletes or stores, so that a new file asks by default: `scanner/**`,
+  `core/**`, `infrastructure/**`, `app/**`
+- The screens that send what to delete and ask for the confirmation: `frontend/src/App.tsx`, `frontend/src/api/**`,
+  `frontend/src/store/**`, `frontend/src/lib/**`, `frontend/src/components/action/**`,
+  `frontend/src/components/decide/**`, `frontend/src/components/decideMany/**`,
+  `frontend/src/components/dialogs/**`, `frontend/src/components/execute/**`, `frontend/src/components/simple/**`
 - The checks themselves and what goes into a release: `scripts/check_*.py`, `scripts/gen_*.py`,
   `scripts/bench_*.py`, `scripts/run_tests.py`, `qa/web/_*.py`, `launcher.py`, `pyinstaller.spec`
+- Taken out again, speed and progress only: `!scanner/autotune.py`, `!scanner/byte_budget.py`, `!scanner/workers.py`,
+  `!core/app_service/cancel_token.py`, `!core/app_service/events.py`, `!core/app_service/gc_pause.py`
+- Taken out again, looks and wording only: `!core/services/sort_service.py`, `!infrastructure/i18n.py`,
+  `!infrastructure/winerror_reasons.py`, `!app/web/routes/health.py`, `!app/web/routes/i18n.py`,
+  `!frontend/src/lib/columnWidths.ts`, `!frontend/src/lib/density.ts`, `!frontend/src/lib/format.ts`,
+  `!frontend/src/lib/hevcHint.ts`, `!frontend/src/lib/menuPlacement.ts`, `!frontend/src/lib/overlayGeometry.ts`,
+  `!frontend/src/lib/panelWidths.ts`, `!frontend/src/lib/rowMetrics.ts`, `!frontend/src/lib/scanProgress.ts`,
+  `!frontend/src/lib/scoreBar.ts`, `!frontend/src/lib/toolbarShed.ts`, `!frontend/src/lib/video*.ts`
 
 ## Project exceptions
 
 - **Action:** the owner decides when a version is released (`v*.*.*` tag).
   **Why:** the tag builds and publishes a download that anyone can install.
   **Date:** 2026-12-31, in force once the owner merges it
-- **Action:** ask before adding a test or QA scenario that sends real files to the Recycle Bin.
+- **Action:** ask before adding a test or QA scenario that sends real files to the Recycle Bin,
+  also when the files are made up or it runs only in CI.
   **Why:** it runs on the owner's own computer too.
   **Date:** 2026-12-31, in force once the owner merges it
 - **Action:** ask before writing files outside this working directory; `~/.claude/` memory and plan files
