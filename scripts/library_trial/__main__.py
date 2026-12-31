@@ -9,6 +9,7 @@
     python -m scripts.library_trial judge             print how well it did, numbers only
     python -m scripts.library_trial places [LIST]     read where photos were taken, from the heads of the files
     python -m scripts.library_trial draw              random photos for a self-test, with empty cards
+    python -m scripts.library_trial cards DRAW        a page to write the cards: picture by picture
     python -m scripts.library_trial test DRAW         the page with the cards of a draw and notes of its own
     python -m scripts.library_trial score DRAW PAGE.. how far in front the photos come on each running page
     python -m scripts.library_trial sheets DRAW PAGE..  the first photos for each subject, page by page, unnamed
@@ -32,7 +33,7 @@ _PORT = 8766
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("what", choices=("model", "read", "parts", "page", "judge", "count", "places", "letters", "draw", "test", "score", "sheets"))
+    parser.add_argument("what", choices=("model", "read", "parts", "page", "judge", "count", "places", "letters", "draw", "cards", "test", "score", "sheets"))
     parser.add_argument("source", nargs="?", type=Path)
     parser.add_argument("pages", nargs="*", help="with score and sheets: such as http://127.0.0.1:8766, the version before first")
     parser.add_argument("--count", type=int, default=selftest.COUNT, help="with draw: how many photos")
@@ -78,7 +79,7 @@ def main() -> int:
         if asked.what == "draw":
             print(selftest.draw(folder, db, asked.count, asked.seed))
             return 0
-        if asked.what in ("test", "score", "sheets") and not (asked.source and (asked.source / "cards.json").is_file()):
+        if asked.what in ("cards", "test", "score", "sheets") and not (asked.source and (asked.source / "cards.json").is_file()):
             print("There is no such draw.")
             return 1
         if asked.what in ("score", "sheets"):
@@ -86,22 +87,28 @@ def main() -> int:
                 parser.error("say which pages to ask")
             getattr(selftest, asked.what)(db, asked.source, asked.pages)
             return 0
+        if asked.what == "cards":
+            _serve(selftest.form(asked.source), asked.port or _PORT + 2, True)
+            return 0
         library = page.load(folder, models.WIDTH)
         print(f"{len(library.ids):,} photos and videos, {library.traces:,} traces")
         if asked.what == "judge":
             page.judge(folder, library, model)
             return 0
-        import uvicorn  # pylint: disable=import-outside-toplevel
-
         model.sentence("a photo")  # the first sentence loads the model
         test = asked.what == "test"
-        port = asked.port or (_PORT + 1 if test else _PORT)
-        if not test:
-            webbrowser.open(f"http://127.0.0.1:{port}/")
-        print(f"http://127.0.0.1:{port}/  Stop with Ctrl+C.")
         site = page.build(asked.source, db, library, model, selftest.clues(asked.source)) if test else page.build(folder, db, library, model)
-        uvicorn.run(site, host="127.0.0.1", port=port, log_level="warning")
+        _serve(site, asked.port or (_PORT + 1 if test else _PORT), not test)
     return 0
+
+
+def _serve(site, port: int, show: bool) -> None:
+    import uvicorn  # pylint: disable=import-outside-toplevel
+
+    if show:
+        webbrowser.open(f"http://127.0.0.1:{port}/")
+    print(f"http://127.0.0.1:{port}/  Stop with Ctrl+C.")
+    uvicorn.run(site, host="127.0.0.1", port=port, log_level="warning")
 
 
 def _give_way() -> None:

@@ -33,6 +33,9 @@ _UNLIKE = 0.5  # one "not this" against one pick
 _NAME = 5.0
 # How often a word that names the wanted photo is also written in it. The result hardly depends on it.
 _WRITTEN = 0.3
+# In a clue of several words, what a word somewhere in a page of text counts at least, against a sign with nothing else on it.
+# The sentence weighs more there, so the page does not crowd out the photos, and a document is remembered by such words.
+_MENTIONED = 0.5
 _LATIN, _NO_SIGN = re.compile(r"[a-z0-9]+"), re.compile(r"[^\w\n]|_")
 # A photo of an unknown place comes after those that are known to be there, unless it looks the part.
 _UNKNOWN_PLACE, _MAYBE_PLACE = -4.0, 2.0
@@ -139,18 +142,19 @@ class Library:
         score = np.zeros(len(self.ids), np.float32)
         for sentence, weight in zip_longest(clue.sentences, clue.weights, fillvalue=1.0):
             score += weight * self._fit(sentence, part_weight) / _WORDS
+        mentioned = _MENTIONED if len(clue.names) > 1 else 0.0
         for chosen in clue.meant:
             # Of several meanings any will do.
             fits = [self._fit(vector, part_weight) for _, vector in chosen]
             score += np.max([fit - fit.mean() for fit in fits], axis=0) / _WORDS
             for meaning, _ in chosen:
                 # A path is searched for parts of words, and a short English word is part of many.
-                score += _NAME * self.named(meaning.chinese) + self._lettered(meaning.chinese)
-                score += self._lettered(meaning.english)
+                score += _NAME * self.named(meaning.chinese) + self._lettered(meaning.chinese, mentioned)
+                score += self._lettered(meaning.english, mentioned)
         if clue.colour in COLOURS:
             score += np.log(self._colours[:, COLOURS.index(clue.colour)] + 0.02)
         for name in clue.names:
-            score += _NAME * self.named(name) + self._lettered(name)
+            score += _NAME * self.named(name) + self._lettered(name, mentioned)
         score += self._alike(clue.answers)
         for spans in clue.about:
             score -= _OFF * np.minimum(self._years_off(spans), _MOST_OFF)
@@ -196,11 +200,11 @@ class Library:
         """The photos in which most of the words are written."""
         return set(self.ids[self.written(words) > 0.5].tolist())
 
-    def _lettered(self, words: str) -> np.ndarray:
+    def _lettered(self, words: str, mentioned: float = 0.0) -> np.ndarray:
         """What it says for a photo that so much of the clue is written in it: more, the fewer have as much.
 
         And more, the larger the part of all its letters: a name on a sign tells what the photo is about, one word in a page of
-        text does not.
+        text does not. ``mentioned`` is what such a word counts at least.
         """
         share, told = self.written(words), np.zeros(len(self.ids), np.float32)
         pieces, length = _pieces(self._plain(words)), len(_NO_SIGN.sub("", words))
@@ -208,7 +212,7 @@ class Library:
         for row, text in zip(self._with_letters.tolist(), self._signs_in):
             if share[row]:
                 times = max(1, min(text.count(piece) for piece in pieces))
-                of_text[row] = min(1, times * length / len(text))
+                of_text[row] = max(mentioned, min(1, times * length / len(text)))
         for part in np.unique(share[share > 0]):
             at = share == part
             likely = _WRITTEN * part * of_text[at]

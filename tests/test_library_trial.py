@@ -297,6 +297,25 @@ def test_a_self_test_draws_each_photo_once_and_compares_two_pages_without_naming
     assert len(list(into.glob("sheet-*.jpg"))) == 2
 
 
+def test_cards_are_written_picture_by_picture_and_a_short_memory_is_enough(tmp_path, photos, capsys):
+    library, _ = _read(tmp_path, photos, ColourModel())
+    with closing(traces.open_store(tmp_path, "colours")) as db:
+        into = selftest.draw(tmp_path, db, 2)
+        site = TestClient(selftest.form(into))
+        one, other = site.get("/cards").json()
+        assert site.get("/picture/1").content == (into / "01.jpg").read_bytes()
+        assert site.get("/picture/9").status_code == 404
+        site.post("/card/1", json={"first": "red", "scraps": [], "years": "2015年左右", "nobody": False})
+        site.post("/card/2", json={"first": "", "scraps": [], "years": "", "nobody": True})
+        assert site.post("/card/1", json={}, headers={"Origin": "http://evil.example"}).status_code == 403
+        assert selftest.clues(into) == [{"card": 1, "said": ["red", "2015年左右"]}]
+        assert [card["photo"] for card in site.get("/cards").json()] == [one["photo"], other["photo"]]
+        ask = TestClient(page.build(into, db, library, ColourModel())).post
+        selftest.score(db, into, ["now"], lambda _: lambda clue: ask("/api/search", json=clue).json())
+    said = capsys.readouterr().out
+    assert "all words: 100%" in said and "and one more" not in said
+
+
 def test_the_page_can_look_before_and_after_a_date_and_only_at_written_words(tmp_path):
     library = _library_of_times("2014-05-01T10:00:00", "2015-05-01T10:00:00", "2019-05-01T10:00:00")
     with closing(traces.open_store(tmp_path, "colours")) as db:
@@ -754,6 +773,9 @@ def test_a_name_on_a_sign_says_more_than_the_same_word_in_a_page_of_text(world):
     assert sign > 1 and page_of_text < 0.1  # a page of text gains next to nothing
     assert library.rank(Clue(names=["萬博"]))[:2] == [4, 2]
     assert library.showing("萬博") == {2, 4}
+    # Who remembers several things may remember a document by a word that stands in it.
+    assert library.rank(Clue(names=["吃飯", "展覽"]))[0] == 2
+    assert library._lettered("萬博", 0.5)[1] > 1
 
 
 def test_a_word_that_is_written_nowhere_changes_nothing(world):

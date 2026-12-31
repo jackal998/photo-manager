@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>寫線索卡</title>
+<style>
+  body { margin:0; padding:20px; background:#f6eee5; color:#2c2823; font:17px/1.6 system-ui,sans-serif } main { display:flex; flex-wrap:wrap; gap:28px; max-width:1100px; margin:auto }
+  img { flex:1 1 420px; max-width:560px; width:100%; max-height:78vh; object-fit:contain; background:#e9e1d3; border-radius:12px } form { flex:1 1 360px; display:grid; gap:12px; align-content:start }
+  label { display:grid; gap:4px } input { font:inherit; padding:10px 12px; border:1px solid #cfc4b2; border-radius:10px; background:#fffdf9 } small,p { color:#6b6357; margin:0 }
+  button { font:inherit; padding:11px 18px; border:1px solid #cfc4b2; border-radius:10px; background:#fffdf9; color:inherit; cursor:pointer } #save { background:#2f7d4f; border-color:#2f7d4f; color:#fff; font-weight:600 }
+  div { display:flex; flex-wrap:wrap; gap:10px } :focus-visible { outline:3px solid #8a5a2b; outline-offset:2px }
+</style>
+<main><img id="picture" alt="這張卡片的照片"><form id="card">
+  <p id="at" role="status"></p><p>想像你好幾年後才想起這張照片，只剩一點印象。照直覺寫，不用寫得準。</p>
+  <label>你第一個會打什麼？<input id="first" autocomplete="off" required></label>
+  <label>還會想到什麼？<small>一格一件事，想得到幾件就寫幾件</small><input id="s0" autocomplete="off"><input id="s1" autocomplete="off" aria-label="還會想到什麼，第二件"><input id="s2" autocomplete="off" aria-label="還會想到什麼，第三件"></label>
+  <label>印象中是哪一年？<small>不確定就空著</small><input id="years" autocomplete="off" inputmode="numeric" maxlength="4" pattern="(19|20)\d\d" title="四位數的年份，例如 2015"></label>
+  <div><button id="save">好了，下一張</button><button type="button" id="skip">我不會找這張</button><button type="button" id="back">上一張</button></div></form></main>
+<script>
+const $ = id => document.getElementById(id), fields = ["first", "s0", "s1", "s2", "years"]; let cards = [], at = 0;
+function show() {
+  const card = cards[at]; $("card").hidden = false; $("back").disabled = !at;
+  if (!card) { document.querySelector("main").textContent = "全部寫完了，謝謝。可以關掉這一頁。"; return; }
+  $("at").textContent = `第 ${at + 1} 張，共 ${cards.length} 張`; $("picture").src = `/picture/${card.card}`;
+  const said = [card.first, ...[0, 1, 2].map(i => card.scraps[i]), card.years.replace(/\D/g, "")]; fields.forEach((id, i) => { $(id).value = said[i] || ""; }); $("first").focus();
+}
+async function save(nobody) {
+  const card = cards[at], value = id => $(id).value.trim();
+  const said = nobody ? { first:"", scraps:[], years:"" } : { first:value("first"), scraps:["s0", "s1", "s2"].map(value).filter(Boolean), years:value("years") && `${value("years")}年左右` };
+  try { if (!(await fetch(`/card/${card.card}`, { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify({ ...said, nobody }) })).ok) throw 0; }
+  catch { $("at").textContent = "沒有存成功，請再按一次。"; return; }
+  Object.assign(card, said, { nobody }); at++; show();
+}
+$("card").onsubmit = e => { e.preventDefault(); save(false); }; $("skip").onclick = () => save(true); $("back").onclick = () => { at--; show(); };
+fetch("/cards").then(r => r.json()).then(all => { cards = all; at = Math.max(0, all.findIndex(card => !card.first && !card.nobody)); if (all.every(card => card.first || card.nobody)) at = all.length; show(); });
+</script></html>

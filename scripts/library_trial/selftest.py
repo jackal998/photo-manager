@@ -17,7 +17,13 @@ import sqlite3
 from statistics import median
 import urllib.request
 
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from PIL import Image, ImageOps
+from pydantic import BaseModel, Field
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from app.web.security import OriginHostGuard
 
 COUNT = 48
 _NEAR = (24, 40, 120, 600)
@@ -27,6 +33,48 @@ _LETTERS = 30
 _EMPTY = {"first": "", "scraps": ["", "", ""], "wrong": 0, "years": "", "subject": "", "exact": "", "nobody": False}
 
 Ask = Callable[[dict], dict]
+
+
+class Written(BaseModel):
+    first: str = Field(max_length=300)
+    scraps: list[str] = Field(max_length=3)
+    years: str = Field(max_length=100)
+    nobody: bool
+
+
+def form(into: Path) -> FastAPI:
+    """A page on this computer for the person who writes the cards: a picture, and what they would remember of it."""
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(OriginHostGuard)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+
+    @app.get("/")
+    def page() -> FileResponse:
+        return FileResponse(Path(__file__).with_name("cards.html"), headers={"Cache-Control": "no-store"})
+
+    @app.get("/cards")
+    def cards() -> list[dict]:
+        return _cards(into)
+
+    @app.get("/picture/{card}")
+    def picture(card: int) -> FileResponse:
+        if card not in {one["card"] for one in _cards(into)}:
+            raise HTTPException(404)
+        return FileResponse(into / f"{card:02}.jpg")
+
+    @app.post("/card/{card}")
+    async def write(card: int, said: Written) -> dict:
+        # Without a wait inside, two of these never run at the same time.
+        every = _cards(into)
+        for one in every:
+            if one["card"] == card:
+                one.update(said.model_dump())
+        partial = into / "cards.part"
+        partial.write_text(json.dumps(every, ensure_ascii=False, indent=1), encoding="utf-8")
+        partial.replace(into / "cards.json")
+        return {}
+
+    return app
 
 
 def draw(folder: Path, db: sqlite3.Connection, count: int = COUNT, seed: int | None = None) -> Path:
@@ -52,7 +100,7 @@ def draw(folder: Path, db: sqlite3.Connection, count: int = COUNT, seed: int | N
 
 def clues(into: Path) -> list[dict]:
     """What somebody who looks for the photos may see: the words in their order, never which photo it is."""
-    return [{"card": card["card"], "said": [card["first"], *card["scraps"], *([card["years"]] if card["years"] else [])]}
+    return [{"card": card["card"], "said": [card["first"], *filter(None, card["scraps"]), *([card["years"]] if card["years"] else [])]}
             for card in _ready(into)]
 
 
@@ -62,10 +110,11 @@ def score(db: sqlite3.Connection, into: Path, pages: list[str], ask: Callable[[s
     letters = {photo: length for photo, length in db.execute("SELECT photo, LENGTH(text) FROM written")}
     everything = db.execute("SELECT COUNT(*) FROM photo WHERE state IN ('whole', 'all')").fetchone()[0]
     print(f"pictures of text: {sum(length >= _LETTERS for length in letters.values()) / max(1, everything):.0%} of all")
-    cards = _ready(into)
+    # Who writes a card may remember fewer things than three.
+    cards = [card | {"scraps": [scrap for scrap in card["scraps"] if scrap]} for card in _ready(into)]
     ways = {"the first word": lambda card: [card["first"]],
-            "and one more": lambda card: [card["first"], *card["scraps"][:1]],
-            "and two more": lambda card: [card["first"], *card["scraps"][:2]],
+            "and one more": lambda card: [card["first"], *(card["scraps"] + [""])[:1]],
+            "and two more": lambda card: [card["first"], *(card["scraps"] + ["", ""])[:2]],
             "all words": lambda card: [card["first"], *card["scraps"]],
             "all words and the years": lambda card: [card["first"], *card["scraps"], card["years"]],
             "the first word and the years": lambda card: [card["first"], card["years"]],
@@ -126,7 +175,7 @@ def _cards(into: Path) -> list[dict]:
 
 def _ready(into: Path) -> list[dict]:
     """The cards that are filled in, without the photos nobody would look for."""
-    return [card for card in _cards(into) if card["first"] and all(card["scraps"]) and not card["nobody"]]
+    return [card for card in _cards(into) if card["first"] and not card["nobody"]]
 
 
 def _small(db: sqlite3.Connection, photo: int) -> bytes:

@@ -278,6 +278,13 @@ sees a picture fills in its card, as one who saw the photo years ago and not tod
 | `exact` | a full description, to compare with |
 | `nobody` | `true` for a photo nobody would look for |
 
+```bash
+python -m scripts.library_trial cards DRAW
+```
+
+opens a page (port 8768) that shows one picture after the other with a box for the first word, three for what else comes to mind, and the year. It saves after each picture and can be closed and
+opened again. One thing that comes to mind is enough; `subject` and `exact` stay empty there and are left out of the score.
+
 A photo does not leave the computer for this. Who may see the pictures is the owner's to say: a cloud AI may not, by the owner's decision in `CLAUDE.md`.
 
 ```bash
@@ -303,7 +310,7 @@ made from what people wrote: four short pieces, one of them wrong in a third. Ha
 |---|---|---|
 | Words were added up one by one, and each counted as much as the sentence of all | four words 48% (A), 53% (B) | only the sentence: 71%, 74% |
 | A screenshot fits any word a little better than a photo does | words for things to be seen: 44% screenshots and 39% right (A), 42% and 40% (B) | what all words have in common is taken off the clue: 17% and 53%, 13% and 57% |
-| A word somewhere in a long text counted like a name on a sign | ordinary words with letters: 52% screenshots | it counts by its part of the text: 26% |
+| A word somewhere in a long text counted like a name on a sign | one ordinary word with letters: 52% screenshots | it counts by its part of the text: 26%. In a clue of several words by half at least, see below |
 | A year that is remembered wrongly hid the photo | first word and year: 32%, and 54% of all photos gone (A) | "around 2015" takes one point a year off, four at most: 47%, none gone |
 
 - With all of it four words bring 74% (A) and 77% (B). With one wrong word 38% became 64% (B). Chinese gains most: 41% to 73%, English 81% to 87%.
@@ -315,7 +322,19 @@ made from what people wrote: four short pieces, one of them wrong in a third. Ha
 - A word remembered out of a long text comes less far in front now (in the first 24: 93% to 69%, 96% to 79%). For that a button shows only the pictures in which the words are written; in 9 of 10 cases these are 24 or fewer.
 - How often people miss the year is made up here (half of them, by one or two), and the screenshots are drawn, so the levels say nothing about a real library.
 
-The whole program, old page against new, on two draws from these pictures (145 cards, dates made up): all words 45% to 59% before and 68% to 79% now; with the years 17% to 29% before and 75% to 83% now.
+**Pictures of text, looked at again.** On the owner's cards 12 wanted one, and with all words 6 of them came later than before and 4 earlier. 240 vague clues for the made-up documents showed why: their sort,
+how they look, and words that stand in them. A word in the text had come to count next to nothing, and with four words the document was in the first 24 in 66% and 65%, before 78% and 71%.
+With one word it was not worse. So in a clue of several words such a word counts by half at least. Checked on 480 clues that nothing was chosen on, in the first 24:
+
+| | Documents, before | Documents, now | Photos, before | Photos, now |
+|---|---|---|---|---|
+| one word | 24% | 28% | 23% | 28% |
+| two words | 55% | 54% | 38% | 56% |
+| four words | 72% | 75% | 49% | 77% |
+
+Screenshots are 23% to 26% of the first 24 for photos then, by chance it would be 21%.
+
+The whole program (before this last change), old page against new, on two draws from these pictures (145 cards, dates made up): all words 45% to 59% before and 68% to 79% now; with the years 17% to 29% before and 75% to 83% now.
 
 ## What decides
 
