@@ -25,6 +25,8 @@ MODEL = ("Qwen3VL-2B-Instruct-Q4_K_M.gguf", "089d75c52f4b7ffc56ba998ffc50aae89fc
 EYES = ("mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf", "f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82")
 _PROGRAM = "llama-mtmd-cli"
 _TRIES, _PATIENCE = 2, 900
+# Room for one picture, the question and the answer. Without it llama.cpp sets aside memory for all the model could hold, over 13 GB.
+_ROOM = "4096"
 _WORD, _SENTENCE = 8, 80
 _WRONG = 1 / 3
 _YEARS_OFF = (-2, -1, -1, 0, 0, 0, 1, 1, 2)
@@ -66,7 +68,7 @@ def writer(folder: Path) -> Look:
         # A comma in the name of a folder would make two pictures of one, so the picture is named from inside its folder.
         said = subprocess.run(
             [program, "-m", folder / MODEL[0], "--mmproj", folder / EYES[0], "--image", picture.name, "-p", _ASKED, "-n", "300",
-             "--offline", "--json-schema", json.dumps(_SHAPE), "--temp", "0.7", "--seed", str(attempt + 1)],
+             "-c", _ROOM, "--offline", "--json-schema", json.dumps(_SHAPE), "--temp", "0.7", "--seed", str(attempt + 1)],
             cwd=picture.parent, stdin=subprocess.DEVNULL, capture_output=True, timeout=_PATIENCE, check=False, env=around)
         return said.stdout.decode("utf-8", "replace") if said.returncode == 0 else ""
     return look
