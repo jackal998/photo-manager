@@ -302,6 +302,9 @@ about another draw of 100, photos and made-up documents, and that decides:
    version `0c67cdd`. Easier cards make the test worthless, harder ones say nothing;
 4. they put two versions in the same order as the cards from people: `0c67cdd` before `7aa91a8`, better for more photos than worse, beyond chance (sign test, 5%).
 
+The other side is measured already, on the draw of 100 (96 cards could be made): with all words the photos are in the first 24 in 40% before and 71% now, better for 63 and worse for 2;
+the made-up documents 68% and 71%, better for 16 and worse for 6.
+
 What people wrote are descriptions made in front of the photo, not memories, so 3 compares with the nearest thing there is. For the made-up documents nobody wrote any: there only 1 and 2 count.
 
 A photo does not leave the computer for this. Who may see the pictures is the owner's to say: a cloud AI may not, by the owner's decision in `CLAUDE.md`.
