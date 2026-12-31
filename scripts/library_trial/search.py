@@ -9,12 +9,14 @@ from __future__ import annotations
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import date
+from itertools import zip_longest
 import os
 import re
 import sqlite3
 
 import numpy as np
 
+from scripts.library_trial.meanings import Meaning
 from scripts.library_trial.places import Place, Places, between, on_ball
 from scripts.library_trial.traces import COLOURS
 from scripts.library_trial.when import Span
@@ -64,6 +66,10 @@ class Clue:
     colour: str = ""
     # Each with the vector of its name, for photos of an unknown place.
     places: Sequence[tuple[Place, np.ndarray]] = ()
+    # What each sentence counts, 1 where nothing is said.
+    weights: Sequence[float] = ()
+    # For each word of which the user said what it means: those meanings, each with the vector of its English.
+    meant: Sequence[Sequence[tuple[Meaning, np.ndarray]]] = ()
 
 
 class Library:
@@ -112,8 +118,16 @@ class Library:
     def rank(self, clue: Clue, part_weight: float = PART_WEIGHT) -> list[int]:
         """All photos of the wanted time, best first."""
         score = np.zeros(len(self.ids), np.float32)
-        for sentence in clue.sentences:
-            score += self._fit(sentence, part_weight) / _WORDS
+        for sentence, weight in zip_longest(clue.sentences, clue.weights, fillvalue=1.0):
+            score += weight * self._fit(sentence, part_weight) / _WORDS
+        for chosen in clue.meant:
+            # Of several meanings any will do.
+            fits = [self._fit(vector, part_weight) for _, vector in chosen]
+            score += np.max([fit - fit.mean() for fit in fits], axis=0) / _WORDS
+            for meaning, _ in chosen:
+                # A path is searched for parts of words, and a short English word is part of many.
+                score += _NAME * self.named(meaning.chinese) + self._lettered(self.written(meaning.chinese))
+                score += self._lettered(self.written(meaning.english))
         if clue.colour in COLOURS:
             score += np.log(self._colours[:, COLOURS.index(clue.colour)] + 0.02)
         for name in clue.names:

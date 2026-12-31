@@ -15,7 +15,8 @@ from PIL import Image
 import pytest
 
 from infrastructure.transcode_service import _resolve_media_tool
-from scripts.library_trial import letters, page, simulate, traces
+from scripts.library_trial import build_meanings, letters, page, simulate, traces
+from scripts.library_trial.meanings import Meaning, Meanings
 from scripts.library_trial.places import Places
 from scripts.library_trial.search import Answer, Clue, Library
 from scripts.library_trial.when import When, split_time
@@ -355,7 +356,7 @@ def test_picks_lead_to_their_days_and_a_topic_can_be_opened_again(tmp_path, phot
         assert (found["days"], found["on_days"], found["taken"]) == ([20250517], 2, {str(number["b.jpg"]): 20250517})
         same = client.post("/api/search", json=clue | {"days": found["days"]}).json()
         assert same["groups"] == [[number["b.jpg"]]]
-        assert client.get("/api/topics").json() == [clue | {"places": {}, "colour": "", "days": [20250517]}]
+        assert client.get("/api/topics").json() == [clue | {"places": {}, "colour": "", "days": [20250517], "meanings": {}}]
         both = clue["answers"] + [{"photo": number["b.jpg"], "kind": "right"}]
         client.post("/api/search", json=clue | {"answers": both})
     capsys.readouterr()
@@ -728,3 +729,60 @@ def test_a_video_fits_by_its_best_moment_and_a_photo_by_itself():
     library._moments_of = np.array([2, 2])
     assert library._fit(np.eye(4, dtype=np.float32)[3], 0).tolist() == [0, 0, 1]
     assert library._fit(np.eye(4, dtype=np.float32)[0], 0).tolist() == [1, 0, 0]
+
+
+def _entry(word, *senses, pos="noun", **more):
+    return json.dumps({"word": word, "pos": pos, "senses": [
+        {"glosses": [gloss], "tags": tags, "synonyms": [{"word": name} for name in names]} for gloss, tags, names in senses]} | more)
+
+
+def test_the_list_of_meanings_keeps_what_people_say_today_and_finds_it_by_every_name():
+    found = build_meanings.collect([
+        _entry("小黃", ("yellow dog (Classifier: 隻)", ["slang"], []), ("excavator (vehicle)", ["Mainland-China"], []),
+               ("taxi (vehicle; for hire)", ["Taiwan"], ["計程車", "黃包"]), ("a kind of oriole", ["obsolete"], []),
+               forms=[{"form": "小黄", "tags": ["Simplified-Chinese"]}]),
+        _entry("計程車", ("taxi (vehicle; for hire)", [], [])),
+        _entry("的士", ("synonym of 計程車 (“taxi”)", ["Hong-Kong"], [])),
+        _entry("計程", ("a surname", [], []), pos="name"), _entry("而且", ("moreover", [], []), pos="conj"),
+        _entry("计程车", ("", ["no-gloss"], []), pos="soft-redirect", redirects=["計程車"])])
+    assert found["小黃"].split("\t") == ["taxi|計程車|tw", "yellow dog||", "excavator||cn"]
+    assert (found["小黄"], found["计程车"]) == ("=小黃", "=計程車")
+    assert (found["的士"], found["黃包"]) == ("taxi|計程車|", "taxi|小黃|tw")
+    assert not {"計程", "而且"} & found.keys()
+
+
+@pytest.fixture(name="meanings", scope="module")
+def _meanings():
+    return Meanings()
+
+
+def test_jargon_is_known_in_both_ways_of_writing_and_an_unknown_word_has_no_meaning(meanings):
+    assert Meaning("excavator", "挖土機", "tw") in meanings.of("怪手")
+    assert [one.english for one in meanings.of("重机")] == [one.english for one in meanings.of("重機")] != []
+    assert meanings.of("黃小怪手機") == []
+
+
+@pytest.mark.parametrize("text, words", [
+    ("住日本", ["日本"]), ("白天的城市風景", ["白天", "城市", "風景"]), ("紅色的怪手", ["紅色", "怪手"]), ("honda", []), ("", [])])
+def test_the_words_of_a_clue_are_told_apart(meanings, text, words):
+    assert list(meanings.within(text)) == words
+
+
+def test_a_meaning_is_only_offered_until_the_user_chooses_it(tmp_path, photos):
+    class Model(ColourModel):
+        """Takes the nickname for something red, and knows what a taxi and an excavator are."""
+
+        def sentence(self, text):
+            return super().sentence({"小黃": "red", "taxi": "green", "excavator": "blue"}.get(text, text))
+
+    library, names = _read(tmp_path / "store", photos, ColourModel())
+    with closing(traces.open_store(tmp_path / "store", "colours")) as db:
+        ask = TestClient(page.build(tmp_path / "store", db, library, Model())).post
+        first = lambda **more: [names[group[0]] for group in ask("/api/search", json={"text": "小黃"} | more).json()["groups"]]
+        assert {"english": "taxi", "chinese": "計程車", "where": "tw"} in ask("/api/search", json={"text": "小黃"}).json()["meanings"]["小黃"]
+        assert first()[0] == "a.jpg"
+        chosen = first(meanings={"小黃": ["taxi"]})
+        assert chosen[0] == "b.jpg"
+        assert chosen.index("a.jpg") < chosen.index("c.jpg")  # the word itself is still heard
+        assert set(first(meanings={"小黃": ["taxi", "excavator"]})[:2]) == {"b.jpg", "c.jpg"}
+        assert first(meanings={"小黃": ["not in the list"], "別的": ["taxi"]}) == first()

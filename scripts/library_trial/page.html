@@ -53,6 +53,8 @@
   #hint { font-size:16px; padding:7px 12px }
   .chip { border-radius:99px; background:var(--ink); color:var(--panel); display:inline-flex; gap:6px; align-items:center; padding:4px 12px }
   .chip img { width:26px; height:26px; object-fit:cover; border-radius:50% }
+  #meanings:empty { display:none } #meanings b { color:var(--ink) } #meanings .word { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-right:10px }
+  #meanings [aria-pressed] { border-radius:99px; padding:4px 12px } #meanings [aria-pressed=true] { background:var(--ink); color:var(--panel) } #meanings small { opacity:.75 }
   .end { margin-left:auto; display:flex; gap:8px }
   #note { padding:30px 20px 0; color:var(--muted) } #note:empty { display:none }
 </style>
@@ -60,6 +62,7 @@
   <form id="ask"><input id="text" autocomplete="off" autofocus><button id="go"></button><button type="button" id="clear"></button></form>
   <div class="row" id="clues"><span id="cluesLabel"></span><span id="chips" style="display:contents"></span>
     <form id="add"><input id="hint" autocomplete="off" size="26"><button id="addGo"></button></form><button type="button" id="back"></button></div>
+  <div class="row" id="meanings"></div>
   <div class="row"><span id="colourLabel"></span><span id="colours" style="display:flex;gap:6px;flex-wrap:wrap"></span>
     <span class="end"><button type="button" id="found1"></button><button type="button" id="lost"></button><button type="button" id="language"></button></span></div>
   <div class="row"><span id="told" role="status"></span></div>
@@ -70,7 +73,7 @@
 <main id="found"></main>
 <div id="end" style="height:1px"></div>
 <div id="bar"><span id="said" role="status" style="flex:1 1 260px"></span><button type="button" id="none"></button><button type="button" id="again"></button></div>
-<footer style="padding:12px 20px;font-size:12px;opacity:.7">Places: <a href="https://www.geonames.org">GeoNames</a>, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, shortened</footer>
+<footer style="padding:12px 20px;font-size:12px;opacity:.7">Places: <a href="https://www.geonames.org">GeoNames</a>, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, shortened · Meanings: <a href="https://en.wiktionary.org">Wiktionary</a>, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>, shortened</footer>
 <dialog id="big"><div id="frames"></div><p id="path"></p><div class="row" id="around"></div><div class="row"><button id="prev"></button><button id="next"></button><button id="close"></button></div></dialog>
 <script>
 const WORDS = {
@@ -84,6 +87,7 @@ const WORDS = {
         somewhere:"地點不明", lettered:"圖中有這些字", there:(name,n)=>`只看在${name}拍的（${n} 張）`, thereNow:(name,n)=>`只看在${name}拍的，共 ${n} 張，別處拍的已排除`,
         named:n=>`資料夾或檔名有這個詞：${n} 張`, undated:(n,last)=>`${last ? "" : "另有 "}${n} 張沒有日期，${last ? "排在最後" : "沒有列入"}`, found:"找到了，換下一題", lost:"找不到，換下一題", noted:"記下了，換下一個主題吧。",
         day:"加上條件：同一天", month:"加上條件：同一個月", year:"加上條件：同一年",
+        means:"可能的意思，點了就多找這種，可以點好幾個：", moreMeanings:n=>`還有 ${n} 個`, where:{ tw:"台灣說法", hk:"香港說法", cn:"中國說法" },
         start:"打一個主題，按「找」。", topics:"你找過的（點一下接著看）", count:n=>`選了 ${n} 張`, openAll:"攤開來看", closeAll:"收起來",
         days:(d,n)=>`只看選到的照片那 ${d} 天拍的（${n} 張）`, daysNow:d=>`只看那 ${d} 天拍的`, folder:"打開檔案位置", unpick:"不選這張了", prev:"上一張", next:"下一張",
         loading:"正在開原始照片…", small:"這是小圖，現在開不了原始檔：檔案不在了，或放照片的硬碟沒有接上。", video:"影片只看得到幾個畫面，請按「打開檔案位置」播放。", noFolder:"打不開檔案位置：檔案不在了，或硬碟沒有接上。", noDate:"沒有日期",
@@ -99,15 +103,16 @@ const WORDS = {
         somewhere:"place unknown", lettered:"written in it", there:(name,n)=>`Only taken in ${name} (${n})`, thereNow:(name,n)=>`Only taken in ${name}: ${n}, others are left out`,
         named:n=>`in the name of a folder or file: ${n}`, undated:(n,last)=>`${n} without a date ${last ? "come last" : "are left out"}`, found:"Found it, next topic", lost:"Not found, next topic", noted:"Noted. On to the next topic.",
         day:"Add: same day", month:"Add: same month", year:"Add: same year",
+        means:"Possible meanings. Click one or more to look for those too:", moreMeanings:n=>`${n} more`, where:{ tw:"in Taiwan", hk:"in Hong Kong", cn:"in China" },
         start:"Type a topic and press “Find”.", topics:"What you looked for before (click to go on)", count:n=>`${n} picked`, openAll:"Spread out", closeAll:"Fold up",
         days:(d,n)=>`Only the ${d} days of the picked photos (${n})`, daysNow:d=>`Only those ${d} days`, folder:"Show the file", unpick:"Do not pick this one", prev:"Previous", next:"Next",
         loading:"Opening the original…", small:"This is the small picture. The original cannot be opened: the file is gone, or the drive is not connected.", video:"Of a video only some moments are shown. “Show the file” lets you play it.", noFolder:"The file cannot be shown: it is gone, or the drive is not connected.", noDate:"no date",
         none1:"Nothing fits. Take one condition out.", failed:"That did not work. The trial program may be closed.", drop:"Take out", picture:"photo",
         colours:["red","orange","yellow","green","teal","blue","purple","pink","brown","black","grey","white"] } };
 const NAMES = WORDS.en.colours, PAINT = ["#d33a2c","#ee8a26","#f2cf3b","#4c9a49","#2fa7a0","#3470c4","#8353b5","#f09dbb","#8a5a35","#1d1b19","#949494","#ffffff"];
-const NOTHING = { groups:[], kinds:{}, lost:[], lettered:[], next:0, newest:false, named:[], places:[], undated:0, ms:null, left:0, taken:{}, days:[], on_days:0 }, $ = id => document.getElementById(id);
-const fresh = (text = "") => ({ text, hints:[], answers:[], places:{}, colour:"", days:[] });
-const LOOKED = 24;
+const NOTHING = { groups:[], kinds:{}, lost:[], lettered:[], next:0, newest:false, named:[], places:[], meanings:{}, undated:0, ms:null, left:0, taken:{}, days:[], on_days:0 }, $ = id => document.getElementById(id);
+const fresh = (text = "") => ({ text, hints:[], answers:[], places:{}, colour:"", days:[], meanings:{} });
+const LOOKED = 24, MEANINGS = 4;
 let words = WORDS[navigator.language.startsWith("zh") ? "zh" : "en"], photos = 0, turn = 0, seen = NOTHING, clue = fresh(), message = "";
 // Picked on this page and not used yet; the photos in front before the last step; the steps to go back to.
 let picks = new Map(), before = null, past = [];
@@ -149,6 +154,17 @@ function bar() {
 }
 const date = day => day ? [String(day).slice(0, 4), ...String(day).slice(4).match(/../g).filter(part => part !== "00")].join("-") : words.noDate;
 function chip(onclick, ...inside) { return make("button", { type:"button", className:"chip", title:words.drop, onclick }, ...inside, "×"); }
+// What a word can mean is offered and never taken for granted. A chosen one stays in sight.
+function meaning(word, all) {
+  const chosen = clue.meanings[word] || [], one = ({ english, chinese, where }) => {
+    const [first, then] = words === WORDS.zh && chinese ? [chinese, english] : [english, chinese], on = chosen.includes(english);
+    return make("button", { type:"button", ariaPressed:String(on), onclick:() => step(() => { clue.meanings = { ...clue.meanings, [word]:on ? chosen.filter(name => name !== english) : [...chosen, english] }; }) },
+      on ? `✓ ${first}` : first, make("small", { textContent:[then && ` ${then}`, where && ` ${words.where[where]}`].filter(Boolean).join(" ·") }));
+  };
+  const front = all.filter((m, i) => i < MEANINGS || chosen.includes(m.english)), rest = all.filter(m => !front.includes(m));
+  return make("span", { className:"word" }, make("b", { textContent:`「${word}」` }), ...front.map(one),
+    ...(rest.length ? [make("button", { type:"button", textContent:words.moreMeanings(rest.length), onclick:e => e.target.replaceWith(...rest.map(one)) })] : []));
+}
 function draw() {
   document.documentElement.lang = words === WORDS.zh ? "zh-Hant" : "en"; document.title = words.title;
   for (const [id, text] of [["go", words.go], ["clear", words.clear], ["addGo", words.add], ["colourLabel", words.colour], ["cluesLabel", words.clues], ["back", words.back], ["close", words.close], ["language", words.other], ["found1", words.found], ["lost", words.lost]]) $(id).textContent = text;
@@ -160,6 +176,8 @@ function draw() {
   $("chips").replaceChildren(...(clue.text ? [make("b", { textContent:clue.text })] : []), ...clue.hints.map((text, i) => chip(() => step(() => { clue.hints = without(clue.hints, i); }), text)));
   $("chips").append(...seen.places.map(({ name, strict, inside }) => make("button", { type:"button", className:strict ? "chip" : "",
     ariaPressed:String(strict), onclick:() => step(() => { clue.places = { ...clue.places, [name]:!strict }; }) }, `📍 ${(strict ? words.thereNow : words.there)(name, inside.toLocaleString())}`)));
+  const known = Object.entries(seen.meanings);
+  $("meanings").replaceChildren(...(known.length ? [make("span", { textContent:words.means }), ...known.map(([word, all]) => meaning(word, all))] : []));
   if (clue.days.length) $("chips").append(chip(() => step(() => { clue.days = []; }), `📅 ${words.daysNow(clue.days.length)}`));
   $("found").replaceChildren(...seen.groups.map(([first, ...alike]) => card(first, alike)));
   $("note").textContent = message || (seen.groups.length ? "" : asked() && seen.ms !== null ? words.none1 : words.start);

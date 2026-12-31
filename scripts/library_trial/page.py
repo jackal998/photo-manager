@@ -20,6 +20,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.web.security import OriginHostGuard
 from scanner.media import is_video
+from scripts.library_trial.meanings import Meanings
 from scripts.library_trial.places import Places
 from scripts.library_trial.search import Answer, Clue, Library
 from scripts.library_trial.traces import original_at
@@ -29,6 +30,8 @@ from scripts.library_trial.when import split_time
 _SHOWN = 120
 # How many of the first ones a user looks at before picking. For the notes, to see whether the next ones get better.
 _LOOKED_AT = 24
+# What the typed word itself still counts once the user said what it means. See docs/library/trial.md.
+_WORD_WITH_MEANING = 0.5
 # The longest side of an original on the page.
 _LARGE = 2560
 
@@ -50,6 +53,8 @@ class Asked(BaseModel):
     places: dict[str, bool] = Field({}, max_length=20)
     # Only photos of these days, such as 20120503: those of the picked photos.
     days: list[int] = Field([], max_length=1000)
+    # What the user said a word means, in the English of the list.
+    meanings: dict[str, list[str]] = Field({}, max_length=20)
 
 
 class Verdict(BaseModel):
@@ -63,6 +68,7 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
     app.add_middleware(OriginHostGuard)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
     one_at_a_time = threading.Lock()
+    dictionary = Meanings()
 
     @app.get("/")
     def page() -> FileResponse:
@@ -84,6 +90,9 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
                 words, here = library.places.named(words, lambda place: library.taken_in(place)[0].any(), asked.places)
                 places += here
             names += [words] if words else []
+        offered = {word: meanings for name in names for word, meanings in dictionary.within(name).items()}
+        meant = {word: chosen for word, meanings in offered.items()
+                 if (chosen := [meaning for meaning in meanings if meaning.english in asked.meanings.get(word, ())])}
         if asked.days:
             times.append([(day, day) for day in asked.days])
         with one_at_a_time:
@@ -91,7 +100,9 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
             sentences = names if len(names) < 2 else [*names, " ".join(names)]
             clue = Clue([model.sentence(sentence) for sentence in sentences], names, times, newest,
                         [Answer(said.photo, said.kind) for said in asked.answers], asked.colour,
-                        [(place, model.sentence(place.name)) for place in places])
+                        [(place, model.sentence(place.name)) for place in places],
+                        weights=[_WORD_WITH_MEANING if name in meant else 1.0 for name in names],
+                        meant=[[(meaning, model.sentence(meaning.english)) for meaning in chosen] for chosen in meant.values()])
             ranked = library.rank(clue)
             groups, then = library.moments(
                 ranked, _SHOWN, {photo for said in asked.answers for photo in (said.photo, *said.alike)},
@@ -108,7 +119,7 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
             if asked.text.strip() and not asked.start:
                 _note(folder / "answers.jsonl", asked.model_dump() | {"looked_at": [group[0] for group in groups[:_LOOKED_AT]]})
         return {"days": days, "on_days": library.taken_on(days), "taken": {photo: library.day(photo) for photo in kinds},
-                "groups": groups, "lost": lost, "lettered": lettered, "kinds": kinds, "next": then, "places": told,
+                "groups": groups, "lost": lost, "lettered": lettered, "kinds": kinds, "next": then, "places": told, "meanings": offered,
                 "newest": newest, "ms": round(took), "left": len(ranked),
                 "named": [[name, count] for name, count in zip(names, named) if count],
                 "undated": library.undated() if times or newest else 0}
@@ -123,7 +134,7 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
             answers = [said for said in one.get("answers", ()) if said["kind"] in ("right", "not") and library.has(said["photo"])]
             if any(said["kind"] == "right" for said in answers):
                 last.pop(one["text"].strip(), None)
-                last[one["text"].strip()] = {key: one[key] for key in ("text", "hints", "places", "colour", "days") if key in one} | {
+                last[one["text"].strip()] = {key: one[key] for key in ("text", "hints", "places", "colour", "days", "meanings") if key in one} | {
                     "answers": answers}
         return list(last.values())[::-1]
 
@@ -203,6 +214,8 @@ def judge(folder: Path, library: Library, model) -> None:
     picked = {text: list(dict.fromkeys(answer["photo"] for one in all_of for answer in one.get("answers", ())
                                        if answer["kind"] == "right")) for text, all_of in asked.items()}
     print(f"clues typed {len(asked)}, with at least one right photo {sum(map(bool, picked.values()))}")
+    told = [any(any(one.get("meanings", {}).values()) for one in all_of) for all_of in asked.values()]
+    print(f"clues for which a meaning was chosen {sum(told)}")
     _rounds(asked)
     _topics({text: [photo for photo in photos if library.has(photo)] for text, photos in picked.items()}, asked, said, library)
     _replay({text: photos for text, photos in picked.items() if photos}, library, model)

@@ -136,7 +136,7 @@ what the word means, and the model has to see it. Tried on common jargon and nic
 - Lists that could ship with the app (what they hold: next section; the size of a full copy is not known yet):
   - Wikidata, the other names of things: CC0, no conditions. The first to try.
   - The dictionaries of Taiwan's Ministry of Education: selling is allowed, changing them is not. So a list drawn from them is doubtful.
-  - Wiktionary: has tags for region and use; its licence for a paid app is still to be read.
+  - Wiktionary: has tags for region and use. Taken, see "Possible meanings on the page".
   - A list of our own, written once with a large model while building and checked word by word against the web: no model on the user's computer.
 
 #### Looked up: who knows the word, and does it help (2026-12-30)
@@ -178,16 +178,41 @@ with a meaning and at least one photo here (partly the same words as above, so t
 | the right meaning alone | 60% | 7 / 2 |
 | the right meaning and the word together | 61%, 8 to 35 points more | 6 / 0 |
 
-What follows: possible meanings as choices beside the typed word. A click adds that meaning to the word and never replaces it: together no word got
-worse in either test, while a meaning alone lost some. Nothing is added without the click, because a source also holds wrong meanings, and the user may
-want another one. The knowledge would come from a list inside the app, so nothing is sent out and no language model is needed. Naming one's own
-things (people, pets) comes much later.
+Both tests are small. The next one is not.
+
+#### Possible meanings on the page (2026-12-31)
+
+With the owner's yes the whole Chinese dictionary (1.2 GB) was downloaded to the cloud. `build_meanings.py` makes `meanings.xz` from it: 275,000 ways
+of writing a word, old and simplified signs, 2.3 MB, 19 MB of memory, under 1 ms to look a clue up. The trial needs no network for it.
+
+- **The owner's jargon:** 小阿魯, 四缸 and 檔車 are not in it. 萬博 and 重機 are, and so is 大砲 as "camera with a telephoto lens". A dictionary knows what
+  many people say, not what one circle says. For such a word the user still has to add what it is.
+- **On the page:** under the clue stands what its words can mean. A click looks for that too, a second click takes it back, several may be chosen.
+  Nothing is chosen for the user, and the typed word stays: it counts half beside a chosen meaning, and in names of folders and in letters it counts in full.
+
+Words drawn by chance from all nouns of the dictionary, right are the photos whose descriptions name the meaning. Share of them in the first 24:
+
+| | 1,000 words, first try | 546 other words, with the finished list and ranking |
+|---|---|---|
+| the word as typed | 21% | 21.5% |
+| the right meaning chosen | 41%, word in full | 45.3%, word by half |
+| all meanings chosen | 39% | 42.0% |
+| better / worse than the word alone | 62% / 3% | 67% / 4% |
+| words with no right photo at all | 47%, then 18% | 45%, then 16% |
+
+- How much the word still counts was set on half of 700 words and looked at on the other half: in full 40%, by half 44%, not at all 47%. By half was
+  taken, not the highest: the right photos are named in English here, which favours the English meaning, and the typed word must not be lost.
+- The first words of an explanation do better than all of it (47% against 41%).
+- This is no proof for jargon alone. Most of the drawn words are ordinary ones, from all regions, and the model simply reads English better.
+  So it helps with ordinary words too.
+- `judge` prints for how many clues a meaning was chosen.
 
 Still open:
 
-- Whether any list knows words as narrow as the owner's. That can only be looked up in a downloaded copy, so that the word is not sent out.
-  Full Chinese dictionary at kaikki.org: 1.2 GB of text (2026-10-30), of which the list for the app would keep word, meanings and region.
-- The licence of Wiktionary and of the names in Wikipedia for a paid app: to be read on their own pages before anything ships.
+- Many meanings have only an English name (4 of 10), and some Chinese names are those of another region (鋼彈: 高達).
+- The licence: Wiktionary's text is CC BY-SA 4.0, by a search result that quotes its page on copyright; the page itself cannot be opened from here.
+  That allows sale, with the source named and the list itself passed on under the same licence. To be read in full before anything is sold.
+- Naming one's own things (people, pets) comes much later.
 
 ## What decides
 
