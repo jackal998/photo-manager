@@ -90,10 +90,12 @@ def test_an_answer_taken_back_or_of_the_scan_before_is_none(listed: Path):
     assert count(listed) == ({"copies": Counter(unsaid=1)}, 0)
 
 
-def test_a_group_that_lost_a_file_to_execute_is_left_out(listed: Path):
+@pytest.mark.parametrize("outcome", ["deleted", "ignored"])
+def test_a_group_that_lost_a_file_since_is_left_out(listed: Path, outcome: str):
+    """The suggestion is another one without that file."""
     _decide(listed, ["c0/best.jpg", "c0/copy.jpg"], "c0/copy.jpg")
-    with ManifestRepository().delete_session(str(listed), verb="execute_delete") as session:
-        session.record_deleted("c0/copy.jpg")
+    with ManifestRepository().write_txn(str(listed), verb="skip_now") as tx:
+        tx.transition(["c0/copy.jpg"], from_outcome="", to_outcome=outcome, confirmed=())
 
     assert count(listed) == ({}, 1)
     assert "Nothing decided yet" in table({}, 1)

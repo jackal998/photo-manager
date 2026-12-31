@@ -4,8 +4,8 @@
 
 Prints numbers only: no path, no file name. Reads a copy of the list, so the list itself is
 only read (what a crash has left in the journal beside it goes into the list, as whenever it is
-opened). Run it before Execute: a group of which a file is gone cannot be compared any more, and
-is counted apart.
+opened). Run it before Execute: a group of which a file is deleted or skipped cannot be compared
+any more, and is counted apart.
 
 A group counts when it is decided, in the way of grouping that the list is in now. What counts is how
 it is marked now, against what "Keep best" would do; the clip of a Live Photo follows its photo and is
@@ -45,7 +45,7 @@ SELECT source_path, source = 'user', old_decision, old_locked, new_decision, new
   FROM decision_log ORDER BY id DESC
 """
 _STATE_SQL = "SELECT source_path, user_decision, is_locked FROM migration_manifest"
-_GONE_SQL = "SELECT DISTINCT group_id FROM migration_manifest WHERE outcome = 'deleted' AND group_id IS NOT NULL"
+_GONE_SQL = "SELECT DISTINCT group_id FROM migration_manifest WHERE outcome != '' AND group_id IS NOT NULL"
 _GROUPS_SQL = "SELECT source_path, group_id FROM migration_manifest"
 
 
@@ -122,7 +122,7 @@ def count(list_path: Path) -> tuple[dict[str, Counter[str]], int]:
 
 def table(answers: Mapping[str, Counter[str]], gone: int) -> str:
     if not answers:
-        return f"Nothing decided yet. Left out: {gone} groups of which a file is gone already."
+        return f"Nothing decided yet. Left out: {gone} groups of which a file is deleted or skipped already."
     lines = ["| kind | decided | otherwise than suggested | " + " | ".join(ANSWERS.values()) + " |",
              "|---" * (len(ANSWERS) + 3) + "|"]
     total: Counter[str] = Counter()
@@ -133,7 +133,7 @@ def table(answers: Mapping[str, Counter[str]], gone: int) -> str:
         other = decided - found["same"]
         share = f"{other} ({100 * other / decided:.0f}%)" if decided else "0"
         lines.append(f"| {kind} | {decided} | {share} | " + " | ".join(str(found[one]) for one in ANSWERS) + " |")
-    lines.append(f"\nLeft out: {gone} groups of which a file is gone already.")
+    lines.append(f"\nLeft out: {gone} groups of which a file is deleted or skipped already.")
     return "\n".join(lines)
 
 
