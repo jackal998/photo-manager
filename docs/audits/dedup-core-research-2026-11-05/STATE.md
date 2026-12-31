@@ -2,10 +2,49 @@
 
 Maintained by the working sessions; any session or agent can resume from this file and the notes in
 [`progress/`](progress/README.md), which are newer. New notes go there, one file per pull request.
-Last update: **2026-11-05 23:15** (local). Tracked in git since PR (docs/dedup-state-and-auto-select-prd).
+Tracked in git since PR (docs/dedup-state-and-auto-select-prd).
 NEVER write personal paths, hostnames or library folder names into this file — the `*-output.txt` probe outputs that name library folders stay local for that reason. Camera file names and dated folder stems below are made-up stand-ins for the real ones.
 The research report lives on branch `docs/dedup-core-research`; the session's project memory
 (`memory/project_dedup_core_research_2026_11_05.md`) points here.
+
+## Where we are now (2026-12-31)
+
+**This section is replaced at each stop, not added to.** Everything below it is history. Details are in
+[`progress/`](progress/README.md). Master a3e2566b, #1150 to #1181 merged, nothing waits for a merge.
+
+### On the main library (40,272 files, 7,667 groups)
+
+| | Now |
+|---|---|
+| A scan in which nothing changed | about 41 to 43 s added up from its parts, 94 s before on a slower disk; not timed as a whole |
+| Groups that need no look | 7,114 |
+| Groups that ask, and the suggestion is enough | 145 |
+| Groups that a person has to look at | 408, 4.92 GB at most, 3.49 GB of it in the largest 20 |
+| Marked for deletion | 28 videos more than before #1179 (1.94 GB), after the next scan |
+| Groups joined by look or burst that hold another scene | 3 of 200 (small ones) |
+| Next group in "Decide one by one", slowest twentieth | 86 ms |
+
+### To do
+
+| # | What | Who | Waits for |
+|---|---|---|---|
+| 1 | How often a person decides against the suggestion | script: cloud, run: owner's computer | 50 to 100 decided groups; 0 so far |
+| 2 | Score of the search trial | owner's computer | about 20 ended topics; 13 so far |
+| 3 | The file of the library: permanent numbers, daily copy, small pictures kept | cloud | the owner: may it start before 2 is done? |
+| 4 | The browsing screen (drawn on 2026-12-29) | cloud | 2 passed |
+| 5 | Meanings of slang words as choices in the search | cloud | the owner: a dictionary of 1.2 GB in the cloud |
+| 6 | Deleting where the bin is small, off, or not there; a NAS that goes off in the middle | made-up drives: cloud, on a Windows runner; real devices: owner's computer | before the next release |
+| 7 | Pin the version of ffmpeg in `release.yml` | cloud | right before the next release |
+
+Known and left on purpose (rare cases wait, the owner's decision of 2026-12-29): see "Left, on purpose" in
+[the batch of 2026-12-29](progress/2026-12-29-merged-and-left.md).
+
+### Closed, do not try again without something new
+
+- Looser limits, small pieces, or joining refused pairs, to find more shots of one scene:
+  [near shots stay apart](progress/2026-12-30-near-shots-stay-apart.md).
+- Choosing the best of several different shots by itself: little better than chance.
+- A video and its converted copy (#1125): about 15 pairs for 58 minutes more in the first scan.
 
 ## 1. Goal
 
