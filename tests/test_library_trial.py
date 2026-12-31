@@ -318,10 +318,11 @@ def test_cards_are_written_picture_by_picture_and_a_short_memory_is_enough(tmp_p
 
 def test_a_model_writes_the_cards_goes_on_after_a_stop_and_no_clue_is_printed(tmp_path, photos, capsys):
     _read(tmp_path, photos, ColourModel())
-    card = lambda n, **other: json.dumps({"first": "海邊", "scraps": [f"夕陽{n}", f"石頭{n}", f"一個人{n}"], "subject": "風景", "exact": "一個人坐在海邊"} | other, ensure_ascii=False)
+    card = lambda n, **other: json.dumps({"first": "海邊", "scraps": [f"夕陽{n}", f"石頭{n}", f"帽子{n}", f"風{n}"], "subject": "風景", "exact": "一個人坐在海邊"} | other, ensure_ascii=False)
     asked = []
 
-    def look(picture, attempt):
+    def look(picture, attempt, of_text):
+        assert not of_text
         asked.append((picture.name, attempt))
         if len(asked) == 2:
             raise KeyboardInterrupt
@@ -344,9 +345,17 @@ def test_a_model_writes_the_cards_goes_on_after_a_stop_and_no_clue_is_printed(tm
     assert (first["first"], second["subject"], third["first"]) == ("海邊", "風景", "")
     assert all(2013 <= int(one["years"][:4]) <= 2017 and one["years"].endswith("年左右") for one in (first, second))
     for one, own, other in ((first, "1", "2"), (second, "2", "1")):
+        assert not any("風" in scrap for scrap in one["scraps"])  # it would name the very thing the photo shows
         assert [scrap[-1] for scrap in one["scraps"]] == [other if one["wrong"] == at else own for at in (1, 2, 3)]
     said = capsys.readouterr().out
     assert "cards written 2 of 3" in said and "海" not in said
+
+
+def test_a_model_that_names_the_thing_itself_is_not_taken_at_its_first_word():
+    said = lambda **other: json.dumps({"first": "水鳥", "scraps": ["草地", "夕陽", "石頭", "木橋", "鳥巢"], "subject": "白鳥", "exact": "一隻鳥"} | other, ensure_ascii=False)
+    assert write._understood(said()) == {"first": "", "scraps": ["草地", "夕陽", "石頭", "木橋"], "subject": "白鳥", "exact": "一隻鳥"}
+    assert write._understood(said(), of_text=True)["first"] == "水鳥"  # a page of text is remembered by its own words
+    assert write._understood(said(scraps=["草地", "夕陽", "石頭", "鳥巢"])) is None
 
 
 def test_only_the_tested_model_is_asked(tmp_path):
