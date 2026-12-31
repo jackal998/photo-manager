@@ -10,17 +10,18 @@ The research report lives on branch `docs/dedup-core-research`; the session's pr
 ## Where we are now (2026-12-31)
 
 **This section is replaced at each stop, not added to.** Everything below it is history. Details are in
-[`progress/`](progress/README.md). Master a3e2566b, #1150 to #1181 merged, nothing waits for a merge.
+[`progress/`](progress/README.md). Master fc4a4444, #1150 to #1188 merged. The owner's app runs it.
 
 ### On the main library (40,272 files, 7,667 groups)
 
 | | Now |
 |---|---|
-| A scan in which nothing changed | about 41 to 43 s added up from its parts, 94 s before on a slower disk; not timed as a whole |
+| A scan in which nothing changed | 55 s in the owner's app, at least 6.8 GB of memory free all the time (8.3 GB at the start) |
 | Groups that need no look | 7,114 |
 | Groups that ask, and the suggestion is enough | 145 |
 | Groups that a person has to look at | 408, 4.92 GB at most, 3.49 GB of it in the largest 20 |
-| Marked for deletion | 28 videos more than before #1179 (1.94 GB), after the next scan |
+| Marked for deletion | 12,918, none of them a photo that is merely similar (#1188) |
+| Files that cannot be read | 97, tried again in each scan |
 | Groups joined by look or burst that hold another scene | 3 of 200 (small ones) |
 | Next group in "Decide one by one", slowest twentieth | 86 ms |
 
@@ -28,13 +29,12 @@ The research report lives on branch `docs/dedup-core-research`; the session's pr
 
 | # | What | Who | Waits for |
 |---|---|---|---|
-| 1 | How often a person decides against the suggestion | script: cloud, run: owner's computer | 50 to 100 decided groups; 0 so far |
-| 2 | Score of the search trial | owner's computer | about 20 ended topics; 13 so far |
+| 1 | How often a person decides against the suggestion (`scripts/against_suggestion.py`, before anything is deleted) | owner's computer | 50 to 100 decided groups of different kinds; 0 so far, the list is new since 2026-12-31 |
+| 2 | Score of the search trial, now with the possible meanings of a word as choices | owner's computer | about 20 ended topics; 13 so far |
 | 3 | The file of the library: permanent numbers, daily copy, small pictures kept | cloud | the owner: may it start before 2 is done? |
 | 4 | The browsing screen (drawn on 2026-12-29) | cloud | 2 passed |
-| 5 | Meanings of slang words as choices in the search | cloud | the owner: a dictionary of 1.2 GB in the cloud |
-| 6 | Deleting where the bin is small, off, or not there; a NAS that goes off in the middle | made-up drives: cloud, on a Windows runner; real devices: owner's computer | before the next release |
-| 7 | Pin the version of ffmpeg in `release.yml` | cloud | right before the next release |
+| 5 | Deleting on a real USB stick, and on a real NAS that goes off in the middle (made-up drives: `rare-deletes.yml`, #1183) | owner's computer | before the next release |
+| 6 | Pin the version of ffmpeg in `release.yml` | cloud | right before the next release |
 
 Known and left on purpose (rare cases wait, the owner's decision of 2026-12-29): see "Left, on purpose" in
 [the batch of 2026-12-29](progress/2026-12-29-merged-and-left.md).
@@ -45,6 +45,8 @@ Known and left on purpose (rare cases wait, the owner's decision of 2026-12-29):
   [near shots stay apart](progress/2026-12-30-near-shots-stay-apart.md).
 - Choosing the best of several different shots by itself: little better than chance.
 - A video and its converted copy (#1125): about 15 pairs for 58 minutes more in the first scan.
+- Marking photos that are merely similar: [never, whatever the settings say](progress/2026-12-31-similar-never-marked.md).
+- Sending thumbnails to a cloud AI: the switch is gone (#1187), only local models.
 
 ## 1. Goal
 
