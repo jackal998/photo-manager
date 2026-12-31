@@ -24,7 +24,7 @@ from scripts.library_trial.selftest import _LETTERS, _cards
 MODEL = ("Qwen3VL-2B-Instruct-Q4_K_M.gguf", "089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae")
 EYES = ("mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf", "f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82")
 _PROGRAM = "llama-mtmd-cli"
-_TRIES, _PATIENCE = 3, 900
+_TRIES, _PATIENCE = 5, 900
 # Room for one picture, the question and the answer. Without it llama.cpp sets aside memory for all the model could hold, over 13 GB.
 _ROOM = "4096"
 _WORD, _SENTENCE = 8, 80
