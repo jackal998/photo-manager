@@ -49,6 +49,7 @@ import time
 import traceback
 import urllib.request
 
+from PIL import Image
 from playwright.sync_api import Page, expect
 
 from infrastructure.to_bin import to_bin
@@ -62,12 +63,10 @@ from qa.web._invariants import (
 )
 from qa.web._parallel import _free_port, _wait_until_up
 from qa.web._pw import PWContext
-from qa.web._two_shots import scene
 from qa.web.testid_constants import (
     EXECUTE_ALL_DELETE_CONFIRM,
     EXECUTE_ALL_DELETE_CONFIRM_YES,
     EXECUTE_BTN_EXECUTE,
-    EXECUTE_DIALOG,
     EXECUTE_RESULT_FAILED,
     EXECUTE_RESULT_GONE,
     EXECUTE_RESULT_KEPT,
@@ -91,12 +90,13 @@ _MB = 1024 * 1024
 _ANSWER_S = 5.0
 _RUN_S = 60.0
 _PULLED_RUN_S = 90.0
+_ALL = -1
 
 
 @dataclass
 class Step:
-    """One question and its answer. ``to_bin`` and ``for_good``: how many files go; None: that
-    depends on the moment."""
+    """One question and its answer. ``to_bin`` and ``for_good``: how many files go. ``_ALL``: every
+    marked one. None: some and not all, that depends on the moment."""
 
     to_bin: int | None
     for_good: int = 0
@@ -121,7 +121,8 @@ def write_pairs(folder: Path, name: str, sizes: list[int]) -> None:
     for number, size in enumerate(sizes):
         dice = random.Random(f"{name}{number}")
         photo = folder / f"{name}_{number:03}.jpg"
-        scene(seed=dice.randrange(10**6)).resize((600, 450)).save(photo, quality=85)
+        colours = Image.frombytes("RGB", (8, 6), dice.randbytes(8 * 6 * 3))
+        colours.resize((640, 480), Image.Resampling.BICUBIC).save(photo, quality=85)
         with photo.open("ab") as file:
             file.write(dice.randbytes(max(16, size - photo.stat().st_size)))
         shutil.copy2(photo, folder / f"{name}_{number:03} copy.jpg")
@@ -205,7 +206,7 @@ def pulled(root: Path) -> Case:
         stick.pull()
 
     first = Step(to_bin=None, meanwhile=pull, after=stick.plug_in, limit=_PULLED_RUN_S)
-    return Case([str(good.root / "photos"), str(stick.root / "photos")], [good, stick], [first, Step(to_bin=None)])
+    return Case([str(good.root / "photos"), str(stick.root / "photos")], [good, stick], [first, Step(to_bin=_ALL)])
 
 
 CASES = {one.__name__: one for one in (small, off, subst, link, share, pulled)}
@@ -246,8 +247,8 @@ class Execute:
 
     def answer(self, step: Step) -> Said:
         page = self._page
-        if not page.get_by_test_id(EXECUTE_DIALOG).is_visible():
-            open_execute_dialog(page)
+        # After the first run a window asks whether to take groups of one file off the list.
+        open_execute_dialog(page)
         sheet = page.get_by_test_id(EXECUTE_ALL_DELETE_CONFIRM)
         question = "(none)"
         with page.expect_response(re.compile(r"/api/execute$"), timeout=step.limit * 1000) as answer:
@@ -299,9 +300,6 @@ class Simple:
 
     def answer(self, step: Step) -> Said:
         page = self._page
-        if not self._is_first:
-            page.reload()
-            self._expect("done", 30)
         page.get_by_test_id(SIMPLE_CLEAR if self._is_first else SIMPLE_GO_ON).click()
         self._is_first = False
         sheet = page.get_by_test_id(SIMPLE_QUESTION)
@@ -409,8 +407,8 @@ class Books:
         twice = [f"both in the bin and still there: {path}" for path in there & in_bins]
         older = [
             f"no longer in the bin of {disk.letter}: {name}"
-            for disk in self._case.disks for name, total in self.older[disk.letter].items()
-            if disk.in_bin().get(name) != total
+            for disk in self._case.disks if self.older[disk.letter]
+            for name in self.older[disk.letter].items() - disk.in_bin().items()
         ]
         return changed + twice + older, self.sums.keys() - there - in_bins - self._ended
 
@@ -458,8 +456,9 @@ def _one_step(way: Execute | Simple, step: Step, books: Books, url: str, deleted
         wrong.append(f"{len(lost)} gone for good, {step.for_good} agreed: {sorted(lost)}")
     if step.for_good and f"{step.for_good} files for good" not in said.question and step.ticks == 1:
         wrong.append("the question did not say how many go for good")
-    if step.to_bin is not None and in_bin != step.to_bin:
-        wrong.append(f"{in_bin} went to a bin, not {step.to_bin}")
+    wanted = len(marked) if step.to_bin == _ALL else step.to_bin
+    if not 0 < in_bin < len(marked) if wanted is None else in_bin != wanted:
+        wrong.append(f"{in_bin} went to a bin, not {'some' if wanted is None else wanted}")
     if went - marked:
         wrong.append(f"not marked, and gone: {sorted(went - marked)}")
     if said.named is not None and said.named != marked - went:
