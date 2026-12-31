@@ -306,6 +306,20 @@ about another draw of 100, photos and made-up documents, and that decides:
 The other side is measured already, on the draw of 100 (96 cards could be made): with all words the photos are in the first 24 in 40% before and 71% now, better for 63 and worse for 2;
 the made-up documents 68% and 71%, better for 16 and worse for 6.
 
+**First round: not passed** (`669d553`, 100 pictures asked once, network cut off; 11 seconds a picture on 4 cores, 3.3 GB of memory).
+
+| | Wanted | Found | |
+|---|---|---|---|
+| 1 cards that can be used | 95 | 98 | passed |
+| 2 cards without an invented main thing, judged by somebody who took no part | 90 | 89 | not passed |
+| 3 share in the first 24, model against people, 74 photos: first word | 15 points at most | 49% against 26% | not passed |
+| three words | | 77% against 55% | not passed |
+| all words | | 80% against 72% | passed |
+| 4 the same order of the two versions | beyond chance | better for 56, worse for 6 | passed |
+
+Where the first word shares a sign with the main thing (34 photos) it brings 71%, else 30%, against 26% and 25% from people: the model names what the picture shows. Of the 9 invented cards 3 describe a page of
+text as if it were the scene the text speaks of. The 100 pictures are used up: another round needs a new draw.
+
 What people wrote are descriptions made in front of the photo, not memories, so 3 compares with the nearest thing there is. For the made-up documents nobody wrote any: there only 1 and 2 count.
 
 A photo does not leave the computer for this. Who may see the pictures is the owner's to say: a cloud AI may not, by the owner's decision in `CLAUDE.md`.
