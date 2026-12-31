@@ -48,13 +48,6 @@ _WEB_SETTINGS_KEYS: tuple[str, ...] = (
     "scan.auto_select.rules",
     # GROUPING 20: "camera_run" | "content". Read by the scan request resolver.
     "scan.burst_grouping",
-    # Cloud-analysis opt-in (privacy policy, 2026-11-06). Boolean, default
-    # false. Setting only: NOTHING reads this flag yet — no cloud call exists.
-    # Any future cloud tier must check it and send media only when true. Only
-    # keys in _WEB_SETTINGS_VALIDATORS are type-checked; this key is stored as
-    # sent, so a non-boolean PATCH value is kept as sent. The ScanDialog only
-    # honours a strict boolean on load and treats anything else as off.
-    "scan.cloud_analysis_opt_in",
     # #741 sub-item B — ActionDialog "Recent" patterns. Value is a list of
     # [field-or-null, pattern] 2-element arrays (JSON serialisation of the
     # Qt select_dialog.py tuple shape), most-recent-first, capped at 10.
@@ -84,10 +77,9 @@ def _validate_places(value: object) -> None:
         raise ValueError("expected lists of paths")
 
 
-# Served in place of None when the key has never been written. The cloud-
-# analysis opt-in defaults OFF; the confirm threshold defaults to "high".
+# Served in place of None when the key has never been written. The confirm
+# threshold defaults to "high".
 _WEB_SETTINGS_DEFAULTS: dict[str, object] = {
-    "scan.cloud_analysis_opt_in": False,
     "scan.auto_select.confirm_below": DEFAULT_CONFIRM_BELOW,
     "scan.auto_select.rules": DEFAULT_RULES.to_dict(),
     "scan.burst_grouping": DEFAULT_BURST_GROUPING,

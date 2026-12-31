@@ -268,11 +268,6 @@ export interface SettingsMap {
    */
   "scan.exif_workers"?: number | null;
   /**
-   * Cloud-analysis opt-in (privacy policy): GET /api/settings serves it.
-   * Default false; setting only — no backend consumer reads it yet.
-   */
-  "scan.cloud_analysis_opt_in"?: boolean | null;
-  /**
    * Auto-select confirm threshold (PRD v2 PR-3): GET /api/settings serves it
    * and ScanDialog persists it. "high" | "medium"; the server resolves any
    * other stored value to "high".
