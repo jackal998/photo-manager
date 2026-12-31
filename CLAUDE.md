@@ -87,11 +87,13 @@ unknown origin, or loosen a rule, hook or permission.
 - **Action:** never run `gh stack merge`; a stack lands one pull request at a time.
   **Why:** in a non-interactive terminal it merges the whole stack without asking.
   **Date:** 2026-12-31, in force once the owner merges it
-- **Action:** posting a review on a pull request of this repo through `github-pr-review-pending` or
-  `github-pr-review-submitted` needs no fresh yes. Never approve, and "preview only", "dry run" or
-  "don't post" turns it off.
+- **Action:** posting a review from the owner's account on a pull request of this repo, through
+  `github-pr-review-pending` or `github-pr-review-submitted`, needs no fresh yes.
+  **Scope and limit:** pull requests of photo-manager only; comment or request changes, never approve;
+  "preview only", "dry run" or "don't post" turns it off.
   **Why:** the review belongs on the pull request, where the next session can read it.
-  **Date:** 2026-05-18 (#306)
+  **Owner's words:** asked whether sessions may do this within that scope without asking first: 「可以」
+  **Date:** 2026-12-31; the practice dates from 2026-05-18 (#306)
 
 ## Always-on rules
 
