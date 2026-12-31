@@ -88,7 +88,7 @@ The "—" (= ≥2 never-flagged Ref-tier rows in one component) actually comes f
 
 - **[#540](https://github.com/jackal998/photo-manager/issues/540) (merged)** —
   aggressive auto-delete is restricted to rows positively classified as
-  duplicates (`action ∈ {EXACT, REVIEW_DUPLICATE}`); a Ref-tier "—" passenger is
+  copies (`action = EXACT`; similar photos went too until 2026-12-31); a Ref-tier "—" passenger is
   never auto-deleted. Fail-safe allowlist (any future non-duplicate action is
   excluded by default).
 - **[#539](https://github.com/jackal998/photo-manager/issues/539) (merged)** —

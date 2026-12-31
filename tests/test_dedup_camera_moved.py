@@ -125,6 +125,8 @@ def test_a_joined_shot_is_never_marked_for_delete():
     assert rows["2.jpg"].reason == MOVED_JOIN_REASON
     for name, score in {"1.jpg": 0.9, "1 smaller.jpg": 0.4, "2.jpg": 0.1, "2 smaller.jpg": 0.5}.items():
         rows[name].score = score
+        if rows[name].action == "REVIEW_DUPLICATE":  # a similar photo is never marked anyway
+            rows[name].action = "EXACT"
     scored = list(rows.values())
     keepers = top_score_path_per_group(scored)
     marked = non_keepers_for_aggressive_delete(scored, keepers, rules=LEGACY_RULES)

@@ -153,7 +153,6 @@ export const SCAN_RULE_B4 = "scan-rule-b4";
 export const SCAN_RULE_B5 = "scan-rule-b5";
 export const SCAN_RULE_B6 = "scan-rule-b6";
 export const SCAN_RULE_B7 = "scan-rule-b7";
-export const SCAN_RULE_B8 = "scan-rule-b8";
 export const SCAN_PHASH_THRESHOLD = "scan-phash-threshold";
 export const SCAN_PHASH_PARITY_NOTE = "scan-phash-parity-note";
 export const SCAN_DHASH_THRESHOLD = "scan-dhash-threshold";

@@ -396,6 +396,7 @@ class WebScanRequest(BaseModel):
     # PR-4a. None = resolve from settings.json (scan.auto_select.rules); a
     # partial object is merged over the defaults. Unknown ids and non-bool
     # values are refused with 422 by the Literal keys and StrictBool values.
+    # B8 is no rule any more: a page from before still sends it, and nothing reads it.
     auto_select_rules: dict[Literal["B3", "B4", "B5", "B6", "B7", "B8"], StrictBool] | None = None
     # GROUPING 20. None = resolve from settings.json (scan.burst_grouping).
     burst_grouping: Literal["camera_run", "content"] | None = None

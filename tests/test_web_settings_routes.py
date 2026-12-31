@@ -196,10 +196,10 @@ class TestPatchSettings:
     def test_auto_select_rules_round_trip(self, client, tmp_settings: Path):
         """PR-4a — scan.auto_select.rules reads the default object when unset,
         round-trips a PATCH, and lands under scan.auto_select.rules on disk."""
-        defaults = {"B3": True, "B4": True, "B5": True, "B6": True, "B7": False, "B8": True}
+        defaults = {"B3": True, "B4": True, "B5": True, "B6": True, "B7": False}
         assert client.get("/api/settings").json()["scan.auto_select.rules"] == defaults
 
-        patched = {"B3": True, "B4": True, "B5": True, "B6": True, "B7": True, "B8": False}
+        patched = {"B3": True, "B4": True, "B5": True, "B6": True, "B7": True}
         resp = client.patch("/api/settings", json={
             "updates": {"scan.auto_select.rules": patched}
         })
@@ -207,6 +207,14 @@ class TestPatchSettings:
         assert client.get("/api/settings").json()["scan.auto_select.rules"] == patched
         on_disk = json.loads(tmp_settings.read_text(encoding="utf-8"))
         assert on_disk["scan"]["auto_select"]["rules"] == patched
+
+    def test_a_page_from_before_saves_its_rules_with_the_retired_b8(self, client):
+        """Catches: the old page sends all six in one object, and none of them is saved."""
+        sent = {"B3": False, "B4": True, "B5": True, "B6": True, "B7": False, "B8": False}
+        assert client.patch(
+            "/api/settings", json={"updates": {"scan.auto_select.rules": sent}}
+        ).status_code == 200
+        assert client.get("/api/settings").json()["scan.auto_select.rules"]["B3"] is False
 
     def test_auto_select_rules_patch_rejects_junk_and_writes_nothing(
         self, client, tmp_settings: Path

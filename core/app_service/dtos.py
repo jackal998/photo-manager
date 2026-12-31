@@ -85,7 +85,7 @@ class ScanConfig:
     # PR-3: confidence threshold ("high" | "medium"). Groups with a row below it
     # get no keeper stamp and surface under "Needs your look".
     auto_select_confirm_below: str = DEFAULT_CONFIRM_BELOW
-    # PR-4a: B5/B7 act at classify in every mode; B3/B4/B8 narrow aggressive deletes.
+    # PR-4a: B5/B7 act at classify in every mode; B3/B4 narrow aggressive deletes.
     # PR-4b: B6 adds Live-video followers to aggressive deletes.
     auto_select_rules: RuleToggles = DEFAULT_RULES
     # GROUPING 20: how the new list opens, "camera_run" with bursts, "content" without.

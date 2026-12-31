@@ -9,7 +9,6 @@ import {
   SCAN_RULE_B5,
   SCAN_RULE_B6,
   SCAN_RULE_B7,
-  SCAN_RULE_B8,
   SCAN_RULES,
 } from "@/testids";
 import type { RuleId, RuleToggles } from "@/api/types";
@@ -17,7 +16,7 @@ import type { RuleId, RuleToggles } from "@/api/types";
 interface ScanRulesBlockProps {
   rules: RuleToggles;
   disabled: boolean;
-  /** True when aggressive auto-select is on. B3, B4, B6 and B8 act only then. */
+  /** True when aggressive auto-select is on. B3, B4 and B6 act only then. */
   aggressiveOn: boolean;
   onChange: (next: RuleToggles) => void;
 }
@@ -61,7 +60,7 @@ const RULE_SPECS: readonly RuleSpec[] = [
     labelDefault: "Burst: keep every frame",
     help: "web.scan.rule_b5_off",
     helpDefault:
-      "When the burst frames inside one group, each at most 2 seconds after the one before, span more than 2 seconds, they are not suggested for delete just for looking alike. Otherwise, or when this is off, they can be. Takes effect at the next scan.",
+      "When the burst frames inside one group, each at most 2 seconds after the one before, span more than 2 seconds, they are not suggested for delete just for looking alike. Otherwise, or when this is off, the scan judges them like any other photos. Takes effect at the next scan.",
     aggressiveOnly: false,
   },
   {
@@ -83,16 +82,6 @@ const RULE_SPECS: readonly RuleSpec[] = [
     helpDefault:
       "When off, two matching PNGs are judged like photos. Takes effect at the next scan.",
     aggressiveOnly: false,
-  },
-  {
-    id: "B8",
-    testid: SCAN_RULE_B8,
-    label: "web.scan.rule_b8_label",
-    labelDefault: "Similar photos: never mark for delete, only copies of the same picture",
-    help: "web.scan.rule_b8_off",
-    helpDefault:
-      "When off, a near-duplicate can be marked for delete at the Medium threshold. Used by Also mark all other files for delete.",
-    aggressiveOnly: true,
   },
 ];
 

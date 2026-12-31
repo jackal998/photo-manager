@@ -607,7 +607,7 @@ class TestAutoSelectPipeline:
         src.mkdir()
         self._make_dup_dir(src)
         out = tmp_path / "manifest.sqlite"
-        rules = RuleToggles(b3=False, b4=True, b5=True, b7=True, b8=True)
+        rules = RuleToggles(b3=False, b4=True, b5=True, b7=True)
 
         run_pipeline(self._aggressive_config(src, out, rules), _CancelToken(), _SpyBus())
 
@@ -790,7 +790,7 @@ class TestAutoSelectPipeline:
         src = tmp_path / "src"
         src.mkdir()
         self._make_dup_dir(src)
-        rules = RuleToggles(b3=True, b4=True, b5=True, b7=False, b8=True)
+        rules = RuleToggles(b3=True, b4=True, b5=True, b7=False)
 
         run_pipeline(
             self._aggressive_config(src, tmp_path / "m.sqlite", rules),
@@ -817,7 +817,7 @@ class TestAutoSelectPipeline:
             bus,
         )
 
-        assert any(msg.startswith("Rules v6: ") for msg in bus.logs), bus.logs
+        assert any(msg.startswith("Rules v7: ") for msg in bus.logs), bus.logs
 
 
 # ── #793 acceptance — exiftool-missing mode + malformed EXIF ───────────────
