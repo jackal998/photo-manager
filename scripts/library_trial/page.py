@@ -32,6 +32,8 @@ _SHOWN = 120
 _LOOKED_AT = 24
 # What the typed word itself still counts once the user said what it means. See docs/library/trial.md.
 _WORD_WITH_MEANING = 0.5
+# How many photos from around the time of the picked ones stand in a row of their own.
+_AROUND = 12
 # The longest side of an original on the page.
 _LARGE = 2560
 
@@ -108,10 +110,15 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
                         weights=[_WORD_WITH_MEANING if name in meant else 1.0 for name in names],
                         meant=[[(meaning, model.sentence(meaning.english)) for meaning in chosen] for chosen in meant.values()])
             ranked = library.rank(clue)
-            groups, then = library.moments(
-                ranked, _SHOWN, {photo for said in asked.answers for photo in (said.photo, *said.alike)},
-                [said.photo for said in asked.answers if said.kind == "not"], asked.start, set(asked.out))
-            kinds = {photo: library.kind(photo) for group in groups for photo in group}
+            done = {photo for said in asked.answers for photo in (said.photo, *said.alike)}
+            unwanted = [said.photo for said in asked.answers if said.kind == "not"]
+            wanted = [photo for said in asked.answers if said.kind == "right" for photo in (said.photo, *said.alike)]
+            minutes = library.around(wanted, done.union(asked.out))
+            around, _ = library.moments(list(minutes), _AROUND, done, unwanted)
+            # What stands in that row does not come a second time below it.
+            done.update(photo for group in around for photo in group)
+            groups, then = library.moments(ranked, _SHOWN, done, unwanted, asked.start, set(asked.out))
+            kinds = {photo: library.kind(photo) for group in (*around, *groups) for photo in group}
             named = [int(library.named(name).sum()) for name in names]
             lettered = sorted(set().union(*map(library.showing, names)).intersection(kinds))
             days = sorted({library.day(said.photo) for said in asked.answers if said.kind == "right"} - {0})
@@ -121,25 +128,29 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
                     for place in places]
             took = (time.perf_counter() - start) * 1000
             if asked.text.strip() and not asked.start:
-                _note(folder / "answers.jsonl", asked.model_dump() | {"looked_at": [group[0] for group in groups[:_LOOKED_AT]]})
+                _note(folder / "answers.jsonl", asked.model_dump() | {
+                    "looked_at": [group[0] for group in groups[:_LOOKED_AT]], "around": [group[0] for group in around]})
         return {"days": days, "on_days": library.taken_on(days), "taken": {photo: library.day(photo) for photo in kinds},
-                "groups": groups, "lost": lost, "lettered": lettered, "kinds": kinds, "next": then, "places": told, "meanings": offered,
+                "groups": groups, "around": around, "minutes": {group[0]: minutes[group[0]] for group in around}, "lost": lost, "lettered": lettered, "kinds": kinds, "next": then, "places": told, "meanings": offered,
                 "newest": newest, "ms": round(took), "left": len(ranked),
                 "named": [[name, count] for name, count in zip(names, named) if count],
                 "undated": library.undated() if times or newest else 0}
 
     @app.get("/api/topics")
     def topics() -> list[dict]:
-        """What was looked for before and led to picked photos, the latest first."""
+        """What was looked for before, the latest first: all that was ended, found or not, and all with photos picked or refused."""
         with one_at_a_time:
             noted = _noted(folder / "answers.jsonl")
+            ended = {said["text"].strip(): said["found"] for said in _noted(folder / "verdicts.jsonl")}
         last: dict[str, dict] = {}
         for one in noted:
             answers = [said for said in one.get("answers", ()) if said["kind"] in ("right", "not") and library.has(said["photo"])]
-            if any(said["kind"] == "right" for said in answers):
-                last.pop(one["text"].strip(), None)
-                last[one["text"].strip()] = {key: one[key] for key in ("text", "hints", "places", "colour", "days", "meanings", "out", "without") if key in one} | {
-                    "answers": answers}
+            text, wanted = one["text"].strip(), any(said["kind"] == "right" for said in answers)
+            # The same words typed afresh do not wipe out what was picked for them before.
+            if wanted or (answers or text in ended) and not any(said["kind"] == "right" for said in last.get(text, {}).get("answers", ())):
+                last.pop(text, None)
+                last[text] = {key: one[key] for key in ("text", "hints", "places", "colour", "days", "meanings", "out", "without") if key in one} | {
+                    "answers": answers, "found": ended.get(text)}
         return list(last.values())[::-1]
 
     @app.post("/api/verdict")
@@ -243,7 +254,7 @@ def _rounds(asked: dict[str, list[dict]]) -> None:
 
 def _topics(picked: dict[str, list[int]], asked: dict[str, list[dict]], ended: dict[str, dict], library: Library) -> None:
     """One line for each topic with picked photos, by number. Then whether photos of one topic were taken on the same days."""
-    later = together = chance = 0
+    later = together = chance = beside = 0
     for number, (text, photos) in enumerate(picked.items(), 1):
         if not photos:
             continue
@@ -254,10 +265,13 @@ def _topics(picked: dict[str, list[int]], asked: dict[str, list[dict]], ended: d
         for at, photo in enumerate(photos[1:], 1):
             before = {library.day(one) for one in photos[:at]} - {0}
             if library.day(photo) and before:
+                row, _ = library.moments(list(library.around(photos[:at], photos[:at])), _AROUND)
+                beside += any(photo in group for group in row)
                 later, together = later + 1, together + (library.day(photo) in before)
                 chance += library.taken_on(before) / len(library.ids)
     if later:
         print(f"of {later} later picks {together / later:.0%} were taken on a day of an earlier one; by chance {chance / later:.1%}")
+        print(f"of these {beside / later:.0%} stand, or would have stood, in the row of photos from around the same time")
 
 
 def _replay(picked: dict[str, list[int]], library: Library, model) -> None:

@@ -239,6 +239,24 @@ Two ideas from that round, tried on free photos and not built:
   picks do no harm. So no choice is needed for things. These photos are easy, one clear thing each and taken within a short time. A place seen from another side years
   later was not tried.
 
+### Photos from around the same time (2026-12-31)
+
+The owner looked for one place. The missing photos of it were close-ups that do not look like the room, so no ranking by looks brings them, but they were taken minutes
+from a picked one. Of 53 later picks in 13 topics 18 were taken within two hours of an earlier one, by chance it would be 0.14% (one place is in there twice).
+
+- Once there are picks, a row of its own shows photos from shortly before and after them: 12, the nearest to each pick first, then the second nearest to each,
+  so that one long series does not take the row. What looks nearly the same counts as one. The ranking below stays as it is, for days as a bonus in the ranking did
+  harm (see above), and a wrong guess here costs nothing.
+- The window is two hours. It was not chosen from the owner's numbers: it is the one already used to tell the place of a photo from the photos around it. No free set
+  at hand has times, so neither the window nor the 12 is tested. `judge` now prints how many of the later picks stand in the row, or would have.
+- A photo of which only the day is known is left out, and so is one that the user took out before.
+
+Every topic that was ended is in the list of earlier ones now, found or not, also without a picked photo. Before, the owner thought that those were lost. The same words
+typed afresh do not wipe out what was picked for them before.
+
+**The motorcycle by its full name (Suzuki GSX-R150): not found.** Most of the first 40 are motorcycles, so the model knows the kind, but none could be seen to be of that make. Whether
+the library has such a photo is not known yet, so this does not tell whether the model can recognise a make.
+
 ## What decides
 
 | Number | Good enough | If not |

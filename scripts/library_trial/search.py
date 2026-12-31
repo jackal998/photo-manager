@@ -292,6 +292,31 @@ class Library:
                 groups.append([photo])
         return groups, len(ranked)
 
+    def around(self, wanted: Sequence[int], done: Collection[int] = ()) -> dict[int, int]:
+        """The photos from shortly before and after the ``wanted`` ones, and how many minutes lie between.
+
+        First the nearest to each wanted photo, then the second nearest to each, so that one long series does not take
+        all the places.
+        """
+        # Midnight sharp stands for a day of which nobody knows the time.
+        time = np.where(self._time % 1 == 0, np.nan, self._time)
+        of = time[[self._row_of[photo] for photo in wanted if photo in self._row_of]]
+        of = np.unique(of[~np.isnan(of)])
+        rows = np.flatnonzero(~np.isnan(time) & ~np.isin(self.ids, list(done)))
+        if not len(of) or not len(rows):
+            return {}
+        after = np.searchsorted(of, time[rows])
+        sides = np.stack([np.clip(after - 1, 0, None), np.clip(after, None, len(of) - 1)])
+        apart = np.abs(of[sides] - time[rows])
+        nearest, apart = sides[apart.argmin(axis=0), np.arange(len(rows))], apart.min(axis=0)
+        close = apart <= _NEAR
+        rows, nearest, apart = rows[close], nearest[close], apart[close]
+        order = np.lexsort((apart, nearest))
+        turn = np.empty(len(rows), int)
+        turn[order] = np.arange(len(rows)) - np.searchsorted(nearest[order], nearest[order])
+        order = np.lexsort((apart, turn))
+        return {int(self.ids[rows[at]]): round(apart[at] * 1440) for at in order}
+
     def _newest(self, score: np.ndarray) -> np.ndarray:
         """"Recent" is no number of days: it means the last times this happened.
 

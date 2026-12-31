@@ -212,6 +212,56 @@ def test_a_photo_that_was_taken_out_can_be_found_again_beside_an_unwanted_twin(t
         assert client.get("/api/topics").json()[0]["out"] == [number["a2.jpg"]]
 
 
+def test_an_ended_topic_stays_in_the_list_without_a_picked_photo_and_no_pick_is_lost(tmp_path, photos):
+    library, _ = _read(tmp_path / "store", photos, ColourModel())
+    one, other = library.ids.tolist()[:2]
+    with closing(traces.open_store(tmp_path / "store", "colours")) as db:
+        client = TestClient(page.build(tmp_path / "store", db, library, ColourModel()))
+        search = lambda text, **more: client.post("/api/search", json={"text": text} | more)
+        search("green")  # only typed
+        search("blue")
+        client.post("/api/verdict", json={"text": "blue", "found": False, "steps": 0})
+        search("red", answers=[{"photo": one, "kind": "right"}], hints=["2012"])
+        client.post("/api/verdict", json={"text": "red", "found": True, "steps": 1})
+        search("red")
+        search("red", answers=[{"photo": other, "kind": "not"}])
+        listed = [(old["text"], old["found"], [said["photo"] for said in old["answers"]]) for old in client.get("/api/topics").json()]
+    assert listed == [("red", True, [one]), ("blue", False, [])]
+
+
+def _library_of_times(*taken):
+    db = sqlite3.connect(":memory:")
+    db.executescript(traces._SCHEMA)
+    dice = np.random.default_rng(1)
+    for number, time in enumerate(taken, 1):
+        db.execute("INSERT INTO photo (id, colours, path, taken, state) VALUES (?, ?, ?, ?, 'whole')",
+                   (number, np.ones(12, np.float32).tobytes(), f"{number}.jpg", time))
+        db.execute("INSERT INTO trace VALUES (?, 0, 0, ?)", (number, dice.normal(size=WIDTH).astype(np.float16).tobytes()))
+    return Library(db, WIDTH)
+
+
+def test_photos_from_the_same_hour_are_offered_in_turn_for_each_picked_one():
+    library = _library_of_times(
+        "2020-05-01T10:00:00", "2020-05-01T10:01:00", "2020-05-01T10:02:00", "2020-05-01T09:57:00",  # a series around the first
+        "2022-08-09T20:00:00", "2022-08-09T20:30:00",  # one photo beside another pick
+        "2020-05-01T15:00:00", "2020-05-01", None)  # later that day, a day without a time, nothing at all
+    assert library.around([1, 5], [1, 5]) == {2: 1, 6: 30, 3: 2, 4: 3}
+    assert list(library.around([1, 5], [1, 5])) == [2, 6, 3, 4]
+    assert library.around([8, 9]) == library.around([]) == {}
+
+
+def test_a_photo_taken_around_a_picked_one_stands_in_its_own_row_and_nowhere_else(tmp_path):
+    library = _library_of_times("2020-05-01T10:00:00", "2020-05-01T10:04:00", "2020-05-01T10:05:00", "2021-01-01T10:00:00")
+    with closing(traces.open_store(tmp_path, "colours")) as db:
+        ask = lambda **clue: TestClient(page.build(tmp_path, db, library, ColourModel())).post("/api/search", json=clue).json()
+        wanted, refused = {"photo": 1, "kind": "right"}, {"photo": 3, "kind": "not"}
+        found = ask(answers=[wanted])
+        assert (found["around"], found["minutes"], found["groups"]) == ([[2], [3]], {"2": 4, "3": 5}, [[4]])
+        assert ask(answers=[wanted, refused])["around"] == [[2]]
+        assert ask(answers=[wanted], out=[2])["around"] == [[3]]
+        assert ask(answers=[refused])["around"] == []
+
+
 def test_the_first_words_can_be_left_out_and_the_topic_keeps_its_name_and_its_photos(tmp_path, photos):
     store = tmp_path / "store"
     library, names = _read(store, photos, ColourModel())
@@ -382,9 +432,9 @@ def test_picks_lead_to_their_days_and_a_topic_can_be_opened_again(tmp_path, phot
         found = client.post("/api/search", json=clue).json()
         assert (found["days"], found["on_days"], found["taken"]) == ([20250517], 2, {str(number["b.jpg"]): 20250517})
         same = client.post("/api/search", json=clue | {"days": found["days"]}).json()
-        assert same["groups"] == [[number["b.jpg"]]]
+        assert (same["around"], same["groups"]) == ([[number["b.jpg"]]], [])  # an hour later, so in the row of its own
         assert client.get("/api/topics").json() == [clue | {"places": {}, "colour": "", "days": [20250517], "meanings": {},
-                                                             "out": [], "without": False}]
+                                                             "out": [], "without": False, "found": None}]
         both = clue["answers"] + [{"photo": number["b.jpg"], "kind": "right"}]
         client.post("/api/search", json=clue | {"answers": both})
     capsys.readouterr()

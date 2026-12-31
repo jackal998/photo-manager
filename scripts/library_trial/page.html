@@ -27,10 +27,11 @@
   html { scroll-padding:270px 0 90px }
   .state { display:flex; gap:4px; padding:6px } .strip .state button,.state button { flex:1; padding:5px 4px; border:1px solid var(--line); font-size:13px; line-height:1.3; white-space:nowrap }
   .state [aria-pressed=true] { color:#fff; background:var(--ink) } .state .right[aria-pressed=true] { background:var(--yes) } .state .not[aria-pressed=true] { background:var(--no) }
-  .strip button.out { border-color:var(--line) } .strip button.out img { opacity:.4 } .strip h2 { flex:1 0 100%; margin:6px 0 0 } #around .state { padding:0 } #around .state button { font-size:15px; padding:6px 12px }
+  .strip button.out { border-color:var(--line) } .strip button.out img { opacity:.4 } .strip h2 { flex:1 0 100%; margin:6px 0 0 } #acts .state { padding:0 } #acts .state button { font-size:15px; padding:6px 12px }
   .gone { text-decoration:line-through }
   .strip span { position:absolute; right:0; top:0; padding:0 6px; background:#1d1b19cc; color:#fff; font-size:14px; line-height:20px }
   main { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:14px; padding:18px 20px }
+  #around { padding:14px 20px 4px; border-bottom:1px solid var(--line) } #around[hidden] { display:none } .lane { display:flex; gap:14px; overflow-x:auto; padding:5px 5px 12px } .lane figure { flex:0 0 220px }
   figure { margin:0; background:var(--panel); border:1px solid var(--line); border-radius:12px; overflow:hidden }
   figure>button { display:block; position:relative; width:100%; padding:0; border:0; border-radius:0; background:#e9e1d3 }
   figure img { display:block; width:100%; height:180px; object-fit:contain }
@@ -77,11 +78,12 @@
 <section id="mine"><div class="row" style="margin:0 0 8px"><h2 id="mineLabel" style="margin:0;color:var(--ink)"></h2><button type="button" id="open"></button><button type="button" id="days"></button></div><p id="spread"></p><div class="strip" id="picked"></div></section>
 <div id="note"></div>
 <section id="topics"></section>
+<section id="around" hidden><h2 id="aroundLabel"></h2><div class="lane" id="lane"></div></section>
 <main id="found"></main>
 <div id="end" style="height:1px"></div>
 <div id="bar"><span id="said" role="status" style="flex:1 1 260px"></span><button type="button" id="none"></button><button type="button" id="again"></button></div>
 <footer style="padding:12px 20px;font-size:12px;opacity:.7">Places: <a href="https://www.geonames.org">GeoNames</a>, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, shortened · Meanings: <a href="https://en.wiktionary.org">Wiktionary</a>, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>, shortened</footer>
-<dialog id="big"><div id="frames"></div><p id="path"></p><div class="row" id="around"></div><div class="row"><button id="prev"></button><button id="next"></button><button id="close"></button></div></dialog>
+<dialog id="big"><div id="frames"></div><p id="path"></p><div class="row" id="acts"></div><div class="row"><button id="prev"></button><button id="next"></button><button id="close"></button></div></dialog>
 <script>
 const WORDS = {
   zh: { title:"找照片試用", hint:"想找什麼？模糊也可以，例如：實驗", go:"找", clear:"找別的", colour:"主要顏色", clues:"你要找的",
@@ -96,6 +98,7 @@ const WORDS = {
         day:"加上條件：同一天", month:"加上條件：同一個月", year:"加上條件：同一年",
         means:"可能的意思，點了就多找這種，可以點好幾個：", moreMeanings:n=>`還有 ${n} 個`, where:{ tw:"台灣說法", hk:"香港說法", cn:"中國說法" },
         start:"打一個主題，按「找」。", topics:"你找過的（點一下接著看）", count:n=>`選了 ${n} 張`, openAll:"攤開來看", closeAll:"收起來",
+        around:"同一段時間拍的，可能也是你要的（不影響下面的排序）", apart:n=>n < 1 ? "幾乎同時拍的" : n < 60 ? `差 ${n} 分鐘` : `差 ${Math.round(n / 60)} 小時`, ended:{ true:"找到了", false:"沒找到" }, noPick:"沒有選照片",
         out:"不選", swap:"換成這個詞，選的照片留著", anew:"當成新主題找", dropWord:"不用這個詞找", backWord:"再用這個詞找", edited:n=>`改了 ${n} 張`, apply:"照這樣再找", letGo:n=>`拿掉的 ${n} 張`, fold:"這張原本疊在旁邊那張後面", spread:"每張都可以改，改完再按最下面的按鈕，一次重找。",
         days:(d,n)=>`只看選到的照片那 ${d} 天拍的（${n} 張）`, daysNow:d=>`只看那 ${d} 天拍的`, folder:"打開檔案位置", prev:"上一張", next:"下一張",
         loading:"正在開原始照片…", small:"這是小圖，現在開不了原始檔：檔案不在了，或放照片的硬碟沒有接上。", video:"影片只看得到幾個畫面，請按「打開檔案位置」播放。", noFolder:"打不開檔案位置：檔案不在了，或硬碟沒有接上。", noDate:"沒有日期",
@@ -113,18 +116,20 @@ const WORDS = {
         day:"Add: same day", month:"Add: same month", year:"Add: same year",
         means:"Possible meanings. Click one or more to look for those too:", moreMeanings:n=>`${n} more`, where:{ tw:"in Taiwan", hk:"in Hong Kong", cn:"in China" },
         start:"Type a topic and press “Find”.", topics:"What you looked for before (click to go on)", count:n=>`${n} picked`, openAll:"Spread out", closeAll:"Fold up",
+        around:"Taken around the same time, perhaps you want these too (the order below does not change)", apart:n=>n < 1 ? "at the same moment" : n < 60 ? `${n} min apart` : `${Math.round(n / 60)} h apart`, ended:{ true:"found", false:"not found" }, noPick:"no photo picked",
         out:"Neither", swap:"Use these words, keep the picked photos", anew:"Find as a new topic", dropWord:"Do not look for these words", backWord:"Look for these words again", edited:n=>`${n} changed`, apply:"Find again like this", letGo:n=>`${n} taken out`, fold:"was behind the one before", spread:"Each can be changed. When you are done, press the button at the bottom to find again once.",
         days:(d,n)=>`Only the ${d} days of the picked photos (${n})`, daysNow:d=>`Only those ${d} days`, folder:"Show the file", prev:"Previous", next:"Next",
         loading:"Opening the original…", small:"This is the small picture. The original cannot be opened: the file is gone, or the drive is not connected.", video:"Of a video only some moments are shown. “Show the file” lets you play it.", noFolder:"The file cannot be shown: it is gone, or the drive is not connected.", noDate:"no date",
         none1:"Nothing fits. Take one condition out.", failed:"That did not work. The trial program may be closed.", drop:"Take out", picture:"photo",
         colours:["red","orange","yellow","green","teal","blue","purple","pink","brown","black","grey","white"] } };
 const NAMES = WORDS.en.colours, PAINT = ["#d33a2c","#ee8a26","#f2cf3b","#4c9a49","#2fa7a0","#3470c4","#8353b5","#f09dbb","#8a5a35","#1d1b19","#949494","#ffffff"];
-const NOTHING = { groups:[], kinds:{}, lost:[], lettered:[], next:0, newest:false, named:[], places:[], meanings:{}, undated:0, ms:null, left:0, taken:{}, days:[], on_days:0 }, $ = id => document.getElementById(id);
+const NOTHING = { groups:[], kinds:{}, lost:[], lettered:[], next:0, newest:false, named:[], places:[], meanings:{}, around:[], minutes:{}, undated:0, ms:null, left:0, taken:{}, days:[], on_days:0 }, $ = id => document.getElementById(id);
 const fresh = (text = "") => ({ text, hints:[], answers:[], places:{}, colour:"", days:[], meanings:{}, out:[], without:false });
 const LOOKED = 24, MEANINGS = 4;
 let words = WORDS[navigator.language.startsWith("zh") ? "zh" : "en"], photos = 0, turn = 0, seen = NOTHING, clue = fresh(), message = "";
 // Picked on this page, and changed among those picked before; neither is used yet. The photos in front before the last step; the steps to go back to.
 let picks = new Map(), edits = new Map(), before = null, past = [];
+const shown = () => [...seen.around, ...seen.groups];
 const leads = () => seen.groups.map(group => group[0]);
 const step = change => { past.push(structuredClone(clue)); settle(); change(); find(); scrollTo(0, 0); };
 const steps = () => past.length;
@@ -150,7 +155,7 @@ function settle() {
 }
 // For a photo that is not a card of its own: one picked before, or one that is folded behind another.
 function choose(id, kind) {
-  if (seen.groups.some(group => group.includes(id))) {
+  if (shown().some(group => group.includes(id))) {
     if (kind === "out" && ![...picks.values()].some(said => said.alike.includes(id))) picks.delete(id);
     else picks.set(id, { photo:id, kind, alike:cards.get(id)?.alike || [] });
     for (const [other, figure] of cards) mark(other, figure);
@@ -181,7 +186,7 @@ function card(id, alike) {
   const act = (label, onclick, className = "") => make("button", { type:"button", textContent:label, onclick, className });
   const facts = [...(seen.lettered.includes(id) ? [words.lettered] : []), ...(seen.lost.includes(id) ? [words.somewhere] : []), seen.kinds[id]].join(" · ");
   const figure = make("figure"); cards.set(id, figure);
-  const caption = make("figcaption", {}, make("small", { textContent:date(seen.taken[id]) }), act(words.unwant, () => pick(id, "not", figure), "no"), act(words.larger, () => enlarge(id, seen.groups.flat())));
+  const caption = make("figcaption", {}, make("small", { textContent:[date(seen.taken[id]), ...(id in seen.minutes ? [words.apart(seen.minutes[id])] : [])].join(" · ") }), act(words.unwant, () => pick(id, "not", figure), "no"), act(words.larger, () => enlarge(id, (seen.around.flat().includes(id) ? seen.around : seen.groups).flat())));
   figure.append(make("button", { type:"button", ariaLabel:words.want, onclick:() => pick(id, "right", figure) }, shot(id), make("span", { className:"tick" }), make("span", { className:"kind", textContent:facts }),
     ...(before && !before.has(id) && leads().indexOf(id) < LOOKED && leads().includes(id) ? [make("span", { className:"new", textContent:words.fresh })] : [])), caption);
   figure.alike = alike;
@@ -246,6 +251,8 @@ function draw() {
   const known = Object.entries(seen.meanings);
   $("meanings").replaceChildren(...(known.length ? [make("span", { textContent:words.means }), ...known.map(([word, all]) => meaning(word, all))] : []));
   if (clue.days.length) $("chips").append(chip(() => step(() => { clue.days = []; }), `📅 ${words.daysNow(clue.days.length)}`));
+  $("around").hidden = !seen.around.length; $("aroundLabel").textContent = words.around;
+  $("lane").replaceChildren(...seen.around.map(([first, ...alike]) => card(first, alike)));
   $("found").replaceChildren(...seen.groups.map(([first, ...alike]) => card(first, alike)));
   $("note").textContent = message || (seen.groups.length ? "" : asked() && seen.ms !== null ? words.none1 : words.start);
   const now = leads().slice(0, LOOKED), changed = before && now.length ? [words.changed(Math.max(0, now.filter(id => !before.has(id)).length - clue.answers.filter(said => before.has(said.photo)).length), now.length)] : [];
@@ -257,14 +264,14 @@ function draw() {
   bar();
 }
 async function find() {
-  const mine = ++turn, shown = past.length && seen.groups.length ? new Set(leads().slice(0, LOOKED)) : null;
+  const mine = ++turn, front = past.length && seen.groups.length ? new Set(leads().slice(0, LOOKED)) : null;
   message = ""; picks = new Map(); edits = new Map();
   if (!asked()) { seen = NOTHING; before = null; return draw(); }
   try {
     const answer = await post("/api/search", clue);
     if (!answer.ok) throw 0;
     const found = await answer.json();
-    if (mine === turn) { before = shown; seen = found; draw(); near.unobserve($("end")); near.observe($("end")); }
+    if (mine === turn) { before = front; seen = found; draw(); near.unobserve($("end")); near.observe($("end")); }
   } catch { if (mine === turn) $("told").textContent = words.failed; }
 }
 // All photos can be reached: the next ones are there before the user comes to the end.
@@ -285,29 +292,29 @@ async function more() {
 }
 const near = new IntersectionObserver(([end]) => { if (end.isIntersecting) more(); }, { rootMargin:"2500px" });
 near.observe($("end"));
-let shown = 0, among = [];
+let opened = 0, among = [];
 async function enlarge(id, list) {
-  const mine = ++shown, at = list.indexOf(id), facts = await (await fetch(`/api/photo/${id}`)).json(); among = list;
-  if (mine !== shown) return;
+  const mine = ++opened, at = list.indexOf(id), facts = await (await fetch(`/api/photo/${id}`)).json(); among = list;
+  if (mine !== opened) return;
   const day = (facts.taken || "").match(/^\d{4}\D?\d\d\D?\d\d/)?.[0].replace(/\D/g, ""), leave = change => () => { $("big").close(); step(change); };
   const told = make("p", { role:"status", textContent:facts.video ? words.video : words.loading });
   $("frames").replaceChildren(...Array.from({ length:facts.moments }, (_, moment) => shot(id, moment)), told);
   if (!facts.video) {
     const large = new Image(); large.alt = `${words.picture} ${id}`;
-    large.onload = () => { if (mine === shown) $("frames").replaceChildren(large); };
-    large.onerror = () => { if (mine === shown) told.textContent = words.small; };
+    large.onload = () => { if (mine === opened) $("frames").replaceChildren(large); };
+    large.onerror = () => { if (mine === opened) told.textContent = words.small; };
     large.src = `/original/${id}`;
   }
   $("path").textContent = [facts.taken?.replace("T", " ") || words.noDate, facts.path].join("  ·  ");
   const near = (label, text) => make("button", { textContent:label, onclick:leave(() => clue.hints.push(text)) });
-  $("around").replaceChildren(make("button", { textContent:words.folder, onclick:async e => { const said = e.target; try { if (!(await post(`/api/reveal/${id}`, {})).ok) throw 0; } catch { said.after(words.noFolder); said.remove(); } } }),
+  $("acts").replaceChildren(make("button", { textContent:words.folder, onclick:async e => { const said = e.target; try { if (!(await post(`/api/reveal/${id}`, {})).ok) throw 0; } catch { said.after(words.noFolder); said.remove(); } } }),
     state(id),
     ...(day ? [near(words.day, `${day.slice(0,4)}-${day.slice(4,6)}-${day.slice(6)}`), near(words.month, `${day.slice(0,4)}-${day.slice(4,6)}`), near(words.year, day.slice(0,4))] : []),
     make("button", { textContent:words.only, onclick:leave(() => { clue = fresh(); clue.answers = [{ photo:id, kind:"right", alike:[] }]; $("text").value = ""; }) }));
   for (const [button, to] of [["prev", at - 1], ["next", at + 1]]) { $(button).textContent = words[button]; $(button).disabled = !(to in among); $(button).onclick = () => enlarge(among[to], among); }
   if (!$("big").open) $("big").showModal();
 }
-$("big").onclose = () => { shown++; };
+$("big").onclose = () => { opened++; };
 $("big").onkeydown = e => { const button = { ArrowLeft:"prev", ArrowRight:"next" }[e.key]; if (button && !$(button).disabled) $(button).click(); };
 // What was looked for before, so that nothing found is lost when the topic ends or the page is closed.
 async function topics() {
@@ -318,7 +325,7 @@ async function topics() {
     $("topics").replaceChildren(...(all.length ? [make("h2", { textContent:words.topics })] : []), ...all.map(old => {
       const right = old.answers.filter(said => said.kind === "right");
       return make("button", { type:"button", onclick:() => { clue = { ...fresh(), ...old, answers:old.answers.map(said => ({ ...said, alike:said.alike || [] })) }; past = []; seen = NOTHING; $("text").value = clue.text; find(); scrollTo(0, 0); } },
-        ...right.slice(0, 2).map(said => shot(said.photo)), make("b", { textContent:[old.text, ...(old.hints || [])].join(" · ") }), make("small", { textContent:words.count(right.reduce((sum, said) => sum + 1 + (said.alike || []).length, 0)) })); }));
+        ...right.slice(0, 2).map(said => shot(said.photo)), make("b", { textContent:[old.text, ...(old.hints || [])].join(" · ") }), make("small", { textContent:[...(old.found === null ? [] : [words.ended[old.found]]), right.length ? words.count(right.reduce((sum, said) => sum + 1 + (said.alike || []).length, 0)) : words.noPick].join(" · ") })); }));
   } catch { /* the page works without it */ }
 }
 async function end(found) {
