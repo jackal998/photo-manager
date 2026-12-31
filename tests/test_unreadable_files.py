@@ -177,9 +177,10 @@ def test_thousands_are_read_in_order_and_a_broken_name_does_not_cost_the_list(tm
     assert found[-1] == ("/p/?.jpg", NOT_READ)
 
 
-def test_the_names_of_a_list_that_was_not_opened_are_refused(client, photos, tmp_path):
-    answer = client.get("/api/cleaning/unreadable", params={"list_path": str(tmp_path / "other" / "list.sqlite")})
-    assert answer.status_code in (403, 404)
+def test_the_names_of_a_list_that_was_not_opened_are_refused(client, photos):
+    """Catches: any list on the disk tells its file names to whoever asks."""
+    answer = client.get("/api/cleaning/unreadable", params={"list_path": _scan(photos)})
+    assert answer.status_code == 403
 
 
 def test_a_list_in_use_says_so(client, photos, monkeypatch):

@@ -112,7 +112,7 @@ export interface Overview {
   last: Cleared | null;
 }
 
-/** A file that the scan could not read: "damaged", or no picture at all; "not_read", it could
+/** A file that the scan could not read: "damaged", or of a kind the app does not know; "not_read", it could
  *  not be opened. It is only shown. */
 export interface Unreadable {
   path: string;

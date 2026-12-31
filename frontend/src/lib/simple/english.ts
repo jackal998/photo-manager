@@ -93,7 +93,7 @@ export const ENGLISH = {
   "web.simple.bad_see": "See which ones",
   "web.simple.bad_h": "{n} files could not be read",
   "web.simple.bad_p": "They were not compared with other files, and none of them is deleted from here. Some of them may still open in another program.",
-  "web.simple.bad_r1": "Damaged, or not a picture",
+  "web.simple.bad_r1": "Damaged, or a kind the app does not know",
   "web.simple.bad_r2": "The app could not open or read it",
   "web.simple.bad_failed": "The names cannot be shown right now. Close this and try again in a while.",
   "web.simple.bad_close": "Close",

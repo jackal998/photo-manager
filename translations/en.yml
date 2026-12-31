@@ -1192,7 +1192,7 @@ web:
     bad_see: "See which ones"
     bad_h: "{n} files could not be read"
     bad_p: "They were not compared with other files, and none of them is deleted from here. Some of them may still open in another program."
-    bad_r1: "Damaged, or not a picture"
+    bad_r1: "Damaged, or a kind the app does not know"
     bad_r2: "The app could not open or read it"
     bad_failed: "The names cannot be shown right now. Close this and try again in a while."
     bad_close: "Close"

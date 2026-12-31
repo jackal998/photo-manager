@@ -1,6 +1,6 @@
 // What the user learns of the files that could not be read, and that nothing else changes.
 
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { overview, pair, PLACES } from "@/lib/simple/testFixtures";
@@ -47,10 +47,12 @@ describe("the files that could not be read", () => {
     fireEvent.click(screen.getByTestId(SIMPLE_UNREADABLE));
     const rows = within(await screen.findByTestId(SIMPLE_UNREADABLE_LIST)).getAllByRole("listitem");
     expect(rows.map((row) => row.textContent)).toEqual([
-      "IMG_0.jpgDamaged, or not a pictureD:\\old",
+      "IMG_0.jpgDamaged, or a kind the app does not knowD:\\old",
       "IMG_1.jpgThe app could not open or read itD:\\old",
-      "IMG_2.jpgDamaged, or not a pictureD:\\old",
+      "IMG_2.jpgDamaged, or a kind the app does not knowD:\\old",
     ]);
+    expect(api.getUnreadable.mock.calls).toEqual([["C:\\data\\cleaning.sqlite"]]);
+    expect(new Set(rows.map((row) => row.style.transform)).size).toBe(3); // none over another
     // Nothing in the window can do something to a file.
     const buttons = within(screen.getByRole("dialog")).getAllByRole("button");
     expect(buttons).toEqual([screen.getByTestId(SIMPLE_UNREADABLE_CLOSE)]);
@@ -82,6 +84,17 @@ describe("the files that could not be read", () => {
     const rows = within(list).getAllByRole("listitem");
     expect(rows.length).toBeLessThan(40);
     expect(rows[0]).toHaveAttribute("aria-setsize", "20000");
+  });
+
+  it("are those of the new search when one ends while the window is open", async () => {
+    show("nothing", { unreadable: 3 });
+    api.getUnreadable.mockResolvedValueOnce(files(3)).mockResolvedValueOnce(files(1));
+    fireEvent.click(screen.getByTestId(SIMPLE_UNREADABLE));
+    expect(await screen.findByText("IMG_2.jpg")).toBeInTheDocument();
+    const scanned = { folders: ["D:\\"], at: "2026-12-28T09:00:00" };
+    act(() => useSimple.setState({ result: overview([], { unreadable: 1, scanned }) }));
+    await vi.waitFor(() => expect(screen.queryByText("IMG_2.jpg")).toBeNull());
+    expect(await screen.findByText("IMG_0.jpg")).toBeInTheDocument();
   });
 
   it("say so when their names cannot be shown, and can be asked for again", async () => {

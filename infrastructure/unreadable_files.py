@@ -11,7 +11,7 @@ from collections.abc import Iterable
 import sqlite3
 from typing import NamedTuple
 
-DAMAGED = "damaged"  # it was read, and is no picture that can be shown: broken, or something else
+DAMAGED = "damaged"  # it was read, and no picture came out: broken, or of a kind the app does not know
 NOT_READ = "not_read"  # reading it failed: no permission, in use, gone by then, or its disk has trouble
 
 
@@ -35,7 +35,7 @@ def count_unreadable(conn: sqlite3.Connection) -> int | None:
 
 
 def read_unreadable(conn: sqlite3.Connection) -> list[Unreadable]:
-    """By folder and name."""
+    """In the order of their paths."""
     if not _is_known(conn):
         return []
     return [Unreadable(*row) for row in conn.execute("SELECT path, why FROM unreadable_files ORDER BY path COLLATE NOCASE")]

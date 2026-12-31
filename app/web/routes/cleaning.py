@@ -84,8 +84,8 @@ def get_overview(request: Request, list_path: str = "", part: cleaning.Part = "q
 
 @router.get("/api/cleaning/unreadable")
 def get_unreadable(request: Request, list_path: str) -> dict[str, list[dict[str, str]]]:
-    """The files that the scan of this list could not read, by folder and name, with ``why``:
-    "damaged" (or no picture at all) or "not_read". Errors as for GET /api/cleaning."""
+    """The files that the scan of this list could not read, in the order of their paths, with ``why``:
+    "damaged" (or of a kind the app does not know) or "not_read". Errors as for GET /api/cleaning."""
     _validate(list_path, request)
     try:
         return {"files": cleaning.unreadable_files(list_path)}

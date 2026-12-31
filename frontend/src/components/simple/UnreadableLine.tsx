@@ -60,7 +60,7 @@ function Names({ files }: { files: readonly Unreadable[] }) {
   );
 }
 
-/** The names are only read now, as the page does not need them. */
+/** The names are only read now, as the page does not need them. Each search has its own. */
 function NamesOf({ listPath }: { listPath: string }) {
   const { say } = useSimpleText();
   const [files, setFiles] = useState<Unreadable[] | "failed" | null>(null);
@@ -106,7 +106,7 @@ export function UnreadableLine({ result }: { result: Overview }) {
           </button>
         )}
       >
-        <NamesOf listPath={result.list_path} />
+        <NamesOf key={result.scanned.at} listPath={result.list_path} />
       </SimpleDialog>
     </>
   );

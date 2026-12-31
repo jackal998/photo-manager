@@ -421,7 +421,7 @@ export async function getCleaning(listPath?: string, part: Part = "first"): Prom
   return getJson<{ found: Overview | null }>(`/api/cleaning?part=${part}${query}`);
 }
 
-/** The files that the scan of this list could not read, by folder and name. */
+/** The files that the scan of this list could not read, in the order of their paths. */
 export async function getUnreadable(listPath: string): Promise<Unreadable[]> {
   const query = `list_path=${encodeURIComponent(listPath)}`;
   return (await getJson<{ files: Unreadable[] }>(`/api/cleaning/unreadable?${query}`)).files;
