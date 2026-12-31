@@ -53,16 +53,21 @@ def writer(folder: Path) -> Look:
         with (folder / name).open("rb") as file:
             if hashlib.file_digest(file, "sha256").hexdigest() != wanted:
                 raise NotThere(name)
+    folder = folder.resolve()
     name = _PROGRAM + (".exe" if os.name == "nt" else "")
     program = next((path for path in sorted(folder.rglob(name)) if path.is_file()), None)
     if program is None:
         raise NotThere(name)
 
+    # Its options can also be set from outside; nobody's settings for another use may change what it does here.
+    around = {key: value for key, value in os.environ.items() if not key.startswith("LLAMA_")}
+
     def look(picture: Path, attempt: int) -> str:
+        # A comma in the name of a folder would make two pictures of one, so the picture is named from inside its folder.
         said = subprocess.run(
-            [program, "-m", folder / MODEL[0], "--mmproj", folder / EYES[0], "--image", picture, "-p", _ASKED, "-n", "300",
-             "--json-schema", json.dumps(_SHAPE), "--temp", "0.7", "--seed", str(attempt + 1)],
-            stdin=subprocess.DEVNULL, capture_output=True, timeout=_PATIENCE, check=False, env=os.environ | {"LLAMA_OFFLINE": "1"})
+            [program, "-m", folder / MODEL[0], "--mmproj", folder / EYES[0], "--image", picture.name, "-p", _ASKED, "-n", "300",
+             "--offline", "--json-schema", json.dumps(_SHAPE), "--temp", "0.7", "--seed", str(attempt + 1)],
+            cwd=picture.parent, stdin=subprocess.DEVNULL, capture_output=True, timeout=_PATIENCE, check=False, env=around)
         return said.stdout.decode("utf-8", "replace") if said.returncode == 0 else ""
     return look
 

@@ -290,7 +290,8 @@ python -m scripts.library_trial write DRAW
 ```
 
 lets a small model on this computer write the cards (the owner's choice, 2026-12-31): Qwen3-VL-2B-Instruct, 4 bit, 1.11 GB, and its half for pictures, 445 MB, Apache 2.0, run by llama.cpp without a
-graphics card. The files and the unpacked llama.cpp stand in `library-trial/writer`; a model file with another SHA-256 is refused. It is given the small pictures only and no address, runs at low priority,
+graphics card, release b13465 (fingerprints: `llama-b13465-bin-win-cpu-x64.zip` 0561a1aa8ec8f4ae3417f272be7ff2b9071460ba9e2baefce8b48203cdd33be5, `llama-b13465-bin-ubuntu-x64.tar.gz`
+9e3aa2bfe94f6c991dda3ad4b1f5b4b73cec563123eb9b0a67d2bd0e5012d096). The files and the unpacked llama.cpp stand in `library-trial/writer`; a model file with another SHA-256 is refused. It is given the small pictures only and no address, runs at low priority,
 goes on after a stop, and prints numbers only. One wrong thing in a third of the cards and the year that is a little off are put in by dice.
 
 **When the model may write the cards.** Set before its first answer was seen, and not lowered afterwards. What the model is asked may be changed on one draw of 50 free pictures. Then it is asked once
