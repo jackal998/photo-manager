@@ -5,7 +5,7 @@
 
 import type { RuleId, RuleToggles } from "../api/types";
 
-export const RULE_IDS: readonly RuleId[] = ["B3", "B4", "B5", "B6", "B7", "B8"];
+export const RULE_IDS: readonly RuleId[] = ["B3", "B4", "B5", "B6", "B7"];
 
 export const DEFAULT_RULES: RuleToggles = {
   B3: true,
@@ -13,7 +13,6 @@ export const DEFAULT_RULES: RuleToggles = {
   B5: true,
   B6: true,
   B7: false,
-  B8: true,
 };
 
 /**

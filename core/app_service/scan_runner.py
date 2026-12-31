@@ -1660,7 +1660,7 @@ def decide_and_write(
                 f"Auto-select rules: B3 marked {trace['B3:delete']:,} delete;"
                 f" B6 marked {trace['B6:delete']:,} delete;"
                 f" spared B3 {trace['B3:spared']:,}, B4 {trace['B4:spared']:,},"
-                f" B8 {trace['B8:spared']:,}."
+                f" similar photos {trace['similar:spared']:,}."
             )
         keepers = stamped
         non_keepers = deletes or None

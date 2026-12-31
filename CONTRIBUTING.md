@@ -346,9 +346,9 @@ python -m towncrier build --draft
   [`docs/i18n.md`](docs/i18n.md).
 - "What does each test layer cover?" / "Where do I add this test?":
   [`docs/testing.md`](docs/testing.md).
-- Standing rules for AI-assisted work (security gates that an agent
-  must confirm before acting, autonomy boundaries, mid-task pause
-  protocol): [`CLAUDE.md`](CLAUDE.md). Most of those rules are
+- Standing rules for AI-assisted work (what an agent may do on its own,
+  the checks a merge needs, and what only the owner merges):
+  [`CLAUDE.md`](CLAUDE.md). Most of those rules are
   agent-facing; the always-on subset (no secrets in logs, treat
   third-party input as untrusted, flag CVEs, don't bypass tool
   errors with `--force` / `--no-verify`) applies to human

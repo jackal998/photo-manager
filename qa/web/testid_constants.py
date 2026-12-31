@@ -504,10 +504,6 @@ SCAN_READ_EVERY_FILE = "scan-read-every-file"
 """'Read every file again' checkbox (Advanced settings) — off each time the
 window opens; without it an unchanged file is not read again."""
 
-SCAN_CLOUD_ANALYSIS_OPT_IN = "scan-cloud-analysis-opt-in"
-"""'Allow cloud analysis of thumbnails' checkbox (Advanced settings) — default
-OFF; persisted as scan.cloud_analysis_opt_in. Setting only: no feature reads it yet."""
-
 SCAN_RULES = "scan-rules"
 """PR-4a — the 'Rules' sub-block of the scan dialog (auto-select rule toggles)."""
 
@@ -526,8 +522,6 @@ SCAN_RULE_B6 = "scan-rule-b6"
 SCAN_RULE_B7 = "scan-rule-b7"
 """PR-4a rule toggle: screenshots (B7)."""
 
-SCAN_RULE_B8 = "scan-rule-b8"
-"""PR-4a rule toggle: people and pets, delete only exact copies (B8)."""
 
 SCAN_PHASH_THRESHOLD = "scan-phash-threshold"
 """pHash Similarity Threshold number input (Advanced settings, #736) —

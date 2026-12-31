@@ -220,6 +220,7 @@ class TestDeletesInsideABurst:
         scores = {"x.jpg": 0.9, "b_worse.jpg": 0.2, "b_zbest.jpg": 0.8}
         rows = _classified(records)
         assert rows["b_zbest.jpg"].action == "REVIEW_DUPLICATE"
+        rows["b_zbest.jpg"].action = "EXACT"  # a similar photo is never marked anyway
         assert len({r.group_id for r in rows.values()}) == 1
         scored = _scored(rows, scores)
         keepers = top_score_path_per_group(scored)

@@ -249,7 +249,7 @@ Body:
 …
 ─────
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Say "yes" to file, or edit any field first.
+Filing this now. Say so to change any field; an issue can be edited or closed.
 ```
 
 ### Step 2 — Search for duplicates before filing
@@ -263,20 +263,11 @@ above. If a strong duplicate exists:
   different cause), proceed but add a `Related: #N` line to the
   body's `## Related` section.
 
-### Step 3 — Surface the gate
+### Step 3 — Read it once as a stranger
 
-`gh issue create` is a remote write — visible to anyone with repo
-read access, sends notifications to label/area subscribers. Per
-CLAUDE.md security gates, surface explicitly before posting:
-
-```
-> Gated action — `gh issue create`
-> - What: file new issue with title "<title>"
-> - Where: github.com/<owner>/<repo>/issues
-> - Risk: remote write — visible & notifying. Reversible via
->   `gh issue close` + edit-to-blank, but not invisible.
-> - Verdict: safe.
-```
+`gh issue create` needs no yes, because an issue can be edited or closed.
+This repo is public, so before posting check that the body holds no secret,
+personal data, home path or photo file name, and that its labels exist.
 
 ### Step 4 — Create the issue
 
@@ -364,9 +355,6 @@ Does NOT compose with:
 - **Skipping duplicate search.** Half the friction in issue trackers
   comes from N issues describing the same thing from different
   angles. Step 2 is cheap; do it.
-- **Batching the gate.** N issues = N `gh issue create` calls =
-  N gates surfaced. "Let's go" approves only the next one, not the
-  whole sweep — same per-gated-action rule as elsewhere in CLAUDE.md.
 - **In-preview numeric cross-refs before issue numbers exist.** When
   filing N issues from a batched audit (sweep results, audit cluster),
   do NOT write `Related: #5` / `Compounds with #6` in any body if
@@ -454,6 +442,6 @@ Skipped (duplicates / preview-only):
 1. User (or calling skill): trigger phrase + the observation.
 2. Draft title + labels + body in chat per the template.
 3. Search for duplicates (`gh issue list --search`).
-4. Surface the per-issue gate; wait for "yes".
+4. Read the draft once for secrets and personal data.
 5. `gh issue create --title … --label … --body-file …`.
 6. One-line report-back per issue.

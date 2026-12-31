@@ -12,24 +12,26 @@ Fixtures (the same two sources as s80):
     EXACT re-encode.
   - a temp folder holding two BYTE copies of qa/sandbox/unique/unique_00.jpg.
 
+Before phase 1 the settings hold B8 off, as an older version could save it. B8 let the
+scan mark similar photos; it is no rule any more, so nothing below may be affected.
+
 Phase 1 — defaults, aggressive, confirm threshold "medium":
   1. Every rule checkbox except B7 reads checked (the defaults; B7 is OFF
      since GROUPING 16, so matching screenshots group like photos).
   2. The copy pair has one KEEP and one delete.
-  3. No REVIEW_DUPLICATE row is marked delete: B8 vetoes what medium admits.
+  3. No REVIEW_DUPLICATE row is marked delete, although medium admits it.
   4. Soft probe: print every near-dup row's confidence_level. If no REVIEW row
-     is medium, print probe_status "s81 B8 unproven" and do not fail; the
+     is medium, print probe_status "s81 similar unproven" and do not fail; the
      dHash agreement is platform-dependent (PR-3 QA note).
 
-Phase 2 — a second scan into a new manifest, B3 and B8 off:
+Phase 2 — a second scan into a new manifest, B3 off:
   5. The confirm threshold still reads "medium" (persisted).
   6. The copy pair has one KEEP and zero deletes: B3 spares the EXACT copy.
   7. No EXACT row anywhere is marked delete.
-  8. Positive control: every non-keeper REVIEW row at medium is marked delete.
-     This is the #517 set that B8 off restores. Soft when no medium row exists.
+  8. No REVIEW_DUPLICATE row is marked either: a rule that is off marks nothing more.
 
 Phase 3 — reopen the dialog:
-  9. B3 and B8 read unchecked (persisted); B4, B5 and B6 read checked; B7
+  9. B3 reads unchecked (persisted); B4, B5 and B6 read checked; B7
      reads unchecked (its default).
 
 B6 (a Live video follows its photo) has no positive path here: no sandbox
@@ -72,14 +74,13 @@ from qa.web.testid_constants import (
     SCAN_RULE_B5,
     SCAN_RULE_B6,
     SCAN_RULE_B7,
-    SCAN_RULE_B8,
 )
 
 _REPO = Path(__file__).resolve().parents[3]
 _NEAR_DUPS_DIR = str(_REPO / "qa" / "sandbox" / "near-duplicates")
 _UNIQUE_JPEG = _REPO / "qa" / "sandbox" / "unique" / "unique_00.jpg"
 _COPY_NAMES = ("copy_a.jpg", "copy_b.jpg")
-_DEFAULT_RULES = {"B3": True, "B4": True, "B5": True, "B6": True, "B7": False, "B8": True}
+_DEFAULT_RULES = {"B3": True, "B4": True, "B5": True, "B6": True, "B7": False}
 
 
 def _get_manifest(base_url: str, db_path: str) -> dict:
@@ -136,6 +137,12 @@ def _scan(page, base_url: str, tmpdir: str, db_path: str) -> dict[str, dict]:
     return _rows_by_name(_get_manifest(base_url, db_path))
 
 
+def _check_similar_stay(rows: dict[str, dict]) -> None:
+    for name, row in rows.items():
+        if row["action"] == "REVIEW_DUPLICATE":
+            assert row["user_decision"] != "delete", f"a similar photo is marked: {name} {row!r}"
+
+
 def _check_phase1(rows: dict[str, dict]) -> None:
     copies = [rows[n] for n in _COPY_NAMES if n in rows]
     assert len(copies) == 2, f"Expected 2 copy rows, got {sorted(rows)}"
@@ -143,11 +150,7 @@ def _check_phase1(rows: dict[str, dict]) -> None:
     deletes = [r for r in copies if r["user_decision"] == "delete"]
     assert len(keeps) == 1, f"copy pair must have exactly one KEEP: {copies!r}"
     assert len(deletes) == 1, f"copy pair must have exactly one delete: {copies!r}"
-    for name, row in rows.items():
-        if row["action"] == "REVIEW_DUPLICATE":
-            assert row["user_decision"] != "delete", (
-                f"B8 on at medium must spare REVIEW_DUPLICATE: {name} {row!r}"
-            )
+    _check_similar_stay(rows)
 
 
 def _check_phase2(rows: dict[str, dict]) -> None:
@@ -162,17 +165,7 @@ def _check_phase2(rows: dict[str, dict]) -> None:
             assert row["user_decision"] != "delete", (
                 f"B3 off: no EXACT row may be marked delete: {name} {row!r}"
             )
-    medium = [
-        (name, row) for name, row in rows.items()
-        if row["action"] == "REVIEW_DUPLICATE" and row["confidence_level"] == "medium"
-    ]
-    if not medium:
-        print("probe_status: s81 B8-off control unproven (no medium REVIEW row on this platform)")
-        return
-    for name, row in medium:
-        assert row["user_decision"] == "delete", (
-            f"B8 off at medium must restore the #517 set: {name} {row!r}"
-        )
+    _check_similar_stay(rows)
 
 
 def run(*, base_url: str) -> None:
@@ -182,6 +175,7 @@ def run(*, base_url: str) -> None:
     second_db = os.path.join(tmpdir, "second.db")
     try:
         with PWContext(base_url=base_url) as ctx:
+            _patch_settings(base_url, {"scan.auto_select.rules": {**_DEFAULT_RULES, "B8": False}})
             page = ctx.new_page()
             page.goto("/")
 
@@ -189,7 +183,7 @@ def run(*, base_url: str) -> None:
             open_scan_dialog(page)
             page.get_by_test_id(SCAN_ADVANCED).click()
             for testid in (
-                SCAN_RULE_B3, SCAN_RULE_B4, SCAN_RULE_B5, SCAN_RULE_B6, SCAN_RULE_B8,
+                SCAN_RULE_B3, SCAN_RULE_B4, SCAN_RULE_B5, SCAN_RULE_B6,
             ):
                 expect(page.get_by_test_id(testid)).to_have_attribute("data-state", "checked")
             # GROUPING 16: the screenshot rule B7 is off by default.
@@ -204,16 +198,15 @@ def run(*, base_url: str) -> None:
                 r["confidence_level"] == "medium" and r["action"] == "REVIEW_DUPLICATE"
                 for r in rows1.values()
             ):
-                print("probe_status: s81 B8 unproven (no medium REVIEW row on this platform)")
+                print("probe_status: s81 similar unproven (no medium REVIEW row on this platform)")
 
-            # Phase 2 — second scan, B3 and B8 off.
+            # Phase 2 — second scan, B3 off.
             open_scan_dialog(page)
             page.get_by_test_id(SCAN_ADVANCED).click()
             page.get_by_test_id(SCAN_AUTO_SELECT).click()
             page.get_by_test_id(SCAN_AGGRESSIVE_DELETE).click()
             expect(page.get_by_test_id(SCAN_CONFIRM_BELOW)).to_have_value("medium")
             page.get_by_test_id(SCAN_RULE_B3).click()
-            page.get_by_test_id(SCAN_RULE_B8).click()
             rows2 = _scan(page, base_url, tmpdir, second_db)
             _check_phase2(rows2)
 
@@ -221,7 +214,6 @@ def run(*, base_url: str) -> None:
             open_scan_dialog(page)
             page.get_by_test_id(SCAN_ADVANCED).click()
             expect(page.get_by_test_id(SCAN_RULE_B3)).to_have_attribute("data-state", "unchecked")
-            expect(page.get_by_test_id(SCAN_RULE_B8)).to_have_attribute("data-state", "unchecked")
             expect(page.get_by_test_id(SCAN_RULE_B4)).to_have_attribute("data-state", "checked")
             expect(page.get_by_test_id(SCAN_RULE_B5)).to_have_attribute("data-state", "checked")
             expect(page.get_by_test_id(SCAN_RULE_B6)).to_have_attribute("data-state", "checked")

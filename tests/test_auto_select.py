@@ -27,7 +27,7 @@ class _Row:
     score: Optional[float]
     match_confidence: Optional[str] = None  # #517
     # #536 — the classifier action. Defaults to "" (Ref-tier / undecided):
-    # the conservative, safe default, since only EXACT / REVIEW_DUPLICATE rows
+    # the conservative, safe default, since only EXACT rows
     # are eligible for aggressive auto-delete. Tests that model a deletable
     # duplicate set this explicitly.
     action: str = ""
@@ -188,12 +188,9 @@ class TestNonKeepersForAggressiveDelete:
     def test_low_confidence_non_keeper_excluded(self):
         from core.services.auto_select import non_keepers_for_aggressive_delete
         rows = [
-            _Row("/keep.jpg", "g1", 0.9, match_confidence="high",
-                 action="REVIEW_DUPLICATE"),
-            _Row("/hi.jpg", "g1", 0.5, match_confidence="high",
-                 action="REVIEW_DUPLICATE"),
-            _Row("/lo.jpg", "g1", 0.4, match_confidence="low",
-                 action="REVIEW_DUPLICATE"),
+            _Row("/keep.jpg", "g1", 0.9, match_confidence="high", action="EXACT"),
+            _Row("/hi.jpg", "g1", 0.5, match_confidence="high", action="EXACT"),
+            _Row("/lo.jpg", "g1", 0.4, match_confidence="low", action="EXACT"),
         ]
         targets = non_keepers_for_aggressive_delete(rows, keepers={"/keep.jpg"})
         assert targets == {"/hi.jpg"}            # high-confidence non-keeper deleted
@@ -218,14 +215,14 @@ class TestNonKeepersForAggressiveDelete:
         score and a group_id but match_confidence=None, so before this guard it
         slipped past the #517 ``!= "low"`` filter and a complementary ORIGINAL
         was aggressive-delete eligible (the observed DSC_0101 → "—" → delete).
-        Only EXACT / REVIEW_DUPLICATE rows may be auto-deleted; both Ref-tier
+        Only EXACT rows may be auto-deleted; both Ref-tier
         passengers here must be spared while the genuine duplicate is not."""
         from core.services.auto_select import non_keepers_for_aggressive_delete
         rows = [
             _Row("/DSC_0101.nef", "g1", 0.92, action="UNDATED"),     # Ref winner (keeper)
             _Row("/DSC_0101.jpg", "g1", 0.71, action=""),            # "—" passenger (undecided)
             _Row("/IMG.heic", "g1", 0.65, action="UNDATED"),         # "—" passenger (undated)
-            _Row("/real_dup.jpg", "g1", 0.40, action="REVIEW_DUPLICATE",
+            _Row("/real_dup.jpg", "g1", 0.40, action="EXACT",
                  match_confidence="high"),                            # genuine duplicate
         ]
         targets = non_keepers_for_aggressive_delete(rows, keepers={"/DSC_0101.nef"})
@@ -372,20 +369,43 @@ class TestConfidenceThreshold:
         assert "/p/near.jpg" not in targets
         assert "/p/copy.jpg" in targets
 
-    def test_review_high_delete_eligible_when_threshold_medium(self):
-        """#517 parity — at confirm-below "medium" the REVIEW_DUPLICATE/high
-        row is admitted and deleted exactly as before PR-3."""
-        from core.services.auto_select import non_keepers_for_aggressive_delete
+    def test_medium_marks_the_original_beside_a_similar_photo(self):
+        """What "medium" still changes: the group needs no look, so its keeper is stamped
+        and the scan's original goes when the kept copy is the very same picture."""
+        from core.services.auto_select import plan_auto_select
 
         rows = [
-            _Row("/p/keep.jpg", "g1", 0.9, "high", "EXACT"),
-            _Row("/p/copy.jpg", "g1", 0.5, "high", "EXACT"),
-            _Row("/p/near.jpg", "g1", 0.4, "high", "REVIEW_DUPLICATE"),
+            _File("/copy.jpg", "g1", 0.9, "high", "EXACT", source_hash="same"),
+            _File("/original.jpg", "g1", 0.5, source_hash="same"),
+            _File("/near.jpg", "g1", 0.4, "high", "REVIEW_DUPLICATE", source_hash="near"),
         ]
-        targets = non_keepers_for_aggressive_delete(
-            rows, keepers={"/p/keep.jpg"}, confirm_below="medium"
-        )
-        assert targets == {"/p/copy.jpg", "/p/near.jpg"}
+        assert plan_auto_select(rows, aggressive=True, confirm_below="high") == (set(), set())
+        assert plan_auto_select(rows, aggressive=True, confirm_below="medium") == ({"/copy.jpg"}, {"/original.jpg"})
+
+    @pytest.mark.parametrize("threshold", ["high", "medium"])
+    @pytest.mark.parametrize("confidence", [None, "low", "medium", "high"])
+    def test_a_similar_photo_is_never_marked(self, confidence, threshold):
+        """Catches: a setting brings back the delete marks on photos that are only similar.
+        In one real list there were 1,516 of them, 403 taken more than a minute apart."""
+        from itertools import product
+
+        from core.services.auto_select import plan_auto_select
+        from core.services.auto_select_rules import RULE_IDS, resolve_rule_toggles
+
+        def marked(**rules):
+            rows = [
+                _Row("/p/keep.jpg", "g1", 0.9, "high", ""),
+                _Row("/p/near.jpg", "g1", 0.4, confidence, "REVIEW_DUPLICATE"),
+                _Row("/p/raw.dng", "g2", 0.9, "high", ""),
+                _Row("/p/raw_near.jpg", "g2", 0.4, confidence, "REVIEW_DUPLICATE"),
+                _Row("/p/raw_other.jpg", "g2", 0.3, confidence, "REVIEW_DUPLICATE"),
+            ]
+            return plan_auto_select(rows, aggressive=True, confirm_below=threshold, **rules)[1]
+
+        assert marked() == set()  # the rules a caller gets without naming any
+        for flags in product((True, False), repeat=len(RULE_IDS) + 1):
+            stored = dict(zip((*RULE_IDS, "B8"), flags, strict=True))
+            assert marked(rules=resolve_rule_toggles(stored)) == set(), stored
 
     def test_low_row_never_eligible_at_either_threshold(self):
         """A low-confidence row is never a delete candidate, whichever threshold
@@ -492,7 +512,7 @@ class TestConfidenceThreshold:
 
 
 class TestRuleToggles:
-    """PR-4a — the B3 / B4 / B8 rules narrow the aggressive delete set, and
+    """PR-4a — the B3 / B4 rules narrow the aggressive delete set, and
     ``rule_trace`` names the rule behind each decision. Built on the same
     rows as the classes above; the default call keeps the legacy set."""
 
@@ -511,21 +531,6 @@ class TestRuleToggles:
             _Row("/p/copy.jpg", "g3", 0.40, match_confidence="high", action="EXACT"),
         ]
 
-    def test_function_defaults_are_legacy_rules(self):
-        from core.services.auto_select import (
-            non_keepers_for_aggressive_delete,
-            top_score_path_per_group,
-        )
-        from core.services.auto_select_rules import LEGACY_RULES
-
-        rows = self._scene()
-        keepers = top_score_path_per_group(rows)
-        default = non_keepers_for_aggressive_delete(rows, keepers, confirm_below="medium")
-        explicit = non_keepers_for_aggressive_delete(
-            rows, keepers, confirm_below="medium", rules=LEGACY_RULES
-        )
-        assert default == explicit
-
     def test_b3_off_spares_exact_rows(self):
         from core.services.auto_select import (
             non_keepers_for_aggressive_delete,
@@ -535,19 +540,18 @@ class TestRuleToggles:
 
         rows = self._scene()
         keepers = top_score_path_per_group(rows)
-        rules = RuleToggles(b3=False, b4=True, b5=True, b7=True, b8=False)
+        rules = RuleToggles(b3=False, b4=True, b5=True, b7=True)
         deleted = non_keepers_for_aggressive_delete(
             rows, keepers, confirm_below="medium", rules=rules
         )
-        assert "/p/copy.jpg" not in deleted
-        assert "/p/rev_other.jpg" in deleted
+        assert deleted == set()
 
     def test_b3_off_keeps_the_keeper_stamp(self):
         from core.services.auto_select import plan_auto_select
         from core.services.auto_select_rules import RuleToggles
 
         rows = self._scene()
-        rules = RuleToggles(b3=False, b4=True, b5=True, b7=True, b8=True)
+        rules = RuleToggles(b3=False, b4=True, b5=True, b7=True)
         stamped, _ = plan_auto_select(
             rows, aggressive=True, confirm_below="medium", rules=rules
         )
@@ -564,66 +568,14 @@ class TestRuleToggles:
         keepers = top_score_path_per_group(rows)
         on = non_keepers_for_aggressive_delete(
             rows, keepers, confirm_below="medium",
-            rules=RuleToggles(b3=True, b4=True, b5=True, b7=True, b8=False),
+            rules=RuleToggles(b3=True, b4=True, b5=True, b7=True),
         )
         off = non_keepers_for_aggressive_delete(
             rows, keepers, confirm_below="medium",
-            rules=RuleToggles(b3=True, b4=False, b5=True, b7=True, b8=False),
+            rules=RuleToggles(b3=True, b4=False, b5=True, b7=True),
         )
         assert "/p/lossy.jpg" not in on
         assert "/p/lossy.jpg" in off
-
-    def test_b8_on_excludes_review_at_medium(self):
-        from core.services.auto_select import (
-            non_keepers_for_aggressive_delete,
-            top_score_path_per_group,
-        )
-        from core.services.auto_select_rules import RuleToggles
-
-        rows = self._scene()
-        keepers = top_score_path_per_group(rows)
-        deleted = non_keepers_for_aggressive_delete(
-            rows, keepers, confirm_below="medium",
-            rules=RuleToggles(b3=True, b4=True, b5=True, b7=True, b8=True),
-        )
-        assert "/p/rev_other.jpg" not in deleted
-        assert "/p/copy.jpg" in deleted
-
-    def test_b8_on_changes_nothing_at_high(self):
-        from core.services.auto_select import (
-            non_keepers_for_aggressive_delete,
-            top_score_path_per_group,
-        )
-        from core.services.auto_select_rules import RuleToggles
-
-        rows = self._scene()
-        keepers = top_score_path_per_group(rows)
-        with_b8 = non_keepers_for_aggressive_delete(
-            rows, keepers, confirm_below="high",
-            rules=RuleToggles(b3=True, b4=True, b5=True, b7=True, b8=True),
-        )
-        without_b8 = non_keepers_for_aggressive_delete(
-            rows, keepers, confirm_below="high",
-            rules=RuleToggles(b3=True, b4=True, b5=True, b7=True, b8=False),
-        )
-        assert with_b8 == without_b8
-
-    def test_b8_off_at_medium_equals_517_set(self):
-        from core.services.auto_select import (
-            non_keepers_for_aggressive_delete,
-            top_score_path_per_group,
-        )
-        from core.services.auto_select_rules import LEGACY_RULES
-
-        rows = self._scene()
-        keepers = top_score_path_per_group(rows)
-        legacy = non_keepers_for_aggressive_delete(
-            rows, keepers, confirm_below="medium", rules=LEGACY_RULES
-        )
-        assert "/p/rev_other.jpg" in legacy
-        assert legacy == non_keepers_for_aggressive_delete(
-            rows, keepers, confirm_below="medium"
-        )
 
     def test_rule_trace_attributes_rules(self):
         from core.services.auto_select import plan_auto_select, rule_trace
@@ -635,14 +587,14 @@ class TestRuleToggles:
             rows, stamped, aggressive=True, confirm_below="medium", rules=DEFAULT_RULES
         )
         assert trace["/p/copy.jpg"] == "B3:delete"
-        assert trace["/p/rev_other.jpg"] == "B8:spared"
+        assert trace["/p/rev_other.jpg"] == "similar:spared"
         assert trace["/p/lossy.jpg"] == "B4:spared"
         assert trace["/p/keep.dng"] == "B1:keep"
 
         high = rule_trace(
             rows, stamped, aggressive=True, confirm_below="high", rules=DEFAULT_RULES
         )
-        # At high the REVIEW row is held back by the threshold, not by B8.
+        # At high the REVIEW row is held back by the threshold already.
         assert "/p/rev_other.jpg" not in high
 
     def test_rule_trace_is_keep_only_when_not_aggressive(self):
@@ -741,7 +693,7 @@ class TestLiveVideoRule:
         built without b6 must equal the v1 set, so the copy's MOV stays."""
         from core.services.auto_select_rules import RuleToggles
 
-        rules = RuleToggles(b3=True, b4=True, b5=True, b7=True, b8=True)
+        rules = RuleToggles(b3=True, b4=True, b5=True, b7=True)
         deletes, trace = _live_plan(_live_scene(), rules)
         assert deletes == {"/b/IMG_1.HEIC"}
         assert "B6:delete" not in trace.values()
@@ -813,25 +765,13 @@ class TestLiveVideoRule:
         assert "/b/IMG_1.MOV" in deletes
         assert trace["/b/IMG_1.MOV"] == "B6:delete"
 
-    def test_decision1_exact_video_spared_when_b3_off(self):
-        """Decision 1: with B3 off an EXACT video is left alone. Its photo is
-        deleted here (a REVIEW_DUPLICATE with B8 off, at the medium threshold),
-        so only the EXACT-video clause keeps the MOV."""
-        from core.services.auto_select import plan_auto_select
-        from core.services.auto_select_rules import RuleToggles
+    def test_the_clip_stays_when_copies_are_spared(self):
+        """Catches: with B3 off the photo stays and its clip goes."""
+        from core.services.auto_select_rules import DEFAULT_RULES
 
-        rules = RuleToggles(b3=False, b4=True, b5=True, b7=True, b8=False, b6=True)
-        rows = [
-            _live_row("/a/IMG_1.HEIC", "g1", 0.90, action="REVIEW_DUPLICATE", cid="C1"),
-            _live_row("/b/IMG_1.HEIC", "g1", 0.60, action="REVIEW_DUPLICATE", cid="C1"),
-            _live_row("/a/IMG_1.MOV", "g1", None, cid="C1"),
-            _live_row("/b/IMG_1.MOV", "g1", None, action="EXACT", cid="C1"),
-        ]
-        _, deletes = plan_auto_select(
-            rows, aggressive=True, confirm_below="medium", rules=rules
-        )
-        assert "/b/IMG_1.HEIC" in deletes
-        assert "/b/IMG_1.MOV" not in deletes
+        rows = _live_scene()
+        rows[2] = _live_row("/b/IMG_1.MOV", "g1", None, action="EXACT", cid="C1")
+        assert _live_plan(rows, replace(DEFAULT_RULES, b3=False))[0] == set()
 
     def test_decision3_video_follows_when_every_still_is_deleted(self):
         """Decision 3: two qualifying stills, both in the delete set, so the
@@ -874,9 +814,9 @@ class TestLiveVideoRule:
         assert {"/b/IMG_1.MOV", "/b/IMG_1(1).MOV"} & deletes == {"/b/IMG_1.MOV"}
         assert "/b/IMG_1(1).MOV" not in deletes
 
-    def test_b6_overrides_b8_spared_trace(self):
-        """Catches: a B6 follower keeping its earlier B8:spared trace entry.
-        A scored REVIEW_DUPLICATE video is spared by B8 when B6 is off. With
+    def test_b6_overrides_the_spared_trace(self):
+        """Catches: a B6 follower keeping its earlier spared trace entry.
+        A scored REVIEW_DUPLICATE video is spared as a similar one when B6 is off. With
         B6 on, the same video follows its deleted photo, and the trace must
         say so."""
         from core.services.auto_select import plan_auto_select, rule_trace
@@ -888,14 +828,14 @@ class TestLiveVideoRule:
             _live_row("/a/IMG_1.MOV", "g1", None, cid="C1"),
             _live_row("/b/IMG_1(1).MOV", "g1", 0.50, action="REVIEW_DUPLICATE", cid="C1"),
         ]
-        off = RuleToggles(b3=True, b4=True, b5=True, b7=True, b8=True, b6=False)
+        off = RuleToggles(b3=True, b4=True, b5=True, b7=True, b6=False)
         stamped_off, _ = plan_auto_select(
             rows, aggressive=True, confirm_below="medium", rules=off
         )
         trace_off = rule_trace(
             rows, stamped_off, aggressive=True, confirm_below="medium", rules=off
         )
-        assert trace_off["/b/IMG_1(1).MOV"] == "B8:spared"
+        assert trace_off["/b/IMG_1(1).MOV"] == "similar:spared"
 
         from core.services.auto_select_rules import DEFAULT_RULES
 
@@ -954,20 +894,16 @@ class TestLiveVideoRule:
         assert not {path for path in deletes if path.endswith("heic")}
         assert doubted, "nobody is asked to look"
 
-    @pytest.mark.parametrize("may_go", [False, True], ids=["default", "similar photos may go"])
-    def test_a_clip_stays_with_the_photo_that_stays(self, may_go):
-        """Catches: two pairs by name, and the photo of one and the clip of the other go.
-        That a similar photo may go says nothing about another film beside it."""
+    @pytest.mark.parametrize("level", ["high", "medium"])
+    def test_a_clip_stays_with_the_photo_that_stays(self, level):
+        """Catches: two pairs by name, and the photo of one and the clip of the other go."""
         from core.services.auto_select import doubt_unproven_copies, plan_auto_select
         from core.services.auto_select_rules import DEFAULT_RULES
 
         def row(path, group, score, action, content):
             return _File(path, group, score, action=action, source_hash=content, match_confidence="high")
 
-        given = {
-            "confirm_below": "medium" if may_go else "high",
-            "rules": replace(DEFAULT_RULES, b8=not may_go),
-        }
+        given = {"confirm_below": level, "rules": DEFAULT_RULES}
         equal = [
             row("/a/p.jpg", "g1", 0.9, "", "photo"), row("/b/p.jpg", "g1", 0.5, "EXACT", "photo"),
             row("/b/p.mov", "g2", 0.4, "", "clip"), row("/a/p.mov", "g2", 0.3, "EXACT", "clip"),
@@ -980,11 +916,10 @@ class TestLiveVideoRule:
         doubted = doubt_unproven_copies(equal, **given)
         assert plan_auto_select(equal, aggressive=True, doubted=doubted, **given)[1] == {"/b/p.jpg"}
         film = row("/b/p.mov", None, None, "", "another film")
-        for action in ("EXACT", "REVIEW_DUPLICATE") if may_go else ("EXACT",):
-            other = [equal[0], row("/b/p.jpg", "g1", 0.5, action, "photo"), film]
-            doubted = doubt_unproven_copies(other, **given)
-            assert doubted == {"/b/p.jpg"}
-            assert plan_auto_select(other, aggressive=True, doubted=doubted, **given)[1] == set()
+        other = [equal[0], row("/b/p.jpg", "g1", 0.5, "EXACT", "photo"), film]
+        doubted = doubt_unproven_copies(other, **given)
+        assert doubted == {"/b/p.jpg"}
+        assert plan_auto_select(other, aggressive=True, doubted=doubted, **given)[1] == set()
 
     def test_a_clip_goes_only_when_the_same_clip_stays(self):
         """Catches: the photo of a copy goes and takes a clip with it that plays
@@ -1085,11 +1020,9 @@ class TestUnprovenCopies:
         kept.picture_digest = Fingerprint(b"same", frozenset({("text", "Taipei")}))
         assert self._plan(kept, copy)[1] == {"/copy.jpg"}
 
-    def test_it_goes_only_when_the_user_lets_similar_photos_go(self):
-        """B8 off at Medium marks similar photos. At High it does not, so an unproven
-        copy must not slip through as an exact one."""
-        assert self._plan(*self._pair(picture_digest=b"other"), b8=False)[1] == {"/copy.jpg"}
-        assert self._plan(*self._pair(picture_digest=b"other"), b8=False, level="high")[1] == set()
+    @pytest.mark.parametrize("level", ["high", "medium"])
+    def test_no_threshold_lets_an_unproven_copy_go(self, level):
+        assert self._plan(*self._pair(picture_digest=b"other"), level=level)[1] == set()
 
     def test_of_two_equal_copies_that_differ_from_the_kept_file_one_stays(self):
         """Catches: both go, though nothing kept is their picture; or both stay, though
@@ -1246,17 +1179,13 @@ class TestTheFileWithTheStarsStays:
         assert (first.action, second.action) == ("UNDATED", "EXACT")
 
     def test_a_similar_photo_does_not_become_the_copy(self):
-        """Catches: with exact copies spared and similar photos let go, the scan marks the
-        file with the stars, as it took over the word "similar"."""
-        from core.services.auto_select import plan_auto_select, prefer_what_people_wrote
-        from core.services.auto_select_rules import DEFAULT_RULES
-
+        """Catches: the file with the stars takes over the word "similar" from the one whose
+        place it takes, and that one becomes a copy the scan may mark."""
         first, second = self._pair(_held(), _held(STARS))
         first.action, first.match_confidence = "REVIEW_DUPLICATE", "high"
         rows = [_File("/other.jpg", "g1", 0.95, picture_digest=b"other"), first, second]
-        prefer_what_people_wrote(rows)
-        rules = replace(DEFAULT_RULES, b3=False, b8=False)
-        assert plan_auto_select(rows, aggressive=True, confirm_below="medium", rules=rules)[1] == {"/first.jpg"}
+        assert self._deleted(*rows) == set()
+        assert (first.action, second.action) == ("REVIEW_DUPLICATE", "EXACT")
 
     def test_many_small_steps_are_no_way_around_the_size(self):
         """Each is at most 4 KB smaller than the one before, the last one 7 KB smaller."""

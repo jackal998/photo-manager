@@ -41,8 +41,8 @@ What this skill does on invocation:
 and the draft is visible only to the author's `gh` identity until
 submitted. Those two properties are why no per-POST gate exists
 inside this skill — the action is low-stakes and the caller has
-already decided to invoke. CLAUDE.md's boundary clarifications list
-posting through this skill as auto-approved.
+already decided to invoke. CLAUDE.md "Project exceptions" lists
+posting through this skill as needing no fresh yes.
 
 If the calling code wants a dry-run, it should construct the JSON
 and emit it to chat instead of calling this skill — same Phase 2

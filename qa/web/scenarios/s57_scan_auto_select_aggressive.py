@@ -7,9 +7,8 @@ Qt intent:
     files for delete" sub-checkbox defaults OFF; enable the parent "Auto select
     after scan", then enable the aggressive sub-option; scan near-duplicates.
   - On completion the keeper (q95) gets user_decision="" + is_locked=1 (the s49
-    contract), and EVERY non-keeper in the scored group gets
-    user_decision="delete" but is_locked=0 (they stay editable through the
-    standard Execute Action flow).
+    contract). The desktop marked EVERY other file of the group for delete. Since
+    2026-12-31 the scan marks only proven copies: the others stay, at any setting.
 
 Web slice:
   - The aggressive sub-checkbox (SCAN_AGGRESSIVE_DELETE) is disabled until the
@@ -25,13 +24,9 @@ Qt divergence:
   D3. PLATFORM-DEPENDENT classification: which quality variants land as
       duplicates vs the ref-tier reference depends on the JPEG pHash, which
       differs by platform (q88 is EXACT on Windows but ref-tier action='' on the
-      Linux CI runner). The shared aggressive-delete core marks non-keeper
-      DUPLICATES for delete and leaves the ref-tier reference undeleted. So the
-      assertion keys off each row's classifier ``action`` (every non-keeper
-      duplicate must be 'delete'; a ref-tier non-keeper is observed, not
-      asserted-delete) rather than a hardcoded basename→delete set — the s08
-      observe-the-platform-dependent-bit pattern. Aggressive must still fire on
-      ≥1 duplicate (guards the silent no-op).
+      Linux CI runner). None is a proven copy of the kept file, so all of them stay,
+      also with the confirm threshold at "medium", which admits similar photos. That
+      the option marks anything is shown by the pairs in the scans below.
 
 Second scan, two files of one photo (qa/web/_metadata_twins.py), default rules:
   - The scan calls the file with fewer details its original and the score keeps
@@ -85,7 +80,6 @@ from qa.web.testid_constants import (
     SCAN_AGGRESSIVE_DELETE,
     SCAN_AUTO_SELECT,
     SCAN_CONFIRM_BELOW,
-    SCAN_RULE_B8,
 )
 
 _REPO = Path(__file__).resolve().parents[3]
@@ -97,9 +91,7 @@ _EXPECTED_NON_KEEPERS = {
     "neardup_03_q72.jpg",
     "neardup_04_q65.jpg",
 }
-# Classifier actions that mark a row as a deletable duplicate (vs the ref-tier
-# reference, action=''). Aggressive mode tags every non-keeper DUPLICATE delete.
-_DUPLICATE_ACTIONS = frozenset({"REVIEW_DUPLICATE", "EXACT", "MOVE"})
+# Other qualities of the kept photo. None is a proven copy, so the scan marks none.
 
 
 def _get_manifest(base_url: str, db_path: str) -> dict:
@@ -200,9 +192,8 @@ def _scan(base_url: str, tmpdir: str, name: str, folder: Path) -> dict[str, dict
         page.get_by_test_id(SCAN_ADVANCED).click()
         page.get_by_test_id(SCAN_AUTO_SELECT).click()
         page.get_by_test_id(SCAN_AGGRESSIVE_DELETE).click()
-        # The first scan left B8 off and the level at Medium; back to the defaults.
+        # The first scan left the level at Medium; back to the default.
         page.get_by_test_id(SCAN_CONFIRM_BELOW).select_option("high")
-        page.get_by_test_id(SCAN_RULE_B8).set_checked(True)
         add_scan_source(page, str(folder), idx=0)
         set_output_path(page, db_path)
         start_scan(page)
@@ -240,14 +231,9 @@ def run(*, base_url: str) -> None:
             assert aggressive.is_checked(), (
                 "Aggressive sub-checkbox did not turn ON after the parent enabled it."
             )
-            # PR-3 — the near-dup fixture is REVIEW_DUPLICATE (medium) rows, so
-            # the delete leg needs the medium threshold (#517 parity). At "high"
-            # nothing here is delete-eligible; s80 covers the high path.
+            # At "medium" nothing holds the similar photos back but the rule that they stay
+            # (R-SCAN-7); at "high" the threshold would do it too, see s80.
             page.get_by_test_id(SCAN_CONFIRM_BELOW).select_option("medium")
-            # PR-4a — B8 (people and pets, on by default) would spare the REVIEW
-            # rows at medium that this scenario expects deleted. Untick it so the
-            # run keeps the #517 set; s81 covers the B8 toggle itself.
-            page.get_by_test_id(SCAN_RULE_B8).click()
 
             add_scan_source(page, _NEAR_DUPS_DIR, idx=0)
             set_output_path(page, db_path)
@@ -273,42 +259,19 @@ def run(*, base_url: str) -> None:
                 f"(PR-3: auto-select stamps without a lock)."
             )
 
-            # Every non-keeper DUPLICATE gets user_decision='delete'; the
-            # ref-tier non-keeper (action='') is the reference, left undeleted.
-            # Which variant is which is platform-dependent (see docstring D3), so
-            # key off the classifier action, not a hardcoded delete set. No
-            # non-keeper is ever locked, and aggressive must fire on >=1 row.
-            deleted = 0
+            # The others are photos saved again at a lower quality: similar, or called a copy
+            # that is not proven. Which is which depends on the platform (docstring D3).
             for name in _EXPECTED_NON_KEEPERS:
-                assert name in state, (
-                    f"Expected non-keeper {name!r} missing from the manifest."
+                assert name in state, f"Expected non-keeper {name!r} missing from the manifest."
+                assert state[name]["user_decision"] == "", (
+                    f"{name} is no proven copy and must stay: {state[name]!r}"
                 )
-                r = state[name]
-                assert r["is_locked"] is False, (
-                    f"Non-keeper {name}.is_locked={r['is_locked']!r}, expected False "
-                    f"(aggressive mode must NOT lock non-keepers — they stay editable)."
-                )
-                if r["action"] in _DUPLICATE_ACTIONS:
-                    assert r["user_decision"] == "delete", (
-                        f"Non-keeper duplicate {name} (action={r['action']!r}) "
-                        f"expected user_decision='delete'; aggressive mode must tag "
-                        f"every non-keeper duplicate. Got {r['user_decision']!r}."
-                    )
-                    deleted += 1
-                else:
-                    # Ref-tier non-keeper — observed, not asserted-delete (the
-                    # reference is not a duplicate; platform-dependent which row).
-                    print(
-                        f"probe_status: s57 ref-tier non-keeper {name} "
-                        f"(action={r['action']!r}) user_decision={r['user_decision']!r} "
-                        f"— not auto-deleted (correct: references are kept)."
-                    )
-
-            assert deleted >= 1, (
-                "Aggressive mode marked zero non-keeper duplicates for delete — "
-                "the auto_select_aggressive_delete flag did not fire (silent no-op)."
+                assert state[name]["is_locked"] is False, f"{name} must stay editable."
+            assert any(row["action"] == "REVIEW_DUPLICATE" for row in state.values()), (
+                "No similar photo in the list: this scan proves nothing."
             )
 
+        # That the option marks at all is what the pairs below show.
         _check_metadata_twins(base_url, tmpdir, edited=False)
         _check_metadata_twins(base_url, tmpdir, edited=True)
         _check_small_copy(base_url, tmpdir, changed=False)

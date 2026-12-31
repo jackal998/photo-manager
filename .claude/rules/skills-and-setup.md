@@ -94,7 +94,7 @@ Skills live in two homes, split by trust level:
   create`, the post-create tail that is easy to forget (the
   `news/<PR>.<type>` fragment keyed by the new PR number, the
   `gh pr checks --watch` with a 20-min timeout, one auto-iteration on
-  red), and the "ready for your merge" handoff. It **orchestrates and
+  red), and the independent review and merge. It **orchestrates and
   supplies inputs**; it does not re-implement the enforcement that
   lives in the `pr-gates` / `news-gate` CI workflows or the
   `docs_guard` / `qa_scenario_guard` PreToolUse hooks. `/work` Phase 5
@@ -128,7 +128,7 @@ it.
 ## Setup (one-time, per machine)
 
 `.claude/settings.json` is gitignored because it contains a machine-specific
-home path. To enable the security gates above on a fresh checkout:
+home path. To get its permission prompts on a fresh checkout:
 
 1. Copy `.claude/settings.json.example` to `.claude/settings.json`
 2. Replace `<USER_HOME>` with your actual home directory

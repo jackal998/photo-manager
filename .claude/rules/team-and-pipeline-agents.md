@@ -2,9 +2,8 @@
 
 > Read when running `/pr-review` in team mode, or `/work` that spawns the
 > researcher / developer / qa pipeline agents. Core rule: teammates are
-> evidence-producers, not decision-makers; only LEAD writes to remotes and
-> LEAD still owns every security gate (see the root `CLAUDE.md` gated-actions
-> list, which applies unchanged here).
+> evidence-producers, not decision-makers; only LEAD writes to remotes, and
+> only LEAD asks the owner for a yes (root `CLAUDE.md` "Working agreement").
 
 ## Team mode discipline
 
@@ -20,21 +19,19 @@ parallel:
 
 The discipline below applies whenever team mode is active.
 
-### Security gates still belong to LEAD
+### Asking the owner belongs to LEAD
 
-A teammate's recommendation does **not** satisfy the per-action "yes"
-gate. The Security gates list applies unchanged: even if all
-three teammates report CLEAN, LEAD must still surface and get
-explicit "yes" before any install, history-rewriting `git` op, or
-PR/issue close/merge. Teammates are evidence-producers, not
-decision-makers.
+A teammate's recommendation is never the owner's yes. Even if all three
+teammates report CLEAN, whatever needs the owner's yes under the global
+rules still needs it, and LEAD is the one who asks. Teammates are
+evidence-producers, not decision-makers.
 
 ### Only LEAD writes to remotes
 
 Each teammate's permission constraints block remote-write and
 install commands. If a teammate suggests a change that would require
 one of these actions, it describes the action in findings — LEAD
-decides whether to surface the gate and ask. Teammates never:
+decides whether to ask the owner. Teammates never:
 
 - run `git push` / `git reset --hard` / `git rebase` / anything that
   writes to a remote

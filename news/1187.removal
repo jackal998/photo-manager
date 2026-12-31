@@ -1,0 +1,1 @@
+Remove the unused switch "Allow cloud analysis of thumbnails": the app never sends photos or their names to a cloud AI
