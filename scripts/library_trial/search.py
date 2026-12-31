@@ -267,11 +267,12 @@ class Library:
         return int((self._days == 0).sum())
 
     def moments(self, ranked: list[int], most: int, done: Collection[int] = (), unwanted: Sequence[int] = (),
-                start: int = 0) -> tuple[list[list[int]], int]:
+                start: int = 0, let_go: Collection[int] = ()) -> tuple[list[list[int]], int]:
         """Up to ``most`` groups from the place ``start`` on, and the place where the next ones begin.
 
         A group is the best photo, then those that look nearly the same. Photos in ``done`` are left out, for the page
-        shows them elsewhere, and so are the ``unwanted`` ones with all that look nearly the same.
+        shows them elsewhere, and so are the ``unwanted`` ones with all that look nearly the same. Those the user picked
+        once and ``let_go`` again are always there.
         """
         leads = np.empty((most, self._mean.shape[1]), np.float32)
         unwanted = self._vectors(unwanted)
@@ -279,7 +280,7 @@ class Library:
         for at in range(start, len(ranked)):
             photo = ranked[at]
             vector = self._mean[self._row_of[photo]]
-            if photo in done or len(unwanted) and (unwanted @ vector).max() >= _SAME_MOMENT:
+            if photo in done or len(unwanted) and photo not in let_go and (unwanted @ vector).max() >= _SAME_MOMENT:
                 continue
             near = leads[: len(groups)] @ vector
             if len(near) and near.max() >= _SAME_MOMENT:

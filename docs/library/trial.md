@@ -209,10 +209,25 @@ Words drawn by chance from all nouns of the dictionary, right are the photos who
 
 Still open:
 
-- Many meanings have only an English name (4 of 10), and some Chinese names are those of another region (鋼彈: 高達).
+- Many meanings have only an English name (almost half), and some Chinese names are those of another region (鋼彈: 高達) or rare (瀑布: 跌水).
 - The licence: Wiktionary's text is CC BY-SA 4.0, by a search result that quotes its page on copyright; the page itself cannot be opened from here.
   That allows sale, with the source named and the list itself passed on under the same licence. To be read in full before anything is sold.
 - Naming one's own things (people, pets) comes much later.
+
+### Changing one's mind (2026-12-31)
+
+The owner looked for one thing in 27 searches, took 9 picked photos out again on the way, and could not pick them again. What was wrong, and what is done now:
+
+| Fault | Now |
+|---|---|
+| Taking a photo out started a search at once, and the photo was gone from sight | Spread out, every picked photo can be switched between wanted, not wanted and neither. It keeps its place, and one press at the bottom finds again for all changes |
+| A photo that was taken out could stay hidden for good, behind an unwanted one that looks nearly the same | It is kept in sight under "taken out", and is never hidden from the results |
+| A photo folded behind a picked one counted as picked and could not be seen | Spread out shows it too, and it can be changed by itself |
+| Photos ticked but not used yet were lost when the next step was a colour, a word or a day | Every step takes them along |
+| Another first word meant a new topic without the picks | The first word can be left out or changed for another, and the photos stay. The topic keeps its name in the notes |
+
+`judge` leaves out photos that the user took out in the end; before, they counted as right. Its line "the words alone" still uses the first words, also when the
+user left them out later. Notes of earlier versions open as before.
 
 ## What decides
 

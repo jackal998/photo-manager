@@ -116,7 +116,9 @@ def _one(word: str, sense: dict, senses: dict, same: dict[str, str], other: str 
     if not english or _ABOUT.match(sense["gloss"]) or sense["to"] or len(english.split()) > _MOST_WORDS or _HAN.search(english):
         return ""
     where = {_WHERE[tag] for tag in sense["tags"] if tag in _WHERE}
-    names = [(name, tags) for name, tags in sense["names"] if name != word and name in senses and name not in same]
+    # A name with other marks is said in one dialect only, and is no help to read.
+    names = [(name, tags) for name, tags in sense["names"]
+             if name != word and name in senses and name not in same and ("formal" in tags or tags <= {"Taiwan"})]
     # The name that is written everywhere in Taiwan, then one that is written anywhere, then any.
     names.sort(key=lambda name: -(2 * ("formal" in name[1]) + ("Taiwan" in name[1])))
     chinese = other or (names[0][0] if names else "")

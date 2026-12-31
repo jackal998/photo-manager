@@ -198,6 +198,33 @@ def test_the_page_groups_photos_of_one_moment_and_refuses_other_hosts(tmp_path, 
         assert client.post("/api/search", json={}, headers={"Origin": "http://elsewhere.example"}).status_code == 403
 
 
+def test_a_photo_that_was_taken_out_can_be_found_again_beside_an_unwanted_twin(tmp_path, photos):
+    _photo(photos / "a2.jpg", (201, 31, 31))
+    store = tmp_path / "store"
+    library, names = _read(store, photos, ColourModel())
+    number = {name: photo for photo, name in names.items()}
+    with closing(traces.open_store(store, "colours")) as db:
+        client = TestClient(page.build(store, db, library, ColourModel()))
+        clue = {"text": "red", "answers": [{"photo": number["a.jpg"], "kind": "not"}, {"photo": number["b.jpg"], "kind": "right"}]}
+        shown = lambda **more: sum(client.post("/api/search", json=clue | more).json()["groups"], [])
+        assert number["a2.jpg"] not in shown()
+        assert number["a2.jpg"] in shown(out=[number["a2.jpg"]])
+        assert client.get("/api/topics").json()[0]["out"] == [number["a2.jpg"]]
+
+
+def test_the_first_words_can_be_left_out_and_the_topic_keeps_its_name_and_its_photos(tmp_path, photos):
+    store = tmp_path / "store"
+    library, names = _read(store, photos, ColourModel())
+    number = {name: photo for photo, name in names.items()}
+    with closing(traces.open_store(store, "colours")) as db:
+        client = TestClient(page.build(store, db, library, ColourModel()))
+        clue = {"text": "red", "hints": ["blue"], "without": True, "answers": [{"photo": number["c.jpg"], "kind": "right"}]}
+        found = [names[group[0]] for group in client.post("/api/search", json=clue).json()["groups"]]
+        assert found[0] == "corner.jpg"  # the other one with blue in it, and not the red one
+        topic = client.get("/api/topics").json()[0]
+        assert (topic["text"], topic["without"], len(topic["answers"])) == ("red", True, 1)
+
+
 def test_the_page_says_how_many_are_from_a_place_and_marks_those_nobody_can_tell(tmp_path, world):
     library = _library_of_places(world, [(0, "w", None), (1, "t", None), (0, "", None)])
 
@@ -356,7 +383,8 @@ def test_picks_lead_to_their_days_and_a_topic_can_be_opened_again(tmp_path, phot
         assert (found["days"], found["on_days"], found["taken"]) == ([20250517], 2, {str(number["b.jpg"]): 20250517})
         same = client.post("/api/search", json=clue | {"days": found["days"]}).json()
         assert same["groups"] == [[number["b.jpg"]]]
-        assert client.get("/api/topics").json() == [clue | {"places": {}, "colour": "", "days": [20250517], "meanings": {}}]
+        assert client.get("/api/topics").json() == [clue | {"places": {}, "colour": "", "days": [20250517], "meanings": {},
+                                                             "out": [], "without": False}]
         both = clue["answers"] + [{"photo": number["b.jpg"], "kind": "right"}]
         client.post("/api/search", json=clue | {"answers": both})
     capsys.readouterr()

@@ -55,6 +55,10 @@ class Asked(BaseModel):
     days: list[int] = Field([], max_length=1000)
     # What the user said a word means, in the English of the list.
     meanings: dict[str, list[str]] = Field({}, max_length=20)
+    # Photos that were picked and that the user took out again.
+    out: list[int] = Field([], max_length=1000)
+    # The first words do not count any more. They still say which topic this is.
+    without: bool = False
 
 
 class Verdict(BaseModel):
@@ -82,7 +86,7 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
     def search(asked: Asked) -> dict:
         start = time.perf_counter()
         times, names, newest, places = [], [], False, []
-        for text in (asked.text, *asked.hints):
+        for text in (*(() if asked.without else (asked.text,)), *asked.hints):
             words, when = split_time(text)
             times += when.times
             newest |= when.newest
@@ -106,7 +110,7 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
             ranked = library.rank(clue)
             groups, then = library.moments(
                 ranked, _SHOWN, {photo for said in asked.answers for photo in (said.photo, *said.alike)},
-                [said.photo for said in asked.answers if said.kind == "not"], asked.start)
+                [said.photo for said in asked.answers if said.kind == "not"], asked.start, set(asked.out))
             kinds = {photo: library.kind(photo) for group in groups for photo in group}
             named = [int(library.named(name).sum()) for name in names]
             lettered = sorted(set().union(*map(library.showing, names)).intersection(kinds))
@@ -134,7 +138,7 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model) -> Fast
             answers = [said for said in one.get("answers", ()) if said["kind"] in ("right", "not") and library.has(said["photo"])]
             if any(said["kind"] == "right" for said in answers):
                 last.pop(one["text"].strip(), None)
-                last[one["text"].strip()] = {key: one[key] for key in ("text", "hints", "places", "colour", "days", "meanings") if key in one} | {
+                last[one["text"].strip()] = {key: one[key] for key in ("text", "hints", "places", "colour", "days", "meanings", "out", "without") if key in one} | {
                     "answers": answers}
         return list(last.values())[::-1]
 
@@ -210,9 +214,10 @@ def judge(folder: Path, library: Library, model) -> None:
     asked: dict[str, list[dict]] = {}
     for one in _noted(folder / "answers.jsonl"):
         asked.setdefault(one["text"].strip(), []).append(one)
-    # In the order in which they were picked; a pick that was taken back counts too, for it was right to the eye once.
-    picked = {text: list(dict.fromkeys(answer["photo"] for one in all_of for answer in one.get("answers", ())
-                                       if answer["kind"] == "right")) for text, all_of in asked.items()}
+    # In the order in which they were picked, without those that the user took out in the end.
+    picked = {text: [photo for photo in dict.fromkeys(answer["photo"] for one in all_of for answer in one.get("answers", ())
+                                                      if answer["kind"] == "right") if photo not in all_of[-1].get("out", ())]
+              for text, all_of in asked.items()}
     print(f"clues typed {len(asked)}, with at least one right photo {sum(map(bool, picked.values()))}")
     told = [any(any(one.get("meanings", {}).values()) for one in all_of) for all_of in asked.values()]
     print(f"clues for which a meaning was chosen {sum(told)}")
