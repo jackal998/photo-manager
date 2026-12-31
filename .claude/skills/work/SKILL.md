@@ -1,6 +1,6 @@
 ---
 name: work
-description: Universal entry point for any task — issue number, free text, branch name, or nothing. Spawns researcher-agent to investigate from three angles, presents a complexity-scored plan with recommended workflow, waits for human approval, then executes. Single trigger replaces manual decisions about which coordination mode to use.
+description: Universal entry point for any task — issue number, free text, branch name, or nothing. Spawns researcher-agent to investigate from three angles, shows a complexity-scored plan with recommended workflow, then starts unless a step needs the owner. Single trigger replaces manual decisions about which coordination mode to use.
 origin: local
 ---
 
@@ -86,7 +86,7 @@ subagents at roughly 4× single-session cost. Same shape as `/pr-review`
 team mode's auto-decline at ≤5 files / ≤300 diff lines — don't pay the
 overhead unless the score justifies it.
 
-## Phase 3 — present to human for approval
+## Phase 3 — show the plan, then start
 
 Print the plan in this format before doing anything else:
 
@@ -109,16 +109,19 @@ Cost estimate: ~<N>× single-session
   (covers: researcher + dev iterations + qa iterations; excludes
   LEAD overhead and Phase-5 /pr-review-team multiplier)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Say "go" to execute, or adjust: "go but skip QA", "go with team review", etc.
+Starting now. Adjust any time: "skip QA", "with team review", etc.
 ```
 
-**Wait for explicit approval before Phase 4.** Do not self-approve.
-Accepted phrases: "go", "yes", "do it", "proceed", "ship it", or any
-instruction that modifies the plan ("go but only fix the README part").
+**Then start.** Wait for an answer only when the plan holds a step that
+cannot be undone or that needs the owner's yes (the global rules list
+them), or when the request can fairly be read in two ways and the wrong
+one means starting over. In that case ask the one question, and do the
+parts that do not depend on it meanwhile. If the owner adjusts the plan
+at any point, follow that.
 
 ## Phase 4 — execute
 
-Execute the approved workflow. Route based on complexity score:
+Execute the plan. Route based on complexity score:
 
 ### simple / medium — LEAD implements
 
@@ -179,13 +182,12 @@ Execute the approved workflow. Route based on complexity score:
    - Hard limit: 4 iterations. On 4th `FAIL`, stop and surface to human:
      "QA failed after 4 attempts — remaining issues: <list>."
 
-4. **Merge dev worktree into LEAD's branch** *(gated — surface before running):*
+4. **Merge dev worktree into LEAD's branch:**
    ```bash
    git merge <worktree-branch>   # or cherry-pick if cleaner
    ```
-   Per CLAUDE.md security gates, `git merge` modifies local state and
-   requires an explicit "yes" from the user before running. Surface:
-   "Merging branch `<name>` into current branch — proceed?"
+   This is your own feature branch, so it needs no yes. Never do it on
+   `master`.
 
 5. Run `/pr-review team` if diff qualifies (> 5 behaviour-bearing files
    or > 300 lines); otherwise `/pr-review` single-session.
@@ -221,11 +223,11 @@ runs its own).
 
 **Phase 5 is delegated wholesale to [`/github-pr-create`](../github-pr-create/SKILL.md).**
 That skill is the single source of truth for opening a PR that goes
-green — it owns `gh pr create`, the news fragment, the CI watch, the
-one-shot red-fix auto-iteration, and the merge-ready handoff. `/work`
+green: it owns `gh pr create`, the news fragment, the CI watch, the
+one-shot red-fix auto-iteration, and the independent review and merge. `/work`
 does **not** inline those steps; duplicating them is exactly the
 scatter that used to drop the news fragment. The skill's exit condition
-is CI green (or a surfaced failure after one auto-iteration), which is
+is a merged PR, or one handed to the owner with the reason, which is
 also Phase 5's — `/work` is done when `/github-pr-create` returns.
 
 Hand the skill the context Phase 4 already has:
@@ -239,7 +241,7 @@ Hand the skill the context Phase 4 already has:
 
 Everything downstream of that — title/body composition, create, news
 `news/<PR>.<type>`, `gh pr checks --watch` with the 20-min timeout, the
-single auto-iteration on red, "ready for your merge" — is the skill's
+single auto-iteration on red, the review and the merge — is the skill's
 gate map and workflow. Read it there, not here.
 
 ### 5.1 — `/work watch <N>` resume mode (Phase 0 extension)
@@ -263,12 +265,13 @@ silently skip a phase.
 
 **Scope discipline:** If the researcher-agent's brief surfaces
 unrelated issues (e.g. a coverage gap in a file you're not changing),
-note them as "out of scope — file as follow-up issue" and don't act on
-them unless the human says to.
+fix a real, reversible defect in its own small PR and report it, or
+file it. A feature nobody asked for is only noted.
 
 ## Anti-patterns
 
-- ✗ Don't start Phase 4 without human approval of Phase 3's plan.
+- ✗ Don't start Phase 4 before the plan is on screen, and don't sit
+  waiting on a plan that has no step for the owner.
 - ✗ Don't skip the researcher-agent to "save time" — the brief is what
   makes the routing decision reliable.
 - ✗ Don't use Agent Teams for the dev subagent (worktree isolation not
@@ -278,7 +281,7 @@ them unless the human says to.
 - ✗ Don't fan out to parallel Desktop sessions for a single issue —
   that's only for truly independent multi-issue work.
 - ✗ Don't declare /work done at "PR opened" — Phase 5's exit condition
-  is CI green or a surfaced failure after one auto-iteration. PR-open-
+  is a merged PR, or a reason handed to the owner. PR-open-
   and-hope is the leak this skill is built to close.
 - ✗ Don't loop on `--watch` after a timeout. The listener is known
   flaky; loop guard is one watch + one one-shot status read, then
@@ -296,7 +299,7 @@ them unless the human says to.
 **MAST failure-category coverage** (arxiv 2503.13657, 14 modes in 3
 categories — Multi-Agent System Failure Taxonomy):
 (i) system design issues → addressed by Phase 2 complexity gate +
-Phase 3 human plan-approval. /pr-review's gate decomposition is the
+the plan Phase 3 puts on screen. /pr-review's gate decomposition is the
 same pattern at the manager level (narrow trigger conditions, sub-skills
 independently editable).
 (ii) inter-agent misalignment → addressed by single-direction brief

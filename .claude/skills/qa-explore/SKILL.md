@@ -381,7 +381,7 @@ a pure-exploration run that doesn't write a scenario back.
 
 ## Reference
 
-- Project security gates: `CLAUDE.md` at the repo root
+- What needs the owner's yes: `CLAUDE.md` at the repo root
 - Operator doc: `docs/qa/README.md`
 - Scenario drivers: `qa/web/scenarios/`
 - Shared invariant helpers: `qa/web/_invariants.py`

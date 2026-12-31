@@ -83,8 +83,8 @@ Side effects: the chat report, plus the post-back to the PR
 condition fires (see Composition graph below), the corresponding
 sub-skill is invoked via the Skill tool, its rubric applied, and
 its findings folded into the report. The skill never merges,
-closes, or approves the PR — merging is the owner's call
-(`gh pr merge` is gated in CLAUDE.md).
+closes, or approves the PR — merging is Step 6 of
+`github-pr-create`.
 
 ## Composition graph
 
