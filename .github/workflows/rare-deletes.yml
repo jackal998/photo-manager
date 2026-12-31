@@ -1,0 +1,51 @@
+name: rare-deletes
+
+on:
+  push:
+    branches: [claude/rare-deletes]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: What the runner can do
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          "admin: " + ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators')
+          whoami; "session: " + (Get-Process -Id $PID).SessionId; (Get-CimInstance Win32_OperatingSystem).Caption
+          Get-CimInstance Win32_LogicalDisk | Format-Table DeviceID,DriveType,FileSystem,Size,FreeSpace | Out-String
+          Get-Service LanmanServer,LanmanWorkstation | Format-Table | Out-String
+          "explorer: " + (Get-Process explorer -ErrorAction SilentlyContinue).Count
+          $v = "$env:RUNNER_TEMP\one.vhdx"
+          @"
+          create vdisk file="$v" maximum=400 type=expandable
+          select vdisk file="$v"
+          attach vdisk
+          create partition primary
+          format fs=ntfs quick label=one
+          assign letter=R
+          "@ | Out-File -Encoding ascii d.txt
+          Measure-Command { diskpart /s d.txt | Out-Host } | % TotalSeconds
+          Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='R:'" | Format-List DriveType,FileSystem,Size
+          "volume: " + (mountvol R: /L)
+          New-Item -ItemType Directory "$env:RUNNER_TEMP\share" | Out-Null
+          New-SmbShare -Name photos -Path "$env:RUNNER_TEMP\share" -FullAccess Everyone | Out-Host
+          Set-Content "\\localhost\photos\a.txt" x; "share: " + (Test-Path "\\localhost\photos\a.txt")
+          net use S: \\localhost\photos; Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='S:'" | Format-List DriveType
+          subst T: "$env:RUNNER_TEMP"; "subst: " + (Test-Path T:\share)
+          cmd /c mklink /J "$env:RUNNER_TEMP\link" R:\
+          Set-Content R:\b.txt yy
+          python -c "import sys;print(sys.version)"
+          @"
+          select vdisk file="$v"
+          detach vdisk
+          "@ | Out-File -Encoding ascii e.txt
+          Measure-Command { diskpart /s e.txt | Out-Host } | % TotalSeconds
+          "after: " + (Test-Path R:\)
+          Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V* | Format-Table FeatureName,State | Out-String
+          exit 0
