@@ -47,6 +47,13 @@ unknown origin, or loosen a rule, hook or permission.
 - `bench-sanity`
 - `gitleaks`
 - `build-and-test` when `frontend/**`, `.github/workflows/frontend.yml`
+- `rare-deletes` when `.github/workflows/rare-deletes.yml`, `app/web/routes/cleaning.py`,
+  `app/web/routes/execute.py`, `core/app_service/bin_room.py`, `core/app_service/cleaning.py`,
+  `core/app_service/deleted_files.py`, `core/app_service/execute_places.py`,
+  `core/app_service/execute_service.py`, `core/app_service/live_clips.py`, `core/app_service/read_again.py`,
+  `infrastructure/copies_facts.py`, `infrastructure/delete_service.py`, `infrastructure/deleted_places.py`,
+  `infrastructure/logging.py`, `infrastructure/manifest_repository.py`, `infrastructure/to_bin.py`,
+  `qa/windows/**`, `requirements.txt`
 
 ## Ask before merging
 
@@ -57,7 +64,7 @@ unknown origin, or loosen a rule, hook or permission.
   `frontend/src/components/decide/**`, `frontend/src/components/decideMany/**`,
   `frontend/src/components/dialogs/**`, `frontend/src/components/execute/**`, `frontend/src/components/simple/**`
 - The checks themselves and what goes into a release: `scripts/check_*.py`, `scripts/gen_*.py`,
-  `scripts/bench_*.py`, `scripts/run_tests.py`, `qa/web/_*.py`, `launcher.py`, `pyinstaller.spec`
+  `scripts/bench_*.py`, `scripts/run_tests.py`, `qa/web/_*.py`, `qa/windows/**`, `launcher.py`, `pyinstaller.spec`
 - Taken out again, speed and progress only: `!scanner/autotune.py`, `!scanner/byte_budget.py`, `!scanner/workers.py`,
   `!core/app_service/cancel_token.py`, `!core/app_service/events.py`, `!core/app_service/gc_pause.py`
 - Taken out again, looks and wording only: `!core/services/sort_service.py`, `!infrastructure/i18n.py`,
