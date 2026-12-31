@@ -25,6 +25,7 @@ from core.app_service.events import ScanProgressBus
 from core.app_service.known_files import Memory as KnownFiles, Saver, recall
 from core.app_service.thumbnail_handover import KeepThumbnail, hand_over_thumbnails
 from core.app_service.two_shots_pass import Memory, find_two_shots, open_questions
+from infrastructure.unreadable_files import DAMAGED, NOT_READ, Unreadable
 from scanner.grey_store import GreyBytes, GreySigStore
 from scanner.thumb_store import ThumbBytes, ThumbStore
 
@@ -1420,6 +1421,10 @@ def _run_pipeline(
         )
     _report_grey_failures(bus, grey_store.failures, "could not be stored")
 
+    unreadable = [
+        Unreadable(str(path), DAMAGED if exc_type == "ImageDecodeError" else NOT_READ)
+        for path, exc_type, _ in skipped
+    ]
     if skipped:
         bus.log(f"  Skipped {len(skipped):,} unreadable file(s):")
         for p, exc_type, exc_msg in skipped[:10]:
@@ -1466,7 +1471,7 @@ def _run_pipeline(
         keep_facts(hash_results, extracts)
     decide_and_write(
         config, cancel_token, bus, hash_results, extracts, grey_store, thumb_store,
-        keep_thumbnail, shot_answers=shot_answers, skipped=len(skipped),
+        keep_thumbnail, shot_answers=shot_answers, unreadable=unreadable,
         known_files=saver.memory if saver is not None else None, unread=unread,
     )
 
@@ -1482,7 +1487,7 @@ def decide_and_write(
     keep_thumbnail: KeepThumbnail | None = None,
     *,
     shot_answers: Memory | None = None,
-    skipped: int = 0,
+    unreadable: Collection[Unreadable] | None = None,
     read_photos: bool = True,
     known_files: KnownFiles | None = None,
     unread: Collection[str] = (),
@@ -1722,7 +1727,7 @@ def decide_and_write(
     # That was the last reader; free the disk before the write.
     thumb_store.close_and_delete()
 
-    for line in _summary(rows, skipped, config.locale):
+    for line in _summary(rows, len(unreadable or ()), config.locale):
         bus.log(line)
 
     def write_list(path: Path, two_shots: Collection[tuple[str, str]] = ()) -> None:
@@ -1736,6 +1741,7 @@ def decide_and_write(
             copies=copies,
             folders=[str(folder) for folder in config.sources.values()],
             unread=unread,
+            unreadable=unreadable,
         )
 
     # --- 4.8: which photos the review need not ask about, as something moved in them ---

@@ -326,6 +326,7 @@ def test_a_list_of_an_older_version_says_where_it_looked_and_what_was_cleared(cl
     )
     assert first == found and found["rest"] is None, "nothing follows that the page would wait for"
     assert found["is_older"] is True
+    assert found["unreadable"] is None, "it must not say 0"
     assert (found["scanned"]["folders"], found["looked_at"]) == ([str(shelf.folder)], 3)
     assert (found["last"]["files"], found["last"]["left"], found["last"]["interrupted"]) == (1, {"interrupted": 1}, True)
     assert found["pairs"] == [], "nothing that an older version called a copy is offered"

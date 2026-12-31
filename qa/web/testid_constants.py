@@ -1479,6 +1479,9 @@ SIMPLE_GONE_TICK = "simple-gone-tick"
 SIMPLE_GO_ON = "simple-go-on"
 SIMPLE_OPEN_BIN = "simple-open-bin"
 SIMPLE_SIMILAR = "simple-similar"
+SIMPLE_UNREADABLE = "simple-unreadable"
+SIMPLE_UNREADABLE_LIST = "simple-unreadable-list"
+SIMPLE_UNREADABLE_CLOSE = "simple-unreadable-close"
 
 
 def grid_image_tile_testid(group_id: str, basename: str) -> str:
