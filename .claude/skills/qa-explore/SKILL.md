@@ -80,7 +80,7 @@ pain has informed scenario priorities.
   CLAUDE.md but you don't need it.)
 - **No source edits.** Writes restricted to:
   - `qa/sandbox/**` (only via `scripts/make_qa_sandbox.py`)
-  - GitHub issues created via `gh issue create` (gated)
+  - GitHub issues created via `gh issue create`
   Screenshots stay in-context (inline-only); no files written.
 
 ## Stop conditions
@@ -280,17 +280,11 @@ there was no confirmation" beats "function returned None".
 
 ### 5.3 — Correctness lane: file as GitHub issues
 
-Ask the user **once**, verbatim:
-
-> OK to file the N correctness findings (C-1..C-N) as separate
-> GitHub issues? Reply `yes` for all, `yes except C-2,C-4` to skip
-> some, or `no` to skip all. UX-friction notes (U-1..U-M) are
-> printed below as review notes — they will NOT be filed.
-
-Wait for explicit response. Do not proceed on silence.
-
-For each approved correctness finding, call `gh issue create`
-(the 5.3 approval above is the gate for these calls).
+File every correctness finding (C-1..C-N) as its own GitHub issue
+with `gh issue create`; it needs no yes. Search for duplicates first,
+and check that the body holds no secret, personal data, home path or
+photo file name. UX-friction notes (U-1..U-M) are printed below as
+review notes and are NOT filed.
 
 **Title format:** `[QA] <one-line specific title>`
 
@@ -369,7 +363,7 @@ git operations, no PR. The user triages the friction block manually.
 | Launch the app server | Bash, `run_in_background: true` | Phase 4 (gated, once per session) |
 | Read the DOM, click by testid | Playwright via `qa/web/_pw.py` | Phase 4 — default driver |
 | Visual evidence only | `mcp__computer-use__*` screenshot | Phase 4 — fallback / finding frames |
-| File findings | Bash `gh issue create` | Phase 5 (gated, batch-approved) |
+| File findings | Bash `gh issue create` | Phase 5 |
 
 ## Scenario drivers
 

@@ -14,8 +14,9 @@ this project.
 
 If that text is not in your context, stay on the safe side. Work on your own branch,
 push it and open the pull request, but without the owner's yes in this chat do not
-merge, push to the default branch, delete data, spend, publish, touch production,
-rewrite shared history, install anything new, or loosen a rule, hook or permission.
+merge, push to the default branch, delete data, discard uncommitted work, spend,
+publish, touch production, rewrite shared history, install anything new, run code of
+unknown origin, or loosen a rule, hook or permission.
 
 ## Goals
 
@@ -52,13 +53,21 @@ rewrite shared history, install anything new, or loosen a rule, hook or permissi
   `core/app_service/execute_*.py`, `core/app_service/bin_room.py`, `core/app_service/cleaning.py`,
   `core/app_service/deleted_files.py`, `core/app_service/lock_gate.py`, `infrastructure/delete_service.py`,
   `infrastructure/deleted_places.py`, `infrastructure/to_bin.py`, `infrastructure/housekeeping.py`
+- What marks a photo for deletion, and the proof that two photos are the same: `core/services/auto_select*.py`,
+  `core/services/live_photo.py`, `core/app_service/read_again.py`, `core/app_service/live_clips.py`,
+  `core/app_service/scan_runner.py`, `core/app_service/action_*.py`, `core/app_service/group_decision.py`,
+  `core/app_service/review_service.py`, `core/app_service/known_files.py`, `core/app_service/pair_answers.py`,
+  `core/app_service/*_pass.py`, `app/web/routes/action.py`, `app/web/routes/review.py`, `scanner/dedup.py`,
+  `scanner/file_stamp.py`, `scanner/hasher.py`, `scanner/picture_digest.py`, `scanner/same_pixels.py`,
+  `scanner/scoring.py`, `scanner/small_copy.py`
 - The user's saved lists, decisions and settings, and their layout: `scanner/manifest.py`, `scanner/*_store.py`,
   `infrastructure/manifest_repository.py`, `infrastructure/decision_log.py`, `infrastructure/list_*.py`,
   `infrastructure/*_facts.py`, `infrastructure/*_files.py`, `infrastructure/settings.py`,
   `infrastructure/app_data.py`, `core/app_service/settings_migration.py`
 - What keeps other web pages and paths out: `app/web/security.py`, `app/web/routes/_path_guard.py`,
   `core/app_service/path_safety.py`
-- The checks themselves and what goes into a release: `scripts/check_*.py`, `launcher.py`, `pyinstaller.spec`
+- The checks themselves and what goes into a release: `scripts/check_*.py`, `scripts/gen_*.py`,
+  `scripts/bench_*.py`, `scripts/run_tests.py`, `qa/web/_*.py`, `launcher.py`, `pyinstaller.spec`
 
 ## Project exceptions
 
@@ -68,6 +77,13 @@ rewrite shared history, install anything new, or loosen a rule, hook or permissi
 - **Action:** ask before adding a test or QA scenario that sends real files to the Recycle Bin.
   **Why:** it runs on the owner's own computer too.
   **Date:** 2026-12-31, in force once the owner merges it
+- **Action:** ask before writing files outside this working directory; `~/.claude/` memory and plan files
+  and the session's own temp folder are fine.
+  **Why:** the photo library and the app's own data live elsewhere on the same computer.
+  **Date:** 2026-12-31, kept from the earlier rules
+- **Action:** when a step stops halfway to wait for the owner, leave what is done as it is; do not roll it back.
+  **Why:** the owner decides from the real state.
+  **Date:** 2026-12-31, kept from the earlier rules
 - **Action:** never run `gh stack merge`; a stack lands one pull request at a time.
   **Why:** in a non-interactive terminal it merges the whole stack without asking.
   **Date:** 2026-12-31, in force once the owner merges it

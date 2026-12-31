@@ -177,7 +177,7 @@ orchestrator never does it. Workflow:
    Use `-D` (force) because upstream is `gone` after merge (or after
    step 2), which makes `-d`'s upstream-merge check unresolvable.
    Work IS preserved on origin/master per step 1, so `-D` is safe —
-   say what you are deleting before running it.
+   **ask the owner first**, naming the branch and the merged PR.
 
 4. Remove the worktree itself. This step has to run from the MAIN
    repo, not from inside the worktree — you can't remove your own

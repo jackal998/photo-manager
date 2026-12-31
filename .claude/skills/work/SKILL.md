@@ -208,11 +208,11 @@ If overlap **was** found: sequence in this session.
    reduces rebase pain on the larger PRs).
 2. Run Phase 4's simple/medium or complex path for the first issue
    end-to-end, including Phase 5 (delegated `/github-pr-create`). Don't start
-   the next issue until the previous PR's CI is green or the human
+   the next issue until the previous PR is merged or the owner
    explicitly says to proceed.
 3. Repeat for each remaining issue. The branch base for issue #2 is
-   the **merged** main branch, not the open PR — wait for human
-   merge before starting #2.
+   the **merged** main branch, not the open PR — start #2
+   once #1 is merged, by the merge script or by the owner.
 
 ## Phase 5 — Open the PR and drive it green (delegated)
 
