@@ -318,7 +318,22 @@ the made-up documents 68% and 71%, better for 16 and worse for 6.
 | 4 the same order of the two versions | beyond chance | better for 56, worse for 6 | passed |
 
 Where the first word shares a sign with the main thing (34 photos) it brings 71%, else 30%, against 26% and 25% from people: the model names what the picture shows. Of the 9 invented cards 3 describe a page of
-text as if it were the scene the text speaks of. The 100 pictures are used up: another round needs a new draw.
+text as if it were the scene the text speaks of.
+
+**Second round: not passed** (`30a418d`, the same line, 100 pictures drawn anew and asked once; 12 seconds a picture). Pages of text, known by the letters read in them, now get a question of their own. Of a
+photo the words that share a sign with its main thing are left out, and three of up to five small things are taken by dice.
+
+| | Wanted | First round | Second round | |
+|---|---|---|---|---|
+| 1 cards that can be used | 95 | 98 | 87 | not passed |
+| 2 cards without an invented main thing, of 100 pictures | 90 | 89 | 84 (3 of the 87 written are invented) | not passed |
+| 3 first word, model against people | 15 points at most | 49% against 26% | 23% against 30% | passed |
+| three words | | 77% against 55% | 52% against 54% | passed |
+| all words | | 80% against 72% | 62% against 66% | passed |
+| 4 the same order of the two versions | beyond chance | 56 better, 6 worse | 49 better, 7 worse | passed |
+
+The cards that are written are vague enough and seldom invented, but 13 were not written. In 12 of these there are foreign words or numbers in the picture, and the model copies them instead of
+translating. So the pictures left out are not a random part. There is no third round without the owner: either they write about 20 cards themselves, or they change the line.
 
 What people wrote are descriptions made in front of the photo, not memories, so 3 compares with the nearest thing there is. For the made-up documents nobody wrote any: there only 1 and 2 count.
 
