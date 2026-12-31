@@ -163,8 +163,8 @@ After the POST succeeds, output verbatim:
 > thread bodies via `updatePullRequestReviewComment`.
 
 Then stop. Do NOT try to APPROVE the PR later (per the severity
-mapping rule). Do NOT call `gh pr merge` — merging is the human's
-decision even in agent-driven flows.
+mapping rule). Do NOT call `gh pr merge` — merging is Step 6 of
+`github-pr-create`.
 
 ## What this skill does NOT do
 

@@ -1,6 +1,6 @@
 ---
 name: github-pr-create
-description: Single source of truth for opening a GitHub PR that goes green — owns the full lifecycle so nothing is missed regardless of who opens the PR (manual, /work, a cold session). Pre-flight (branch guard, features.md / qa drift token decisions), `gh pr create`, the post-create tail that is easy to forget (news fragment, CI watch, one auto-iteration on red), and the merge-ready handoff. Use whenever you are about to open a PR — trigger phrases "open a PR", "create a pull request", "push and open a PR", "ship this", "raise a PR for X" — and as the delegated PR step inside `/work` Phase 4→5. Composes with `/pr-review` (semantic review, runs before create), the `pr-gates` / `news-gate` CI workflows, and the `docs_guard` / `qa_scenario_guard` PreToolUse hooks (it supplies the inputs those gates check; it does not re-implement them). Sibling of `github-issue-create` and `github-pr-review-{pending,submitted,fetch}`.
+description: Single source of truth for opening a GitHub PR that goes green — owns the full lifecycle so nothing is missed regardless of who opens the PR (manual, /work, a cold session). Pre-flight (branch guard, features.md / qa drift token decisions), `gh pr create`, the post-create tail that is easy to forget (news fragment, CI watch, one auto-iteration on red), and the independent review and merge. Use whenever you are about to open a PR — trigger phrases "open a PR", "create a pull request", "push and open a PR", "ship this", "raise a PR for X" — and as the delegated PR step inside `/work` Phase 4→5. Composes with `/pr-review` (semantic review, runs before create), the `pr-gates` / `news-gate` CI workflows, and the `docs_guard` / `qa_scenario_guard` PreToolUse hooks (it supplies the inputs those gates check; it does not re-implement them). Sibling of `github-issue-create` and `github-pr-review-{pending,submitted,fetch}`.
 ---
 
 # github-pr-create — one shape for every PR you open
@@ -51,8 +51,7 @@ skill exists to never drop.
    `master`. (Branch confusion has landed commits on the wrong branch
    before — confirm, don't assume.)
 2. Confirm the branch is pushed (`git push -u origin <branch>` if it's
-   the first push — this is a `git push`, surface it per CLAUDE.md if
-   your harness prompts).
+   the first push; it needs no yes).
 3. If the diff has user-visible behaviour or user-facing files, run
    `/pr-review` first and resolve its findings — it's cheaper to fix
    drift before the PR than after.
@@ -188,8 +187,7 @@ git add news/<PR>.<type>
 git commit -m "docs(news): add fragment for #<PR>"
 ```
 
-Then `git push` (surface the push gate if your harness prompts —
-single-line additive text file, no secrets, safe). The push's
+Then `git push`. The push's
 `synchronize` event re-runs `news-gate` green. **If Step 1 also chose a
 bypass token, edit the PR body BEFORE this push** — the gates read the
 live PR body on the `synchronize` event.
@@ -213,17 +211,25 @@ silently; on timeout (or a manual "stop"), re-fetch one-shot with
   iteration is one hypothesis; after the first auto-fix fails, a human
   read beats a second blind guess.
 
-### Step 6 — Hand off, don't merge
+### Step 6 — Independent review, then merge
 
-On green, emit one line:
+On green:
+
+1. Get a review from a session or agent that did not write the change. It
+   reads the diff at the exact commit and comments on the PR, first line
+   `merge-review: pass <full SHA> into master`, or `merge-review: fail`
+   with the findings.
+2. Run the merge script named on the last line of the global rules with
+   `--merge`. It reads "Checks before merge" and "Ask before merging" in
+   `CLAUDE.md`.
+3. If it prints NOT MERGED, fix what it names, or hand the PR to the owner
+   with its reasons. Never fall back to `gh pr merge`.
+
+Without the global rules in your context, stop at green and say:
 
 ```
 PR #<N> CI green — ready for your merge. → <url>
 ```
-
-Never run `gh pr merge` — the user merges every PR themselves in the
-GitHub UI. After surfacing, do not autopoll the merge — schedule at
-most one long wakeup if a follow-up depends on the merge.
 
 ## Composition
 
@@ -273,7 +279,8 @@ most one long wakeup if a follow-up depends on the merge.
   issue on merge — it stays open and needs manual cleanup. The drop is
   silent: the PR still merges green, so nothing flags it. Decide the
   link in Step 1, write it in Step 2.
-- **Merging.** Not yours to do — hand off at Step 6.
+- **Reviewing your own change, or merging any other way** than the merge
+  script in Step 6.
 
 ## Minimal flow
 
@@ -282,6 +289,7 @@ most one long wakeup if a follow-up depends on the merge.
 3. Compose CC title + What/Why/How body (+ tokens + `Closes #N`).
 4. `gh pr create --body-file -` → parse `$PR`.
 5. Write `news/<PR>.<type>` (or skip-news) → commit → push.
-6. `gh pr checks <PR> --watch` → green: hand off; red: one fix, one
+6. `gh pr checks <PR> --watch` → green: go on; red: one fix, one
    re-watch, else surface.
-7. "PR #<N> CI green — ready for your merge."
+7. Independent review on that commit, then the merge script; what it
+   refuses goes to the owner with its reasons.

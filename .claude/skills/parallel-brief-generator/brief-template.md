@@ -90,11 +90,10 @@ session, then reuse.
   6. Commit with conventional-commit message + `Closes #<N>` trailer
      + a `Co-Authored-By: <model> <noreply@anthropic.com>` footer naming
      the model you are actually running as (from your system prompt).
-  7. `git push -u origin <your-branch>` — not policy-gated (CLAUDE.md
-     boundary clarifications); the harness may still prompt.
-  8. `gh pr create --title "<title>" --body "<body>"` — not
-     policy-gated either. Never merge the PR: merging is the owner's
-     call (`gh pr merge` is gated in CLAUDE.md). Three gates
+  7. `git push -u origin <your-branch>` — needs no yes; the harness may still prompt.
+  8. `gh pr create --title "<title>" --body "<body>"` — needs
+     no yes either. Never merge the PR yourself: the orchestrator or the
+     owner does, after an independent review. Three gates
      can fail this PR — know which one your scope tripwires:
        * `qa_scenario_guard` (PreToolUse hook) — fires on diffs
          touching `frontend/src/` and `app/web/`
@@ -139,7 +138,7 @@ session, then reuse.
           Extend `/pr-review` with Gates 7-10 … (#288).
           ```
         - `git add news/<N>.<type> && git commit -m "news(#<N>): ..."`
-        - `git push` (not policy-gated).
+        - `git push`.
       If the change genuinely has no user-recordable diff and no
       fragment makes sense, you can amend the PR title or body to
       include `[skip-news: <reason>]` instead. Don't ship a PR
@@ -178,7 +177,7 @@ orchestrator never does it. Workflow:
    Use `-D` (force) because upstream is `gone` after merge (or after
    step 2), which makes `-d`'s upstream-merge check unresolvable.
    Work IS preserved on origin/master per step 1, so `-D` is safe —
-   **gated:** surface intent briefly before running per CLAUDE.md.
+   **ask the owner first**, naming the branch and the merged PR.
 
 4. Remove the worktree itself. This step has to run from the MAIN
    repo, not from inside the worktree — you can't remove your own

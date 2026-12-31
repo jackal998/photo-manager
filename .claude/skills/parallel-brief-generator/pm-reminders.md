@@ -94,5 +94,5 @@ otherwise.
 Universal — bake into any brief that adds qa/web/scenarios coverage.
 
 - `s13`, `s36` send real files to the recycle bin per run. Do NOT
-  extend destructive coverage without explicit user agreement
-  surfaced as a gated action.
+  extend destructive coverage without the owner's explicit yes
+  (CLAUDE.md "Project exceptions").
