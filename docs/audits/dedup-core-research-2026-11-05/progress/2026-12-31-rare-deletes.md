@@ -21,11 +21,16 @@ The same with Execute and with the simple cleanup. In all of them no file was lo
 the list, the delete log and the record of deleted files said what was on the disk. No
 answer took longer than 0.02 s, no run longer than 3 s.
 
-**One line is not always met.** In one of the first six runs with the disk taken away the page said
-that one file is gone for good, and it was in the bin. The disk went right after Windows had moved
-that file, so Windows could not tell where it lies (`infrastructure/to_bin.py` takes that for a loss). The
-app then stops and deletes nothing more on that drive until it is opened again. It errs to the
-careful side and nothing is lost, so the app is as it was. The test names it when it happens.
+**One line is not always met.** In two of the first eight runs with the disk taken away the page said
+something wrong about it. Nothing was lost, and the list and the log were right.
+
+- One run called 10 files "not found" that were still on the disk. They stayed marked and went the next
+  time. For a moment Windows no longer knows the files and still knows the drive.
+- One run called one file "gone for good" that was in the bin. The disk went right after Windows had moved that
+  file, so Windows could not tell where it lies, and `infrastructure/to_bin.py` takes that for a loss. The app
+  then deletes nothing more on that drive until it is opened again.
+
+Both err to the careful side, so the app is as it was. The test names them when they happen.
 
 **Does the test notice a loss?** Three times the app was broken on purpose, for one run:
 
