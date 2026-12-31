@@ -248,27 +248,29 @@ class TestPatchSettings:
             assert resp.status_code == 422, junk
         assert client.get("/api/settings").json()[key] is True
 
-    def test_cloud_analysis_opt_in_round_trip(self, client, tmp_settings: Path):
-        """scan.cloud_analysis_opt_in (privacy policy) is a boolean switch that
-        defaults to false when unset, round-trips true and false through PATCH
-        and GET, and lands in settings.json. Nothing reads it yet; this pins the
-        storage contract a future cloud tier will depend on.
-        """
-        assert client.get("/api/settings").json()["scan.cloud_analysis_opt_in"] is False
+    @pytest.mark.parametrize("stored", [True, False])
+    def test_a_file_with_the_removed_cloud_switch_still_works(self, client, tmp_settings: Path, stored: bool):
+        """Versions before wrote scan.cloud_analysis_opt_in. The key is not offered any
+        more, and it is no reason to lose another setting."""
+        old = {"cloud_analysis_opt_in": stored, "burst_grouping": "content"}
+        tmp_settings.write_text(json.dumps({"scan": old, "ui": {"locale": "zh_TW"}}), encoding="utf-8")
 
-        resp = client.patch("/api/settings", json={
-            "updates": {"scan.cloud_analysis_opt_in": True}
-        })
-        assert resp.status_code == 200
-        assert client.get("/api/settings").json()["scan.cloud_analysis_opt_in"] is True
-        on_disk = json.loads(tmp_settings.read_text(encoding="utf-8"))
-        assert on_disk["scan"]["cloud_analysis_opt_in"] is True
+        served = client.get("/api/settings").json()
+        assert "scan.cloud_analysis_opt_in" not in served
+        assert (served["ui.locale"], served["scan.burst_grouping"]) == ("zh_TW", "content")
+        assert client.patch("/api/settings", json={"updates": {
+            "scan.burst_grouping": "camera_run", "sources.output": "list.sqlite",
+        }}).status_code == 200
+        served = client.get("/api/settings").json()
+        assert (served["ui.locale"], served["scan.burst_grouping"], served["sources.output"]) == (
+            "zh_TW", "camera_run", "list.sqlite")
 
-        resp = client.patch("/api/settings", json={
-            "updates": {"scan.cloud_analysis_opt_in": False}
-        })
-        assert resp.status_code == 200
-        assert client.get("/api/settings").json()["scan.cloud_analysis_opt_in"] is False
+        # A page from before the update sends the switch in a request of its own.
+        before = tmp_settings.read_text(encoding="utf-8")
+        answer = client.patch("/api/settings", json={"updates": {"scan.cloud_analysis_opt_in": True}})
+        assert answer.status_code == 400
+        assert answer.json()["detail"] == "settings key not writable: 'scan.cloud_analysis_opt_in'"
+        assert tmp_settings.read_text(encoding="utf-8") == before
 
     def test_recent_patterns_round_trip(self, client, tmp_settings: Path):
         """ui.action_dialog.recent_patterns (#741 sub-item B) round-trips a
