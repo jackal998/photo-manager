@@ -43,8 +43,8 @@ import {
   SCAN_AGGRESSIVE_DELETE,
   SCAN_CONFIRM_BELOW,
   SCAN_RULE_B3,
+  SCAN_RULE_B4,
   SCAN_RULE_B6,
-  SCAN_RULE_B8,
   SCAN_RULES,
   SCAN_CANCEL_BUTTON,
   SCAN_COLOR_THRESHOLD,
@@ -615,26 +615,26 @@ describe("ScanDialog", () => {
     renderDialog();
 
     await screen.findByTestId(SCAN_RULES);
-    for (const testid of [SCAN_RULE_B3, SCAN_RULE_B6, SCAN_RULE_B8]) {
+    for (const testid of [SCAN_RULE_B3, SCAN_RULE_B6]) {
       await waitFor(() =>
         expect(screen.getByTestId(testid)).toHaveAttribute("data-state", "checked")
       );
     }
   });
 
-  it("rules load the saved values and are sent on Start", async () => {
+  it("rules load the saved values and are sent on Start, without the retired B8", async () => {
     const user = userEvent.setup();
     mockGetSettings.mockResolvedValueOnce({
       "sources.list": [],
       "sources.output": "",
-      "scan.auto_select.rules": { B8: false },
+      "scan.auto_select.rules": { B4: false, B8: false },
     } as never);
     const startScanMock = vi.fn().mockResolvedValue(undefined);
     useAppStore.setState({ startScan: startScanMock } as never);
 
     renderDialog();
-    const b8 = await screen.findByTestId(SCAN_RULE_B8);
-    await waitFor(() => expect(b8).toHaveAttribute("data-state", "unchecked"));
+    const b4 = await screen.findByTestId(SCAN_RULE_B4);
+    await waitFor(() => expect(b4).toHaveAttribute("data-state", "unchecked"));
     await user.type(screen.getByRole("textbox", { name: /source label/i }), "MyPhotos");
     await user.type(screen.getByRole("textbox", { name: /source path/i }), "D:/pics");
     await user.type(screen.getByTestId(SCAN_OUTPUT_PATH), "D:/out.db");
@@ -642,23 +642,23 @@ describe("ScanDialog", () => {
 
     const [req] = startScanMock.mock.calls[0] as [{ auto_select_rules: Record<string, boolean> }];
     expect(req.auto_select_rules).toEqual({
-      B3: true, B4: true, B5: true, B6: true, B7: false, B8: false,
+      B3: true, B4: false, B5: true, B6: true, B7: false,
     });
   });
 
-  it("a rule change is persisted with all six ids", async () => {
+  it("a rule change is persisted with all five ids", async () => {
     const user = userEvent.setup();
     mockGetSettings.mockResolvedValue({
       "sources.list": [],
       "sources.output": "",
     } as never);
     renderDialog();
-    const b8 = await screen.findByTestId(SCAN_RULE_B8);
+    const b4 = await screen.findByTestId(SCAN_RULE_B4);
 
-    await user.click(b8);
+    await user.click(b4);
 
     expect(mockPatchSettings).toHaveBeenCalledWith({
-      "scan.auto_select.rules": { B3: true, B4: true, B5: true, B6: true, B7: false, B8: false },
+      "scan.auto_select.rules": { B3: true, B4: false, B5: true, B6: true, B7: false },
     });
   });
 
@@ -671,17 +671,17 @@ describe("ScanDialog", () => {
       }) as never
     );
     renderDialog();
-    const b8 = await screen.findByTestId(SCAN_RULE_B8);
+    const b4 = await screen.findByTestId(SCAN_RULE_B4);
 
-    await user.click(b8); // user turns B8 off before the settings arrive
+    await user.click(b4); // user turns B4 off before the settings arrive
     resolveSettings({
       "sources.list": [],
       "sources.output": "",
-      "scan.auto_select.rules": { B3: false, B8: true },
+      "scan.auto_select.rules": { B3: false, B4: true },
     });
 
     await waitFor(() => expect(mockGetSettings).toHaveBeenCalled());
-    expect(b8).toHaveAttribute("data-state", "unchecked");
+    expect(b4).toHaveAttribute("data-state", "unchecked");
     expect(screen.getByTestId(SCAN_RULE_B3)).toHaveAttribute("data-state", "checked");
   });
 

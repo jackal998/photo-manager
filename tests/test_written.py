@@ -447,13 +447,10 @@ def test_the_file_with_the_rating_stays_and_the_other_one_goes(tmp_path: Path, r
     )
 
 
-SIMILAR_MAY_GO = {"auto_select_rules": replace(DEFAULT_RULES, b8=False), "auto_select_confirm_below": "medium"}
-
-
 @pytest.mark.parametrize("options", [
     {}, {"auto_select_enabled": False}, {"auto_select_rules": replace(DEFAULT_RULES, b3=False)},
-    {"auto_select_enabled": False, **SIMILAR_MAY_GO}, {"auto_select_aggressive_delete": False, **SIMILAR_MAY_GO},
-], ids=["auto-select on", "off", "on, exact copies spared", "off, similar ones let go", "on without marking, the same"])
+    {"auto_select_confirm_below": "medium"}, {"auto_select_aggressive_delete": False},
+], ids=["auto-select on", "off", "on, exact copies spared", "on, medium", "on without marking"])
 def test_keep_best_offers_no_file_that_holds_a_text_of_its_own(tmp_path: Path, options):
     """Catches: after a scan without auto-select, "Keep best" offers the only file with
     the five stars, because nothing had asked what is in it."""

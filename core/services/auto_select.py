@@ -33,7 +33,7 @@ from itertools import groupby, pairwise
 import math
 import os
 from types import SimpleNamespace
-from typing import Callable, Collection, Iterable
+from typing import Collection, Iterable
 
 from core.services.auto_select_rules import LEGACY_RULES, RuleToggles
 from core.services.live_photo import content_identifier, live_photo_stills
@@ -309,7 +309,7 @@ def _raw_displaced_keepers(rows: Iterable, keepers: set[str]) -> set[str]:
     group. A genuine duplicate that was never the keeper stays deletable, which
     is what ``tests/test_auto_select.py::TestNonKeepersForAggressiveDelete::
     test_ref_tier_passenger_excluded_from_aggressive_delete`` (#536, a RAW
-    keeper with a real ``REVIEW_DUPLICATE`` peer) pins.
+    keeper with a real ``EXACT`` peer) pins.
     """
     if not any(_is_raw_path(path) for path in keepers):
         return set()
@@ -569,9 +569,7 @@ def _dated_or_same_bytes(row: object, keeper: object) -> bool:
     return bool(getattr(row, "shot_date", None)) or row.source_hash == keeper.source_hash
 
 
-def _without_a_twin(
-    rows: list, deletes: set[str], clips: dict[str, list] | None = None, is_same: Callable = _same_picture
-) -> set[str]:
+def _without_a_twin(rows: list, deletes: set[str], clips: dict[str, list] | None = None) -> set[str]:
     """Paths in ``deletes`` that no file staying in their group equals. With ``clips`` a
     photo needs its clips beside that file too.
 
@@ -585,13 +583,13 @@ def _without_a_twin(
         for row in rows
         if row.source_path in deletes
         and not any(
-            is_same(row, kept) and _has_the_clips(row, kept, clips or {}, deletes)
+            _same_picture(row, kept) and _has_the_clips(row, kept, clips or {}, deletes)
             for kept in staying[row.group_id]
         )
     }
 
 
-def _one_of_each_picture(rows: list, unproven: set[str], clips: dict[str, list], is_same: Callable) -> set[str]:
+def _one_of_each_picture(rows: list, unproven: set[str], clips: dict[str, list]) -> set[str]:
     """Paths in ``unproven`` without those that equal another one of them.
 
     None equals a file that stays, so all would stay, also two with the same bytes.
@@ -602,7 +600,7 @@ def _one_of_each_picture(rows: list, unproven: set[str], clips: dict[str, list],
         key=lambda row: (not row.shot_date, -row.score, row.source_path),
     ):
         if not any(
-            is_same(row, kept) and _has_the_clips(row, kept, clips, ())
+            _same_picture(row, kept) and _has_the_clips(row, kept, clips, ())
             for kept in staying[row.group_id]
         ):
             staying[row.group_id].append(row)
@@ -621,11 +619,7 @@ def doubt_unproven_copies(
     the kept one may be the worse. A Live Photo whose clip is not also beside the file
     that stays is not proven either, same bytes or not: the clip would be lost, or left
     without its photo. At ``"low"`` a row is never marked and its group
-    is one that needs a look. When the user lets similar photos be marked (B8 off at
-    "medium"), only the clips are asked about: an unproven copy is at least a similar photo.
-    A clip that would go while a photo beside it stays is doubted always."""
-    similar_may_go = not rules.b8 and confirm_below == "medium"
-    is_same = (lambda row, kept: True) if similar_may_go else _same_picture
+    is one that needs a look. So is a clip that would go while a photo beside it stays."""
     keepers = top_score_path_per_group(rows)
     # "Keep best" offers exact copies also when the scan may mark none (B3 off).
     rules = replace(rules, b3=True)
@@ -633,11 +627,9 @@ def doubt_unproven_copies(
     clips = _clips_beside(rows)
     left = _clips_of_staying(clips, base)
     going = base - left
-    unproven = _one_of_each_picture(rows, _without_a_twin(rows, going, clips, is_same), clips, is_same)
+    unproven = _one_of_each_picture(rows, _without_a_twin(rows, going, clips), clips)
     unproven |= left | _clips_of_staying(clips, going - unproven)
-    originals = {} if similar_may_go else {
-        row.source_path: row for row in rows if row.source_path not in base
-    }
+    originals = {row.source_path: row for row in rows if row.source_path not in base}
     for row in rows:
         original = originals.get(getattr(row, "duplicate_of", None))
         if row.source_path in keepers and original and not (
@@ -855,8 +847,9 @@ def _delete_blocker(
     """PR-4a — the first reason a row may not be auto-deleted, or ``None``.
 
     The checks run in a fixed order, and the first hit wins. Under
-    :data:`LEGACY_RULES` the chain is exactly the pre-PR-4a filter. The rule
-    blockers ("B4", "B3", "B8") can only remove a row from the delete set.
+    :data:`LEGACY_RULES` it is what was asked before the rules had switches. The rule
+    blockers ("B4", "B3") can only remove a row from the delete set, and "similar" is no
+    rule: a photo that is not called a copy is never marked, whatever the settings say.
     ``twins`` (:func:`identical_to_keeper`) are judged as EXACT rows.
     """
     if row.group_id is None or row.score is None:
@@ -874,8 +867,8 @@ def _delete_blocker(
         return "B4"
     if not rules.b3 and action == "EXACT":
         return "B3"
-    if rules.b8 and action != "EXACT":
-        return "B8"
+    if action != "EXACT":
+        return "similar"
     return None
 
 
@@ -909,23 +902,21 @@ def _keep_one_motion_clip(followers: set[str], base: set[str], rows: list) -> se
 
 
 def _live_video_followers(
-    rows: list, base: set[str], keepers: set[str], *, rules: RuleToggles
+    rows: list, base: set[str], keepers: set[str]
 ) -> set[str]:
     """PR-4b — the Live videos that follow their photo into aggressive delete.
 
     A video follows when every qualifying still is in ``base``. It must not be
-    in ``base`` already, nor be a keeper. An EXACT video is left alone when B3
-    is off, the same as B3 leaves it. The motion guard then keeps one clip
-    per capture (:func:`_keep_one_motion_clip`).
+    in ``base`` already, nor be a keeper. The motion guard then keeps one clip
+    per capture (:func:`_keep_one_motion_clip`). With B3 off no photo is in ``base``,
+    so no video follows either.
     """
-    by_path = {row.source_path: row for row in rows}
     followers = {
         video
         for video, photos in live_photo_stills(rows).items()
         if video not in base
         and video not in keepers
         and all(photo in base for photo in photos)
-        and (rules.b3 or getattr(by_path[video], "action", "") != "EXACT")
     }
     return _keep_one_motion_clip(followers, base, rows)
 
@@ -955,7 +946,7 @@ def _aggressive_sets(
     }
     followers: set[str] = set()
     if rules.b6:
-        followers = _live_video_followers(rows, base, keepers, rules=rules)
+        followers = _live_video_followers(rows, base, keepers)
     if same_clip_only:
         base -= _clips_of_staying(_clips_beside(rows), base)
         followers -= _without_a_twin(rows, base | followers)
@@ -975,27 +966,20 @@ def non_keepers_for_aggressive_delete(
     A non-keeper qualifies only when it is a ranked peer in a scored group
     (has both ``group_id`` and ``score``) and is not itself the keeper.
 
-    #536 — the row's ``action`` must be in :data:`_DUPLICATE_ACTIONS`
-    (``EXACT`` / ``REVIEW_DUPLICATE``). A Ref-tier row (``""`` / ``KEEP`` /
+    #536 — the row's ``action`` must be ``EXACT``. A Ref-tier row (``""`` / ``KEEP`` /
     ``UNDATED``) pulled into a group by the ungated pair edge renders as a
     "—" passenger and is NOT a duplicate the engine asserted — auto-deleting
     it risks removing a complementary original (the same-stem RAW+JPG /
-    Live-Photo case). Only positively-classified duplicates are eligible, plus a
+    Live-Photo case). Only copies are eligible, plus a
     row that is the very same picture as the file that stays
     (:func:`identical_to_keeper`), which loses nothing.
 
-    #517 — rows whose ``match_confidence`` is ``"low"`` (a pHash-only
-    near-duplicate match with no independent dHash agreement) are EXCLUDED,
-    so a shaky match is never auto-deleted; the user confirms it manually.
-    Rows lacking ``match_confidence`` (older shapes) are treated as not-low and
-    remain eligible *provided* their action is a duplicate action.
+    A ``REVIEW_DUPLICATE`` row is a similar photo and no copy. It is never eligible,
+    whatever its confidence, the threshold and the rules (the owner on 2026-12-31).
 
-    #1047 / PR-3 — a row BELOW ``confirm_below`` (see
-    :func:`below_threshold`) is EXCLUDED too. At ``"high"`` a REVIEW_DUPLICATE
-    row (same pHash, pixels differ) is a near-duplicate, not a copy, and must
-    not be deleted as one; an EXACT copy in the same group stays eligible. At
-    ``"medium"`` the set is exactly the #517 set. The default ``"medium"``
-    keeps existing callers on #517 semantics.
+    #517 — rows whose ``match_confidence`` is ``"low"`` are EXCLUDED: a copy that is
+    not proven (:func:`doubt_unproven_copies`) is for the user to decide.
+    Rows lacking ``match_confidence`` (older shapes) are treated as not-low.
 
     #824 — when a group's keeper is a RAW, the best non-RAW row is protected
     alongside it (:func:`_raw_displaced_keepers`). A RAW joining a component
@@ -1007,11 +991,9 @@ def non_keepers_for_aggressive_delete(
     GROUPING 20 — in a group that a burst joined, the best row of each picture is
     protected too (:func:`_protected_rows`).
 
-    PR-4a — ``rules`` (see :mod:`core.services.auto_select_rules`) narrows
-    this set. B4 off drops the #824 protection above. B3 off spares every
-    EXACT row. B8 on keeps only EXACT rows, at either threshold. The default
-    :data:`LEGACY_RULES` gives the pre-PR-4a set, so existing callers are
-    unchanged. The chain lives in :func:`_delete_blocker`.
+    PR-4a — ``rules`` (see :mod:`core.services.auto_select_rules`): B4 off drops
+    the #824 protection above, B3 off spares every EXACT row. The chain lives in
+    :func:`_delete_blocker`.
 
     PR-4b — B6 is the one rule that adds to this set. With ``rules.b6`` on, a
     Live video whose qualifying stills are all in the chain's set joins it
@@ -1100,7 +1082,7 @@ def _full_best_copy_plan(records: list) -> tuple[set[str], set[str]]:
             group_id="g",
             source_path=rec.file_path,
             score=rec.score,
-            action=rec.action if _is_copy(rec) else "",
+            action="EXACT" if _is_copy(rec) else "",
             match_confidence=getattr(rec, "match_confidence", None),
             content_group_id=getattr(rec, "content_group_id", None),
         )
@@ -1184,10 +1166,9 @@ def rule_trace(
     """PR-4a — map each decided path to the rule that decided it.
 
     Values: ``"B1:keep"`` for a stamped keeper; and, only when ``aggressive``,
-    ``"B3:delete"`` / ``"B1:delete"`` for a delete (EXACT or identical to the
-    keeper vs. the rest) or
-    ``"B3:spared"`` / ``"B4:spared"`` / ``"B8:spared"`` when a rule blocked a
-    row that would otherwise be deleted, and ``"B6:delete"`` for a Live video
+    ``"B3:delete"`` for a delete, ``"B3:spared"`` / ``"B4:spared"`` when a rule blocked
+    a row that would otherwise be deleted, ``"similar:spared"`` for a similar photo that
+    the threshold admits, and ``"B6:delete"`` for a Live video
     that follows its photo (PR-4b; it overrides a blocker entry, since B6
     decided it). Rows held back by the threshold or the keeper pick have no
     entry, because no toggle is responsible for them.
@@ -1205,12 +1186,8 @@ def rule_trace(
             row, protected, raw_protected, twins, confirm_below=confirm_below, rules=rules
         )
         if blocker is None:
-            trace[row.source_path] = (
-                "B3:delete"
-                if row.action == "EXACT" or row.source_path in twins
-                else "B1:delete"
-            )
-        elif blocker in ("B3", "B4", "B8"):
+            trace[row.source_path] = "B3:delete"
+        elif blocker in ("B3", "B4", "similar"):
             trace[row.source_path] = f"{blocker}:spared"
     _, followers = _aggressive_sets(
         rows, keepers, confirm_below=confirm_below, rules=rules, same_clip_only=True

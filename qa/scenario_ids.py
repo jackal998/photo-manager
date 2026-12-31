@@ -213,9 +213,9 @@ ALL_SCENARIOS = [
     # for every non-Size numeric field via the main-window route.
     "s56_action_dialog_apply_by_score",
     # s57 (#393) — auto-select aggressive mode. Same near-duplicates
-    # fixture as s49; aggressive flag tags the 4 non-keepers in the
-    # scored group user_decision='delete'. Non-destructive (manifest
-    # writes only).
+    # fixture as s49, where nothing may be marked: the others are similar or
+    # not proven. Pairs made for it show what is marked. Non-destructive
+    # (manifest writes only).
     "s57_scan_auto_select_aggressive",
     # s58 (#428) — language switch preserves the loaded manifest.
     # Scan + load the near-duplicates fixture, then trigger View →
@@ -352,7 +352,7 @@ ALL_SCENARIOS = [
     # near-dup group undecided; the status-bar toggle narrows the list to it.
     "s80_needs_your_look",
     # WEB-ONLY (PR-4a) — the auto-select rule toggles: the Rules block persists,
-    # a second scan with B3 and B8 off changes the manifest, and reopening the
+    # a second scan with B3 off changes the manifest, and reopening the
     # dialog reads the saved toggles back.
     "s81_rule_toggles",
     # WEB-ONLY (GROUPING 20) — the burst grouping setting: one camera burst is one

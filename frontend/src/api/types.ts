@@ -86,7 +86,7 @@ export type ConfirmBelow = "high" | "medium";
 export type BurstGrouping = "camera_run" | "content";
 
 /** PR-4a — the auto-select rule ids, and one on/off flag per id. */
-export type RuleId = "B3" | "B4" | "B5" | "B6" | "B7" | "B8";
+export type RuleId = "B3" | "B4" | "B5" | "B6" | "B7";
 export type RuleToggles = Record<RuleId, boolean>;
 
 export interface Group {

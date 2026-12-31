@@ -692,8 +692,8 @@ class TestRuleTogglesResolution:
         from app.web.models import WebScanRequest
 
         req = WebScanRequest(sources={"D": "/x"}, output_path="/o.sqlite")
-        resolved = req.resolved_with(self._settings({"B8": False}))
-        assert resolved.auto_select_rules["B8"] is False
+        resolved = req.resolved_with(self._settings({"B4": False}))
+        assert resolved.auto_select_rules["B4"] is False
         assert resolved.auto_select_rules["B3"] is True
 
     def test_explicit_partial_merges_over_defaults(self):
@@ -704,10 +704,23 @@ class TestRuleTogglesResolution:
             output_path="/o.sqlite",
             auto_select_rules={"B3": False},
         )
-        resolved = req.resolved_with(self._settings({"B8": False}))
+        resolved = req.resolved_with(self._settings({"B4": False}))
         assert resolved.auto_select_rules == {
-            "B3": False, "B4": True, "B5": True, "B6": True, "B7": False, "B8": True,
+            "B3": False, "B4": True, "B5": True, "B6": True, "B7": False,
         }
+
+    def test_the_retired_b8_is_accepted_and_the_other_rules_count(self, client):
+        """Catches: a scan from a page of before is refused, or its other rules are lost."""
+        got = []
+
+        def _capture(config, cancel_token, bus, *_args, **_named):
+            got.append(config.auto_select_rules.to_dict())
+            bus.finished("/fake/out.sqlite")
+
+        sent = {"B3": False, "B4": True, "B5": True, "B6": True, "B7": False, "B8": False}
+        with _scans_by(_capture):
+            assert client.post("/api/scan", json=_valid_scan_body(auto_select_rules=sent)).status_code == 201
+        assert got == [{"B3": False, "B4": True, "B5": True, "B6": True, "B7": False}]
 
     def test_unknown_rule_id_is_422(self, client):
         body = _valid_scan_body(auto_select_rules={"B9": True})
