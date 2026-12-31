@@ -50,13 +50,16 @@ import hashlib
 import io
 import os
 import threading
+import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, Optional, Union
 
 from scanner.dedup import HashResult
 from scanner.exif import extract_pil_scoring_signals, parse_exif_date
+from scanner.file_stamp import stamp_of_open
 from scanner.grey_store import GREY_SIDE, GreyBytes
+from scanner.media import is_type_in_file, is_type_of
 from scanner.movie_digest import MovieDigest
 from scanner.facts import Fingerprint
 from scanner.picture_digest import picture_digest
@@ -153,6 +156,10 @@ except ImportError:
 # "8" — the fingerprint also holds what people wrote (scanner/written.py). No hash VALUE
 # changes. Facts that were kept for scripts/scan_replay.py without it are refused: they
 # would say that nothing is lost.
+#
+# Since R-SCAN-26 a scan does not read an unchanged file again, and what an earlier one read
+# is thrown away when this number changes. Count it up whenever a file can give another
+# answer; tests/test_read_recipe.py asks for that.
 HASH_RECIPE_VERSION = "8"
 
 # Shrink-on-load target shared by every pixel path, so RAW and JPEG hash at the
@@ -210,11 +217,27 @@ def _sha256_of(handle: BinaryIO, movie: MovieDigest | None = None) -> str:
     return h.hexdigest()
 
 
+# A file that changed so shortly before it is read may change again right after, without
+# another time to show for it. So nobody relies on its stamp.
+_SETTLED_NS = 10 * 10**9
+
+
 def _stamped(record: "FileRecord", handle: BinaryIO) -> "FileRecord":
     """``record`` with what the system says about the file that is open."""
     seen = os.fstat(handle.fileno())
     created = getattr(seen, "st_birthtime_ns", seen.st_ctime_ns)
-    return replace(record, mtime_ns=seen.st_mtime_ns, file_id=(seen.st_ino, created), size=seen.st_size)
+    stamp = stamp_of_open(handle.fileno())
+    if stamp is not None and abs(time.time_ns() - stamp.changed_ns) < _SETTLED_NS:
+        stamp = None
+    return replace(record, mtime_ns=seen.st_mtime_ns, file_id=(seen.st_ino, created), size=seen.st_size, stamp=stamp)
+
+
+def _believed(record: "FileRecord", header: bytes) -> "FileRecord":
+    """``record`` without a stamp when the bytes that were read are not of its type.
+
+    A program was copying the file into the folder when the scan looked for its type. The
+    next scan has to look again: with a stamp, it would believe the wrong type for good."""
+    return record if is_type_of(record.path, header, record.file_type) else replace(record, stamp=None)
 
 
 def _streamed(handle: BinaryIO, file_type: str) -> tuple[str, Fingerprint | None]:
@@ -609,7 +632,8 @@ def read_for_record(
             # Taken from the open file, before the read: a file replaced
             # during the scan can then never pass as the one hashed here.
             stamped = _stamped(record, handle)
-            return idx, stamped, handle.read()
+            data = handle.read()
+            return idx, _believed(stamped, data), data
     except OSError as exc:
         return idx, record, ReadFailure(type(exc).__name__, str(exc))
 
@@ -638,6 +662,8 @@ def compute_from_bytes(
             # video/gif/skip: stream SHA from path, no perceptual hashes.
             with open(record.path, "rb") as handle:
                 record = _stamped(record, handle)
+                if is_type_in_file(record.path):
+                    record = _believed(record, handle.peek(12))
                 sha256, picture = _streamed(handle, record.file_type)
             phash = dhash = mean_color = raw_date = px_w = px_h = inmemory_signals = None
             phash_quality = rgb32 = grey128 = thumb = None
@@ -793,6 +819,20 @@ def _raw_preview_from_jpeg_bytes(thumb_data: bytes) -> Optional[Image.Image]:
             return img
     except (OSError, ValueError):
         return None
+
+
+def is_no_raw(path: Path) -> bool:
+    """LibRaw does not know this kind of file, such as a TIFF that no camera made. Any other
+    failure can be one of the moment."""
+    if not _RAWPY_AVAILABLE:
+        return False
+    try:
+        with rawpy.imread(str(path)):
+            return False
+    except rawpy.LibRawFileUnsupportedError:
+        return True
+    except (OSError, ValueError, rawpy.LibRawError):
+        return False
 
 
 def _raw_preview_and_sizes(

@@ -255,25 +255,12 @@ class ExiftoolProcess:
     per file. Pattern originally from ``sync_takeout.py``; revised after
     photo-manager#145 to:
 
-    * Separate stdout and stderr on **distinct OS pipes** (not merged via
-      ``subprocess.STDOUT``). For any output large enough to fill the OS
-      pipe buffer (~64 KB on Linux/Windows — i.e. several hundred files
-      in one ``-stay_open`` batch) the kernel flushes stdout in chunks,
-      and exiftool's progress messages on stderr can splice INTO stdout
-      at the byte level. Concretely we have observed:
-      ``"EXIF:DateTimeOriginal": "2 3360 image files read\\n024:..."``
-      — the progress line spliced between bytes ``2`` and ``024:...`` of
-      a date string. With the old line-positional parser this corrupted
-      one date silently. Under JSON, it makes ``json.loads`` fail on the
-      whole batch, returning empty results for every file. The fix on
-      both ends: (a) read stderr on a daemon thread so exiftool never
-      blocks on a full stderr pipe, and (b) keep the streams structurally
-      separate so byte-level interleaving is impossible.
-    * ``execute()`` appends any captured stderr to the returned string
-      (after stdout, on a new line) so callers that grep for
-      ``"error"`` / ``"warning"`` still see those words. JSON callers
-      slice on ``[ ... ]`` so the trailing stderr text is harmless to
-      them either way.
+    * stdout holds the answers and nothing else. Merged with stderr
+      (``subprocess.STDOUT``), a progress line of a large batch landed inside
+      a date: ``"EXIF:DateTimeOriginal": "2 3360 image files read\\n024:..."``.
+    * What exiftool says on stderr is dropped. It used to stand behind the
+      answer, and a ``Warning: [minor] …`` with its brackets made that answer
+      unreadable; it could also come late and spoil the one for the next file.
     """
 
     def __init__(self) -> None:
@@ -281,7 +268,7 @@ class ExiftoolProcess:
             ["exiftool", "-stay_open", "True", "-@", "-"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
             encoding="utf-8",
             errors="replace",
             creationflags=_CREATE_NO_WINDOW,
@@ -300,13 +287,7 @@ class ExiftoolProcess:
         # this gate covers the *hard*-exit path without the #556 corruption.
         if not _process_in_any_job():
             assign_pid_to_kill_job(self.proc.pid)
-        self._stderr_buf: list[str] = []
-        self._stderr_lock = threading.Lock()
-        self._stderr_thread = threading.Thread(
-            target=self._drain_stderr, daemon=True
-        )
-        self._stderr_thread.start()
-        # #465 — stdout reader thread mirrors the stderr drain pattern.
+        # #465 — a thread reads stdout.
         # ``queue.Queue`` is thread-safe; the ``execute()`` consumer uses
         # ``get(timeout=...)`` to detect wedges instead of blocking on
         # ``readline()`` indefinitely. A ``None`` enqueued by the reader
@@ -316,22 +297,6 @@ class ExiftoolProcess:
             target=self._drain_stdout, daemon=True
         )
         self._stdout_thread.start()
-
-    def _drain_stderr(self) -> None:
-        """Continuously pull lines off the stderr pipe so exiftool never
-        blocks on a full pipe buffer. Lines are buffered in
-        ``_stderr_buf`` for ``execute()`` to harvest.
-        """
-        while True:
-            try:
-                line = self.proc.stderr.readline()
-            except Exception:  # pylint: disable=broad-exception-caught
-                # The proc may have closed; exit the drain thread silently.
-                break
-            if not line:
-                break
-            with self._stderr_lock:
-                self._stderr_buf.append(line)
 
     def _drain_stdout(self) -> None:
         """Continuously pull lines off the stdout pipe and queue them for
@@ -353,8 +318,7 @@ class ExiftoolProcess:
     def execute(
         self, args: list, read_timeout: float = _EXIFTOOL_READ_TIMEOUT_SECONDS,
     ) -> str:
-        """Send args to exiftool, return stdout (with any stderr appended)
-        up to the ``{ready}`` sentinel.
+        """Send args to exiftool, return stdout up to the ``{ready}`` sentinel.
 
         Raises :class:`ExiftoolTimeout` if the stdout reader thread
         doesn't yield a line within ``read_timeout`` seconds. Perl
@@ -377,22 +341,13 @@ class ExiftoolProcess:
                 raise _timeout_error(args, read_timeout, started)
             if line is None:
                 # EOF / read error — process is dead. Break and return
-                # whatever stdout we accumulated; stderr appended below.
+                # whatever stdout we accumulated.
                 break
             stripped = line.rstrip("\n")
             if stripped == "{ready}":
                 break
             lines.append(stripped)
-        stdout_text = "\n".join(lines)
-        with self._stderr_lock:
-            err_text = "".join(self._stderr_buf)
-            self._stderr_buf.clear()
-        if err_text:
-            # Append on a new line so JSON parsers slicing on ``[ ... ]``
-            # remain unaffected, while text-grep callers still see
-            # "error" / "warning" in the result.
-            return stdout_text + "\n" + err_text.rstrip("\n")
-        return stdout_text
+        return "\n".join(lines)
 
     def close(self) -> None:
         try:
@@ -437,11 +392,7 @@ _ZERO_DATE = "0000:00:00 00:00:00"
 def _parse_exiftool_json(output: str) -> list[dict]:
     """Extract the JSON array from a ``-j -G`` exiftool invocation.
 
-    ``ExiftoolProcess.execute()`` appends any captured stderr after stdout,
-    so the raw output may contain status messages (e.g. ``    3 image files
-    read``) before or after the JSON blob. Slice by the outermost
-    ``[ ... ]`` so leading/trailing non-JSON text doesn't break parsing,
-    and fall back to an empty list on any malformation.
+    Falls back to an empty list on any malformation.
 
     Why JSON over the previous ``-s3 -f`` line-positional shape
     (photo-manager#145): each record carries its own ``SourceFile`` field,
@@ -1038,6 +989,8 @@ def _read_extract_chunk(
         # GROUPING 10 (G1) — Live Photo pairing identity; see _CONTENT_ID_KEYS.
         # Group left unqualified so the QuickTime and MakerNote keys both return.
         "-ContentIdentifier", "-MediaGroupUUID",
+        # Says that the file could not be read. Else it looks like one without any tag.
+        "-Error",
         # NB: NO -fast here.
     ]
     records = _execute_in_batches(et, args, paths)
@@ -1133,6 +1086,7 @@ def _record_to_extract(path: Path, rec: dict) -> "MediaExtract":
         content_identifier=content_identifier,
         camera=camera_text(rec.get("EXIF:Make"), rec.get("EXIF:Model")),
         extracted_by={"exiftool"},
+        extraction_errors=[str(rec["ExifTool:Error"])] if "ExifTool:Error" in rec else [],
     )
 
 

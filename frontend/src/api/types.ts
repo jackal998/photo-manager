@@ -212,11 +212,15 @@ export interface WebScanRequest {
   auto_select_aggressive_delete?: boolean;
   auto_select_confirm_below?: ConfirmBelow;
   /** PR-4a — the rule toggles; omitted, the server reads settings. */
-  auto_select_rules?: RuleToggles;
+  auto_select_rules?: Partial<RuleToggles>;
   /** GROUPING 20 — omitted, the server reads settings. */
   burst_grouping?: BurstGrouping;
   autotune_read_knee?: boolean;
   autotune_knees?: Record<string, number>;
+  /** Also those that have not changed since an earlier scan read them. */
+  read_every_file?: boolean;
+  /** The language of the summary in the scan log. */
+  locale?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -303,12 +307,18 @@ export interface I18nResponse {
 // Mirrors app/web/models.py and app/web/routes/execute.py exactly.
 // ---------------------------------------------------------------------------
 
+// POST /api/execute/question
+
+export type ExecuteQuestionRequest = Pick<ExecuteRequest, "manifest_path" | "scope_paths">;
+
 // POST /api/execute
 
 export interface ExecuteRequest {
   manifest_path: string;
   scope_paths?: string[] | null;
-  recycle?: boolean;
+  /** The drives where the user agreed that files are gone for good. Elsewhere a file goes
+   *  only into a recycle bin, or stays. */
+  for_good?: string[];
   /** A8: locked rows the user confirmed by name. Never a boolean force. */
   confirmed_locked?: string[];
   /** lib/listState.ts of the list shown. Another list in the file: 409 list_changed. */
@@ -321,9 +331,17 @@ export interface ExecuteResult {
   failed: [string, string][];
   ignored: string[];
   missing: string[];
+  /** Of success_paths too: gone, but still marked in the list file. */
   db_write_failed: string[];
+  /** Of success_paths too: gone, although the delete reported an error. */
+  gone_with_error?: string[];
+  /** The one of them that was to go to the Recycle Bin, and is gone for good. */
+  past_bin?: string | null;
+  /** An error ended the deletes early. */
+  stopped?: boolean;
   log_path: string | null;
-  groups: Group[];
+  /** null: the list could not be read again. */
+  groups: Group[] | null;
 }
 
 // POST /api/remove
@@ -338,7 +356,8 @@ export interface RemoveRequest {
 
 export interface RemoveResult {
   removed: number;
-  groups: Group[];
+  /** null: the list could not be read again. */
+  groups: Group[] | null;
 }
 
 // POST /api/restore (#909 — the Undo of an immediate Skip)
@@ -359,7 +378,7 @@ export interface RestoreRequest {
 
 export interface RestoreResult {
   restored: number;
-  groups: Group[];
+  groups: Group[] | null;
 }
 
 // POST /api/prune
@@ -386,7 +405,7 @@ export interface PruneRequest {
 export interface PruneResult {
   pruned: string[];
   locked_skipped: string[];
-  groups: Group[];
+  groups: Group[] | null;
 }
 
 // POST /api/prune/candidates (#686)
@@ -507,7 +526,10 @@ export interface DecideGroupResult {
 /** Several groups in one step: all of them are saved, or none. */
 export interface DecideGroupsRequest {
   manifest_path: string;
-  groups: Pick<DecideGroupRequest, "file_paths" | "delete_paths" | "lock_paths">[];
+  groups: (Pick<DecideGroupRequest, "file_paths"> &
+    Partial<Pick<DecideGroupRequest, "delete_paths" | "lock_paths">>)[];
+  /** Every file stays as it is marked and locked in the list file. */
+  as_marked?: boolean;
 }
 
 /** In the order of the request. */

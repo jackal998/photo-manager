@@ -276,9 +276,10 @@ export class SavedList {
       case "/api/action/decide-group":
         return this.decideGroup(body as DecideGroupRequest);
       case "/api/action/decide-groups":
+        if ((body as DecideGroupsRequest).as_marked) throw new Error("as_marked is not in this fake");
         return {
           groups: (body as DecideGroupsRequest).groups.map((group) =>
-            this.decideGroup({ ...group, manifest_path: "", confirmed_locked: [] })
+            this.decideGroup({ delete_paths: [], lock_paths: [], ...group, manifest_path: "", confirmed_locked: [] })
           ),
         };
       case "/api/action/bulk-decide":
@@ -307,6 +308,9 @@ export class SavedList {
         );
         return { pruned, locked_skipped: [], groups: this.view() };
       }
+      case "/api/execute/question":
+        // As a computer with one drive says it, whose Recycle Bin has room for all.
+        return { drives: {} };
       case "/api/execute":
         return this.execute(body as ExecuteRequest);
       default:
@@ -509,6 +513,7 @@ export class SavedList {
     const unwritten: string[] = [];
     for (const row of rows) {
       if (failed.has(row) || missing.includes(row)) continue;
+      if (row.decision === "delete" && unwritten.length > 0) continue; // it has stopped
       if (row.decision === "delete") this.deleted.push(row.path);
       if (row.decision === "delete" && this.cannotWrite.includes(row.path)) {
         unwritten.push(row.path);
@@ -525,6 +530,7 @@ export class SavedList {
       ignored: pathsOf("ignored"),
       missing: missing.map((row) => row.path),
       db_write_failed: unwritten,
+      stopped: unwritten.length > 0,
       log_path: null,
       groups: this.view(),
     };

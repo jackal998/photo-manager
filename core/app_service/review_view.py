@@ -20,7 +20,7 @@ from typing import Any
 
 from core.services.auto_select import best_copy_plan, row_confidence_level
 from core.services import group_question
-from core.services.group_question import has_other_moments, is_settled_by, least_sure, open_files
+from core.services.group_question import has_other_moments, is_recording, is_settled_by, least_sure, open_files
 from scanner.dedup import BURST_PREFIX
 from scanner.media import is_video as _is_video
 from scanner.phash_distance import hamming_distance as _phash_hamming
@@ -158,17 +158,26 @@ def _datetime_to_iso(dt: datetime | None) -> str | None:
     return dt.isoformat()
 
 
+def _name_of(path: str) -> str:
+    """os.path.basename does the same; for 25,000 files it takes five times as long."""
+    return path[max(path.rfind("/"), path.rfind(os.sep)) + 1 :]
+
+
 @functools.lru_cache(maxsize=4096)
 def _quoted(folder: str) -> str:
     return urllib.parse.quote(folder, safe="")
 
 
-def _thumbnail_url(folder: str, name: str) -> str:
-    """Build the /api/image thumbnail URL for the file ``folder + name``.
+def _thumbnail_url(path: str) -> str:
+    """Build the /api/image thumbnail URL for a file.
 
-    The two parts are quoted apart, so that a folder is quoted once for all its files.
+    Folder and name are quoted apart, so that a folder is quoted once for all its files.
+    A video has another address than before it had a picture: the browser keeps an answer for a
+    day, and that was an icon.
     """
-    return f"/api/image?path={_quoted(folder)}{urllib.parse.quote(name, safe='')}&size=512"
+    name = _name_of(path)
+    folder = path[: len(path) - len(name)]
+    return f"/api/image?path={_quoted(folder)}{urllib.parse.quote(name, safe='')}&size=512{'&still=1' if _is_video(name) else ''}"
 
 
 def _build_file_row(
@@ -182,19 +191,29 @@ def _build_file_row(
     suggestion: str | None = None,
     live_capture: str | None = None,
     photo_skipped: bool = False,
+    ref_is_recording: bool = False,
+    still: str | None = None,
 ) -> dict[str, Any]:
-    """Build a FileRow dict for one PhotoRecord."""
+    """Build a FileRow dict for one PhotoRecord. ``still``: the photo of the Live Photo whose
+    clip this is; its small picture is there at once, and one of the clip has to be made."""
     action = record.action or ""
     raw_decision = record.user_decision or ""
     file_path = record.file_path
     reason = record.reason or ""
-    # os.path.basename does the same; for 25,000 files it takes five times as long.
-    name = file_path[max(file_path.rfind("/"), file_path.rfind(os.sep)) + 1 :]
+    name = _name_of(file_path)
     video = _is_video(name)
     # The verdict of a row that a burst put next to another picture's Ref is about a
     # copy of its own picture. Its relation to the Ref is only the group, so it must
     # not read as a copy of it (badge, delete confirmation).
     ref_action = "" if other_picture else action
+    similarity = (
+        measured_similarity(ref_action, record, is_ref_winner, ref_gone)
+        if measured
+        else compute_similarity(ref_action, record, is_ref_winner, ref_phash)
+    )
+    if ref_is_recording and is_recording(record) and not (other_picture or is_ref_winner or same_file):
+        # The same sound and picture with other notes (GROUPING 26). 100 % is for equal files.
+        similarity = {"kind": "percent", "percent": 99}
 
     return {
         "file_path": file_path,
@@ -204,11 +223,7 @@ def _build_file_row(
         "user_decision": _normalize_decision(raw_decision),
         "is_locked": record.is_locked,
         "is_ref_winner": is_ref_winner,
-        "similarity": (
-            measured_similarity(ref_action, record, is_ref_winner, ref_gone)
-            if measured
-            else compute_similarity(ref_action, record, is_ref_winner, ref_phash)
-        ),
+        "similarity": similarity,
         "score": record.score,
         # #680 — the per-dimension signals the composite ``score`` is built
         # from, so the web QA harness can assert extraction→scoring→storage
@@ -231,7 +246,7 @@ def _build_file_row(
         "creation_date": _datetime_to_iso(record.creation_date),
         "phash": record.phash,
         "hamming_distance": record.hamming_distance,
-        "thumbnail_url": _thumbnail_url(file_path[: len(file_path) - len(name)], name),
+        "thumbnail_url": _thumbnail_url(still or file_path),
         "media_type": "video" if video else "image",
         # #1047 — why the row is grouped and how sure the classifier is. The
         # burst flag is derived here from the scanner's own prefix so the web
@@ -316,6 +331,15 @@ def _live_clips(items: list[Any], captures: set[str]) -> set[str]:
     }
 
 
+def _stills(items: list[Any]) -> dict[str, str]:
+    """A photo for each capture."""
+    return {
+        record.content_identifier: record.file_path
+        for record in items
+        if record.content_identifier and not _is_video(record.file_path)
+    }
+
+
 def pairs_in_question(items: list[Any]) -> list[tuple[Any, Any]]:
     """``group_question.pairs_in_question`` for a group as the review shows it."""
     deletes = {path for path, what in _suggestions(items).items() if what == "delete"}
@@ -375,6 +399,7 @@ def serialize_groups(groups: list[Any]) -> list[dict[str, Any]]:
         live_captures = _live_captures(items_list)
         deletes = {path for path, what in suggestions.items() if what == "delete"}
         live_clips = _live_clips(items_list, live_captures)
+        stills = _stills(items_list) if live_clips else {}
 
         file_rows = [
             _build_file_row(
@@ -383,6 +408,8 @@ def serialize_groups(groups: list[Any]) -> list[dict[str, Any]]:
                 suggestions.get(record.file_path),
                 record.content_identifier if live_captures and record.content_identifier in live_captures else None,
                 getattr(record, "photo_skipped", False),
+                ref is not None and is_recording(ref),
+                stills.get(record.content_identifier) if record.file_path in live_clips else None,
             )
             for record in items_list
         ]

@@ -21,9 +21,21 @@
   line-height: 20px;
 }
 
+/* In the place of a page that has nothing to show yet. */
+.simple-wait {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  color: #24211e;
+  font-size: 18px;
+}
+
 /* The questions stand outside of .simple, at the end of the page. */
 .simple,
-.simple-dialog {
+.simple-dialog,
+.where-files-go {
   .bt {
     display: inline-flex;
     align-items: center;
@@ -826,6 +838,11 @@
     gap: 12px;
     padding: 16px 28px 24px;
   }
+}
+
+/* What becomes of the files on each drive. Execute shows it too. */
+.simple-dialog,
+.where-files-go {
   .line {
     display: flex;
     gap: 14px;

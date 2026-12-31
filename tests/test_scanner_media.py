@@ -142,6 +142,11 @@ class TestGetFileType:
         assert kind == "jpeg"
         assert mismatch is True
 
+    @pytest.mark.parametrize("ending", ["heic", "heif", "gif", "webp", "dng", "tif"])
+    def test_a_jpeg_with_another_ending_is_a_jpeg(self, tmp_path, ending):
+        """Chat apps and converters save them so. Taken for a GIF, it is never compared."""
+        assert get_file_type(_write(tmp_path, f"a.{ending}", JPEG_MAGIC)) == ("jpeg", True)
+
     def test_heic_extension_with_mp4_magic_flags_mismatch(self, tmp_path):
         path = _write(tmp_path, "fake.heic", MP4_MAGIC)
         kind, mismatch = get_file_type(path)
@@ -163,12 +168,10 @@ class TestGetFileType:
         assert kind == "png"
         assert mismatch is False
 
-    def test_nonexistent_path_returns_declared(self, tmp_path):
-        # OSError path: read fails, magic returns None, declared type wins
-        path = tmp_path / "ghost.heic"
-        kind, mismatch = get_file_type(path)
-        assert kind == "heic"
-        assert mismatch is False
+    def test_a_file_that_cannot_be_opened_has_no_answer(self, tmp_path):
+        """What the ending says is no answer to keep; the walk goes on with it for one scan."""
+        with pytest.raises(OSError):
+            get_file_type(tmp_path / "ghost.heic")
 
     def test_heic_brand_variants(self, tmp_path):
         for brand in (b"heic", b"heix", b"mif1", b"msf1", b"heim", b"heis", b"hevc"):
@@ -237,12 +240,12 @@ class TestParseMediaFilename:
         assert mf.clean_stem == "IMG_1234"
 
     def test_takeout_numbered_duplicate(self):
-        mf = parse_media_filename(Path("IMG_9556(1).HEIC"))
-        assert mf.base_stem == "IMG_9556"
+        mf = parse_media_filename(Path("IMG_0107(1).HEIC"))
+        assert mf.base_stem == "IMG_0107"
         assert mf.number == 1
         assert mf.suffix == ".HEIC"  # original case preserved
         assert mf.is_edited is False
-        assert mf.clean_stem == "IMG_9556"
+        assert mf.clean_stem == "IMG_0107"
 
     def test_takeout_multi_digit(self):
         mf = parse_media_filename(Path("photo(42).jpg"))

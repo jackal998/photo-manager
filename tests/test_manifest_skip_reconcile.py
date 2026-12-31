@@ -4,7 +4,7 @@ The walker has refused to index anything under ``$RECYCLE.BIN`` /
 ``System Volume Information`` / ``.Trashes`` / ``#recycle`` since #482, but
 that only stops NEW rows. A manifest built before the skip landed keeps its
 recycle-bin rows live — the user's own manifest holds 3,952 of them under
-``J:\\圖片\\$RECYCLE.BIN``, 2,449 of those inside a group. They are scored,
+``J:\\photo-library\\$RECYCLE.BIN``, 2,449 of those inside a group. They are scored,
 groupable, selectable as a group's keeper, and offered as delete targets
 that ``send2trash`` then refuses (WinError -2147024809).
 
@@ -86,7 +86,7 @@ class TestSkipDirectoryReconcile:
         keep_b = tmp_path / "photo_b.jpg"
         recycle_dir = tmp_path / "$RECYCLE.BIN"
         recycle_dir.mkdir()
-        trashed = recycle_dir / "$R0KXSFA.jpg"
+        trashed = recycle_dir / "$RAAAAA5.jpg"
         for f in (keep_a, keep_b, trashed):
             f.write_bytes(b"")
 

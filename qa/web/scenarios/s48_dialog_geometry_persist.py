@@ -71,6 +71,7 @@ from qa.web.testid_constants import (
     ACTION_DIALOG,
     ACTION_FIELD_COMBO,
     ACTION_MAIN_BUTTON,
+    ACTION_MATCH_COUNTER,
     ACTION_REGEX_INPUT,
     ACTION_RESIZE_HANDLE,
     ACTION_TITLE_BAR,
@@ -164,12 +165,13 @@ def _open_action(page) -> None:
     btn.click()
     page.get_by_test_id(ACTION_DIALOG).wait_for(state="visible", timeout=10_000)
     # A condition filled in from the selected row is looked up 300 ms after opening,
-    # and its preview makes the centred dialog taller: the title bar moves up. A
-    # timer in the page itself always ends after that one, however busy the machine.
-    page.evaluate("() => new Promise((done) => setTimeout(done, 350))")
+    # and its preview makes the centred dialog taller: the title bar moves up. The
+    # counter shows "—" until the answer is in. (Apply stays enabled while it counts.)
     page.wait_for_function(
-        "(id) => !document.querySelector('[data-testid=\"' + id + '\"]').disabled",
-        arg=ACTION_BTN_APPLY,
+        "([input, counter]) => {"
+        " const el = (id) => document.querySelector('[data-testid=\"' + id + '\"]');"
+        " return el(input).value === '' || el(counter).textContent !== '—'; }",
+        arg=[ACTION_REGEX_INPUT, ACTION_MATCH_COUNTER],
         timeout=10_000,
     )
     page.wait_for_timeout(200)  # brief settle before measuring
@@ -519,23 +521,40 @@ def _check_drag_during_open_animation(page, *, failures: list[str]) -> None:
     Round-2 finding 3. Radix's 200ms zoom-in-95 entry animation makes
     getBoundingClientRect return a scaled, offset rect; a user who grabs the
     title bar 50ms after open would otherwise persist that wrong size/position.
+
+    Needs a list with no selected row. A selected row fills in a condition, and
+    its preview moves the title bar up 31px about 300ms after opening. On a slow
+    machine the press then landed on the "Recent" list under it: nothing was
+    dragged, and the first Escape closed that open list, not the dialog.
     """
+    # Stretched, so the whole drag is inside the animation on any machine.
+    page.add_style_tag(
+        content=f'[data-testid="{ACTION_DIALOG}"][data-state="open"]'
+        "{animation-duration: 3s !important}"
+    )
     btn = page.get_by_test_id(ACTION_MAIN_BUTTON)
     btn.wait_for(state="visible", timeout=10_000)
     btn.click()
     page.get_by_test_id(ACTION_DIALOG).wait_for(state="visible", timeout=10_000)
-    page.wait_for_timeout(50)  # deliberately INSIDE the 200ms entry animation
+    page.wait_for_timeout(50)  # deliberately INSIDE the entry animation
+    condition = page.get_by_test_id(ACTION_REGEX_INPUT).input_value()
+    assert condition == "", f"a row is selected, its preview moves the dialog: {condition!r}"
     mid = _box(page, ACTION_DIALOG)
+    _drag(page, ACTION_TITLE_BAR, _MOVE_DX, _MOVE_DY)
+    # End the animation here: what is measured next is the settled dialog.
     running = page.evaluate(
         "(tid) => { const el = document.querySelector('[data-testid=\"'+tid+'\"]');"
-        " return el ? el.getAnimations().length : -1; }",
+        " const all = el ? el.getAnimations() : [];"
+        " all.forEach((a) => a.finish());"
+        " return all.filter((a) => a.animationName === 'enter').length; }",
         ACTION_DIALOG,
     )
     print(
         f"probe_status: s48 action mid-animation rect={mid['x']},{mid['y']},"
         f"{mid['width']},{mid['height']} running_animations={running}"
     )
-    _drag(page, ACTION_TITLE_BAR, _MOVE_DX, _MOVE_DY)
+    if running < 1:
+        failures.append("action: the drag was not inside the opening animation.")
     stored = _read_key(page, _ACTION_KEY)
     rendered = _box(page, ACTION_DIALOG)
     print(
@@ -668,6 +687,9 @@ def run(*, base_url: str) -> int:
                 basenames=[Path(f["file_path"]).name for f in group["items"]],
                 failures=failures,
             )
+            # A freshly opened list has no selected row, which the next check needs.
+            page.reload()
+            load_manifest(page, db_path)
             _check_drag_during_open_animation(page, failures=failures)
 
         if failures:

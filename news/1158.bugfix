@@ -1,0 +1,1 @@
+After Execute, files that stay on purpose, for example because you locked them while it ran, are listed under "Files Kept" and no longer in red as failed; and when something goes wrong in the middle, the app stops there and the record of what was deleted is still written.

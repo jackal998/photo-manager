@@ -39,7 +39,6 @@ import time
 import traceback
 from collections import Counter, defaultdict
 from collections.abc import Iterator
-from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import NoReturn
@@ -59,8 +58,9 @@ from core.services.auto_select import SAME_PIXELS_REASON, best_copy_plan  # noqa
 from core.services.auto_select_rules import RuleToggles  # noqa: E402
 from infrastructure.list_settings import read_grouping  # noqa: E402
 from scanner.dedup import GROUPING_STRATEGY_VERSION, HashResult  # noqa: E402
+from scanner.fact_codec import FactCodec  # noqa: E402
 from scanner.facts import Fingerprint  # noqa: E402
-from scanner.grey_store import GreySigStore, StoredGreySig  # noqa: E402
+from scanner.grey_store import GreySigStore  # noqa: E402
 from scanner.hasher import HASH_RECIPE_VERSION  # noqa: E402
 from scanner.media_extract import MediaExtract  # noqa: E402
 from scanner.thumb_store import ThumbStore  # noqa: E402
@@ -73,7 +73,8 @@ _SETTINGS = (
     "auto_select_enabled", "auto_select_aggressive_delete", "auto_select_confirm_below",
     "auto_select_rules", "burst_grouping",
 )
-_CLASSES = {c.__name__: c for c in (HashResult, FileRecord, MediaExtract, RuleToggles)}
+_CODEC = FactCodec(HashResult, FileRecord, MediaExtract, RuleToggles)
+_plain, _real = _CODEC.plain, _CODEC.real
 # Pictures are kept as they are, beside the text; a thumbnail is not kept.
 _APART = {"rgb32": None, "grey128": None, "thumb": None}
 
@@ -85,65 +86,16 @@ class ReplayError(Exception):
 # --- The facts file ---------------------------------------------------------------
 
 
-def _plain(value: object) -> object:
-    """``value`` as JSON can hold it; everything but text, numbers and lists is named."""
-    if value is None or isinstance(value, (bool, int, float, str)):
-        return value
-    if isinstance(value, list):
-        return [_plain(v) for v in value]
-    if isinstance(value, datetime):
-        return {"datetime": value.isoformat()}
-    if isinstance(value, Path):
-        return {"path": str(value)}
-    if isinstance(value, bytes):
-        return {"bytes": value.hex()}
-    if isinstance(value, Fingerprint):
-        return {"fingerprint": [_plain(v) for v in value]}
-    if isinstance(value, tuple):
-        return {"tuple": [_plain(v) for v in value]}
-    if isinstance(value, (set, frozenset)):
-        return {type(value).__name__: [_plain(v) for v in sorted(value, key=repr)]}
-    if isinstance(value, dict):
-        return {"dict": [[_plain(k), _plain(v)] for k, v in value.items()]}
-    if type(value) in _CLASSES.values():
-        fields = {f.name: _plain(getattr(value, f.name)) for f in dataclasses.fields(value)}
-        return {type(value).__name__: fields}
-    raise ReplayError(f"a fact of type {type(value).__name__} cannot be kept")
-
-
-_READ = {
-    "datetime": datetime.fromisoformat,
-    "path": Path,
-    "bytes": bytes.fromhex,
-    "fingerprint": lambda v: Fingerprint(*map(_real, v)),
-    "tuple": lambda v: tuple(map(_real, v)),
-    "set": lambda v: set(map(_real, v)),
-    "frozenset": lambda v: frozenset(map(_real, v)),
-    "dict": lambda v: {_real(key): _real(value) for key, value in v},
-}
-
-
-def _real(value: object) -> object:
-    """The opposite of :func:`_plain`."""
-    if isinstance(value, list):
-        return [_real(v) for v in value]
-    if not isinstance(value, dict):
-        return value
-    ((kind, content),) = value.items()
-    if kind in _CLASSES:
-        return _CLASSES[kind](**{name: _real(v) for name, v in content.items()})
-    return _READ[kind](content)
-
-
 def _shape() -> dict:
     """What a facts file must match: a field added since would silently be empty."""
     return {
         "format": FORMAT,
         "hash_recipe": HASH_RECIPE_VERSION,
-        "fields": {name: [f.name for f in dataclasses.fields(c)] for name, c in _CLASSES.items()},
+        "fields": _CODEC.fields(),
         "fingerprint": list(Fingerprint._fields),
-        # Every setting, so that one the second half starts to read is noticed.
-        "settings": [f.name for f in dataclasses.fields(ScanConfig)],
+        # Every setting, so that one the second half starts to read is noticed. Not the
+        # language, which only words the log, nor what says how the facts were come by.
+        "settings": [f.name for f in dataclasses.fields(ScanConfig) if f.name not in ("locale", "read_every_file")],
     }
 
 
@@ -209,7 +161,7 @@ def read_facts(
             result = _real(json.loads(row["facts"]))
             result.rgb32 = row["rgb32"]
             if row["grey128"] is not None:
-                result.grey128 = StoredGreySig(greys, greys.put(row["grey128"]))
+                result.grey128 = greys.add(row["grey128"])
             results.append(result)
             extract = _real(json.loads(row["extract"]))
             if extract is not None:

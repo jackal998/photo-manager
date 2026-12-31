@@ -2,14 +2,14 @@
 
 import { describe, expect, it } from "vitest";
 
-import { listOf, searchedAt, size, sizeAtMost, timeLeft } from "./format";
-import { examples, ofKind, PAGE } from "./looking";
+import { listOf, searchedAt, size, timeLeft } from "./format";
+import { examplesOf, ofKind } from "./looking";
 import { homeOf, totalsOf } from "./numbers";
 import { allPlaces, choiceOf, firstChoice, holderOf, outerPlaces } from "./places";
 import { newSearch, noteStage, readOf, secondsLeft, steadyTime } from "./progress";
 import { agreed, questionOf } from "./question";
 import { file, GB, overview, pair, PLACES, say } from "./testFixtures";
-import type { Drive, Kind, Pair } from "./types";
+import type { Drive, Overview } from "./types";
 
 describe("numbers", () => {
   it("counts the clip of a Live Photo with its photo, and leaves out what the user keeps", () => {
@@ -22,7 +22,25 @@ describe("numbers", () => {
     );
     expect(totals).toMatchObject({ files: 3, bytes: 1570, videos: 2, kept: 1, stay: 97 });
     expect(totals.kinds.same_file).toEqual({ files: 2, bytes: 1500 });
-    expect(totals.drives).toEqual({ "D:": { files: 2, bytes: 1500 }, "H:": { files: 1, bytes: 70 } });
+  });
+
+  it("says the same while only some of the pairs are here, also after one of them was kept", () => {
+    const pairs = [
+      pair("live.heic", { clips: [500] }),
+      pair("film.mp4", { copy: file("D:\\film.mp4", { video: true, bytes: 70 }), why: "same_photo" }),
+      pair("b.jpg"),
+      pair("kept.jpg", { kept: true }),
+    ];
+    const rest: Overview["rest"] = {
+      videos: 1,
+      kept: 1,
+      kinds: { same_photo: { files: 1, bytes: 70 }, same_file: { files: 1, bytes: 1000 } },
+    };
+    const some = [pairs[0]];
+    expect(totalsOf(overview(some, { rest }))).toEqual(totalsOf(overview(pairs)));
+    const keep = (these: typeof pairs) => these.map((one, at) => (at === 0 ? { ...one, kept: true } : one));
+    expect(totalsOf(overview(keep(some), { rest }))).toEqual(totalsOf(overview(keep(pairs))));
+    expect(homeOf(overview(keep(some), { rest }))).toBe("found");
   });
 
   it("opens on what is still open", () => {
@@ -37,8 +55,8 @@ describe("numbers", () => {
 });
 
 describe("the question", () => {
-  const sums = (...drives: string[]) =>
-    Object.fromEntries(drives.map((drive) => [drive, { files: 10, bytes: 10 * GB }]));
+  const on = (drive: string, name = "a.jpg", bytes = 10 * GB) =>
+    pair(name, { drive, copy: file(`${drive}\\${name}`, { bytes }) });
   const BIN: Drive = { kind: "bin", size: null };
   const NAS: Drive = { kind: "nas_bin", size: null };
   const GONE: Drive = { kind: "gone", size: null };
@@ -51,46 +69,84 @@ describe("the question", () => {
     // One Recycle Bin for the user, however many drives.
     ["bin", { "C:": BIN, "D:": BIN }],
   ] as [string, Record<string, Drive>][])("is about %s", (mode, drives) => {
-    expect(questionOf(sums(...Object.keys(drives)), drives).mode).toBe(mode);
+    expect(questionOf({ pairs: Object.keys(drives).map((drive) => on(drive)), drives }).mode).toBe(mode);
   });
 
-  it("says so when the bin is too small for all of it", () => {
-    const [row] = questionOf(sums("D:"), { "D:": { kind: "bin", size: 4 * GB } }).bins;
-    expect(row.holds).toBe(4 * GB);
+  it("takes only what fits in the bin now, and names the rest", () => {
+    const pairs = [on("D:", "a.jpg"), on("D:", "large.mp4", 90 * GB), on("D:", "b.jpg"), on("E:", "c.jpg")];
+    const drives: Record<string, Drive> = { "D:": { kind: "bin", size: 100 * GB }, "E:": BIN };
+    const question = questionOf({ pairs, drives }, { "D:": 25 * GB });
+    expect(question).toMatchObject({ mode: "bin", files: 3, bytes: 30 * GB });
+    expect(question.waiting).toEqual([{ drives: ["D:"], files: 1, bytes: 90 * GB }]);
+    expect(agreed(question, new Set()).paths).toEqual(["D:\\a.jpg", "D:\\b.jpg", "E:\\c.jpg"]);
+  });
+
+  it("keeps two photos together that share a clip", () => {
+    const pairs = [pair("live.heic", { clips: [GB], unit: 0 }), pair("live.jpg", { unit: 0, copy: file("D:\\live.jpg", { bytes: 5 * GB }) })];
+    const drives: Record<string, Drive> = { "D:": { kind: "bin", size: 9 * GB } };
+    expect(questionOf({ pairs, drives }, { "D:": 2 * GB })).toMatchObject({ files: 0, waiting: [{ files: 3 }] });
+    expect(questionOf({ pairs, drives }, { "D:": 7 * GB })).toMatchObject({ files: 3, waiting: [] });
+  });
+
+  it.each([[{}], [{ "D:": null }]])("takes nothing while nobody can say how much room there is: %j", (rooms) => {
+    const question = questionOf({ pairs: [on("D:")], drives: { "D:": { kind: "bin", size: 90 * GB } } }, rooms);
+    expect(question).toMatchObject({ files: 0, waiting: [], unknown: [{ files: 1 }] });
+  });
+
+  it("does not part a Live Photo when only the photo fits", () => {
+    const live = pair("live.heic", { clips: [3 * GB] });
+    const question = questionOf({ pairs: [live], drives: { "D:": { kind: "bin", size: 9 * GB } } }, { "D:": 2 * GB });
+    expect(question).toMatchObject({ files: 0, waiting: [{ files: 2 }] });
   });
 
   it("deletes for good only where the user agreed", () => {
-    const question = questionOf(sums("D:", "X:", "Y:"), { "D:": BIN, "X:": GONE, "Y:": GONE });
-    expect(agreed(question, new Set())).toEqual({ files: 10, forGood: 0, goneDrives: [], leaveDrives: ["X:", "Y:"] });
-    expect(agreed(question, new Set(["Y:"]))).toEqual({ files: 20, forGood: 10, goneDrives: ["Y:"], leaveDrives: ["X:"] });
+    const pairs = [on("D:"), on("X:"), on("Y:"), on("Y:", "kept.jpg")];
+    pairs[3].kept = true;
+    const question = questionOf({ pairs, drives: { "D:": BIN, "X:": GONE, "Y:": GONE } });
+    expect(agreed(question, new Set())).toEqual({ files: 1, paths: ["D:\\a.jpg"], forGood: 0, goneDrives: [], awayDrives: [] });
+    expect(agreed(question, new Set(["Y:"]))).toEqual({
+      files: 2,
+      paths: ["D:\\a.jpg", "Y:\\a.jpg"],
+      forGood: 1,
+      goneDrives: ["Y:"],
+      awayDrives: [],
+    });
   });
 
-  it("takes a drive it knows nothing about for one without a bin", () => {
-    expect(questionOf(sums("Q:"), {}).mode).toBe("gone");
+  it.each([
+    ["does not answer", { "Q:": { kind: "away", size: null } }],
+    ["it knows nothing about", {}],
+  ] as [string, Record<string, Drive>][])("offers no tick for a drive that %s, and takes nothing there", (_, more) => {
+    const question = questionOf({ pairs: [on("D:"), on("Q:")], drives: { "D:": BIN, ...more } });
+    expect(question).toMatchObject({ mode: "bin", files: 1, gone: [], away: [{ drives: ["Q:"], files: 1 }] });
+    expect(agreed(question, new Set(["Q:"]))).toEqual({ files: 1, paths: ["D:\\a.jpg"], forGood: 0, goneDrives: [], awayDrives: ["Q:"] });
+  });
+
+  it("lets nothing go on a disk that has not answered, however small it is", () => {
+    const empty = pair("empty.jpg", { copy: file("E:\\empty.jpg", { bytes: 0 }), drive: "E:" });
+    const drives = { "D:": { kind: "bin", size: null }, "E:": { kind: "away", size: null } } as const;
+    const question = questionOf({ pairs: [pair("a.jpg"), empty], drives });
+    expect(agreed(question, new Set(["E:"]))).toMatchObject({ files: 1, forGood: 0, awayDrives: ["E:"] });
+    expect(question).toMatchObject({ mode: "bin", gone: [], away: [{ drives: ["E:"], files: 1 }] });
+  });
+
+  it("takes nothing from a drive it knows nothing about", () => {
+    const question = questionOf({ pairs: [on("Q:")], drives: {} });
+    expect(question).toMatchObject({ files: 0, gone: [], away: [{ drives: ["Q:"], files: 1 }] });
   });
 });
 
 describe("the page of pairs", () => {
-  const many = (why: Kind, count: number): Pair[] =>
-    Array.from({ length: count }, (_, at) => pair(`${why}_${at}.jpg`, { why }));
-
-  it("shows two of each kind, every pair once, and the same again for the same search", () => {
-    const pairs = [...many("same_file", 20), ...many("same_photo", 3), ...many("smaller", 9)];
-    const order = examples(pairs, "2026-12-27T14:05:00");
-    const kinds = order.slice(0, PAGE).map((one) => one.why).sort();
-    expect(kinds).toEqual(["same_file", "same_file", "same_photo", "same_photo", "smaller", "smaller"]);
-    expect(new Set(order.map((one) => one.copy.path)).size).toBe(32);
-    expect(order).toHaveLength(32);
-    expect(examples(pairs, "2026-12-27T14:05:00")).toEqual(order);
+  it("shows the examples in the order of the server, without what the user keeps", () => {
+    const pairs = [pair("a.jpg"), pair("b.jpg", { kept: true }), pair("c.jpg")];
+    const names = examplesOf({ pairs, examples: [2, 1, 0] }).map((one) => one.copy.path.split("\\").pop());
+    expect(names).toEqual(["c.jpg", "a.jpg"]);
   });
 
-  it("shows the smallest copies first, and other kinds by name as a person counts", () => {
-    const small = (name: string, width: number) =>
-      pair(name, { why: "smaller", copy: file(`D:\\${name}`, { width, height: 750 }) });
-    const pairs = [small("half.jpg", 2000), small("tiny.jpg", 1000), pair("10.jpg"), pair("9.jpg")];
-    const names = (kind: Kind) => ofKind(pairs, kind).map((one) => one.copy.path.split("\\").pop());
-    expect(names("smaller")).toEqual(["tiny.jpg", "half.jpg"]);
-    expect(names("same_file")).toEqual(["9.jpg", "10.jpg"]);
+  it("shows the files of a kind by name as a person counts", () => {
+    const pairs = [pair("10.jpg"), pair("8.jpg", { why: "same_photo" }), pair("9.jpg")];
+    const names = ofKind(pairs, "same_file").map((one) => one.copy.path.split("\\").pop());
+    expect(names).toEqual(["9.jpg", "10.jpg"]);
   });
 });
 
@@ -171,7 +227,6 @@ describe("how it is written", () => {
       "1 GB",
     ]);
     // A promise about what can come back is never rounded up.
-    expect(sizeAtMost(49.9 * GB)).toBe("49 GB");
   });
 
   it("writes an estimate coarser the longer it is", () => {

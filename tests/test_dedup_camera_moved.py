@@ -95,6 +95,8 @@ def test_a_picture_that_cannot_be_compared_joins_nothing(other):
 
 
 class _BrokenStore:
+    name = "gone"
+
     def bytes(self) -> bytes:
         raise OSError("disk gone")
 
@@ -146,16 +148,19 @@ def test_a_copy_keeps_its_verdict():
     assert {name: r.action for name, r in rows.items()} == {"1.jpg": "", "1 export.jpg": "REVIEW_DUPLICATE", "2.jpg": "", "3.jpg": ""}
 
 
-def test_pictures_in_one_group_already_are_not_compared_again(monkeypatch):
+def test_two_groups_are_not_compared_again_once_a_pair_of_theirs_fits(monkeypatch):
     """Catches: a day of look-alike photos takes minutes, every pair compared."""
     asked = []
     monkeypatch.setattr(dedup, "same_scene", lambda a, b: not asked.append(1))
-    hashes = [(PHASH_A, DHASH_A), (PHASH_B, DHASH_B), ("fffffffc00000003", "00000000ffffffff")]
+    near = ["ffffffff00000000", "fffffffe00000000", "fffffffd00000000"]  # content alone groups these
+    picture = _window(ROOM + THINGS)
     rows = classify([
-        _hr(f"/a/{n}.jpg", f"s{n}", phash=phash, dhash=dhash) for n, (phash, dhash) in enumerate(hashes)
+        _hr(f"/a/{n}{dhash[4:6]}.jpg", f"s{n}{dhash}", phash=phash, dhash=dhash, grey128=picture)
+        for dhash, last in ((DHASH_A, "0"), (DHASH_B, "8"))
+        for n, phash in enumerate(value[:-1] + last for value in near)
     ])
     assert len({r.group_id for r in rows}) == 1
-    assert len(asked) == 2
+    assert len(asked) == 1  # of nine pairs
 
 
 def test_only_the_shared_part_counts():

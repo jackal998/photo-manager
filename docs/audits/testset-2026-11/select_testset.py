@@ -31,14 +31,15 @@ TOTAL_WARN_BYTES = 20 * 1024**3
 SOLO = "solo:"
 HINT_PREFIX = "hint only (not grouped): "
 PARTNER_RE = re.compile(r"[^\s,;\\/]+\.[A-Za-z0-9]{2,5}")
+# Stand-ins. Put the real basenames here before a run; never commit them.
 FIXTURE_NAMES = {
-    "mvimg_20200621_160439.jpg",
-    "mvimg_20200621_160730.jpg",
-    "img_8511.jpg",
-    "img_1391.dng",
-    "img_1393.dng",
-    "img_1395.dng",
-    "img_1397.dng",
+    "mvimg_20000101_120000.jpg",
+    "mvimg_20000101_120251.jpg",
+    "img_0201.jpg",
+    "img_0301.dng",
+    "img_0303.dng",
+    "img_0305.dng",
+    "img_0307.dng",
 }
 RAW_EXT = {"dng", "cr2", "arw", "nef", "raf"}
 JPEG_EXT = {"jpg", "jpeg", "heic"}

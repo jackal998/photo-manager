@@ -208,3 +208,16 @@ def test_only_pairs_that_the_dates_leave_open_are_compared():
     assert {frozenset((one.file_path[3], other.file_path[3])) for one, other in pairs} == {
         frozenset("ac"), frozenset("bc"),
     }
+
+
+def test_only_equal_files_are_100_percent_alike():
+    """GROUPING 26 calls a video with other notes in it a copy too."""
+    films = [
+        _file("film.mov", NOON, score=0.9, source_hash="a"),
+        _file("same bytes.mov", NOON, "EXACT", match_confidence="high", source_hash="a"),
+        _file("other notes.mov", NOON, "EXACT", match_confidence="high", source_hash="n"),
+        _file("the first.mov", NOON, source_hash="f", score=0.1),
+    ]
+    [shown] = serialize_groups([PhotoGroup(group_number=1, items=films)])
+    assert [row["similarity"]["percent"] for row in shown["items"]] == [None, 100, 99, 99]
+    assert (shown["question"], shown["other_moments"]) == (None, False)

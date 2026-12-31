@@ -1,6 +1,7 @@
 // Typed fetch wrappers for every endpoint in the 2B1 API contract.
 // Base URL is same-origin in prod; set VITE_API_BASE for dev proxy override.
 
+import { isVideoPath } from "@/lib/videoPath";
 import type {
   BulkDecideRequest,
   BulkDecideResult,
@@ -9,6 +10,7 @@ import type {
   DecideGroupsRequest,
   DecideGroupsResult,
   DecisionValue,
+  ExecuteQuestionRequest,
   ExecuteRequest,
   ExecuteResult,
   FsBrowseResponse,
@@ -31,7 +33,8 @@ import type {
   SettingsMap,
   WebScanRequest,
 } from "./types";
-import type { Clearing, Overview, Places } from "@/lib/simple/types";
+import type { ExecuteDrive } from "@/lib/simple/question";
+import type { Clearing, Overview, Part, Places } from "@/lib/simple/types";
 
 const BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? "";
 
@@ -331,6 +334,13 @@ export async function postExecute(req: ExecuteRequest): Promise<ExecuteResult> {
   return postJsonOrConflict<ExecuteResult>("/api/execute", req);
 }
 
+/** What becomes of the files on each drive when they are executed now. Changes nothing. */
+export async function postExecuteQuestion(
+  req: ExecuteQuestionRequest
+): Promise<{ drives: Record<string, ExecuteDrive> }> {
+  return postJson("/api/execute/question", req);
+}
+
 // POST /api/remove
 
 export async function postRemove(req: RemoveRequest): Promise<RemoveResult> {
@@ -406,9 +416,15 @@ export async function getPlaces(): Promise<Places> {
 }
 
 /** Without a path: the list that the simple way itself makes. */
-export async function getCleaning(listPath?: string): Promise<{ found: Overview | null }> {
-  const query = listPath === undefined ? "" : `?list_path=${encodeURIComponent(listPath)}`;
-  return getJson<{ found: Overview | null }>(`/api/cleaning${query}`);
+export async function getCleaning(listPath?: string, part: Part = "first"): Promise<{ found: Overview | null }> {
+  const query = listPath === undefined ? "" : `&list_path=${encodeURIComponent(listPath)}`;
+  return getJson<{ found: Overview | null }>(`/api/cleaning?part=${part}${query}`);
+}
+
+/** The bytes that still fit in the Recycle Bins of these drives. A drive without a bin is missing. */
+export async function getBinRoom(drives: string[]): Promise<Record<string, number | null>> {
+  const query = drives.map((drive) => `drives=${encodeURIComponent(drive)}`).join("&");
+  return getJson<Record<string, number | null>>(`/api/cleaning/room?${query}`);
 }
 
 export async function keepCopy(listPath: string, path: string, keep: boolean): Promise<void> {
@@ -421,13 +437,15 @@ export async function startClearing(
   listPath: string,
   paths: string[],
   files: number,
-  goneDrives: string[]
+  goneDrives: string[],
+  awayDrives: string[]
 ): Promise<void> {
   await postJson("/api/cleaning/clear", {
     list_path: listPath,
     paths,
     files,
     for_good: goneDrives,
+    away: awayDrives,
   });
 }
 
@@ -453,7 +471,7 @@ export async function openRecycleBin(): Promise<void> {
  * when a component needs to construct the URL independently.
  */
 export function thumbnailUrl(path: string, size: number = 128): string {
-  return `${BASE}/api/image?path=${encodeURIComponent(path)}&size=${size}`;
+  return `${BASE}/api/image?path=${encodeURIComponent(path)}&size=${size}${isVideoPath(path) ? "&still=1" : ""}`;
 }
 
 /**

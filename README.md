@@ -301,7 +301,9 @@ or **Unlock & Apply**.
   status bar, or **Enter** on a row or a group header, shows one group in the
   whole window with a suggestion already chosen. **Enter** saves it and opens
   the next group, **1**–**9** change it, **A** keeps all, **U** takes the last
-  decision back and **?** shows all keys. It only marks files; they are deleted
+  decision back and **?** shows all keys. The groups that can free the most
+  space come first, and **Keep the rest** ends it when the others are not worth
+  a look: it marks nothing for delete. It only marks files; they are deleted
   later, from the list. **Space** collapses and expands a group in the list.
 - *In bulk*: the toolbar's **Set Action…** button, **Action › Set Action by
   Field…**, or the right-click **Set Action by Field…** (which pre-fills the
@@ -372,7 +374,10 @@ listing every row that carries a decision, with a preview pane beside it.
   - **Keep** → left in review; no manifest state written (the `outcome` column records `deleted` / `ignored` only)
   - Files that no longer exist on disk, and files the OS refused to delete, are
     listed back in the dialog under **Files Not Found** and **Files Failed to
-    Delete** — the latter with a decoded reason per path.
+    Delete** — the latter with a decoded reason per path. Files that stay on
+    purpose, for example because you locked them while it ran, because the
+    Recycle Bin has no room for them or because their drive did not answer, are
+    listed under **Files Kept**.
 
 All decision changes are batch-persisted to SQLite in a single transaction
 immediately before execution.
@@ -533,7 +538,7 @@ SQL update — ~1–3 seconds for 100k rows, zero file I/O.
 - **Live Photo pairs** — a still and its video are paired by the Apple ContentIdentifier they share, whatever they are named
 - **RAW + lossy** — DNG/ARW/CR3 always kept alongside their JPEG/HEIC partner
 - **Magic-byte verification** — catches JPEG files saved with a `.HEIC` extension
-- **Google Takeout numbering** — `IMG_9556(1).HEIC` handled correctly
+- **Google Takeout numbering** — `IMG_0107(1).HEIC` handled correctly
 - **Edited variants** — `-已編輯`, `-edited`, etc. excluded from pair matching
 - **Batch EXIF** — exiftool `-stay_open` chunked at 500 files/call for speed
 - **Cached metadata** — `file_size_bytes`, `shot_date`, `creation_date`, `mtime` written
@@ -551,6 +556,11 @@ SQL update — ~1–3 seconds for 100k rows, zero file I/O.
   that no date tells apart. When something moved between them, both stay and the review
   does not ask (`R-REVIEW-14`). The list holds these pairs in its `two_shots` table; all
   answers are kept in `two_shots.sqlite` in the app-data folder for the next scan
+- **Unchanged files are not read again** — what a scan reads of each file is kept in
+  `read_files.sqlite` in the app-data folder, about 0.9 GB for 40,000 photos, and the next
+  scan reads only new and changed files (`R-SCAN-26`). It never leaves the computer and can
+  be deleted at any time. The list names the files in its `unread_files` table that have to be
+  read before one is deleted (`R-DELETE-3`)
 - **Persisted match confidence** — `match_confidence` (`"high"` / `"low"` /
   NULL) is written to the manifest so the review-time "Apply best-copy" action
   applies the same rule as the scan-time aggressive auto-select: a pHash-only
@@ -573,7 +583,7 @@ SQL update — ~1–3 seconds for 100k rows, zero file I/O.
   through exiftool, so a scan without exiftool makes no Live Photo pairs. Pre-GROUPING-10
   rows are `NULL`
 - **Burst grouping** — a run of shots from one camera, each at most 2 s after the one before,
-  is one group. `scan.burst_grouping` only chooses how a new list opens: with the bursts
+  is one group as far as it shows one scene. `scan.burst_grouping` only chooses how a new list opens: with the bursts
   (`camera_run`, the default) or with look-alikes only (`content`).
   `content_group_id` records which rows of such a group are copies of one picture; `NULL`
   in every other group and in manifests scanned before the column. `look_alike_group_id`
@@ -660,11 +670,12 @@ photo-manager/
 │
 ├── infrastructure/          # I/O: manifest repo, delete service, image cache
 │   ├── manifest_repository.py   # load(); write_txn/ManifestTxn; batch_update_lock_state
-│   ├── delete_service.py         # send2trash recycle-bin delete; per-path success/failure results
+│   ├── delete_service.py         # recycle-bin delete; per-path success/failure results
+│   ├── to_bin.py                 # one file to the Windows Recycle Bin, or not at all
 │   ├── image_service.py          # Thumbnail loading; disk + memory LRU cache
 │   ├── transcode_service.py      # HEVC → H.264 via the bundled ffmpeg
 │   ├── device_key.py             # Per-device read budgeting for the scan pipeline
-│   ├── i18n.py                   # YAML translator catalog + t() lookup helper
+│   ├── i18n.py                   # YAML translator catalog + lookup
 │   ├── logging.py                # loguru configuration and file rotation
 │   ├── settings.py               # settings.json loader
 │   └── utils.py                  # Shared utilities
@@ -722,7 +733,7 @@ photo-manager/
   "sources": {
     "list": [
       { "path": "D:\\Archive",           "recursive": true  },
-      { "path": "\\\\NAS\\MobileBackup", "recursive": true  },
+      { "path": "\\\\NAS\\PhoneBackup", "recursive": true  },
       { "path": "D:\\Inbox",             "recursive": false }
     ],
     "output": "migration_manifest.sqlite"
@@ -768,9 +779,9 @@ Switch with the toolbar's **EN** / **中** toggle or via
 `GET /api/i18n/{locale}`.
 
 To add another language, copy `translations/en.yml` to
-`translations/<code>.yml`, translate the values, and restart once —
-the new locale then appears automatically in the picker for the rest
-of the session and on every later launch. Full translator workflow in
+`translations/<code>.yml`, translate the values, and add the language to
+the controls in `MenuBar.tsx` and `Toolbar.tsx`, which name their languages
+in the code. Full translator workflow in
 [`docs/i18n.md`](docs/i18n.md).
 
 ---

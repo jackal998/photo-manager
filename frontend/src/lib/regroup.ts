@@ -10,6 +10,9 @@ import { groupLook } from "./needsLook";
 export const GROUPING_WAYS = ["look_alikes", "look_alikes_and_bursts"] as const;
 export type GroupingWay = (typeof GROUPING_WAYS)[number];
 
+/** Every file of the review that belongs to a group is in one here. */
+export const WIDEST_WAY = GROUPING_WAYS[GROUPING_WAYS.length - 1];
+
 /** The ways that are wider than this one, the nearest first. */
 export const widerWays = (way: string | undefined): readonly GroupingWay[] =>
   isKnownWay(way) ? GROUPING_WAYS.slice(GROUPING_WAYS.indexOf(way) + 1) : [];

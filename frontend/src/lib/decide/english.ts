@@ -102,6 +102,13 @@ export const ENGLISH = {
   "web.decide.list.collapse_tip": "Collapse (Space)",
   "web.decide.list.expand_tip": "Expand (Space)",
   "web.decide.message.undo_failed": "Group {g} could not be undone. Your decision still holds.",
+  "web.decide.message.undone_files":
+    "Undone. The files of your last decision are as they were before.",
+  "web.decide.message.undo_failed_files": "Your last decision could not be undone. It still holds.",
+  "web.decide.message.undo_failed_files_locked":
+    "Your last decision could not be undone: a file in it is locked. It still holds.",
+  "web.decide.message.undo_not_known_files":
+    "It is not known whether the Undo of your last decision was saved.",
   "web.decide.message.save_not_known": "It is not known whether group {g} was saved.",
   "web.decide.message.save_not_known_gone":
     "It is not known whether a group was saved. It is no longer in the list.",
@@ -114,6 +121,17 @@ export const ENGLISH = {
     "Group {g} could not be saved: a file in it is locked. The decision from before still holds.",
   "web.decide.message.undo_failed_locked":
     "Group {g} could not be undone: a file in it is locked. Your decision still holds.",
+  "web.decide.message.rest_left_singular": "1 group left as it is.",
+  "web.decide.message.rest_left_plural": "{n} groups left as they are.",
+  "web.decide.message.rest_marked_singular": "Still marked for delete: 1 file.",
+  "web.decide.message.rest_marked_plural": "Still marked for delete: {n} files.",
+  "web.decide.message.rest_failed": "The groups that were left could not be saved. They still need your look.",
+  "web.decide.message.rest_changed": "The list has changed meanwhile, so nothing was saved. You can press again.",
+  "web.decide.message.rest_not_known": "It is not known whether the groups that were left were saved.",
+  "web.decide.top.freed": "up to {size} to free",
+  "web.decide.top.freed_tip": "The size of all files here but the largest, if you kept only that one. Files marked already do not count. The groups that can free the most come first.",
+  "web.decide.top.leave_rest": "Leave the rest as is",
+  "web.decide.top.leave_rest_tip": "Done with all groups that are left: every file stays as it is, and one marked for delete stays marked. They could free up to {size}. You can undo it.",
   "web.decide.picture.cannot_show": "This picture cannot be shown",
   "web.decide.many.title": "Decide many at once",
   "web.decide.many.list_line": "{n} of these {b} groups have a suggestion for every file. You can look over many at once and accept them together.",
@@ -198,6 +216,9 @@ export const ENGLISH = {
 export const LIST_ENGLISH = {
   "web.tree.done_as_marked": "Done, as marked",
   "web.tree.keep_all_unmark": "Keep all, unmark {n}",
+  "web.toast.last_decision": "Your last decision: {d} of {m} files marked for delete.",
+  "web.toast.last_decision_kept": "Your last decision: all {m} files kept.",
+  "web.toast.undone_none": "There is nothing left to undo",
   "web.toast.regrouped": "Now grouping {w}. No mark changed.",
   "web.grouping.look_alikes_in_text": "look-alikes",
   "web.grouping.look_alikes_and_bursts_in_text": "look-alikes and bursts",

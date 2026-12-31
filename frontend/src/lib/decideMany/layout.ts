@@ -40,56 +40,71 @@ function inRows<G extends Shaped>(groups: readonly G[], columns: number): G[][] 
   return rows;
 }
 
-/** The long side of the smallest picture when the page is laid out in these rows. */
-function leastSide(rows: readonly (readonly Shaped[])[], window: Size): number {
+/** All ways to put the groups in rows, from the narrowest rows to one row. */
+function* waysOf<G extends Shaped>(groups: readonly G[]): Generator<G[][]> {
+  const widest = Math.max(...groups.map(placesOf));
+  const all = groups.reduce((sum, group) => sum + placesOf(group), 0);
+  for (let columns = widest; columns <= all; columns += 1) yield inRows(groups, columns);
+}
+
+/** True when the long side of every picture passes, with the page laid out in these rows.
+ *  The first one that does not ends the search. */
+function everySide(
+  rows: readonly (readonly Shaped[])[],
+  window: Size,
+  passes: (side: number) => boolean
+): boolean {
   const { bars, padding, gap, text, between } = PAGE;
   const free = window.height - bars - 2 * padding.y - gap * (rows.length - 1);
   const height = free / rows.length - text;
-  if (height <= 0) return 0;
-  const sides = rows.flatMap((row) => {
+  if (height <= 0) return passes(0);
+  return rows.every((row) => {
     const places = row.reduce((sum, group) => sum + placesOf(group), 0);
     // A group is as wide as its pictures are many. Its border takes from them as much as
     // one more space between two pictures.
     const all = window.width - 2 * padding.x - gap * (row.length - 1);
     const box = { width: Math.max(1, all / places - between), height };
-    return row.flatMap(({ pictures }) =>
-      pictures.map(({ pixel_width: width, pixel_height: high }) => {
+    return row.every(({ pictures }) =>
+      pictures.every(({ pixel_width: width, pixel_height: high }) => {
         const shown = fitInto(width && high ? { width, height: high } : null, box);
-        return Math.max(shown.width, shown.height);
+        return passes(Math.max(shown.width, shown.height));
       })
     );
   });
-  return Math.min(...sides);
+}
+
+/** The groups have room on one page. Asked for every page of a long list. */
+function haveRoom(groups: readonly Shaped[], window: Size): boolean {
+  for (const rows of waysOf(groups)) {
+    if (everySide(rows, window, (side) => side >= LEAST_SIDE)) return true;
+  }
+  return false;
 }
 
 /** The rows in which the smallest picture of these groups is largest. */
-function bestRows<G extends Shaped>(
-  groups: readonly G[],
-  window: Size
-): { rows: G[][]; side: number } {
-  const widest = Math.max(...groups.map(placesOf));
-  const all = groups.reduce((sum, group) => sum + placesOf(group), 0);
+function bestRows<G extends Shaped>(groups: readonly G[], window: Size): G[][] {
   let best = { rows: [[...groups]], side: -1 };
-  for (let columns = widest; columns <= all; columns += 1) {
-    const rows = inRows(groups, columns);
-    const side = leastSide(rows, window);
-    if (side > best.side) best = { rows, side };
+  for (const rows of waysOf(groups)) {
+    let least = Infinity;
+    const isBetter = everySide(rows, window, (side) => {
+      least = Math.min(least, side);
+      return least > best.side;
+    });
+    if (isBetter) best = { rows, side: least };
   }
-  return best;
+  return best.rows;
 }
 
 /** The rows of a page: what is on it is settled, only its places are not. */
 export const rowsOfPage = <G extends Shaped>(groups: readonly G[], window: Size): G[][] =>
-  groups.length === 0 ? [] : bestRows(groups, window).rows;
+  groups.length === 0 ? [] : bestRows(groups, window);
 
 /** The groups in pages: each has as many as fit, and always one. */
 export function pagesOf<G extends Shaped>(groups: readonly G[], window: Size): G[][] {
   const pages: G[][] = [];
   for (let at = 0; at < groups.length; at += pages[pages.length - 1].length) {
     let count = Math.min(MOST_GROUPS, groups.length - at);
-    while (count > 1 && bestRows(groups.slice(at, at + count), window).side < LEAST_SIDE) {
-      count -= 1;
-    }
+    while (count > 1 && !haveRoom(groups.slice(at, at + count), window)) count -= 1;
     pages.push(groups.slice(at, at + count));
   }
   return pages;

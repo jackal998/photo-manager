@@ -285,6 +285,57 @@ describe("Execute", () => {
     expect(shown()).toBe(read(saved().view()));
   });
 
+  describe("right after a Skip that is not saved yet", () => {
+    async function executeAfterSkip(
+      meanwhile: () => void,
+      { trouble = null as Trouble, marked = ["/dup2"], skipped = ["/dup1", "/other1"] } = {}
+    ): Promise<void> {
+      await open();
+      void store().setDecisions(marked, "delete");
+      await answerAll();
+      void store().removeFromList(skipped);
+      void store().executeDecisions();
+      meanwhile();
+      await settle();
+      await step(trouble);
+      await answerAll();
+    }
+
+    it("goes on when only the numbers of the groups are new", async () => {
+      await executeAfterSkip(() => {});
+      expect(store().execute.executeError).toBeNull();
+      expect(saved().deleted).toEqual(["/dup2"]);
+      expect(shown()).toBe("1: best2 other2");
+    });
+
+    it("says that the list has changed when another window changed it", async () => {
+      await executeAfterSkip(() => {
+        saved().rows.find((row) => row.path === "/best2")!.decision = "delete";
+      });
+      expect(store().execute.executeError).toBe("409 Conflict: list_changed");
+      expect(saved().deleted).toEqual([]);
+      expect(shown()).toBe(read(saved().view()));
+    });
+
+    it("deletes nothing when the marked files are now a group of their own", async () => {
+      // The question that belongs to a whole group was not asked: there was none.
+      const marked = ["/dup2", "/other2"];
+      const regroup = () => {
+        const [first, best2] = ["/best1", "/best2"].map((path) => saved().rows.find((row) => row.path === path)!);
+        best2.group = first.group;
+      };
+      await executeAfterSkip(regroup, { marked, skipped: ["/dup1"] });
+      expect(store().execute.executeError).toBe("409 Conflict: list_changed");
+      expect(saved().deleted).toEqual([]);
+    });
+
+    it("says that a change was not saved when the Skip was not", async () => {
+      await executeAfterSkip(() => {}, { trouble: "refused" });
+      expect(store().execute.executeError).toBe("409 Conflict: marks_not_saved");
+      expect(saved().deleted).toEqual([]);
+    });
+  });
+
   describe("whose answer is older than a mark that was pressed meanwhile", () => {
     const marksShown = () => shownRow("/dup1").user_decision;
 
@@ -317,6 +368,42 @@ describe("Execute", () => {
         await step(server.travelling[0].route === "/api/manifest" ? "refused" : null);
       }
     }
+
+    /** The server could not read the list after Execute (execute_service.py). */
+    function answerWithoutList(): void {
+      const { answer: usual } = SavedList.prototype;
+      vi.spyOn(SavedList.prototype, "answer").mockImplementation(function (
+        this: SavedList,
+        route,
+        body
+      ) {
+        const said = usual.call(this, route, body) as object;
+        return route === "/api/execute" ? { ...said, groups: null } : said;
+      });
+    }
+
+    it.each([
+      ["and it can be read again", null, null],
+      ["and says so when it cannot be read again", "refused", "409 Conflict: list_not_read"],
+    ] as const)(
+      "keeps the other groups on the screen when the answer has no list, %s",
+      async (_, trouble, message) => {
+        answerWithoutList();
+        await executeGroup2();
+        await step();
+        expect(store().execute.executeError).toBeNull();
+        expect(store().execute.executeResult?.success_paths).toEqual(["/dup2", "/other2"]);
+        expect(shown()).toBe("1: best1 dup1 other1");
+        expect(server.travelling[0].route).toBe("/api/manifest");
+        await step(trouble);
+        // No question about files that are left alone when nobody can read which these are.
+        expect(server.travelling.length).toBe(trouble === null ? 1 : 0);
+        await answerAll();
+        expect(shown()).toBe(read(saved().view()));
+        expect(store().execute.executeError).toBe(message);
+        expect(store().manifest.error).toBeNull();
+      }
+    );
 
     it.each([
       ["was saved", null],
@@ -389,19 +476,6 @@ describe("Execute", () => {
         expect(shown()).toBe(read(saved().view()));
       });
 
-      /** The server could not read the list after Execute (execute_service.py). */
-      function answerWithoutList(): void {
-        const { answer: usual } = SavedList.prototype;
-        vi.spyOn(SavedList.prototype, "answer").mockImplementation(function (
-          this: SavedList,
-          route,
-          body
-        ) {
-          const said = usual.call(this, route, body) as object;
-          return route === "/api/execute" ? { ...said, groups: [] } : said;
-        });
-      }
-
       it("its message goes when the next press finds all as wanted", async () => {
         serve({ [LIST]: [...group("1", { other: { suggestion: "delete" } }), ...group("2")] });
         await open();
@@ -434,6 +508,140 @@ describe("Execute", () => {
         expect(store().manifest.error).toBeNull();
       });
     });
+  });
+});
+
+describe("Remove, in the question about files that are left alone", () => {
+  it("closes the question at once, and leaves the next one open when the answer comes", async () => {
+    serve({ [LIST]: [...group("1"), ...group("2")] });
+    await open();
+    const ask = (plain: string[]) =>
+      useAppStore.setState(({ execute }) => ({
+        execute: { ...execute, prunePrompt: { plain, actioned: [], lockedToPrune: [], undoToastId: null } },
+      }));
+    ask(["/other1"]);
+    void store().applyPrune(["/other1"]);
+    expect(store().execute.prunePrompt).toBeNull();
+    ask(["/other2"]);
+    await settle();
+    await answerAll();
+    expect(shown()).toBe(read(saved().view()));
+    expect(store().execute.prunePrompt?.plain).toEqual(["/other2"]);
+  });
+
+  it("leaves the other chosen files chosen", async () => {
+    await open();
+    store().setSelection(["/other1", "/dup2"]);
+    void store().applyPrune(["/other1"]);
+    await answerAll();
+    expect(store().selection.selectedPaths).toEqual(["/dup2"]);
+  });
+});
+
+describe("Skip now", () => {
+  describe("while the server is still at it", () => {
+    const chosen = () => store().selection.selectedPaths;
+    async function skip(...paths: string[]) {
+      await open();
+      store().setSelection(paths);
+      void store().removeFromList(["/dup1"], [], { undoable: true });
+    }
+
+    it("a second press leaves the Undo as it is", async () => {
+      await skip("/dup1");
+      void store().removeFromList(["/dup1"], [], { undoable: true });
+      await answerAll();
+      void store().undoSkipNow();
+      await answerAll();
+      expect(shown()).toBe("1: best1 dup1 other1\n2: best2 dup2 other2");
+      expect(read(saved().view())).toBe(shown());
+    });
+
+    it("no other press reaches the file, which nobody sees", async () => {
+      await skip("/dup1");
+      // As when a menu was open since before.
+      void store().setDecisions(["/dup1", "/dup2"], "delete");
+      void store().setLocks(["/dup1", "/dup2"], true);
+      await answerAll();
+      const { decision, locked } = saved().rows.find((row) => row.path === "/dup1")!;
+      expect([decision, locked]).toEqual(["", false]);
+      expect(shownRow("/dup2")).toMatchObject({ user_decision: "delete", is_locked: true });
+    });
+
+    it("only the files that stay are still chosen", async () => {
+      await skip("/dup1", "/dup2");
+      expect(chosen()).toEqual(["/dup2"]);
+      store().toggleSelection("/other1"); // Ctrl+click
+      await answerAll();
+      expect(chosen()).toEqual(["/dup2", "/other1"]);
+    });
+
+    it("the file is chosen again when it comes back", async () => {
+      await skip("/dup2", "/dup1");
+      await settle();
+      await step("refused");
+      await answerAll();
+      expect(chosen()).toEqual(["/dup2", "/dup1"]);
+      expect(store().selection.anchorPath).toBe("/dup1");
+    });
+
+    it("but not when the user has chosen others by then", async () => {
+      await skip("/dup2", "/dup1");
+      store().setSelection(["/other1"]);
+      await settle();
+      await step("refused");
+      await answerAll();
+      expect(chosen()).toEqual(["/other1"]);
+    });
+  });
+
+  it.each([
+    ["saved", null, "1: best1 other1"],
+    ["not saved", "refused", "1: best1 dup1 other1"],
+  ] as const)("shows at once, before the server has answered, and then what was %s", async (_, trouble, then) => {
+    serve({ [LIST]: group("1") });
+    await open();
+    const select = (path: string) =>
+      store().setSelection([path]);
+    select("/dup1");
+    void store().removeFromList(["/dup1"], [], { undoable: true });
+    expect(shown()).toBe("1: best1 other1");
+    select("/other1"); // the user goes on
+    await settle();
+    await step(trouble);
+    await answerAll();
+    expect(shown()).toBe(then);
+    expect(shown()).toBe(read(saved().view()));
+    expect(store().selection.selectedPaths).toEqual(["/other1"]);
+  });
+
+  it("asks first, with the files still there, when one of them is locked", async () => {
+    serve({ [LIST]: group("1", { dup: { locked: true } }) });
+    await open();
+    void store().removeFromList(["/dup1"]);
+    expect(shown()).toBe("1: best1 dup1:locked other1");
+    await settle();
+    await answerAll();
+    expect(store().execute.lockConflict?.paths).toEqual(["/dup1"]);
+    expect(shown()).toBe("1: best1 dup1:locked other1");
+  });
+
+  it("does not empty the page when the server could not read the list again", async () => {
+    await open();
+    const { answer: usual } = SavedList.prototype;
+    vi.spyOn(SavedList.prototype, "answer").mockImplementation(function (this: SavedList, route, body) {
+      const said = usual.call(this, route, body) as object;
+      return route === "/api/remove" ? { ...said, groups: null } : said;
+    });
+    const before = shown();
+    void store().removeFromList(["/dup1"]);
+    await settle();
+    await answer();
+    await step("refused"); // the read after it
+    expect(store().manifest.error).toContain("list_not_loaded");
+    expect(shown()).toBe(before);
+    await answerAll(); // it is read once more
+    expect(shown()).toBe(read(saved().view()));
   });
 });
 
@@ -926,8 +1134,11 @@ class RandomUser {
   /** The next press after a read that failed: nothing goes wrong any more. */
   async pressAtLast(): Promise<void> {
     this.witness.messagesEnd();
-    this.story.push("lock /best1");
-    void this.lock(["/best1"], true);
+    const path = store().manifest.groups[0]?.items[0].file_path;
+    this.story.push(path === undefined ? "open again" : `lock ${path}`);
+    // A press goes only to files that the window shows.
+    if (path === undefined) void store().loadManifest(store().manifest.path!);
+    else void this.lock([path], true);
     await settle();
     while (server.travelling.length > 0) {
       this.move(server.travelling[0], null);

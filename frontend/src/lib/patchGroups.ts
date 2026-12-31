@@ -318,16 +318,18 @@ export function withoutFiles(paths: readonly string[]): Change {
   };
 }
 
-/** What POST /api/action/decide-group(s) does to the group of each `filePath`. */
+/** What POST /api/action/decide-group(s) does to the group of each `filePath`. Null: every
+ *  file of it stays as it is. */
 export function decideGroupsOf(
-  choices: readonly { filePath: string; wanted: GroupState }[],
+  choices: readonly { filePath: string; wanted: GroupState | null }[],
   confirmedLocked: readonly string[]
 ): Change {
   const wantedAt = new Map(choices.map(({ filePath, wanted }) => [filePath, wanted]));
   return (groups) =>
     patchGroups(groups, wantedAt, (group) => {
       const found = group.items.find((row) => wantedAt.has(row.file_path));
-      const wanted = wantedAt.get(found!.file_path)!;
+      const wanted = wantedAt.get(found!.file_path) ?? null;
+      if (wanted === null) return withHandled(group, true);
       const rows = rowsAfter(onePerFile(group.items), wanted, confirmedLocked);
       return withHandled(setRows(rows)([group])[0], true);
     });

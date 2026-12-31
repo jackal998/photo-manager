@@ -86,7 +86,7 @@ _XMP_ROOTS = ((b"<x:xmpmeta", b"</x:xmpmeta>"), (b"<rdf:RDF", b"</rdf:RDF>"))
 # Real packets have some kilobytes. Reading a damaged one must not cost gigabytes.
 _XMP_BYTES_MAX = 1 << 20
 _XMP_LONG_NAME = re.compile(rb"""xmlns[^=<>]{0,99}=\s{0,9}["'][^"'<>]{512}""")
-_XMP_WRAPPER = re.compile(rb"<\?xpacket[^<>]*\?>|\xef\xbb\xbf|[\s\0]+")
+XMP_WRAPPER = re.compile(rb"<\?xpacket[^<>]*\?>|\xef\xbb\xbf|[\s\0]+")
 # Photoshop's block: IPTC text, its checksum and the print resolution. Clipping
 # paths and layers live there too, and count.
 _IPTC = 0x0404
@@ -287,11 +287,11 @@ def _xmp_properties(packet: bytes) -> Iterator[tuple[tuple[str, ...], str]]:
     """``(path of the property, value)`` of everything in an XMP packet."""
     if len(packet) > _XMP_BYTES_MAX or _XMP_LONG_NAME.search(packet):
         raise ValueError("XMP too large")
-    if not _XMP_WRAPPER.sub(b"", packet):
+    if not XMP_WRAPPER.sub(b"", packet):
         return
     opening, closing = next(root for root in _XMP_ROOTS if root[0] in packet)
     start, end = packet.index(opening), packet.rindex(closing) + len(closing)
-    if _XMP_WRAPPER.sub(b"", packet[:start] + packet[end:]):
+    if XMP_WRAPPER.sub(b"", packet[:start] + packet[end:]):
         raise ValueError("unknown XMP packet")
     root = ElementTree.fromstring(packet[start:end])
     rdf = [root] if root.tag == _RDF + "RDF" else list(root)
@@ -308,18 +308,24 @@ def _xmp_properties(packet: bytes) -> Iterator[tuple[tuple[str, ...], str]]:
 def _xmp_part(packet: bytes) -> Iterator[Part]:
     """The properties of an XMP packet that are not plain metadata, in one order
     and one spelling: a tool that rewrites the packet may change both."""
-    kept, properties = [], list(_xmp_properties(packet))
+    properties = list(_xmp_properties(packet))
     for fact in xmp_written(properties):
         yield _FACT, fact
     for path, value in properties:
         if path and path[0].partition("}")[0][1:] in _XMP_METADATA:
             for fact in xmp_facts(path, value):
                 yield _FACT, fact
-        else:
-            kept.append((path, value))
-    kept.sort()
-    if kept:
+    if kept := sorted(_unknown(properties)):
         yield "xmp", repr(kept).encode()
+
+
+def _unknown(properties: list[tuple[tuple[str, ...], str]]) -> Iterator[tuple[tuple[str, ...], str]]:
+    return (entry for entry in properties if not entry[0] or entry[0][0].partition("}")[0][1:] not in _XMP_METADATA)
+
+
+def xmp_unknown(packet: bytes) -> Iterator[tuple[tuple[str, ...], str]]:
+    """The properties, each with its value, that are not plain metadata."""
+    return _unknown(list(_xmp_properties(packet)))
 
 
 def xmp_all_facts(packet: bytes) -> Iterator[Fact]:

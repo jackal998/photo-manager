@@ -68,7 +68,7 @@ SKIP_DIRECTORIES = {
     "@eadir",
 }
 
-# Google Takeout: "IMG_9556(1).HEIC" → base="IMG_9556", number=1
+# Google Takeout: "IMG_0107(1).HEIC" → base="IMG_0107", number=1
 DUPE_RE = re.compile(r"^(.*)\((\d+)\)$")
 
 # Edited-photo suffixes to strip when matching Live Photo pairs
@@ -80,7 +80,7 @@ EDITED_SUFFIXES = ["-已編輯", "(已編輯)", "-edited", "-Edit", "_edited", "
 # ---------------------------------------------------------------------------
 
 def _magic_type(path: Path) -> Optional[str]:
-    """Detect actual file type from magic bytes (first 12 bytes).
+    """What the first 12 bytes of the file say. Raises ``OSError``.
 
     Stream-reads only the 12 header bytes — earlier versions used
     ``path.read_bytes()[:12]`` which pulled the entire file over the
@@ -88,11 +88,12 @@ def _magic_type(path: Path) -> Optional[str]:
     scan I/O because the subsequent ``compute_hashes`` pass reads
     the file again for the SHA / pHash single-pass (#446).
     """
-    try:
-        with open(path, "rb") as fh:
-            header = fh.read(12)
-    except OSError:
-        return None
+    with open(path, "rb") as fh:
+        return _type_told(fh.read(12))
+
+
+def _type_told(header: bytes) -> Optional[str]:
+    """The type that the first 12 bytes of a file tell; None when they tell none."""
     if header[:2] == b"\xff\xd8":
         return "jpeg"
     if header[:8] == b"\x89PNG\r\n\x1a\n":
@@ -114,7 +115,44 @@ def _magic_type(path: Path) -> Optional[str]:
 
 def is_video(path: str) -> bool:
     """True if the path's extension is a walked video format."""
-    return os.path.splitext(path)[1].lower() in VIDEO_EXTENSIONS
+    # For a list of 40,000 files: only a name that ends like a video is taken apart.
+    return path[path.rfind(".") :].lower() in VIDEO_EXTENSIONS and os.path.splitext(path)[1] != ""
+
+
+_TYPE_BY_NAME = {
+    ".jpg": "jpeg", ".jpeg": "jpeg",
+    ".heic": "heic", ".heif": "heic",
+    ".dng": "raw", ".cr2": "raw", ".cr3": "raw",
+    ".nef": "raw", ".arw": "raw", ".raf": "raw", ".rw2": "raw",
+    ".tif": "raw", ".tiff": "raw",
+    ".png": "png",
+    ".gif": "gif",
+    ".webp": "webp",
+    ".mp4": "mp4", ".m4v": "mp4",
+    ".mov": "mov",
+    # #461 — .avi is in MEDIA_EXTENSIONS/VIDEO_EXTENSIONS (so it's walked
+    # + counted), but was missing here, so get_file_type returned "skip"
+    # and walker.py dropped it before FileRecord creation — silent data
+    # loss. Map to "mp4" so it takes the video branch in compute_hashes
+    # (stream SHA-256, phash=None), same as the other video formats.
+    ".avi": "mp4",
+}
+
+
+def type_by_name(path: Path) -> str:
+    """What the ending says: the types of :func:`get_file_type`, ``"skip"`` for no media file."""
+    return _TYPE_BY_NAME.get(path.suffix.lower(), "skip")
+
+
+def is_type_in_file(path: Path) -> bool:
+    """Whether :func:`get_file_type` opens the file, as this ending is often wrong."""
+    return type_by_name(path) in ("heic", "raw", "png", "gif", "webp")
+
+
+def is_type_of(path: Path, header: bytes, file_type: str) -> bool:
+    """Whether :func:`get_file_type` finds this type in a file that begins with ``header``."""
+    told = _type_told(header[:12]) if is_type_in_file(path) else None
+    return (told or type_by_name(path)) == file_type
 
 
 def get_file_type(path: Path) -> tuple[str, bool]:
@@ -124,34 +162,13 @@ def get_file_type(path: Path) -> tuple[str, bool]:
                          | 'mp4' | 'mov' | 'skip'
     needs_magic_check is True when the extension was ambiguous and magic bytes
     revealed a different type (caller should be aware the path might be misnamed).
+    Raises ``OSError`` when the file cannot be opened.
     """
-    ext = path.suffix.lower()
-    ext_type_map = {
-        ".jpg": "jpeg", ".jpeg": "jpeg",
-        ".heic": "heic", ".heif": "heic",
-        ".dng": "raw", ".cr2": "raw", ".cr3": "raw",
-        ".nef": "raw", ".arw": "raw", ".raf": "raw", ".rw2": "raw",
-        ".tif": "raw", ".tiff": "raw",
-        ".png": "png",
-        ".gif": "gif",
-        ".webp": "webp",
-        ".mp4": "mp4", ".m4v": "mp4",
-        ".mov": "mov",
-        # #461 — .avi is in MEDIA_EXTENSIONS/VIDEO_EXTENSIONS (so it's walked
-        # + counted), but was missing here, so get_file_type returned "skip"
-        # and walker.py dropped it before FileRecord creation — silent data
-        # loss. Map to "mp4" so it takes the video branch in compute_hashes
-        # (stream SHA-256, phash=None), same as the other video formats.
-        ".avi": "mp4",
-    }
-    declared = ext_type_map.get(ext, "skip")
-
-    # Verify magic bytes for formats that can be misnamed
-    if declared in ("heic", "raw", "png", "gif", "webp"):
+    declared = type_by_name(path)
+    if is_type_in_file(path):
         actual = _magic_type(path)
         if actual and actual != declared:
             return actual, True
-
     return declared, False
 
 
@@ -174,7 +191,7 @@ class MediaFile:
 def parse_media_filename(path: Path) -> MediaFile:
     """Decompose a media filename into its parts.
 
-    Handles Google Takeout duplicate numbering (IMG_9556(1).HEIC)
+    Handles Google Takeout duplicate numbering (IMG_0107(1).HEIC)
     and edited suffixes (-已編輯, -edited, …).
     """
     stem = path.stem

@@ -78,6 +78,29 @@ export function findGroup(
   );
 }
 
+/**
+ * For each list of files the first group with one of them. The groups are gone through once,
+ * for a page can be some hundred groups. No file is in two of the lists.
+ */
+export function groupsHaving(
+  groups: readonly Group[],
+  lists: readonly (readonly string[])[]
+): (Group | undefined)[] {
+  const place = new Map(lists.flatMap((paths, at) => paths.map((path) => [path, at] as const)));
+  const found = lists.map((): Group | undefined => undefined);
+  for (const group of groups) {
+    for (const row of group.items) {
+      const at = place.get(row.file_path);
+      if (at !== undefined) found[at] ??= group;
+    }
+  }
+  return found;
+}
+
+/** The group of the first file of each list, as `findGroup` finds it. */
+export const groupsOfFirst = (groups: readonly Group[], lists: readonly (readonly string[])[]) =>
+  groupsHaving(groups, lists.map((paths) => paths.slice(0, 1)));
+
 export function rowState(row: FileRow): RowState {
   return { file_path: row.file_path, decision: row.user_decision, locked: row.is_locked };
 }

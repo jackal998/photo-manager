@@ -244,16 +244,15 @@ describe("LockConfirmDialog", () => {
     expect(executeDecisionsMock).not.toHaveBeenCalled();
   });
 
-  it("body mentions DELETE for execute op (IMMEDIATE danger copy), correctly scoped to the Recycle Bin", () => {
+  it("body mentions DELETE for execute op (IMMEDIATE danger copy) and promises no Recycle Bin", () => {
     seedLockConflict("execute", ["/a.jpg"]);
     render(<LockConfirmDialog />);
-    // The description should call out DELETE for execute operations, but
-    // must NOT claim deletion is permanent — actual semantics are
-    // send2trash to the OS Recycle Bin (matches DeleteConfirmDialog).
+    // Where they go was said by the question before this one: not every drive has a
+    // Recycle Bin, so this one says neither that nor "for good".
     expect(
-      screen.getByText(/about to be deleted \(sent to the Recycle Bin\)/i)
+      screen.getByText(/about to be deleted/i)
     ).toBeInTheDocument();
-    expect(screen.queryByText(/permanently/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/permanently|recycle bin/i)).not.toBeInTheDocument();
   });
 
   it("body mentions the skip fate (DEFERRED copy) for remove op", () => {
@@ -587,7 +586,7 @@ describe("LockConfirmDialog — Execute copy by locked-row fate (#972)", () => {
     render(<LockConfirmDialog />);
     expect(screen.getByText("Locked files in delete scope")).toBeInTheDocument();
     expect(
-      screen.getByText(/^1 locked file is about to be deleted \(sent to the Recycle Bin\)/)
+      screen.getByText(/^1 locked file is about to be deleted/)
     ).toBeInTheDocument();
     expect(screen.queryByText(/skipped/i)).not.toBeInTheDocument();
   });
@@ -599,7 +598,7 @@ describe("LockConfirmDialog — Execute copy by locked-row fate (#972)", () => {
     expect(screen.getByText("Locked files in delete scope")).toBeInTheDocument();
     expect(
       screen.getByText(
-        /^2 locked files will be deleted \(sent to the Recycle Bin\), and 1 locked file will be skipped \(left on disk/
+        /^2 locked files will be deleted, and 1 locked file will be skipped \(left on disk/
       )
     ).toBeInTheDocument();
   });
@@ -610,7 +609,7 @@ describe("LockConfirmDialog — Execute copy by locked-row fate (#972)", () => {
     render(<LockConfirmDialog />);
     expect(
       screen.getByText(
-        /^1 locked file will be deleted \(sent to the Recycle Bin\), and 1 locked file will be skipped/
+        /^1 locked file will be deleted, and 1 locked file will be skipped/
       )
     ).toBeInTheDocument();
   });

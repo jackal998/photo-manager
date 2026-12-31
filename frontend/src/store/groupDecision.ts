@@ -11,6 +11,7 @@ import {
   asMarkedState,
   changedRows,
   findGroup,
+  groupsHaving,
   keepBestState,
   lockedThatWouldChange,
   onePerFile,
@@ -22,17 +23,16 @@ import { withClips, withLockedLeft } from "../lib/clipsInList";
 import { groupLook, groupNeedsLook } from "../lib/needsLook";
 import { setRows } from "../lib/patchGroups";
 import { restoredBy, undoOf, undoOnItsWay, type FileChange } from "../lib/undoRows";
+import { groupsOf, isAboutGroup, isGroupToast, sameFiles } from "./decidedGroup";
 import type { ListOnScreen } from "./listOnScreen";
 import { lookAt } from "./pressInList";
+import { filesAlone } from "./filesAlone";
 import { aboutFiles, stoppedByLock, type Presses } from "./presses";
+import { showUndone } from "./undoneMessage";
 import {
-  groupOf,
-  groupsOf,
-  isGroupToast,
   lastDecision,
   pathOf,
   resultOf,
-  sameFiles,
   sendDecision,
   withoutLost,
 } from "./sendDecision";
@@ -45,6 +45,7 @@ import type {
   GroupDecisionResult,
   GroupUndo,
   ImmerSetFn,
+  ManifestState,
   PressedGroup,
   UndoToast,
 } from "./types";
@@ -127,7 +128,7 @@ export function createGroupDecisionActions(
 
   async function decideGroup(args: DecideGroupArgs): Promise<GroupDecisionResult> {
     const { source, pressed, confirmedLocked = [], lockedLeft = 0 } = args;
-    const { path: manifestPath, groups, confirmBelow } = get().manifest;
+    const { path: manifestPath, groups, confirmBelow, grouping } = get().manifest;
     // An answer to the lock question is only for the list it was asked in.
     if (
       manifestPath === null ||
@@ -185,10 +186,10 @@ export function createGroupDecisionActions(
     if (!rowsChange && wasHandled) {
       // A second press writes nothing, and the Undo of the first one stays. Its
       // message starts again, so there is time to press it.
-      decidedAgain(get(), groupNumber, filePaths);
+      decidedAgain(get(), filePaths);
       presses.alreadySo(manifestPath);
       set((state) => {
-        if (state.groupDecision?.groupNumber !== groupNumber) return;
+        if (!isAboutGroup(state.groupDecision, filePaths)) return;
         if (isGroupToast(state.toast) && state.toast !== null) state.toast.id = nextToastId();
       });
       return { ok: true };
@@ -199,6 +200,7 @@ export function createGroupDecisionActions(
     const decision: GroupDecision = {
       id,
       manifestPath,
+      grouping,
       groupNumber,
       source,
       before,
@@ -296,8 +298,9 @@ export function createGroupDecisionActions(
       const last = lastDecision.sent;
       const sent = last?.id === id ? last : { saved: decision, lost: null };
       const now = () => sent.saved ?? decision;
+      const alone = filesAlone(() => get().manifest);
       const undo = undoOnItsWay(
-        () => changesOf(now(), opts.excludePaths),
+        () => alone.in(changesOf(now(), opts.excludePaths)),
         () => touchedSince(manifestPath, id),
         () => get().manifest.groups,
         new Set(opts.excludePaths)
@@ -309,13 +312,20 @@ export function createGroupDecisionActions(
       /** A newer decision has its own message and its own Undo. */
       const finish = (state: AppStore, isDone: boolean) => {
         if (state.groupDecision?.id !== id) return;
+        const { groupNumber } = state.groupDecision;
         state.groupDecision = isDone ? null : { ...state.groupDecision, undoing: false };
         if (!isGroupToast(state.toast) || state.toast === null) return;
         const { left } = undo.sent();
-        const reopened = isReopened ? decision.groupNumber : null;
         const counts = { restored: restoredBy(undo.sent()), left: left.length };
-        if (isDone) state.toast = undoneToast(nextToastId, counts, reopened);
-        else state.toast.undoing = false;
+        if (!isDone) state.toast.undoing = false;
+        // An answer that was taken back is seen in the list, or `showUndone` tells it.
+        else {
+          const isTold = isReopened && left.length === 0;
+          const about = isReopened ? groupNumber : null;
+          const said = isTold ? null : undoneToast(nextToastId, counts, about);
+          const back = undo.sent().rows.map(pathOf);
+          showUndone(state, said && { ...said, isReopened }, back.length > 0 ? back : filePaths, nextToastId);
+        }
       };
 
       const confirmed = opts.confirmedLocked ?? [];
@@ -346,6 +356,7 @@ export function createGroupDecisionActions(
           if (state.groupDecision !== null) state.groupDecision.undoing = true;
           if (isGroupToast(state.toast) && state.toast !== null) state.toast.undoing = true;
         },
+        readsFirst: (groups) => alone.read(manifestPath, groups, undo.paths()),
         send: async (groups) => {
           // The decision went out before its Undo, so its answer is here by now.
           const { saved, lost } = sent;
@@ -353,10 +364,10 @@ export function createGroupDecisionActions(
           if (lost !== null) throw lost;
           // It was refused, and that is told.
           if (saved === null) return null;
-          const { rows } = undo.send(groups);
-          isReopened = isOpenedBy(saved, groups);
+          const { rows } = undo.send(alone.withThem(groups));
+          isReopened = isOpenedBy(saved, { groups, grouping: get().manifest.grouping });
           // Of a group that a Skip took out of the list, only the file knows it.
-          const isThere = groupsOf(decision).every((files) => groupOf(groups, files) !== undefined);
+          const isThere = !groupsHaving(groups, groupsOf(decision)).includes(undefined);
           const mayReopen = isReopened || (!isThere && saved.opens.length > 0);
           if (rows.length === 0 && !mayReopen) return saved;
           await patchDecisions(
@@ -377,6 +388,9 @@ export function createGroupDecisionActions(
       });
       if (outcome.is === "saved" && sent.saved === null) return { ok: false, reason: "nothing" };
       const { left } = undo.sent();
+      // Its files are in other groups here: what is open in those, only the server can say.
+      const isOtherWay = get().manifest.grouping !== decision.grouping;
+      if (outcome.is === "saved" && isOtherWay) void listOnScreen.reread(manifestPath);
       return outcome.is === "saved"
         ? { ok: true, undo: { restored: restoredBy(undo.sent()), left: left.length, isReopened } }
         : resultOf(outcome);
@@ -404,11 +418,10 @@ function changesOf(
  */
 export function decidedAgain(
   { manifest, groupDecision }: AppStore,
-  groupNumber: number,
   filePaths: readonly string[]
 ): void {
   if (manifest.path === null) return;
-  const isLast = groupDecision?.groupNumber === groupNumber;
+  const isLast = isAboutGroup(groupDecision, filePaths);
   touch(manifest.path, filePaths, {
     action: isLast ? { undoId: groupDecision.id, shown: manifest.groups } : undefined,
     isDecision: true,
@@ -418,19 +431,26 @@ export function decidedAgain(
 /** What an Undo pressed now would do, for the message that comes at once. */
 export function undoNow(
   decision: GroupDecision,
-  groups: readonly Group[],
+  manifest: ManifestState,
   excludePaths?: readonly string[]
 ): GroupUndo {
+  const { groups } = manifest;
   const touched = touchedSince(decision.manifestPath, decision.id);
   const excluded = new Set(excludePaths);
-  const undo = undoOf(groups, changesOf(decision, excludePaths), touched, { excluded });
-  const isReopened = isOpenedBy(decision, groups);
+  const changes = filesAlone(() => manifest).in(changesOf(decision, excludePaths));
+  const undo = undoOf(groups, changes, touched, { excluded });
+  const isReopened = isOpenedBy(decision, manifest);
   return { restored: restoredBy(undo), left: undo.left.length, isReopened };
 }
 
-/** Of a page: one of its groups is still handled. */
-function isOpenedBy({ groups, opens }: GroupDecision, list: readonly Group[]): boolean {
-  return (groups ?? [opens]).some((files) => groupOf(list, files)?.handled === true);
+/** Of a page: one of its groups is still handled. In another way of grouping the list does
+ *  not say it: a wider group is open also when another part of it is. */
+function isOpenedBy(
+  { groups, opens, grouping }: GroupDecision,
+  list: Pick<ManifestState, "groups" | "grouping">
+): boolean {
+  if (list.grouping !== grouping) return opens.length > 0;
+  return groupsHaving(list.groups, groups ?? [opens]).some((group) => group?.handled === true);
 }
 
 /**

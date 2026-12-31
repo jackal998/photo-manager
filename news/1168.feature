@@ -1,0 +1,1 @@
+A scan reads only files that are new or have changed since the last one, which takes minutes instead of hours for a large library; **Read every file again** in the advanced settings reads all of them. On a drive that does not tell of every change, such as some NAS, a file is read once more right before it is deleted.

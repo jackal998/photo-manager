@@ -5,9 +5,11 @@ from __future__ import annotations
 from collections.abc import Sequence
 import csv
 from datetime import datetime
+from itertools import count
 import os
 from pathlib import Path
 import subprocess
+from typing import TextIO
 
 from loguru import logger
 
@@ -50,6 +52,17 @@ def get_delete_log_directory() -> str:
     return os.path.join(os.path.expandvars("%LOCALAPPDATA%"), "PhotoManager", "delete_logs")
 
 
+def _open_new_delete_log(base_dir: str) -> TextIO:
+    """The first name that is still free. A record that is there is never overwritten."""
+    stem = os.path.join(base_dir, datetime.now().strftime("delete_%Y%m%d_%H%M%S"))
+    for number in count(1):
+        name = f"{stem}_{number}.csv" if number > 1 else f"{stem}.csv"
+        try:
+            return open(name, "x", encoding="utf-8", newline="")
+        except FileExistsError:
+            continue
+
+
 def write_delete_log(
     rows: Sequence[tuple[int, str, bool, str]], log_dir: str | None = None
 ) -> str | None:
@@ -64,9 +77,8 @@ def write_delete_log(
     base_dir = os.path.expandvars(log_dir) if log_dir else get_delete_log_directory()
     try:
         Path(base_dir).mkdir(parents=True, exist_ok=True)
-        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        log_path = os.path.join(base_dir, f"delete_{ts}.csv")
-        with open(log_path, "w", encoding="utf-8", newline="") as f:
+        with _open_new_delete_log(base_dir) as f:
+            log_path = f.name
             writer = csv.writer(f)
             writer.writerow(["GroupNumber", "FilePath", "Success", "Reason"])
             for group_number, file_path, success, reason in rows:

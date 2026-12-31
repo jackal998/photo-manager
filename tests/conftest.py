@@ -71,6 +71,17 @@ def _memory_tracing_is_switched_off_again():
 
 
 @pytest.fixture(autouse=True)
+def _every_drive_has_a_recycle_bin(monkeypatch):
+    """Execute asks for the bin of each drive; the answer must not depend on this computer.
+
+    Tests about the bins say what each drive has (test_cleaning.py, test_execute_places.py).
+    """
+    from infrastructure import deleted_places
+
+    monkeypatch.setattr(deleted_places, "drive_bin", lambda drive: deleted_places.DriveBin(deleted_places.BIN))
+
+
+@pytest.fixture(autouse=True)
 def _reset_source_mtime_ttl_cache():
     """Drop the module-global source-mtime TTL cache between tests (#622 Phase 2).
 

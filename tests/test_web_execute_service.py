@@ -7,6 +7,7 @@ coverage padding.
 
 from __future__ import annotations
 
+from contextlib import closing
 import os
 import sqlite3
 from pathlib import Path
@@ -22,7 +23,7 @@ from core.app_service.execute_service import (
     restore_to_review,
     save_manifest,
 )
-from core.app_service.review_service import load_review
+from core.app_service.review_service import load_review, set_decisions
 from core.services.interfaces import DeleteResult
 from infrastructure.delete_service import DeleteService
 from infrastructure.manifest_repository import (
@@ -1508,6 +1509,41 @@ class TestSaveManifest:
         assert decision_row is not None
         assert decision_row[0] == "delete"
 
+    def test_a_copy_has_the_marks_of_a_moment_ago(self, tmp_path):
+        """While somebody reads the list, a new mark cannot move from the ``-wal`` file next
+        to it into the list file itself."""
+        photo = str(_make_real_files(tmp_path, 1)[0])
+        manifest = _make_manifest(tmp_path, [
+            {"source_path": photo, "action": "", "group_id": "g1", "outcome": "", "user_decision": ""},
+        ])
+        ManifestRepository().ensure_schema(str(manifest))
+        copy = tmp_path / "copy.sqlite"
+
+        with closing(sqlite3.connect(manifest)) as reader:
+            reader.execute("BEGIN")
+            reader.execute("SELECT * FROM migration_manifest").fetchall()
+            set_decisions(str(manifest), {photo: "delete"})
+            save_manifest(str(manifest), str(copy))
+
+        with closing(sqlite3.connect(copy)) as conn:
+            assert conn.execute("SELECT user_decision FROM migration_manifest").fetchall() == [("delete",)]
+
+    @pytest.mark.parametrize("what", ["empty", "text", "database"])
+    def test_a_copy_overwrites_no_file_that_is_not_a_list(self, tmp_path, what):
+        manifest = _make_manifest(tmp_path, [])
+        target = tmp_path / "somebody's.sqlite"
+        if what == "database":
+            with closing(sqlite3.connect(target)) as conn:
+                conn.execute("CREATE TABLE notes (text)")
+        else:
+            target.write_text("" if what == "empty" else "a letter " * 100)
+        before = target.read_bytes()
+
+        with pytest.raises(ValueError, match="target_is_no_list"):
+            save_manifest(str(manifest), str(target))
+
+        assert target.read_bytes() == before
+
     def test_missing_manifest_raises(self, tmp_path):
         with pytest.raises(FileNotFoundError):
             save_manifest(str(tmp_path / "no.sqlite"))
@@ -1838,3 +1874,41 @@ class TestRemoveFromReviewLockedRows:
 
         assert _read_col(manifest, str(f), "is_locked") == 1
         assert _read_col(manifest, str(f), "outcome") == ""
+
+
+@pytest.mark.parametrize(
+    ("act", "done"),
+    [
+        pytest.param(
+            lambda path, files: execute_decisions(path, recycle=False),
+            {"success_paths": [1], "failed": [], "db_write_failed": []},
+            id="execute",
+        ),
+        pytest.param(lambda path, files: remove_from_review(path, [files[0]]), {"removed": 1}, id="skip"),
+        pytest.param(lambda path, files: restore_to_review(path, [files[2]]), {"restored": 1}, id="undo-skip"),
+        pytest.param(lambda path, files: prune_singletons(path), {"pruned": [3]}, id="prune"),
+    ],
+)
+def test_a_list_that_cannot_be_read_afterwards_is_not_told_as_empty(tmp_path, act, done):
+    """An empty list on the screen looks as if every group had gone."""
+    paths = [str(f) for f in _make_real_files(tmp_path, 4)]
+    manifest = _make_manifest(tmp_path, [
+        {"source_path": path, "action": "", "group_id": group, "outcome": outcome, "user_decision": mark}
+        for path, group, outcome, mark in zip(
+            paths, ("g1", "g1", "g2", "g2"), ("", "", "ignored", ""), ("", "delete", "", ""), strict=True
+        )
+    ])
+
+    with patch(
+        "core.app_service.review_service.load_review",
+        side_effect=sqlite3.OperationalError("database is locked"),
+    ):
+        answer = act(str(manifest), paths)
+
+    assert answer["groups"] is None
+    named = {
+        key: [paths.index(path) for path in value] if isinstance(value, list) else value
+        for key, value in answer.items()
+        if key in done
+    }
+    assert named == done

@@ -1,5 +1,8 @@
 # Preview redesign (#622) Phase 3 — session results, 2026-09-06
 
+> Folder, file and share names in this document are made-up stand-ins for the
+> real ones. Every measurement and conclusion is unchanged.
+
 > Instrument removed with #646 (Qt-client cutover): `scripts/preview_phase3_probe.py`
 > drove the Qt preview stack, and `scripts/preview_phase3_analysis.py` — its
 > Qt-free analysis half — had no other caller once the harness went, so both
@@ -15,8 +18,8 @@ committed**, they contain the owner's real library paths, per the runbook's
 "Where the artifacts land" and the #785 precedent. Every claim below carries
 the 4-tuple (probe + SHA `a202282` + args + JSON file).
 
-NAS: `J:` mapped, target tree `J:/圖片/20240601-0712大阪` — the owner's
-Osaka-trip iPhone ProRAW library, 445 `.DNG` in a directory of 1544 entries.
+NAS: `J:` mapped, target tree `J:/photo-library/trip-a` — one
+trip's iPhone ProRAW library, 445 `.DNG` in a directory of 1544 entries.
 Host: 31.8 GiB RAM, Python 3.12.9, PySide6 6.11.0, Qt platform `offscreen`.
 
 ## Verdict — **`FAIL`**, on box 2 alone
@@ -43,12 +46,12 @@ Both from the worktree root, back to back, with nothing else touching the NAS
 ```
 # run 1 — baseline, embedded-JPEG path      18:09:45 → 18:10:42 (wall_s 56.715)
 python.exe scripts/preview_phase3_probe.py \
-    --root "J:/圖片/20240601-0712大阪" --clicks 100 --viewport-cap 2048 \
+    --root "J:/photo-library/trip-a" --clicks 100 --viewport-cap 2048 \
     --ext .dng --output "$ART/phase3_embedded.json"
 
 # run 2 — forced full raw decode            18:10:54 → 18:14:42 (wall_s 227.9)
 python.exe scripts/preview_phase3_probe.py \
-    --root "J:/圖片/20240601-0712大阪" --clicks 100 --viewport-cap 2048 \
+    --root "J:/photo-library/trip-a" --clicks 100 --viewport-cap 2048 \
     --ext .dng --force-full-decode \
     --compare-json "$ART/phase3_embedded.json" \
     --output "$ART/phase3_fulldecode.json"
@@ -88,7 +91,7 @@ thumb tier stayed at 0 (this path populates the preview tier only).
 ```
 Probe: scripts/preview_phase3_probe.py
 SHA:   a202282190f5757e6cb373d37f2f4db51e85f9d1
-Args:  --root "J:/圖片/20240601-0712大阪" --clicks 100 --viewport-cap 2048 --ext .dng
+Args:  --root "J:/photo-library/trip-a" --clicks 100 --viewport-cap 2048 --ext .dng
 JSON:  phase3_embedded.json
 ```
 
@@ -131,14 +134,14 @@ not make it, and the number is not softened to reach it.
 ```
 Probe: scripts/preview_phase3_probe.py
 SHA:   a202282190f5757e6cb373d37f2f4db51e85f9d1
-Args:  --root "J:/圖片/20240601-0712大阪" --clicks 100 --viewport-cap 2048 --ext .dng
+Args:  --root "J:/photo-library/trip-a" --clicks 100 --viewport-cap 2048 --ext .dng
        --force-full-decode --compare-json "$ART/phase3_embedded.json"
 JSON:  phase3_fulldecode.json (summary.box2.compared_with names run 1)
 ```
 
 ## Boxes 3 and 4 — the full-res viewer. **Both pass.**
 
-Opened on `IMG_0867.DNG` (auto-picked from the clicks; `qimage_is_placeholder`
+Opened on `IMG_9000.DNG` (auto-picked from the clicks; `qimage_is_placeholder`
 false, so the checks ran against a real 3024 × 4032 image, not the grey
 square).
 
@@ -164,7 +167,7 @@ the word; reconciling the two is the owner's call.
 ```
 Probe: scripts/preview_phase3_probe.py
 SHA:   a202282190f5757e6cb373d37f2f4db51e85f9d1
-Args:  --root "J:/圖片/20240601-0712大阪" --clicks 100 --viewport-cap 2048 --ext .dng
+Args:  --root "J:/photo-library/trip-a" --clicks 100 --viewport-cap 2048 --ext .dng
 JSON:  phase3_embedded.json (modal block + summary.box3 / summary.box4)
 ```
 
@@ -194,7 +197,7 @@ a mixed library.
 ## Observations recorded, not acted on
 
 * **11 of the 100 clicked `.DNG` files are not readable by rawpy** —
-  `IMG_0989, 1002, 1007, 1009, 1015, 1025, 1043, 1053, 1055, 1134, 1164`.
+  `IMG_9001, 9002, 9003, 9004, 9005, 9006, 9007, 9008, 9009, 9010, 9011`.
   The same 11 in both runs, so deterministic rather than a flake; run 2's log
   shows `rawpy exception … Unsupported file format or not RAW file` and the
   service falls through to the Pillow / Shell-WIC route, which paints them
@@ -257,12 +260,12 @@ file the moment run 2 finished).
 ```
 # run 1 — baseline, embedded-JPEG path   17:48:38 → 17:49:22 UTC (wall_s 43.811)
 python.exe scripts/preview_phase3_probe.py \
-    --root "J:/圖片/20240601-0712大阪" --clicks 100 --viewport-cap 2048 \
+    --root "J:/photo-library/trip-a" --clicks 100 --viewport-cap 2048 \
     --ext .dng --output "$ART/phase3_embedded.json"
 
 # run 2 — forced full raw decode          17:49:41 → 17:53:23 UTC (wall_s 222.182)
 python.exe scripts/preview_phase3_probe.py \
-    --root "J:/圖片/20240601-0712大阪" --clicks 100 --viewport-cap 2048 \
+    --root "J:/photo-library/trip-a" --clicks 100 --viewport-cap 2048 \
     --ext .dng --force-full-decode \
     --compare-json "$ART/phase3_embedded.json" \
     --output "$ART/phase3_fulldecode.json"
@@ -298,7 +301,7 @@ between-run variation in which files were clicked, not a #865 effect.
 ```
 Probe: scripts/preview_phase3_probe.py
 SHA:   75a976d97a05fa33bd3807b009c6f9e66c44fbb3
-Args:  --root "J:/圖片/20240601-0712大阪" --clicks 100 --viewport-cap 2048 --ext .dng
+Args:  --root "J:/photo-library/trip-a" --clicks 100 --viewport-cap 2048 --ext .dng
 JSON:  phase3_embedded.json
 ```
 
@@ -353,8 +356,8 @@ opened each DNG's embedded JPEG and read its header:
 
 | Group | files sampled | embedded JPEG | MP | `draft("RGB", (2048, 2048))` → |
 |---|---|---|---|---|
-| small | IMG_1432, 1445, 1449, 1450 | **4032 × 3024** | 12.2 | 4032 × 3024 — **no reduction** |
-| large | IMG_1230, 1235, 1277, 1278 | **8064 × 6048** | 48.8 | 4032 × 3024 — **halved** |
+| small | IMG_9201, 9202, 9203, 9204 | **4032 × 3024** | 12.2 | 4032 × 3024 — **no reduction** |
+| large | IMG_9101, 9102, 9103, 9104 | **8064 × 6048** | 48.8 | 4032 × 3024 — **halved** |
 
 **How many of each — counted, not extrapolated.** The 8-file probe establishes
 the two shapes; the split across all 89 comes from the artifacts, by **source
@@ -425,14 +428,14 @@ reach it.
 ```
 Probe: scripts/preview_phase3_probe.py
 SHA:   75a976d97a05fa33bd3807b009c6f9e66c44fbb3
-Args:  --root "J:/圖片/20240601-0712大阪" --clicks 100 --viewport-cap 2048 --ext .dng
+Args:  --root "J:/photo-library/trip-a" --clicks 100 --viewport-cap 2048 --ext .dng
        --force-full-decode --compare-json "$ART/phase3_embedded.json"
 JSON:  phase3_fulldecode.json (summary.box2.compared_with names run 1)
 ```
 
 ## Boxes 3 and 4 — unchanged, both still pass
 
-Opened on `IMG_0867.DNG` (`qimage_is_placeholder` false). Box 3:
+Opened on `IMG_9000.DNG` (`qimage_is_placeholder` false). Box 3:
 `request_full_res_emitted` true, `zoom_scale_before` 1.0 → `zoom_scale_after`
 1.25 with `zoom_pixmap_grew` true, `pan_wired` true, `pan_scroll_range` 2896.
 Box 4: `label_valid_before_close` **true** → `label_valid_after_close`
@@ -446,7 +449,7 @@ here: `pan_wired` asserts wiring rather than a driven drag, and
 ```
 Probe: scripts/preview_phase3_probe.py
 SHA:   75a976d97a05fa33bd3807b009c6f9e66c44fbb3
-Args:  --root "J:/圖片/20240601-0712大阪" --clicks 100 --viewport-cap 2048 --ext .dng
+Args:  --root "J:/photo-library/trip-a" --clicks 100 --viewport-cap 2048 --ext .dng
 JSON:  phase3_embedded.json (modal block + summary.box3 / summary.box4)
 ```
 
@@ -505,12 +508,12 @@ per-path median (6.958×) and the ratio of the two medians (5.184×) clear 5.0.
 ```
 # run 1 — baseline, embedded-JPEG path   01:05:30 → 01:06:02 UTC (wall_s 31.763)
 python.exe scripts/preview_phase3_probe.py \
-    --root "J:/圖片/20240601-0712大阪" --clicks 100 --viewport-cap 2048 \
+    --root "J:/photo-library/trip-a" --clicks 100 --viewport-cap 2048 \
     --ext .dng --output "$ART/r2_phase3_embedded.json"
 
 # run 2 — forced full raw decode          01:06:11 → 01:09:46 UTC (wall_s 215.533)
 python.exe scripts/preview_phase3_probe.py \
-    --root "J:/圖片/20240601-0712大阪" --clicks 100 --viewport-cap 2048 \
+    --root "J:/photo-library/trip-a" --clicks 100 --viewport-cap 2048 \
     --ext .dng --force-full-decode \
     --compare-json "$ART/r2_phase3_embedded.json" \
     --output "$ART/r2_phase3_fulldecode.json"
@@ -590,7 +593,7 @@ entry is only ever the same file at a marginally larger edge.
 ```
 Probe: scripts/preview_phase3_probe.py
 SHA:   5fdee788af2a0386c63bcb5b7f46a8413f5ab391
-Args:  --root "J:/圖片/20240601-0712大阪" --clicks 100 --viewport-cap 2048 --ext .dng
+Args:  --root "J:/photo-library/trip-a" --clicks 100 --viewport-cap 2048 --ext .dng
        --force-full-decode --compare-json "$ART/r2_phase3_embedded.json"
 JSON:  r2_phase3_fulldecode.json (summary.box2.compared_with names run 1)
 ```
@@ -611,13 +614,13 @@ retains. Peak `lru_occupancy_bytes.preview_max` 54,317,897 B (~51.8 MiB) of the
 ```
 Probe: scripts/preview_phase3_probe.py
 SHA:   5fdee788af2a0386c63bcb5b7f46a8413f5ab391
-Args:  --root "J:/圖片/20240601-0712大阪" --clicks 100 --viewport-cap 2048 --ext .dng
+Args:  --root "J:/photo-library/trip-a" --clicks 100 --viewport-cap 2048 --ext .dng
 JSON:  r2_phase3_embedded.json
 ```
 
 ## Boxes 3 and 4 — unchanged, both pass
 
-Opened on `IMG_0867.DNG`, `qimage_is_placeholder` false.
+Opened on `IMG_9000.DNG`, `qimage_is_placeholder` false.
 `request_full_res_emitted` true, zoom 1.0 → 1.25 with `zoom_pixmap_grew` true,
 `pan_wired` true, `pan_scroll_range` 2896; `label_valid_before_close` **true** →
 `label_valid_after_close` **false**, `full_qimage_none_after_close` true,
@@ -628,7 +631,7 @@ in the first session and unchanged.
 ```
 Probe: scripts/preview_phase3_probe.py
 SHA:   5fdee788af2a0386c63bcb5b7f46a8413f5ab391
-Args:  --root "J:/圖片/20240601-0712大阪" --clicks 100 --viewport-cap 2048 --ext .dng
+Args:  --root "J:/photo-library/trip-a" --clicks 100 --viewport-cap 2048 --ext .dng
 JSON:  r2_phase3_embedded.json (modal block + summary.box3 / summary.box4)
 ```
 

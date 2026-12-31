@@ -91,6 +91,11 @@ MAIN_TOAST_UNDO = "main-toast-undo"
 """The toast's Undo button.  Restores the decision AND lock state of every row
 the keep-best write touched, then dismisses the toast."""
 
+MAIN_TOAST_GROUPING_UNDO = "main-toast-grouping-undo"
+"""The Undo of the change of the way of grouping, when the toast also has the
+Undo of the action before it (MAIN_TOAST_UNDO).  A toast about the change alone
+has MAIN_TOAST_UNDO only."""
+
 MAIN_SCAN_BUTTON = "main-scan-button"
 """'Scan' / 'Re-scan' button that opens the scan dialog."""
 
@@ -239,6 +244,8 @@ DECIDE_BACK = "decide-back"
 DECIDE_GROUP = "decide-group"
 DECIDE_FILES = "decide-files"
 DECIDE_LEFT = "decide-left"
+DECIDE_FREED = "decide-freed"
+DECIDE_KEEP_REST = "decide-keep-rest"
 DECIDE_HANDLED = "decide-handled"
 DECIDE_MESSAGE = "decide-message"
 DECIDE_MESSAGE_UNDO = "decide-message-undo"
@@ -493,6 +500,10 @@ SCAN_AUTOTUNE = "scan-autotune"
 """'Auto-tune reader concurrency' checkbox (Advanced settings) — default ON
 (opt-out, #551 Phase 4); never changes grouping."""
 
+SCAN_READ_EVERY_FILE = "scan-read-every-file"
+"""'Read every file again' checkbox (Advanced settings) — off each time the
+window opens; without it an unchanged file is not read again."""
+
 SCAN_CLOUD_ANALYSIS_OPT_IN = "scan-cloud-analysis-opt-in"
 """'Allow cloud analysis of thumbnails' checkbox (Advanced settings) — default
 OFF; persisted as scan.cloud_analysis_opt_in. Setting only: no feature reads it yet."""
@@ -657,6 +668,15 @@ whose result carries a non-empty `failed` list (#742), each row showing the
 decoded winerror reason (infrastructure/winerror_reasons.py) when available —
 web parity with the desktop's execute_dialog.files_failed_* QMessageBox."""
 
+EXECUTE_RESULT_KEPT = "execute-result-kept"
+"""Files-Kept section after an Execute (#1025): the files of `failed` that stay on
+purpose (locked or decided otherwise while it ran, the clip of a photo that stays, no
+Recycle Bin that would take them), below the reason they share."""
+
+EXECUTE_RESULT_GONE = "execute-result-gone"
+"""Files that an Execute deleted, but not as it should be: the list could not be updated,
+or the delete reported an error although the file is gone."""
+
 # ---------------------------------------------------------------------------
 # Lock-conflict confirmation dialog
 # ---------------------------------------------------------------------------
@@ -789,6 +809,9 @@ FULLRES_DIALOG = "fullres-dialog"
 """Full-resolution image viewer dialog."""
 
 FULLRES_IMAGE = "fullres-image"
+
+# The small picture, until the full one is read.
+FULLRES_SMALL = "fullres-small"
 """The <img> element inside the full-res dialog."""
 
 FULLRES_TITLE_BAR = "fullres-title-bar"
@@ -1455,6 +1478,8 @@ SIMPLE_LARGE_KEEP = "simple-large-keep"
 SIMPLE_QUESTION = "simple-question"
 SIMPLE_NOT_NOW = "simple-not-now"
 SIMPLE_YES = "simple-yes"
+SIMPLE_NO_ROOM = "simple-no-room"
+SIMPLE_AWAY = "simple-away"
 SIMPLE_GONE_TICK = "simple-gone-tick"
 
 SIMPLE_GO_ON = "simple-go-on"

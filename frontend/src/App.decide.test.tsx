@@ -189,15 +189,19 @@ describe("a button that was only clicked", () => {
 });
 
 describe("the button in the status strip", () => {
-  it("opens at the group of the cursor, or else at the first one left", async () => {
-    await start([plain(1), group(2, 2, true), group(3), group(4)]);
+  it("begins with the group that frees the most, wherever the cursor is", async () => {
+    await start([plain(1), group(2, 5, true), group(3), group(4, 3)]);
+    await clickRow("3-1.jpg");
+    fireEvent.click(byId(MAIN_STATUS_DECIDE));
+    expect(openGroup()).toBe("4");
+  });
+
+  it("opens a decided group at the cursor while the list shows those", async () => {
+    await start([group(1), group(2, 2, true), group(3, 2, true)]);
+    act(() => useAppStore.getState().setHandledOnly(true));
+    await clickRow("3-1.jpg");
     fireEvent.click(byId(MAIN_STATUS_DECIDE));
     expect(openGroup()).toBe("3");
-    press("Escape");
-    await wait();
-    await clickRow("2-1.jpg");
-    fireEvent.click(byId(MAIN_STATUS_DECIDE));
-    expect(openGroup()).toBe("2");
   });
 
   it("is off when no group needs a look", async () => {
@@ -249,7 +253,8 @@ describe("back in the list", () => {
   it("a group that has left the list: at the next one, also with the mouse", async () => {
     await start([group(1), group(2), group(3)], { needsLookOnly: true });
     await clickRow("2-1.jpg");
-    fireEvent.click(byId(MAIN_STATUS_DECIDE));
+    act(() => tree().focus());
+    press("Enter");
     await look();
     fireEvent.click(byId(DECIDE_KEEP_ALL));
     await look();

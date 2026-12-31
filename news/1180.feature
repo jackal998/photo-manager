@@ -1,0 +1,1 @@
+**Decide one by one** now begins with the groups that can free the most space and says how much. **Leave the rest as is** ends it for all others in one step: every file stays as it is, one marked for delete stays marked, and one Undo opens them again.

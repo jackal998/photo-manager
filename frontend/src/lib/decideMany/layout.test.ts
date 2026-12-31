@@ -53,6 +53,25 @@ describe("pagesOf", () => {
     ]);
   });
 
+  // Every page of the list is settled before the first one is shown.
+  it("looks at few pictures to settle the pages of a long list", () => {
+    let looks = 0;
+    const tall = { pixel_width: 1080, pixel_height: 2400 };
+    const counted = (one: DecideRow) =>
+      new Proxy(one, {
+        get: (row, name) => {
+          if (name === "pixel_width") looks += 1;
+          return Reflect.get(row, name);
+        },
+      });
+    const groups = Array.from({ length: 1000 }, (_, i) => {
+      const group = groupOf(`g${i}`, 2 + (i % 4), i % 3 === 0 ? tall : {});
+      return { ...group, pictures: group.pictures.map(counted) };
+    });
+    pagesOf(groups, LAPTOP);
+    expect(looks / 3500).toBeLessThan(40);
+  });
+
   it("nothing to show is no page", () => {
     expect(pagesOf([], LAPTOP)).toEqual([]);
     expect(rowsOfPage([], LAPTOP)).toEqual([]);

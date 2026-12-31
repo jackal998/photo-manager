@@ -40,15 +40,15 @@ and one after it:
 | `bytes`, `sha256` | size and hash of the whole content right before it went. `sha256` is null when the file could not be read |
 | `taken`, `created`, `modified` | dates as the scan read them: when the photo was taken, the date of creation in the file, the date of the file. Local time without an offset, or null |
 | `copy` | `same_file`: every byte is equal to the file that stays. `same_photo`: the same picture, other data in the file. `smaller`: a smaller or converted version. Null when `stays` is |
-| `stays` | path and hash of the file that stays in its place; the app has looked that it is there and has not changed since the scan. Null when it is not, or when the app knows of none: files that were marked by hand in the full window often have none |
+| `stays` | path and hash of the file that stays in its place; the app has looked that it is there and has not changed since the scan. Null when it is not, when its drive does not answer, or when the app knows of none: files that were marked by hand in the full window often have none |
 | `reason` | why it stayed: a word or a sentence, for people |
 
 - Up to 50 files are written down together before the first of them goes, and the disk confirms the
   lines before any file goes. When that fails, the file stays.
 - A file that changes between its line and its turn gets `stayed` with the reason `changed`, and
   then a new `going` with another `id`.
-- A `going` without `gone` or `stayed` means that the app or the computer stopped in between. The
-  file may be there or not: look.
+- A `going` without `gone` or `stayed` means that the app or the computer stopped in between, or that
+  an error ended the run. The file may be there or not: look.
 - `gone` says what happened then. The user may have put the file back from the Recycle Bin since.
 
 ## The file that is there now

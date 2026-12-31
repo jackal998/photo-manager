@@ -274,7 +274,8 @@ export interface UndoToast {
     | "undone";
   /** Delete marks that "Keep all, unmark n" took back. */
   unmarkedCount?: number;
-  /** The group a group decision is about; null for a toolbar verb. */
+  /** The group a group decision is about; null for a toolbar verb, and when no group of
+   *  the list has exactly these files, as after a change of the way of grouping. */
   groupNumber: number | null;
   /**
    * The decision a toolbar verb wrote — the word its sentence uses. Null for
@@ -294,6 +295,13 @@ export interface UndoToast {
    *  `affectedCount`) are in no group of the list now. */
   wayBefore?: GroupingWay;
   notInListCount?: number;
+  /** The way of grouping was changed while this message was up: that message, with its own
+   *  Undo. Both are shown, for the Undo of the action must not go with the change. */
+  regrouped?: UndoToast;
+  /** Of a change of the way of grouping: an Undo came after it, so marks have changed. */
+  isBeforeUndo?: boolean;
+  /** Kind "undone": it worked, and the list does not show that by itself. */
+  isReopened?: boolean;
   /** Group decision only: files kept, and all files of the group. */
   keptCount?: number;
   totalCount?: number;
@@ -327,9 +335,15 @@ export interface UndoOpts {
 // Decisions about a whole group
 // ---------------------------------------------------------------------------
 
-/** "view" is the full-window view, which shows its own message, not the toast. So does
- *  "page": many groups decided at once. */
-export type GroupDecisionSource = "keep-best" | "keep-all" | "as-marked" | "view" | "page";
+/** "view" is the full-window view, which shows its own message, not the toast. So do
+ *  "page" (many groups decided at once) and "rest" (all groups that were left, kept). */
+export type GroupDecisionSource =
+  | "keep-best"
+  | "keep-all"
+  | "as-marked"
+  | "view"
+  | "page"
+  | "rest";
 
 /** What the user wants for one group of a page. */
 export interface GroupChoice {
@@ -404,7 +418,10 @@ export interface GroupUndo {
 export interface GroupDecision {
   id: number;
   manifestPath: string;
-  /** Null: it is about a page. */
+  /** The way of grouping in which it was made. */
+  grouping?: string;
+  /** Null: it is about a page, or no group has exactly these files in the way of
+   *  grouping in use. */
   groupNumber: number | null;
   /** The files of each group of a page. Absent: all of `after` are one group. */
   groups?: readonly (readonly string[])[];
@@ -475,6 +492,8 @@ export interface LockConflict {
   undoesGroup?: boolean;
   /** `op === "execute"`: `listState` of the list the user agreed to, with these locks. */
   agreed?: number;
+  /** `op === "execute"`: the drives where the user agreed that files are gone for good. */
+  forGood?: string[];
   /** `op === "remove"`: the refused skip offers Undo, so its re-send must too (#1007). */
   undoable?: boolean;
   /** `op === "restore"`: the rows the re-send locks again (#1007). */
@@ -866,8 +885,10 @@ export interface AppActions {
   executeDecisions(opts?: {
     scopePaths?: string[];
     confirmedLocked?: string[];
-    /** An answer to the lock question: it covers the list the user agreed to, no other. */
+    /** An answer to a question: it covers the list the user agreed to, no other. */
     agreed?: number;
+    /** The drives without a recycle bin where the user agreed that files are gone for good. */
+    forGood?: string[];
   }): Promise<void>;
 
   /**
@@ -1033,9 +1054,15 @@ export interface AppActions {
    * The same for several groups in one step: all of them are saved, or none. Their Undo
    * is one step too. It never asks about locks; when one is in the way, nothing is saved.
    */
-  decidePage(
+  decidePage(manifestPath: string, choices: readonly GroupChoice[]): Promise<GroupDecisionResult>;
+
+  /**
+   * The groups of these files are done, and every file stays as it is marked and locked in
+   * the list file, also where this window shows something older. Undo opens them again.
+   */
+  keepRestAsMarked(
     manifestPath: string,
-    choices: readonly GroupChoice[]
+    groups: readonly (readonly string[])[]
   ): Promise<GroupDecisionResult>;
 
   /**

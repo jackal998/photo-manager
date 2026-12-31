@@ -88,6 +88,17 @@ export const regroupedMessage = (way: GroupingWay, isDone: boolean): Message =>
     },
   ]);
 
+/** The last decision when no group of the list has exactly its files, as after a change of
+ *  the way of grouping. The list says it in the same words. */
+export function lastDecisionText({ after }: Pick<GroupDecision, "after">): Text {
+  const d = after.filter((row) => row.decision === "delete").length;
+  const isKept = after.every((row) => row.decision === "");
+  return {
+    key: isKept ? "web.toast.last_decision_kept" : "web.toast.last_decision",
+    params: { d, m: after.length },
+  };
+}
+
 /** It is about the first group after the change, and leaves with it. */
 const withoutRegrouped = (message: Message | null): Message | null =>
   message?.kind === "regrouped" ? null : message;
@@ -102,6 +113,7 @@ const FAILED = {
   left: ["message.save_failed", "message.save_failed_locked"],
   handled: ["message.save_failed_handled", "message.save_failed_handled_locked"],
   undo: ["message.undo_failed", "message.undo_failed_locked"],
+  undo_files: ["message.undo_failed_files", "message.undo_failed_files_locked"],
 } as const;
 
 /** "left": the group still needs a look. "handled": its earlier decision holds. */
@@ -111,23 +123,55 @@ export const failedText = (what: keyof typeof FAILED, g: number, isLocked = fals
 const NOT_KNOWN = {
   save: "message.save_not_known",
   undo: "message.undo_not_known",
+  undo_files: "message.undo_not_known_files",
+  rest: "message.rest_not_known",
 } as const;
 
 /** The answer got lost, and the list could not be read either. */
-export const notKnownText = (what: keyof typeof NOT_KNOWN, g: number): Text =>
+export const notKnownText = (what: "save" | "undo", g: number): Text =>
   text(NOT_KNOWN[what], { g });
+
+/** An Undo that did not work. @param g Null: no group has exactly the files it is about. */
+export const undoFailedText = (g: number | null, isLocked = false): Text =>
+  g === null ? text(FAILED.undo_files[isLocked ? 1 : 0]) : failedText("undo", g, isLocked);
+
+export const undoNotKnownText = (g: number | null): Text =>
+  g === null ? text(NOT_KNOWN.undo_files) : notKnownText("undo", g);
+
+/** "Keep all that are left". */
+export const REST_NOT_KNOWN = text(NOT_KNOWN.rest);
+export const REST_FAILED = text("message.rest_failed");
+export const REST_CHANGED = text("message.rest_changed");
+/** @param marked How many files of these groups are marked for delete, and stay so. */
+export const restMarkedText = (marked: number): Text =>
+  text(`message.rest_marked_${marked === 1 ? "singular" : "plural"}`, { n: marked });
+export const restLeftText = (n: number, marked: number): Text[] => [
+  text(`message.rest_left_${n === 1 ? "singular" : "plural"}`, { n }),
+  ...(marked > 0 ? [restMarkedText(marked)] : []),
+];
 
 /** Then it was found in the list. */
 export const afterAllText = (g: number): Text => text("message.saved_after_all", { g });
 
 type Unknown = readonly (keyof typeof NOT_KNOWN)[];
 
-export const isNotKnown = (value: Text, what: Unknown = ["save", "undo"]): boolean =>
+export const isNotKnown = (value: Text, what: Unknown = ["save", "undo", "undo_files", "rest"]): boolean =>
   what.some((one) => value.key === text(NOT_KNOWN[one]).key);
 
-/** What an Undo did. @param locked files that the user left out, for their lock */
-export function undoneText(g: number, does: GroupUndo, locked: number): Text {
+/**
+ * What an Undo did.
+ *
+ * @param g Null: no group has exactly the files it is about.
+ * @param locked files that the user left out, for their lock
+ */
+export function undoneText(g: number | null, does: GroupUndo, locked: number): Text {
   const n = does.left + locked;
+  if (g === null) {
+    if (n === 0) return text("message.undone_files");
+    return does.restored > 0 || does.isReopened
+      ? text("many.message.undone_part", { n })
+      : { key: "web.toast.undone_none", params: {} };
+  }
   if (n === 0) return text("message.undone", { g });
   return does.restored > 0 || does.isReopened
     ? text("message.undone_part", { g, n })
@@ -146,15 +190,25 @@ export function withFailure(session: Session, failed: Text): Session {
   return { ...session, note: null, message: messageOf("failed", texts) };
 }
 
-export const saysNotKnown = ({ message }: Session, g: number, what?: Unknown): boolean =>
-  message?.texts.some((value) => isNotKnown(value, what) && value.params.g === g) ?? false;
+const isOfGroup = ({ params }: Text, g: number | null) => (params.g ?? null) === g;
+
+export const saysNotKnown = (
+  { message }: Session,
+  g: number | null,
+  what?: Unknown
+): boolean =>
+  message?.texts.some((value) => isNotKnown(value, what) && isOfGroup(value, g)) ?? false;
 
 /** Now it is known about this group. */
-export function withoutNotKnown(session: Session, g: number, what?: Unknown): Session {
+export function withoutNotKnown(
+  session: Session,
+  g: number | null,
+  what?: Unknown
+): Session {
   const { message } = session;
   if (message === null || !saysNotKnown(session, g, what)) return session;
   const texts = message.texts.filter(
-    (value) => !isNotKnown(value, what) || value.params.g !== g
+    (value) => !isNotKnown(value, what) || !isOfGroup(value, g)
   );
   return { ...session, message: texts.length > 0 ? { ...message, texts } : null };
 }

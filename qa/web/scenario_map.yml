@@ -86,7 +86,7 @@ scenarios:
   - scenario: s13_execute_action
     playwright_module: qa.web.scenarios.s13_execute_action
     status: done
-    notes: "Destructive execute round-trip. Scans disposable tmpdir copies of near-duplicates, marks all 5 rows delete via context menu, Execute -> all-delete confirm -> Yes, then asserts (absence-based) all 5 files gone from disk AND GET /api/manifest total_files==0 — deleted rows are filtered out by WHERE outcome='' in _LOAD_ALL_SQL, so the contract is ABSENCE, not outcome=='deleted'. Qt regex bulk-mark + executed=1 SQLite read have no web equivalent — context-menu marking + absence assertion used instead. #733 MIXED-MANIFEST phase: two exif-edge groups (A all-delete, B one ignore + two undecided) prove the pre-execute confirm fires per Qt's _complete_delete_groups (ANY qualifying group), not only on a 100%-delete whole scope; asserts Cancel is a no-op and Yes commits group A's deletes + finalizes B's ignore row while B's undecided files survive untouched."
+    notes: "Destructive execute round-trip. Scans disposable tmpdir copies of near-duplicates, marks all 5 rows delete via context menu, Execute -> all-delete confirm -> Yes, then asserts (absence-based) all 5 files gone from disk AND GET /api/manifest total_files==0 — deleted rows are filtered out by WHERE outcome='' in _LOAD_ALL_SQL, so the contract is ABSENCE, not outcome=='deleted'. Qt regex bulk-mark + executed=1 SQLite read have no web equivalent — context-menu marking + absence assertion used instead. #733 MIXED-MANIFEST phase: two exif-edge groups (A all-delete, B one ignore + two undecided) prove the pre-execute confirm fires per Qt's _complete_delete_groups (ANY qualifying group), not only on a 100%-delete whole scope; asserts Cancel is a no-op and Yes commits group A's deletes + finalizes B's ignore row while B's undecided files survive untouched. R-EXEC-5 step: with a faked /api/execute/question (a drive without a Recycle Bin, one that does not answer, three files without room) nothing goes without the tick, Cancel forgets it, and the request names only the ticked drive."
 
   - scenario: s14_action_by_regex
     playwright_module: qa.web.scenarios.s14_action_by_regex
@@ -325,7 +325,7 @@ scenarios:
   - scenario: s51_execute_dialog_preview
     playwright_module: qa.web.scenarios.s51_execute_dialog_preview
     status: done
-    notes: "Opens execute dialog, clicks a row, asserts execute-preview-image visible. Non-destructive (Escape to close). Qt QSplitter + PreviewPane header desktop-tree checks replaced by DOM testid assertions."
+    notes: "Opens execute dialog, clicks a row, asserts execute-preview-image visible. Non-destructive (Escape to close). Opened again, no row is selected and nothing is previewed (#966). Qt QSplitter + PreviewPane header desktop-tree checks replaced by DOM testid assertions."
 
   - scenario: s52_similarity_against_displayed_ref
     playwright_module: qa.web.scenarios.s52_similarity_against_displayed_ref
@@ -437,7 +437,7 @@ scenarios:
   - scenario: s65_passenger_bridge
     playwright_module: qa.web.scenarios.s65_passenger_bridge
     status: done
-    notes: "#538 passenger-bridge real-photo invariant. Scans passenger-bridge-a (scene_left/scene_right) and passenger-bridge-b (scene_bridge) as TWO ordered FLAT sources — source ORDER encodes priority (bridge-a Ref-tier, bridge-b -> REVIEW_DUPLICATE). Verified live: a single flattened source flips scene_bridge to Ref winner, and a parent-of-subdirs source walks 0 files (web add-source is non-recursive, recursive defaults false). Asserts total_files==3, all in one group_number, 2 Ref-tier (UNDATED: scene_left+scene_right) + 1 REVIEW_DUPLICATE (scene_bridge.jpg), every item has a non-empty phash (passenger renders a real %, not '—'). Divergences: GET /api/manifest vs Qt sqlite; group_number (int) vs Qt group_id; two-source order is load-bearing."
+    notes: "#538 passenger-bridge invariant, on drawn pictures. Scans passenger-bridge-a (scene_left/scene_right) and passenger-bridge-b (scene_bridge) as TWO ordered FLAT sources — source ORDER encodes priority (bridge-a Ref-tier, bridge-b -> REVIEW_DUPLICATE). Verified live: a single flattened source flips scene_bridge to Ref winner, and a parent-of-subdirs source walks 0 files (web add-source is non-recursive, recursive defaults false). Asserts total_files==3, all in one group_number, 2 Ref-tier (UNDATED: scene_left+scene_right) + 1 REVIEW_DUPLICATE (scene_bridge.jpg), every item has a non-empty phash, and one of the Ref-tier rows is the passenger: its row on the page says '★ N%'. Divergences: GET /api/manifest vs Qt sqlite; group_number (int) vs Qt group_id; two-source order is load-bearing."
 
   - scenario: s66_autotune_read_knee
     playwright_module: qa.web.scenarios.s66_autotune_read_knee
@@ -545,7 +545,7 @@ scenarios:
   - scenario: s85_clip_follows_photo
     playwright_module: qa.web.scenarios.s85_clip_follows_photo
     status: done
-    notes: "WEB-ONLY. No Qt driver: the desktop client was removed in #646. Three groups of two Live Photos each in a list file written by the scenario (the files of a Live Photo are joined by an identifier that only a camera writes, so they are not scanned); the SQLite file is read after every press. (1) The toolbar's Delete on a photo marks its clip too, by one request; the message counts two files and Undo takes both back. (2) The row's Delete and Keep buttons do the same. (3) 'Keep best' marks the other Live Photo with its clip. (4) A locked clip is named by the lock question; 'Unlocked only' marks the photo alone. (5) Execute sends the marked photos and clips to the recycle bin; the kept ones and the locked clip stay on disk."
+    notes: "WEB-ONLY. No Qt driver: the desktop client was removed in #646. Three groups of two Live Photos each in a list file written by the scenario (the files of a Live Photo are joined by an identifier that only a camera writes, so they are not scanned); the SQLite file is read after every press. (1) The toolbar's Delete on a photo marks its clip too, by one request; the message counts two files and Undo takes both back. (2) The row's Delete and Keep buttons do the same. (3) 'Keep best' marks the other Live Photo with its clip. (4) A locked clip is named by the lock question; 'Unlocked only' marks the photo alone. (5) Execute sends the marked photos and clips to the recycle bin; the kept ones and the locked clip stay on disk. (6) A photo and its only clip, both marked, while a copy of the photo stays in another folder: Execute takes the photo, leaves the clip, and lists it under 'Files Kept' and not as a failure."
   - scenario: s86_similar_photos
     playwright_module: qa.web.scenarios.s86_similar_photos
     status: done
@@ -566,3 +566,11 @@ scenarios:
     playwright_module: qa.web.scenarios.s91_simple_cleaning
     status: done
     notes: "WEB-ONLY. No Qt driver: the desktop client was removed in #646. A real search of 20 made-up photos, started from the first page. (1) The result names 9 copies of three kinds and 2 photos that look alike. (2) 'Keep this one too' leaves the pair in its place and every number says 8. (3) 'Not now' has the focus and deletes nothing. (4) After the yes exactly the 8 files shown are gone from the disk. (5) The page loaded again opens on that result, and so does the way back from 'All tools'."
+  - scenario: s92_unchanged_files
+    playwright_module: qa.web.scenarios.s92_unchanged_files
+    status: done
+    notes: "WEB-ONLY. No Qt driver: the desktop client was removed in #646. One folder of 5 photos scanned four times. (1) The second scan logs that 5 files have not changed, and its list is the same. (2) One more photo is found and read, the 5 are not. (3) With 'Read every file again' none is skipped, and the list is the same. (4) The tick is gone the next time."
+  - scenario: s93_largest_first
+    playwright_module: qa.web.scenarios.s93_largest_first
+    status: done
+    notes: "WEB-ONLY. No Qt driver: the desktop client was removed in #646. Six groups in a list file written by the scenario, the largest in the middle; the SQLite file is read after every step. (1) 'Decide one by one' opens the group that frees the most, and Enter goes on with the next largest. (2) At 1440, 1280, 1024 and 960 pixels nothing in the top bar is cut off. (3) 'Leave the rest as is' decides the five other groups in one request, marks nothing, and leaves the mark from before. (4) After a visit to the list, Undo opens them all again."

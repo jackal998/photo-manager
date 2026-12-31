@@ -18,6 +18,7 @@ import uuid
 
 from loguru import logger
 
+from core.app_service.execute_places import Places
 from infrastructure.app_data import app_data_root
 from infrastructure.copies_facts import end_of_copies, open_to_read, read_copies
 from scanner.hasher import compute_sha256
@@ -45,11 +46,18 @@ class DeletedFiles:
     """The record of one run, for the files ``order``, asked for in that order.
 
     ``stays`` names for a file the one that stays, and why the first is a copy of it. None
-    takes both from the list, and leaves them empty where the list does not know."""
+    takes both from the list, and leaves them empty where the list does not know.
+    ``places``: what is known to stay, and what lies on a drive that is away, is not looked at.
+    Then the line of a copy does not say which file stays."""
 
     def __init__(
-        self, list_path: str, order: Sequence[str], stays: Mapping[str, tuple[str, str]] | None = None
+        self,
+        list_path: str,
+        order: Sequence[str],
+        stays: Mapping[str, tuple[str, str]] | None = None,
+        places: Places | None = None,
     ) -> None:
+        self._places = places
         self._order = order
         self._turn = {path: at for at, path in enumerate(order)}
         self._listed, self._stays = _facts_of(list_path, order, stays) if order else ({}, {})
@@ -71,7 +79,7 @@ class DeletedFiles:
             some = {path: look}
             at = self._turn[path] + 1
             for one in self._order[at : at + TOGETHER - 1] if self._is_as_listed(path, look) else ():
-                if one not in self._open and self._is_as_listed(one, found := self._look_at(one)):
+                if one not in self._open and not self._is_staying(one) and self._is_as_listed(one, found := self._look_at(one)):
                     some[one] = found
             self._begin(some)
         return path in self._open
@@ -119,13 +127,24 @@ class DeletedFiles:
         except OSError as error:  # the first line is there: nothing is lost
             logger.warning("What became of a file is not in the record: {}", error)
 
+    def _is_staying(self, path: str) -> bool:
+        return self._places is not None and self._places.reason_known(path) is not None
+
+    def _original_of(self, path: str) -> str | None:
+        """The file that stays, when it can be looked at."""
+        kept, _ = self._stays.get(path, (None, None))
+        return kept if kept is not None and (self._places is None or self._places.can_look_at(kept)) else None
+
     def _look_at(self, path: str) -> _Look:
-        kept = self._stays.get(path)
-        return _size_and_time(path), _size_and_time(kept[0]) if kept else None
+        original = self._original_of(path)
+        found = _size_and_time(original) if original else None
+        if original and found is None and self._places is not None:
+            self._places.reason_not_there(original)  # when its drive is away, it is not looked at again
+        return _size_and_time(path), found
 
     def _is_as_listed(self, path: str, look: _Look) -> bool:
-        kept = self._stays.get(path)
-        return self._is_listed(path, look[0]) and (kept is None or self._is_listed(kept[0], look[1]))
+        original = self._original_of(path)
+        return self._is_listed(path, look[0]) and (original is None or self._is_listed(original, look[1]))
 
     def _is_listed(self, path: str, now: tuple[int, float] | None) -> bool:
         listed = self._listed[path]
@@ -201,6 +220,19 @@ def _is_same_time(listed: str | None, now: float) -> bool:
         return listed is not None and abs(datetime.fromisoformat(listed).timestamp() - now) < 1
     except ValueError:
         return False
+
+
+def staying_of(list_path: str, paths: Collection[str]) -> dict[str, str]:
+    """For each of ``paths`` the file that stays in its place, where the list names one.
+    Looks at no file."""
+    with closing(open_to_read(list_path)) as conn:
+        rows = {row[0]: row[1:] for row in conn.execute(_FACTS_SQL)}
+    return {path: kept for path, (kept, _) in _staying(list_path, set(paths), rows).items()}
+
+
+def originals_of(list_path: str, paths: Collection[str]) -> set[str]:
+    """The files that stay in place of ``paths``."""
+    return set(staying_of(list_path, paths).values())
 
 
 def _facts_of(

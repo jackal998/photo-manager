@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 from app.web.main import create_app
 from core.app_service.review_service import saved_list_state
 from core.services.interfaces import DeleteResult
+from infrastructure import delete_service
 from infrastructure.delete_service import DeleteService
 from infrastructure.manifest_repository import ManifestRepository
 from scanner.manifest import _DDL as _MANIFEST_DDL
@@ -95,6 +96,11 @@ def _make_real_files(tmp_path: Path, n: int = 2) -> list[Path]:
         f.write_bytes(b"\x00" * 128)
         paths.append(f)
     return paths
+
+
+@pytest.fixture(autouse=True)
+def _nothing_goes_to_the_bin_of_this_computer(monkeypatch):
+    monkeypatch.setattr(delete_service, "send2trash", os.remove)
 
 
 @pytest.fixture()
@@ -273,7 +279,6 @@ class TestPostExecuteHappyPath:
 
         resp = client.post("/api/execute", json={
             "manifest_path": str(manifest),
-            "recycle": False,   # direct unlink in tests
         })
         assert resp.status_code == 200, resp.text
         body = resp.json()
@@ -319,7 +324,6 @@ class TestPostExecuteHappyPath:
 
         resp = client.post("/api/execute", json={
             "manifest_path": str(manifest),
-            "recycle": False,
         })
         assert resp.status_code == 200, resp.text
         body = resp.json()
@@ -387,7 +391,6 @@ class TestPostExecuteHappyPath:
 
         resp = client.post("/api/execute", json={
             "manifest_path": str(manifest),
-            "recycle": False,
         })
         assert resp.status_code == 200, resp.text
         body = resp.json()
@@ -465,7 +468,6 @@ class TestExecutePerFileConsistency:
 
         resp = client.post("/api/execute", json={
             "manifest_path": str(manifest),
-            "recycle": False,
         })
         assert resp.status_code == 200, resp.text
         body = resp.json()
@@ -565,7 +567,6 @@ class TestExecuteLockedGate:
 
         resp = client.post("/api/execute", json={
             "manifest_path": str(manifest),
-            "recycle": False,
             "confirmed_locked": [],
         })
         assert resp.status_code == 409, resp.text
@@ -606,7 +607,6 @@ class TestExecuteLockedGate:
 
         resp = client.post("/api/execute", json={
             "manifest_path": str(manifest),
-            "recycle": False,
             "confirmed_locked": [str(f1)],
         })
         assert resp.status_code == 200, resp.text
@@ -649,7 +649,6 @@ class TestExecuteLockedGate:
 
         resp = client.post("/api/execute", json={
             "manifest_path": str(manifest),
-            "recycle": False,
             "confirmed_locked": [],
         })
         assert resp.status_code == 409, resp.text
@@ -678,7 +677,7 @@ class TestExecuteShownList:
                 files, ("", "REVIEW_DUPLICATE", "REVIEW_DUPLICATE"), ("", "delete", ""), strict=True
             )
         ]))
-        execute = {"manifest_path": manifest, "recycle": False, "shown_state": saved_list_state(manifest)}
+        execute = {"manifest_path": manifest, "shown_state": saved_list_state(manifest)}
         other_window = client.patch("/api/decision", json={
             "manifest_path": manifest,
             "decisions": [{"file_path": str(files[2]), "decision": "delete"}],
@@ -748,7 +747,6 @@ class TestExecuteMutex:
 
         payload = {
             "manifest_path": str(manifest),
-            "recycle": False,
         }
 
         try:
@@ -838,7 +836,6 @@ class TestExecuteOutOfRootRouteLevel:
 
             resp = client.post("/api/execute", json={
                 "manifest_path": str(manifest),
-                "recycle": False,
             })
 
         assert resp.status_code == 200, resp.text
@@ -1650,7 +1647,7 @@ def _stray_execute_case(tmp_path: Path):
          "hamming_distance": 4, "outcome": "", "user_decision": "delete",
          "is_locked": 0, "file_size_bytes": 128},
     ])
-    body = {"manifest_path": str(manifest), "recycle": False, "force_locked": True}
+    body = {"manifest_path": str(manifest), "force_locked": True}
     return "/api/execute", body, manifest, f1
 
 
@@ -1749,7 +1746,6 @@ class TestNamedConfirmationAfterDialog:
 
         resp = client.post("/api/execute", json={
             "manifest_path": str(manifest),
-            "recycle": False,
             "confirmed_locked": [str(f1)],
         })
         assert resp.status_code == 409, resp.text

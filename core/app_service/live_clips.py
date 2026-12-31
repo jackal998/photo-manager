@@ -13,19 +13,18 @@ Two parts of the rule can only be decided here:
 from __future__ import annotations
 
 import os
-import sqlite3
 from collections import defaultdict
-from collections.abc import Collection, Iterable
+from collections.abc import Callable, Collection, Iterable
 from contextlib import closing
 from dataclasses import dataclass, field
 
 from core.models import PhotoGroup, PhotoRecord
+from infrastructure.list_file import connect
 from scanner.media import is_video
 
 # Why Execute leaves a clip, in its ``failed`` list. The window has the words for them
 # (web.execute_dialog.reason.*).
 CLIP_PHOTO_NOT_DELETED = "clip_photo_not_deleted"
-CLIP_PHOTO_NOT_RECORDED = "clip_photo_not_recorded"
 
 _CAPTURES_SQL = """
 SELECT source_path, group_id, content_identifier, outcome FROM migration_manifest
@@ -131,6 +130,8 @@ def _freed(capture: list[PhotoRecord], kept: Collection[str]) -> list[str]:
 class _Capture:
     """The files of one Live Photo in one group, as the saved list has them."""
 
+    # Not to be looked at: nobody knows whether these are there, so the clip stays.
+    is_foreign: Callable[[str], bool]
     # The photos that this Execute is to delete, by folder: a clip belongs to those beside it.
     photos: dict[str, list[str]] = field(default_factory=lambda: defaultdict(list))
     # Where an Execute before this one has deleted a photo.
@@ -165,14 +166,11 @@ class _Capture:
         clip: str,
         left: Collection[str],
         missing: Collection[str],
-        unrecorded: Collection[str],
     ) -> str | None:
         if self.is_photo_left_beside(clip, left, missing):
             return CLIP_PHOTO_NOT_DELETED
         folder = _folder_of(clip)
         beside = self.photos.get(folder, ())
-        if any(photo in unrecorded for photo in beside):
-            return CLIP_PHOTO_NOT_RECORDED
         goes_with_a_photo = bool(beside) or folder in self.deleted_in
         if not goes_with_a_photo or any(_folder_of(photo) == folder for photo in self.kept):
             return None
@@ -180,7 +178,7 @@ class _Capture:
         staying += self.kept
         # In this order: next to a kept copy lies its own clip as a rule, and that is all
         # that has to be looked up then.
-        if not staying or self._stays_another(clip, left, missing) or all(map(_is_gone, staying)):
+        if not staying or self._stays_another(clip, left, missing) or all(map(self._is_gone, staying)):
             return None
         return CLIP_PHOTO_NOT_DELETED
 
@@ -190,7 +188,10 @@ class _Capture:
             if other != clip
             and (other in left or self.is_photo_left_beside(other, left, missing))
         ]
-        return any(map(os.path.exists, [*self.other_clips, *others]))
+        return any(not self.is_foreign(one) and os.path.exists(one) for one in [*self.other_clips, *others])
+
+    def _is_gone(self, path: str) -> bool:
+        return not self.is_foreign(path) and is_gone(path)
 
 
 class ClipsOfExecute:
@@ -208,18 +209,25 @@ class ClipsOfExecute:
     chosen by itself. It is deleted like any other file.
     """
 
-    def __init__(self, manifest_path: str, planned: Collection[str]) -> None:
-        """``planned``: all files this Execute is to delete, with those it refuses."""
+    def __init__(
+        self,
+        manifest_path: str,
+        planned: Collection[str],
+        is_foreign: Callable[[str], bool] = lambda path: False,
+    ) -> None:
+        """``planned``: all files this Execute is to delete, with those it refuses.
+        ``is_foreign``: a file that must not be looked at, see path_safety.is_foreign_share."""
         # One file can be in two groups. Then it is a clip in each of them.
         self._captures_of: dict[str, list[_Capture]] = defaultdict(list)
+        self._beside: dict[str, list[str]] = {}
         # A list without clips is not read once more.
         if not any(map(is_video, planned)):
             return
-        with closing(sqlite3.connect(manifest_path)) as conn:
+        with closing(connect(manifest_path)) as conn:
             rows = conn.execute(_CAPTURES_SQL).fetchall()
         planned = set(planned)
         captures = {
-            (group_id, capture_id): _Capture()
+            (group_id, capture_id): _Capture(is_foreign)
             for path, group_id, capture_id, _ in rows
             if path in planned and is_video(path)
         }
@@ -230,6 +238,18 @@ class ClipsOfExecute:
         for capture in captures.values():
             for clip in capture.clips:
                 self._captures_of[clip].append(capture)
+        live_photos: dict[tuple[str, str], dict[str, None]] = defaultdict(dict)
+        for path, _, capture_id, _ in rows:
+            if path in planned:
+                live_photos[capture_id, _folder_of(path)][path] = None
+        for files in live_photos.values():
+            if any(map(is_video, files)):
+                self._beside.update(dict.fromkeys(files, list(files)))
+
+    def together(self, path: str) -> list[str]:
+        """The files that go or stay as one: ``path``, and the planned files of the same Live
+        Photo in its folder. Two photos (a HEIC and a JPG) can share a clip."""
+        return self._beside.get(path, [path])
 
     def after_their_photos(self, paths: list[str]) -> list[str]:
         """``paths`` with each clip straight after the last photo of its Live Photo.
@@ -253,7 +273,6 @@ class ClipsOfExecute:
         clip: str,
         left: Collection[str],
         missing: Collection[str],
-        unrecorded: Collection[str],
     ) -> str | None:
         """Why ``clip`` is not deleted now, or None when it may go.
 
@@ -261,10 +280,9 @@ class ClipsOfExecute:
             clip: The file whose turn it is.
             left: The files of this Execute that were not deleted.
             missing: Those that were not on the disk.
-            unrecorded: The files that are deleted, but not in the list file.
         """
         reasons = (
-            capture.reason_to_stay(clip, left, missing, unrecorded)
+            capture.reason_to_stay(clip, left, missing)
             for capture in self._captures_of.get(clip, ())
         )
         return next(filter(None, reasons), None)
@@ -274,7 +292,7 @@ def _folder_of(path: str) -> str:
     return os.path.normcase(os.path.dirname(path))
 
 
-def _is_gone(path: str) -> bool:
+def is_gone(path: str) -> bool:
     """It is not there, and that is sure: when its folder is not there either, a drive or
     a network folder can be away."""
     return not os.path.exists(path) and os.path.isdir(os.path.dirname(path))

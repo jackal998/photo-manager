@@ -17,6 +17,7 @@ import type { Group } from "../api/types";
 import { filesNotSaved } from "../lib/apiErrorText";
 import { clipsLeftWith } from "../lib/clipsInList";
 import { accumulateConfirmed } from "../lib/confirmedLocks";
+import { isGroupToast } from "./decidedGroup";
 import { NOT_LOADED, textOf, type ListOnScreen, type ListWrite } from "./listOnScreen";
 import { areIn, foundIn, type Found } from "./pressInList";
 import { createPressMessages, type PressMessage } from "./pressMessages";
@@ -48,6 +49,8 @@ export interface Press<T> extends ListWrite<T> {
   isTail?: boolean;
   /** The message that will offer its Undo. */
   undoId?: number;
+  /** Reads what `send` has to know besides the list. When that fails nothing goes out. */
+  readsFirst?: (groups: Group[]) => Promise<void>;
   /** It is a decision for the whole group of `files`. */
   isDecision?: boolean;
   /** It takes a press back, so it is none itself for a later Undo (touches.ts). */
@@ -129,15 +132,15 @@ export const aboutFiles = (
  * stays, so a clip that was marked with it is left out too.
  */
 export function answeredExecute(
-  { paths: locked, originalPaths, agreed }: LockConflict,
+  { paths: locked, originalPaths, agreed, forGood }: LockConflict,
   isUnlocking: boolean,
   groups: readonly Group[]
 ) {
   const scope = originalPaths ?? [];
-  if (isUnlocking) return { scopePaths: scope, confirmedLocked: locked, agreed };
+  if (isUnlocking) return { scopePaths: scope, confirmedLocked: locked, agreed, forGood };
   const lockedOnes = new Set(locked);
   const left = new Set([...locked, ...clipsLeftWith(groups, lockedOnes)]);
-  return { scopePaths: scope.filter((path) => !left.has(path)), agreed };
+  return { scopePaths: scope.filter((path) => !left.has(path)), agreed, forGood };
 }
 
 /**
@@ -176,7 +179,7 @@ export function stillStands(question: LockConflict, state: AppStore): boolean {
  *  pressed again. */
 function toastOf({ toast, groupDecision }: AppStore, undoId?: number): UndoToast | null {
   if (toast === null || undoId === undefined || toast.kind === "undone") return null;
-  const isAboutGroup = toast.groupNumber !== null && groupDecision?.id === undoId;
+  const isAboutGroup = isGroupToast(toast) && groupDecision?.id === undoId;
   return toast.id === undoId || isAboutGroup ? toast : null;
 }
 
@@ -226,10 +229,17 @@ export function createPresses(set: ImmerSetFn, listOnScreen: ListOnScreen): Pres
       answered(own, []);
     });
 
+  /** The files a message counts: without the words for groups, all when only these are left. */
+  function filesIn(left: readonly string[], files: readonly string[]): readonly string[] {
+    const all = new Set(files);
+    const some = left.filter((one) => all.has(one));
+    return some.length > 0 ? some : files;
+  }
+
   function say<T>(args: Press<T>, own: Sent, said: PressMessage["said"], error?: unknown) {
     const { list, name, files, sets } = args;
     const isOpen = said === "not known" && own.found === undefined;
-    const [what, about] = [name?.(), sets ? own.left : files];
+    const [what, about] = [name?.(), sets ? filesIn(own.left, files) : files];
     set((state) =>
       messages.say(state, { about: own, list, said, name: what, files: about, error, isOpen })
     );
@@ -260,7 +270,7 @@ export function createPresses(set: ImmerSetFn, listOnScreen: ListOnScreen): Pres
     const { found, left } = lookedUp(args, own, groups);
     own.found = found;
     const isToldThere = found === "cannot tell" && !isReplaced(own) && tell?.(error, "not known");
-    const [what, about] = [name?.(groups), sets ? left : files];
+    const [what, about] = [name?.(groups), sets ? filesIn(left, files) : files];
     const message = { about: own, list, name: what, files: about };
     // Their answers can put another Undo in the place of this one at any time.
     const hasOthers = [...onTheirWay, ...unsaved].some(
@@ -411,7 +421,8 @@ export function createPresses(set: ImmerSetFn, listOnScreen: ListOnScreen): Pres
     try {
       const answer = await listOnScreen.write({
         ...args,
-        send: (groups, ...undo) => {
+        send: async (groups, ...undo) => {
+          if (args.readsFirst) await args.readsFirst(groups);
           own.sentTo = groups;
           return args.send(groups, ...undo);
         },

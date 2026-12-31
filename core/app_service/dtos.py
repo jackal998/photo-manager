@@ -62,6 +62,9 @@ class ScanConfig:
     # Walker per-source file-count cap; None = unlimited.
     limit: int | None = None
 
+    # Read also the files that an earlier scan read and that have not changed since.
+    read_every_file: bool = False
+
     # Hash-stage executor sizing.
     workers: int = 4
     # Number of parallel ExiftoolProcess instances.  Clamped by __post_init__
@@ -93,6 +96,10 @@ class ScanConfig:
     autotune_read_knee: bool = False
     # Pre-cached per-device knees {device_key: {"knee": int, "recipe": str}}.
     autotune_knees: dict = field(default_factory=dict)
+
+    # The language of the summary in the log. It belongs to this scan: a language that is
+    # chosen later, or in another window, changes nothing in it.
+    locale: str = "en"
 
     def __post_init__(self) -> None:
         # Clamp exif_workers at the dataclass boundary so every caller —

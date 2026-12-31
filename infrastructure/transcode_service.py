@@ -55,6 +55,7 @@ Cache design mirrors image_service.py:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import hashlib
 import json
 import os
@@ -76,6 +77,12 @@ TRANSCODE_RECIPE_VERSION = "1"
 # Hard cap on concurrent media sub-processes: ffmpeg encodes/remuxes and
 # the #853 ffprobe verdict share it (#862).
 _TRANSCODE_SEM = threading.BoundedSemaphore(2)
+
+# Pictures of videos do not wait behind a transcode, which can take minutes. A page can show 30
+# of them, each with a process of its own, and a browser asks for six at a time.
+_FRAMES_AT_ONCE = min(6, max(2, os.cpu_count() or 2))
+_FRAME_SEM = threading.BoundedSemaphore(_FRAMES_AT_ONCE)
+_FRAME_TIMEOUT_S = 10
 
 # Per-cache-key locks: serialise concurrent requests for the same source.
 # The outer lock protects _KEY_LOCKS itself; inner locks protect individual
@@ -408,6 +415,38 @@ class TranscodeService:
             # here too and not only at the next start.
             self.trim_disk_cache()
             return out_path
+
+    def first_frame(self, source: str, side: int, is_wanted: Callable[[], bool]) -> bytes | None:
+        """JPEG of the first picture of a video, ``side`` px at most (0: its own size). None
+        without ffmpeg, when it cannot read the file, and when ``is_wanted`` says no while
+        others are read: each one waiting holds a thread of the server."""
+        if self._ffmpeg is None:
+            return None
+        # First to square pixels, as a player shows it.
+        size = "scale='trunc(iw*sar)':ih,setsar=1"
+        if side:
+            size += f",scale='min({side},iw)':'min({side},ih)':force_original_aspect_ratio=decrease"
+        # One thread: ffmpeg starts one for each core, and all but one decode frames nobody wants.
+        command = [
+            self._ffmpeg, "-nostdin", "-v", "error", "-threads", "1", "-filter_threads", "1", "-i", source, "-map", "0:v:0", "-frames:v", "1", "-vf", size,
+            "-pix_fmt", "yuvj420p", "-q:v", "3", "-c:v", "mjpeg", "-f", "image2pipe", "-",
+        ]
+        while not _FRAME_SEM.acquire(timeout=0.25):
+            if not is_wanted():
+                return None
+        try:
+            if not is_wanted():
+                return None
+            done = subprocess.run(
+                command, shell=False, timeout=_FRAME_TIMEOUT_S, check=False,
+                capture_output=True, creationflags=_CREATE_NO_WINDOW,
+            )
+        except (OSError, subprocess.SubprocessError) as ex:
+            logger.debug("No picture of {}: {}", source, ex)
+            return None
+        finally:
+            _FRAME_SEM.release()
+        return done.stdout or None
 
     def trim_disk_cache(self) -> int:
         """Remove old videos from the cache; returns the bytes freed."""

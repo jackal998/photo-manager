@@ -19,34 +19,60 @@ we never act on one that escapes the allowed roots.
 from __future__ import annotations
 
 import os
-import shutil
-import sqlite3
+from contextlib import closing, contextmanager
 from pathlib import Path
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from typing import Any
 
 from loguru import logger
 
-from core.app_service.deleted_files import DeletedFiles
-from core.app_service.live_clips import ClipsOfExecute
+from core.app_service.deleted_files import DeletedFiles, originals_of
+from core.app_service.bin_room import NO_BIN, NO_ROOM, PLACE_CHANGED, ROOM_UNKNOWN, TOO_LARGE
+from core.app_service.execute_places import Places, PlacesOfExecute, size_for_bin, size_on_disk
+from core.app_service.live_clips import ClipsOfExecute, is_gone
 from core.app_service.lock_gate import (
+    LockedRowsError,
     LockVerdict,
     apply_gated_transition,
     refuse_gated_outcome,
     verdict_from_named,
 )
-from core.app_service.path_safety import is_under_roots, split_by_roots
-from infrastructure.delete_service import DeleteService
+from core.app_service.read_again import FILE_CHANGED, STAYING_FILE_GONE, ReadAgain
+from core.app_service.path_safety import below_by_name, is_foreign_share, is_under_roots, split_by_roots, without_foreign_shares
+from infrastructure.delete_service import GONE_FOR_GOOD, NO_BIN_HERE, DeleteService
+from infrastructure.deleted_places import AWAY, BIN, MISSED, RealDrives
+from infrastructure.list_file import after, connect, copy_list, open_list
 from infrastructure.logging import write_delete_log
 from infrastructure.manifest_repository import DecisionWrite, DeleteSession, ManifestRepository
 
-# A9 (D6): reasons for a delete row left alone by the pre-call re-check. They
-# go in the existing ``failed`` list, which already carries per-row reasons for
-# rows that were not deleted (e.g. outside_allowed_roots).
-ROW_LOCKED_AFTER_GATE = "locked after the gate: not deleted, lock kept"
-ROW_OUTCOME_CHANGED = "dismissed or handled after the gate: not deleted"
-ROW_DECISION_CHANGED = "no longer marked delete: not deleted"
+# Why a file of ``failed`` stays, as codes. The page has the words for them, and says which
+# of them are no failed delete (ExecuteResultSummary.tsx). A9 (D6): the first
+# three are what the re-check right before a file call finds.
+ROW_LOCKED_AFTER_GATE = "locked_meanwhile"
+ROW_OUTCOME_CHANGED = "handled_meanwhile"
+ROW_DECISION_CHANGED = "unmarked_meanwhile"
 ROW_NOT_RECORDED = "not_recorded"
+ROW_OUTSIDE_ROOTS = "outside_allowed_roots"
+ROW_SKIP_NOT_SAVED = "skip_not_saved"
+ROW_SKIP_LOCKED = "skip_locked"
+ROW_STOPPED_HERE = "stopped_in_doubt"
+
+# People read the files of what was deleted, which have no page to give them the words.
+_IN_THE_LOG = {
+    ROW_LOCKED_AFTER_GATE: "locked after the gate: not deleted, lock kept",
+    ROW_OUTCOME_CHANGED: "dismissed or handled after the gate: not deleted",
+    ROW_DECISION_CHANGED: "no longer marked delete: not deleted",
+    NO_ROOM: "no room in the Recycle Bin: not deleted",
+    ROOM_UNKNOWN: "Windows does not say how much room is in the Recycle Bin: not deleted",
+    TOO_LARGE: "larger than the Recycle Bin of its drive, a Live Photo with its clip: not deleted",
+    NO_BIN: "no recycle bin on its drive: not deleted",
+    NO_BIN_HERE: "Windows has no Recycle Bin for this file: not deleted",
+    PLACE_CHANGED: "its folder leads to another drive by now: not deleted",
+    AWAY: "its drive did not answer: not deleted",
+    FILE_CHANGED: "changed since the scan: not deleted",
+    STAYING_FILE_GONE: "the file that stays is gone or has changed since the scan: not deleted",
+    MISSED: "a file before it did not land in the Recycle Bin of its drive: not deleted",
+}
 
 
 def _require_manifest(manifest_path: str) -> None:
@@ -56,16 +82,17 @@ def _require_manifest(manifest_path: str) -> None:
 
 
 def _split_by_roots(
-    paths: list[str], allowed_roots: list[str], verb: str
+    paths: list[str], allowed_roots: list[str], verb: str, away: Collection[str] = ()
 ) -> tuple[list[str], list[str]]:
     """Split ``paths`` into (inside allowed_roots, outside). Logs each outside path.
 
-    Execute asks about every file, as it deletes them.
+    Execute asks about every file, as it deletes them. Those of ``away`` are inside by their
+    name, and stay.
     """
     inside: list[str] = []
     outside: list[str] = []
     for path in paths:
-        (inside if is_under_roots(path, allowed_roots) else outside).append(path)
+        (inside if path in away or is_under_roots(path, allowed_roots) else outside).append(path)
     _log_refused(outside, verb)
     return inside, outside
 
@@ -85,7 +112,6 @@ def _under_roots(paths: Collection[str], allowed_roots: list[str], verb: str) ->
 def _load_decided_rows(
     manifest_path: str,
     scope_paths: list[str] | None,
-    suggested: Collection[str] = (),
 ) -> tuple[list[str], list[str], list[str], list[str]]:
     """Return (delete_paths, ignore_paths, locked_delete_paths, locked_ignore_paths).
 
@@ -105,7 +131,6 @@ def _load_decided_rows(
         manifest_path: Absolute path to the manifest sqlite.
         scope_paths: Optional whitelist of paths to restrict the query to.
             None means all decided rows.
-        suggested: Paths without a decision that count as decided 'delete'.
 
     Returns:
         Four lists:
@@ -115,7 +140,7 @@ def _load_decided_rows(
         - locked_ignore_paths: paths decided 'ignore' that are locked (#972:
           a locked Skip is gated exactly like a locked Delete)
     """
-    conn = _connect(manifest_path)
+    conn = open_list(manifest_path)
     try:
         rows = conn.execute(
             """
@@ -128,7 +153,7 @@ def _load_decided_rows(
                 GROUP BY group_id
                 HAVING COUNT(*) >= 2
             ) reviewed ON m.group_id = reviewed.group_id
-            WHERE m.outcome = '' AND COALESCE(m.user_decision, '') IN ('delete', 'ignore', '')
+            WHERE m.outcome = '' AND m.user_decision IN ('delete', 'ignore')
             """
         ).fetchall()
     finally:
@@ -144,7 +169,7 @@ def _load_decided_rows(
     for source_path, user_decision, is_locked_val in rows:
         if scope_set is not None and source_path not in scope_set:
             continue
-        if user_decision == "delete" or (not user_decision and source_path in suggested):
+        if user_decision == "delete":
             if is_locked_val:
                 locked_delete_paths.append(source_path)
             else:
@@ -158,15 +183,16 @@ def _load_decided_rows(
     return delete_paths, ignore_paths, locked_delete_paths, locked_ignore_paths
 
 
-def _connect(manifest_path: str) -> sqlite3.Connection:
-    """Open a SQLite connection (mirrors ManifestRepository._connect)."""
-    import sqlite3 as _sqlite3
-    conn = _sqlite3.connect(manifest_path)
-    conn.execute("PRAGMA journal_mode = WAL")
-    conn.execute("PRAGMA synchronous = NORMAL")
-    conn.execute("PRAGMA cache_size = -32000")
-    conn.execute("PRAGMA temp_store = MEMORY")
-    return conn
+def _groups_after(verb: str, manifest_path: str) -> list[dict[str, Any]] | None:
+    """The groups as they are now. None when the list cannot be read: what ``verb`` did is
+    done and saved, and an empty list would look as if every group had gone."""
+    from core.app_service.review_service import load_review
+
+    try:
+        return load_review(manifest_path)["groups"]
+    except Exception as exc:
+        logger.warning("Failed to reload groups after {}: {}", verb, exc)
+        return None
 
 
 def _verdict(confirmed_locked: Collection[str]) -> tuple[LockVerdict, list[str] | None]:
@@ -228,9 +254,7 @@ def _transition_outcome(
         )
 
 
-def _recheck_reason(
-    session: DeleteSession, path: str, confirmed: frozenset[str], suggested: Collection[str] = ()
-) -> str | None:
+def _recheck_reason(session: DeleteSession, path: str, confirmed: frozenset[str]) -> str | None:
     """Why ``path`` must not be deleted now, or None when it may be (A9, D6).
 
     A row locked after the gate is kept unless ``confirmed`` holds it. A row
@@ -238,7 +262,7 @@ def _recheck_reason(
     is one the user has since given another decision (#1028).
     """
     states = session.row_states(path)
-    if not any(decision == "delete" or (not decision and path in suggested) for _, _, decision in states):
+    if not any(decision == "delete" for _, _, decision in states):
         return ROW_DECISION_CHANGED
     for is_locked, outcome, _ in states:
         if outcome != "":
@@ -268,6 +292,21 @@ def _gate_execute(
         return frozenset(named or ()) & tx.locked_paths(outcome="")
 
 
+def _delete(service: DeleteService, path: str, recycle: bool, needs_a_bin: bool) -> str | None:
+    """Delete one file. None when it went, or the error that the system gave for it."""
+    if recycle:
+        # Windows says at the last moment whether it has a bin for this file, and then it stays.
+        result = service.delete_to_recycle([path], **({} if needs_a_bin else {"may_be_for_good": True}))
+        if result.success_paths:
+            return None
+        return result.failed[0][1] if result.failed else "unknown"
+    try:  # for tests / explicit user opt-out
+        os.unlink(path)
+    except OSError as exc:
+        return str(exc)
+    return None
+
+
 def execute_decisions(
     manifest_path: str,
     scope_paths: list[str] | None = None,
@@ -278,8 +317,9 @@ def execute_decisions(
     reason_to_leave: Callable[[str], str | None] | None = None,
     after_each: Callable[[str, bool], None] | None = None,
     should_stop: Callable[[], bool] = lambda: False,
-    suggested: Collection[str] = (),
     stays: Mapping[str, tuple[str, str]] | None = None,
+    for_good: Collection[str] = (),
+    places: Places | None = None,
 ) -> dict[str, Any]:
     """Execute all decided rows in the manifest.
 
@@ -287,7 +327,8 @@ def execute_decisions(
         manifest_path: Absolute path to the manifest sqlite.
         scope_paths: Optional subset of paths to execute (None = every
             decided row the review shows; see _load_decided_rows).
-        recycle: True = send2trash; False = os.unlink.
+        recycle: True = send2trash; False = os.unlink, for good and without a look at
+            the bins. No request can ask for that; only tests do.
         confirmed_locked: Locked rows decided delete or ignore (#972) that the
             user confirmed by name (A8). Each named row is unlocked in the same
             write as its outcome, so a row whose action does not apply keeps its
@@ -296,28 +337,40 @@ def execute_decisions(
         allowed_roots: Trusted root directories.  Every candidate source_path
             is checked against this list before any deletion or ignore.  Rows
             whose resolved path escapes all roots are collected into the
-            returned ``failed`` list with reason 'outside_allowed_roots' and
+            returned ``failed`` list with ``ROW_OUTSIDE_ROOTS`` and
             are never deleted or ignored.  An empty list allows nothing; pass
             None to skip the check (internal callers that already validated).
         shown_state: ``review_view.list_state`` of the list the user agreed to.
             When the manifest holds another one (another window marked a file, a
             save failed), nothing is deleted. None skips the check.
         reason_to_leave: Asked for each file right before it would be deleted. A text
-            leaves the file alone and is its reason in ``failed``.
+            leaves the file alone and is its reason in ``failed``. None asks
+            core/app_service/read_again.py whether the files are what the list says.
         after_each: Told of each file to delete when it is done with, and whether it
             was deleted.
         should_stop: Asked before each file to delete. True leaves this one and all
             that follow as they are; they are in no list of the answer.
-        suggested: Files that go without a delete mark in the list: the user agreed to
-            them elsewhere. A mark written before would outlive a stop or a crash.
         stays: For the record of deleted files: the file that stays in place of each, and
             why the first is a copy. None takes what the scan wrote down.
+        for_good: The drives, as ``deleted_places.RealDrives`` names them, where the user
+            agreed that files are gone for good. On any other drive a file goes only into
+            a bin that is there and has room for it, and else stays with its mark; its
+            reason in ``failed`` is one of core/app_service/bin_room.py.
+        places: For a caller that knows the drives and their bins itself: then they are not
+            looked at here.
 
     Returns:
         Dict with keys: success_paths, failed, ignored, missing, log_path,
-        groups, db_write_failed.
+        groups, db_write_failed, gone_with_error, past_bin, error. The last two lists are files of
+        success_paths: gone but still marked in the list, for that could not be written, and
+        gone although their delete reported an error. ``past_bin`` is the one of them that was
+        to go to the Recycle Bin and is gone for good: it ends the deletes. ``groups`` is
+        None when the list could not be read again. ``error`` is the exception that ended the deletes early, or None.
+        A file that nobody knows the end of has ``ROW_STOPPED_HERE`` in ``failed`` then, and
+        those after it are in no list.
 
     Raises:
+        Exception: Whatever kept the deletes from beginning. No file was touched then.
         FileNotFoundError: If manifest_path does not exist.
         ValueError: If any locked row (decided delete or ignore) is in scope
             and not named in confirmed_locked.
@@ -334,7 +387,20 @@ def execute_decisions(
         ignore_paths,
         locked_delete_paths,
         locked_ignore_paths,
-    ) = _load_decided_rows(manifest_path, scope_paths, frozenset(suggested))
+    ) = _load_decided_rows(manifest_path, scope_paths)
+
+    # The drives come first: with one that is away, each other look at a file there can take
+    # half a minute. Only drives that belong to the folders of this list by name: a list from
+    # somewhere else must not make Windows sign in at a network place that it names.
+    marked = [*delete_paths, *locked_delete_paths, *ignore_paths, *locked_ignore_paths]
+    ours = marked if allowed_roots is None else below_by_name(marked, allowed_roots)
+    looks_at_drives = recycle and places is None
+    # With those of the files that stay in place of the copies: the record names them.
+    originals = originals_of(manifest_path, delete_paths + locked_delete_paths) if looks_at_drives else set()
+    if allowed_roots is not None:
+        originals = without_foreign_shares(originals, allowed_roots)
+    real = RealDrives([*ours, *originals] if looks_at_drives else ())
+    away = real.away(ours) if looks_at_drives else set()
 
     # --- Path-safety filter (#985: BEFORE the lock gate) -----------------
     # Check every candidate source_path against allowed_roots BEFORE the lock
@@ -345,15 +411,15 @@ def execute_decisions(
     # No root known yet ([]) allows nothing; only None skips the check.
     refused: list[tuple[str, str]] = []
     if allowed_roots is not None:
-        delete_paths, out_delete = _split_by_roots(delete_paths, allowed_roots, "delete")
+        delete_paths, out_delete = _split_by_roots(delete_paths, allowed_roots, "delete", away)
         locked_delete_paths, out_locked = _split_by_roots(
-            locked_delete_paths, allowed_roots, "delete"
+            locked_delete_paths, allowed_roots, "delete", away
         )
-        refused = [(p, "outside_allowed_roots") for p in out_delete + out_locked]
+        refused = [(p, ROW_OUTSIDE_ROOTS) for p in out_delete + out_locked]
         # Out-of-root ignore rows are silently skipped (not added to refused).
-        ignore_paths, _ = _split_by_roots(ignore_paths, allowed_roots, "ignore")
+        ignore_paths, _ = _split_by_roots(ignore_paths, allowed_roots, "ignore", away)
         locked_ignore_paths, _ = _split_by_roots(
-            locked_ignore_paths, allowed_roots, "ignore"
+            locked_ignore_paths, allowed_roots, "ignore", away
         )
 
     # #985: nothing is unlocked up front. A locked row joins the batch and
@@ -363,17 +429,35 @@ def execute_decisions(
     safe_delete_paths = delete_paths + locked_delete_paths
     safe_ignore_paths = ignore_paths + locked_ignore_paths
 
+    # R-REVIEW-7: a clip goes after the photos of its Live Photo, and only with them.
+    clips = ClipsOfExecute(
+        manifest_path,
+        [*safe_delete_paths, *(path for path, _ in refused)],
+        lambda path: allowed_roots is not None and is_foreign_share(path, allowed_roots),
+    )
+    order = clips.after_their_photos(safe_delete_paths)
+    read_again = ReadAgain(manifest_path, order, stays)
+    if looks_at_drives:
+        staying = read_again.staying
+        originals = {*originals, *(staying if allowed_roots is None else without_foreign_shares(staying, allowed_roots))}
+        places = PlacesOfExecute(order, real, clips, size_for_bin, for_good, originals)
+
+    def may_look_at(path: str) -> bool:
+        return places is None or places.can_look_at(path)
+
+    def is_staying(path: str) -> bool:
+        return places is not None and places.reason_known(path) is not None
+
     # Up-front gate (A4): the locks are re-read inside the primitive's own
     # transaction, so a row locked after the plan is refused (409) before any
-    # file is touched.
+    # file is touched. It names only files that can go: the others stay and keep their lock.
     verdict, named = _verdict(confirmed_locked)
-    confirmed = _gate_execute(
-        repo, manifest_path, safe_delete_paths + safe_ignore_paths, verdict, named
-    )
+    can_go = [path for path in order if not is_staying(path)]
+    confirmed = _gate_execute(repo, manifest_path, can_go + safe_ignore_paths, verdict, named)
 
     # After the plan above: a mark that changes from here on is caught by the
     # re-check of its row, and a new one is not in the plan.
-    from core.app_service.review_service import load_review, saved_list_state
+    from core.app_service.review_service import saved_list_state
     if shown_state is not None and shown_state != saved_list_state(manifest_path):
         logger.warning("Execute refused: the list changed since it was shown")
         raise ValueError("list_changed")
@@ -384,27 +468,56 @@ def execute_decisions(
     failed: dict[str, str] = dict(refused)  # path -> reason, seeded with refused rows
     missing: dict[str, None] = {}
     db_write_failed: list[str] = []
-    # R-REVIEW-7: a clip goes after the photos of its Live Photo, and only with them.
-    clips = ClipsOfExecute(manifest_path, [*safe_delete_paths, *failed])
-    order = clips.after_their_photos(safe_delete_paths)
+    gone_with_error: list[str] = []
+    log_reason: dict[str, str] = {}  # path -> what the log says, when that is no code
+    has_begun = False
+    stopped_by: Exception | None = None
+    past_bin: str | None = None
 
     def told(paths: Iterable[str]) -> Iterable[str]:
         """``paths``; the record and ``after_each`` hear of each when the loop is done with it."""
         for path in paths:
-            if should_stop():
+            if stopped_by is not None or should_stop():
                 return
             yield path
             is_deleted = bool(success_paths) and success_paths[-1] == path
-            record.ended(path, None if is_deleted else failed.get(path, "missing"))
+            reason = failed.get(path, "missing")
+            record.ended(path, None if is_deleted else _IN_THE_LOG.get(reason, reason))
             if after_each is not None:
                 after_each(path, is_deleted)
 
+    @contextmanager
+    def stopping_at_an_error() -> Iterator[None]:
+        """Nothing more is deleted after an error, for nobody knows then what the next file
+        call would do. What went already is still written down below."""
+        nonlocal stopped_by
+        try:
+            yield
+        except Exception as error:
+            if not has_begun:
+                raise
+            logger.exception("Execute stopped deleting: {}", error)
+            stopped_by = error
+            done = {*success_paths, *failed, *missing}
+            path = next((path for path in order if path not in done), None)
+            if path is not None:
+                failed[path] = ROW_STOPPED_HERE
+                log_reason[path] = f"stopped: {error}"
+
     with (
+        read_again,
+        stopping_at_an_error(),
         repo.delete_session(manifest_path, verb="execute_delete") as session,
-        DeletedFiles(manifest_path, order, stays) as record,
+        DeletedFiles(manifest_path, can_go, stays, places) as record,
     ):
+        has_begun = True
         for path in told(order):
-            if not os.path.exists(path):
+            # First, as each look at a drive that is away can take long.
+            skip_reason = places.reason_known(path) if places is not None else None
+            if skip_reason is None and not os.path.exists(path) and places is not None:
+                skip_reason = places.reason_not_there(path)
+            # Looked at again: the drive may have been away for a moment only.
+            if skip_reason is None and not os.path.exists(path):
                 missing[path] = None
                 logger.warning("File not found, skipping delete: {}", path)
                 # Do NOT write outcome='deleted' for missing files — they
@@ -413,70 +526,83 @@ def execute_decisions(
 
             # A9 (D6): re-check the row's lock, outcome and decision right before its
             # file call. A row changed after the gate is left alone and reported.
-            skip_reason = _recheck_reason(session, path, confirmed, suggested) or clips.reason_to_stay(
-                path, failed, missing, db_write_failed
+            skip_reason = (
+                skip_reason
+                or _recheck_reason(session, path, confirmed)
+                or clips.reason_to_stay(path, failed, missing)
             )
             if skip_reason is None and reason_to_leave is not None:
                 skip_reason = reason_to_leave(path)
+            elif skip_reason is None:
+                skip_reason = read_again.reason_to_stay(path, may_look_at)
             if skip_reason is None and not record.is_written(path):
                 skip_reason = ROW_NOT_RECORDED
+            # Writing it down can read a whole video from a slow drive, and Windows can take
+            # seconds to say how full a bin is. What the user did in that time counts too, so
+            # the row, which is read at once, comes last.
+            if skip_reason is None and places is not None:
+                skip_reason = places.last_look(path)
+            if skip_reason is None:
+                skip_reason = _recheck_reason(session, path, confirmed)
             if skip_reason is not None:
                 failed[path] = skip_reason
                 logger.warning("Skipped delete of {}: {}", path, skip_reason)
                 continue
 
-            if recycle:
-                result = svc.delete_to_recycle([path])
-                if result.success_paths:
-                    success_paths.append(path)
-                    # D7: write outcome PER FILE immediately after success.
-                    try:
-                        session.record_deleted(path)
-                    except Exception as exc:
-                        # FIX 5: file IS gone from disk — keep it in success_paths,
-                        # record the DB write failure separately.
-                        logger.warning("Failed to write deleted outcome for {}: {}", path, exc)
-                        db_write_failed.append(path)
-                else:
-                    failed[path] = result.failed[0][1] if result.failed else "unknown"
-            else:
-                # recycle=False: direct unlink (for tests / explicit user opt-out).
-                try:
-                    os.unlink(path)
-                    success_paths.append(path)
-                    try:
-                        session.record_deleted(path)
-                    except Exception as exc:
-                        # FIX 5: file IS gone from disk — keep it in success_paths,
-                        # record the DB write failure separately.
-                        logger.warning("Failed to write deleted outcome for {}: {}", path, exc)
-                        db_write_failed.append(path)
-                except OSError as exc:
-                    failed[path] = str(exc)
+            try:
+                error = _delete(svc, path, recycle, places is None or places.kind_of(path) == BIN)
+            except Exception as exc:
+                if not is_gone(path):
+                    raise
+                error, stopped_by = str(exc) or type(exc).__name__, exc
+            # What Windows says of the bin counts also when nobody can look for the file any more.
+            if error is not None and error != GONE_FOR_GOOD and not is_gone(path):
+                failed[path] = error
+                continue
+            success_paths.append(path)
+            if error is not None:
+                logger.warning("{} is gone, although its delete failed: {}", path, error)
+                gone_with_error.append(path)
+                log_reason[path] = f"gone, although the delete failed: {error}"
+            if error == GONE_FOR_GOOD:  # what the app knows of the bin is wrong, so nothing more goes
+                stopped_by, past_bin = OSError(f"{GONE_FOR_GOOD}:{path}"), path
+                if places is not None:
+                    places.has_missed_the_bin(path)
+            # D7: write outcome PER FILE immediately after success.
+            try:
+                session.record_deleted(path)
+            except Exception as exc:
+                # The file is gone, so it stays in success_paths. The next one would be gone
+                # and still marked in the list too, so it does not go.
+                logger.warning("Failed to write deleted outcome for {}: {}", path, exc)
+                db_write_failed.append(path)
+                stopped_by = exc
 
     # --- Batch ignore ---------------------------------------------------
     ignored: list[str] = []
     if safe_ignore_paths:
         try:
-            _transition_outcome(
-                repo, manifest_path, safe_ignore_paths, verdict,
-                from_outcome="", to_outcome="ignored", named=named, verb="execute_skip",
-            )
+            with after(stopped_by):
+                _transition_outcome(
+                    repo, manifest_path, safe_ignore_paths, verdict,
+                    from_outcome="", to_outcome="ignored", named=named, verb="execute_skip",
+                )
             ignored = safe_ignore_paths
         except Exception as exc:
             # #985: the rows keep their lock and stay in review; report them
             # as failed instead of returning them as ignored.
             logger.warning("Failed to write ignored outcomes: {}", exc)
-            failed.update(
-                {p: f"outcome write failed: {exc}" for p in safe_ignore_paths}
-            )
+            locked = set(exc.locked_paths) if isinstance(exc, LockedRowsError) else set()
+            for path in safe_ignore_paths:
+                failed[path] = ROW_SKIP_LOCKED if path in locked else ROW_SKIP_NOT_SAVED
+                log_reason[path] = f"outcome write failed: {exc}"
 
     # --- Audit CSV ------------------------------------------------------
     # FIX 5: db_write_failed rows count as success=True (file deleted) with
     # a Reason indicating the DB write failed, so the audit trail is accurate.
     audit_rows: list[tuple[int, str, bool, str]] = (
-        [(0, p, True, "") for p in success_paths]
-        + [(0, p, False, r) for p, r in failed.items()]
+        [(0, p, True, log_reason.get(p, "")) for p in success_paths]
+        + [(0, p, False, log_reason.get(p) or _IN_THE_LOG.get(r, r)) for p, r in failed.items()]
         + [(0, p, True, "outcome write failed") for p in db_write_failed]
     )
     log_path: str | None = None
@@ -486,14 +612,8 @@ def execute_decisions(
         except Exception as exc:
             logger.warning("Failed to write delete audit log: {}", exc)
 
-    # --- Reload post-execute groups -------------------------------------
-    try:
-        review = load_review(manifest_path)
-        groups = review["groups"]
-    except Exception as exc:
-        logger.warning("Failed to reload groups after execute: {}", exc)
-        groups = []
-
+    with after(stopped_by):
+        groups = _groups_after("execute", manifest_path)
     return {
         "success_paths": success_paths,
         "failed": [[p, r] for p, r in failed.items()],
@@ -502,7 +622,37 @@ def execute_decisions(
         "log_path": log_path,
         "groups": groups,
         "db_write_failed": db_write_failed,
+        "gone_with_error": gone_with_error,
+        "past_bin": past_bin,
+        "stopped": stopped_by is not None,
+        "error": stopped_by,
     }
+
+
+def look_before_execute(
+    manifest_path: str, scope_paths: list[str] | None, allowed_roots: list[str]
+) -> dict[str, Any]:
+    """What would become of the files that ``execute_decisions`` would delete now, drive by
+    drive, locked ones too. Changes nothing. Can take seconds, see ``bin_rooms``."""
+    _require_manifest(manifest_path)
+    ManifestRepository().ensure_schema(manifest_path)
+    paths, _, locked, _ = _load_decided_rows(manifest_path, scope_paths)
+    paths += locked
+    ours = below_by_name(paths, allowed_roots)
+    real = RealDrives(ours)  # first, as in execute_decisions
+    away = real.away(ours)
+    inside = away.union(_under_roots([path for path in paths if path not in away], allowed_roots, "a look at the drive"))
+    paths = [path for path in paths if path in inside]
+    conn = open_list(manifest_path)
+    try:
+        sizes = dict(conn.execute("SELECT source_path, COALESCE(file_size_bytes, 0) FROM migration_manifest"))
+    finally:
+        conn.close()
+    clips = ClipsOfExecute(manifest_path, paths)
+    places = PlacesOfExecute(
+        clips.after_their_photos(paths), real, clips, lambda path: sizes.get(path) or size_on_disk(path)
+    )
+    return {"drives": places.as_question(sizes)}
 
 
 def remove_from_review(
@@ -528,7 +678,8 @@ def remove_from_review(
             the disk now (R-REVIEW-7). A locked one is refused like the others.
 
     Returns:
-        Dict with keys: removed (without the files of ``unmark``), groups.
+        Dict with keys: removed (without the files of ``unmark``), groups (None when the
+        list could not be read again).
     """
     _require_manifest(manifest_path)
     repo = ManifestRepository()
@@ -551,15 +702,7 @@ def remove_from_review(
         verb="skip_now", unmark_staying=safe_unmark,
     )
 
-    from core.app_service.review_service import load_review
-    try:
-        review = load_review(manifest_path)
-        groups = review["groups"]
-    except Exception as exc:
-        logger.warning("Failed to reload groups after remove: {}", exc)
-        groups = []
-
-    return {"removed": written, "groups": groups}
+    return {"removed": written, "groups": _groups_after("remove", manifest_path)}
 
 
 def restore_to_review(
@@ -627,14 +770,7 @@ def restore_to_review(
         relock=relock, unmark=unmark, unmark_staying=unmark, mark=mark,
     )
 
-    from core.app_service.review_service import load_review
-    try:
-        groups = load_review(manifest_path)["groups"]
-    except Exception as exc:
-        logger.warning("Failed to reload groups after restore: {}", exc)
-        groups = []
-
-    return {"restored": restored, "groups": groups}
+    return {"restored": restored, "groups": _groups_after("restore", manifest_path)}
 
 
 def _fetch_singleton_rows(conn) -> list:
@@ -686,7 +822,7 @@ def classify_singletons(
     repo = ManifestRepository()
     repo.ensure_schema(manifest_path)
 
-    conn = _connect(manifest_path)
+    conn = open_list(manifest_path)
     try:
         rows = _fetch_singleton_rows(conn)
     finally:
@@ -760,7 +896,7 @@ def prune_singletons(
     repo = ManifestRepository()
     repo.ensure_schema(manifest_path)
 
-    conn = _connect(manifest_path)
+    conn = open_list(manifest_path)
     try:
         # Find group_ids with exactly one remaining in-review row.
         rows = _fetch_singleton_rows(conn)
@@ -805,18 +941,10 @@ def prune_singletons(
         verb="prune",
     )
 
-    from core.app_service.review_service import load_review
-    try:
-        review = load_review(manifest_path)
-        groups = review["groups"]
-    except Exception as exc:
-        logger.warning("Failed to reload groups after prune: {}", exc)
-        groups = []
-
     # locked_skipped is always empty since #983: a locked singleton in scope is
     # either refused (409) or pruned and unlocked. Kept so PruneResult's shape
     # does not change for existing callers.
-    return {"pruned": to_prune, "locked_skipped": [], "groups": groups}
+    return {"pruned": to_prune, "locked_skipped": [], "groups": _groups_after("prune", manifest_path)}
 
 
 def save_manifest(
@@ -827,38 +955,25 @@ def save_manifest(
 
     Args:
         manifest_path: Source manifest path (must exist).
-        target_path: If provided, checkpoint the WAL and copy to this path.
-            If None, save in-place.
+        target_path: If provided, copy the list to this path. If None, save in-place.
 
     Returns:
-        Dict with keys: saved_to, updated.
+        Dict with keys: saved_to, updated (the number of rows in review).
 
-    Implementation notes (FIX 4 — dead code removed):
-    - In-place: run a WAL checkpoint (PRAGMA wal_checkpoint(FULL)) to flush
-      the -wal file into the main db, making it durable/copy-safe, then
-      return a count of in-review rows (outcome='').  The dead load_review +
-      MainVM dance is gone — decisions are already persisted per-PATCH.
-    - Save-as: WAL checkpoint THEN shutil.copy2.  Because the checkpoint
-      flushed decisions into the main db file, copy2 already carries them —
-      the redundant MainVM load + repo.save into the copy is removed.
+    In-place only moves what is in the ``-wal`` file into the list file: every decision was
+    saved when it was made.
     """
     _require_manifest(manifest_path)
 
-    # Count in-review rows (outcome='') — used as the `updated` return value.
-    conn = sqlite3.connect(manifest_path)
-    try:
-        conn.execute("PRAGMA wal_checkpoint(FULL)")
-        row = conn.execute(
+    if target_path is not None and os.path.exists(target_path) and os.path.samefile(manifest_path, target_path):
+        raise ValueError("target_is_the_list")
+
+    with closing(connect(manifest_path)) as conn:
+        if target_path is None:
+            conn.execute("PRAGMA wal_checkpoint(FULL)")
+        else:
+            copy_list(conn, target_path)
+        (in_review,) = conn.execute(
             "SELECT COUNT(*) FROM migration_manifest WHERE outcome = ''"
         ).fetchone()
-        in_review_count: int = row[0] if row else 0
-    finally:
-        conn.close()
-
-    if target_path is None:
-        # In-place: WAL already checkpointed above; decisions already persisted.
-        return {"saved_to": manifest_path, "updated": in_review_count}
-    else:
-        # Save-as: copy the (now-checkpointed) main db file.
-        shutil.copy2(manifest_path, target_path)
-        return {"saved_to": target_path, "updated": in_review_count}
+    return {"saved_to": target_path or manifest_path, "updated": in_review}

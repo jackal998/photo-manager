@@ -7,16 +7,25 @@ import type { ConfirmBelow, Group } from "@/api/types";
 import { onePerFile } from "@/lib/groupState";
 import { listedGroups } from "@/lib/listed";
 import { groupLook, type Look } from "@/lib/needsLook";
+import { noneKept, savedChoice } from "./choice";
+import { mostFreed } from "./freed";
 import type { DecideGroup } from "./types";
 
 /** What the view goes through: the groups that need a look, or the similar photos. */
 export type Round = "left" | "similar";
 
 export interface ListIndex {
-  /** The group numbers in the order of the list. */
+  /** The group numbers. Those that need a look: what frees the most comes first. The
+   *  similar photos: the order of the list. */
   order: readonly number[];
   /** How many groups of this round are left. */
   left: number;
+  /** Those in which some file stays as they are marked now: "Leave the rest as is" is about these. */
+  rest: readonly number[];
+  /** How many files of the `rest` are marked for delete, and stay so. */
+  restMarked: number;
+  /** How many bytes the groups left can free at most. */
+  freed: number;
   handled: number;
   find(groupNumber: number): Group | undefined;
   lookOf(groupNumber: number): Look;
@@ -37,6 +46,22 @@ function lookAt(group: Group, below: ConfirmBelow): Look {
   return look;
 }
 
+const freed = new WeakMap<Group, number>();
+
+export function freedBy(group: Group): number {
+  const known = freed.get(group);
+  if (known !== undefined) return known;
+  const most = mostFreed(group);
+  freed.set(group, most);
+  return most;
+}
+
+const markedIn = (group: Group) =>
+  toDecideGroup(group).items.filter((row) => row.user_decision === "delete").length;
+
+/** The pictures decide: a clip that stays without its photo is no file kept. */
+const keepsAFile = (group: Group) => !noneKept(savedChoice(toDecideGroup(group).items));
+
 function build(groups: readonly Group[], below: ConfirmBelow, round: Round): ListIndex {
   const byNumber = new Map<number, Group>();
   const count = { left: 0, handled: 0, similar: 0, none: 0 };
@@ -44,13 +69,21 @@ function build(groups: readonly Group[], below: ConfirmBelow, round: Round): Lis
     byNumber.set(group.group_number, group);
     count[lookAt(group, below)] += 1;
   }
+  const listed = [...byNumber.values()];
+  const inOrder =
+    round === "left" ? [...listed].sort((a, b) => freedBy(b) - freedBy(a)) : listed;
+  const open = inOrder.filter((group) => lookAt(group, below) === round);
   const lookOf = (groupNumber: number): Look => {
     const group = byNumber.get(groupNumber);
     return group === undefined ? "none" : lookAt(group, below);
   };
+  const rest = open.filter(keepsAFile);
   return {
-    order: [...byNumber.keys()],
+    order: inOrder.map((group) => group.group_number),
     left: count[round],
+    rest: rest.map((group) => group.group_number),
+    restMarked: rest.reduce((sum, group) => sum + markedIn(group), 0),
+    freed: open.reduce((sum, group) => sum + freedBy(group), 0),
     handled: count.handled,
     find: (groupNumber) => byNumber.get(groupNumber),
     lookOf,

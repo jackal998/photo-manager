@@ -38,6 +38,7 @@ import {
   SCAN_ADD_SOURCE,
   SCAN_AUTO_SELECT,
   SCAN_AUTOTUNE,
+  SCAN_READ_EVERY_FILE,
   SCAN_BURST_GROUPING_CONTENT,
   SCAN_AGGRESSIVE_DELETE,
   SCAN_CONFIRM_BELOW,
@@ -514,6 +515,26 @@ describe("ScanDialog", () => {
 
     const knee = await screen.findByTestId(SCAN_AUTOTUNE);
     await waitFor(() => expect(knee).not.toBeChecked());
+  });
+
+  it("reads only what changed, unless the user asks for every file, and only for this scan", async () => {
+    const user = userEvent.setup();
+    const startScanMock = vi.fn().mockResolvedValue(undefined);
+    useAppStore.setState({ startScan: startScanMock } as never);
+
+    renderDialog();
+    const every = await screen.findByTestId(SCAN_READ_EVERY_FILE);
+    expect(every).not.toBeChecked();
+    await user.type(screen.getByRole("textbox", { name: /source label/i }), "MyPhotos");
+    await user.type(screen.getByRole("textbox", { name: /source path/i }), "D:/pics");
+    await user.type(screen.getByTestId(SCAN_OUTPUT_PATH), "D:/out.db");
+    await user.click(screen.getByTestId(SCAN_START_BUTTON));
+    await user.click(every);
+    await user.click(screen.getByTestId(SCAN_START_BUTTON));
+
+    const sent = startScanMock.mock.calls.map(([req]) => (req as { read_every_file: boolean }).read_every_file);
+    expect(sent).toEqual([false, true]);
+    expect(JSON.stringify(mockPatchSettings.mock.calls)).not.toContain("read_every");
   });
 
   it("confirm-below loads the saved value and sends it on Start", async () => {

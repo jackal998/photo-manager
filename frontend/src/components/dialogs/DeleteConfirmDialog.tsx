@@ -34,6 +34,9 @@
 // accepted or cancelled wholesale, a list with reasons can be *checked*.
 // Also additive — a caller with no `groups` (ActionDialog's bulk-decide flow)
 // gets exactly the dialog it got before.
+//
+// Execute also passes `places`: what becomes of the files on each drive, in the words of
+// the simple way. While the app still looks, and while nothing would go, there is no yes.
 
 import { useMemo } from "react";
 
@@ -48,6 +51,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n/useT";
 import type { Group } from "@/api/types";
+import { titleOf, yesOf } from "@/components/simple/questionText";
+import { useSimpleText } from "@/components/simple/useSimpleText";
+import { WhereFilesGo } from "@/components/simple/WhereFilesGo";
+import { agreed, isOnlyBin, type Question } from "@/lib/simple/question";
 import { formatBytes } from "@/lib/format";
 import {
   deleteFolderBuckets,
@@ -94,6 +101,12 @@ export interface DeleteConfirmDialogProps {
    * caller (unchanged behaviour).
    */
   patternSummary?: string;
+  /** Where the files go; `question` is null while the app looks. */
+  places?: {
+    question: Question | null;
+    ticked: ReadonlySet<string>;
+    onTick(ticked: ReadonlySet<string>): void;
+  };
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -105,10 +118,17 @@ export function DeleteConfirmDialog({
   scopePaths = null,
   groupIds = [],
   patternSummary,
+  places,
   onConfirm,
   onCancel,
 }: DeleteConfirmDialogProps) {
   const t = useT();
+  const { say } = useSimpleText();
+  const isLooking = places?.question === null;
+  const question = places?.question ?? null;
+  const yes = question === null ? null : agreed(question, places!.ticked);
+  // Without anything special about the places, the question is about the whole groups.
+  const special = question !== null && !(groupIds.length > 0 && isOnlyBin(question)) ? question : null;
   const hasGroups = groupIds.length > 0;
   const hasPatternSummary = patternSummary !== undefined;
   // "file(s)" would flatten the singular/plural distinction the copy relies
@@ -144,6 +164,8 @@ export function DeleteConfirmDialog({
 
   const title = hasPatternSummary
     ? t("web.action_dialog.delete_confirm_title", "Confirm bulk-delete decision")
+    : special !== null
+    ? titleOf(special, say)
     : hasGroups
     ? t("web.delete_confirm.title_groups", "Entire group(s) will be deleted")
     : t("web.delete_confirm.title_all", "Delete all files?");
@@ -154,6 +176,8 @@ export function DeleteConfirmDialog({
         "Mark {matched} files for deletion",
         { matched: deleteCount }
       )
+    : special !== null && yes !== null
+    ? yesOf(special, yes, say)
     : t("web.delete_confirm.yes_delete_all", "Yes, delete all");
 
   return (
@@ -184,13 +208,13 @@ export function DeleteConfirmDialog({
             ) : hasGroups ? (
               t(
                 "web.delete_confirm.body_groups",
-                "Group(s) {groups} will have EVERY file deleted ({n} {fileWord} will be deleted). Files will be sent to the Recycle Bin. Continue?",
+                "In group(s) {groups} EVERY file is marked for delete. {n} {fileWord} marked in all. Continue?",
                 { groups: groupIds.join(", "), n: deleteCount, fileWord }
               )
             ) : (
               t(
                 "web.delete_confirm.body_all",
-                "{n} {fileWord} will be deleted. This operation moves files to the recycle bin and cannot easily be undone in bulk. Are you sure?",
+                "Marked for delete: {n} {fileWord}. Continue?",
                 { n: deleteCount, fileWord }
               )
             )}
@@ -264,14 +288,24 @@ export function DeleteConfirmDialog({
               </p>
               {/* Q6: «The one line the modal must carry regardless of framing,
                   because it is the whole safety story.» */}
-              <p className="text-[12px] text-ink-muted">
-                {t(
-                  "web.delete_confirm.recycle_note",
-                  "Files are moved to the Recycle Bin and can be restored."
-                )}
-              </p>
+              {special === null && (
+                <p className="text-[12px] text-ink-muted" role={isLooking ? "status" : undefined}>
+                  {isLooking
+                    ? say("conf_look")
+                    : t(
+                        "web.delete_confirm.recycle_note",
+                        "Files are moved to the Recycle Bin and can be restored."
+                      )}
+                </p>
+              )}
             </div>
           </>
+        )}
+
+        {special !== null && (
+          <div className="where-files-go flex max-h-[45vh] flex-shrink-0 flex-col gap-3 overflow-y-auto text-sm">
+            <WhereFilesGo question={special} ticked={places!.ticked} onTick={places!.onTick} />
+          </div>
         )}
 
         <DialogFooter className={hasRowList ? "flex-shrink-0 gap-2" : "gap-2"}>
@@ -285,6 +319,7 @@ export function DeleteConfirmDialog({
           <Button
             variant="destructive"
             data-testid={EXECUTE_ALL_DELETE_CONFIRM_YES}
+            disabled={isLooking || (special !== null && yes?.files === 0)}
             onClick={onConfirm}
           >
             {confirmLabel}

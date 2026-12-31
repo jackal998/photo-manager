@@ -28,11 +28,10 @@ Subdirs and contents:
   live-photo/        — IMG_0001.HEIC + IMG_0001.MOV pair
                        (probes Live Photo pairing logic in walker/dedup)
 
-NOT generated here (committed real photos — see their README):
-  passenger-bridge-a/ + passenger-bridge-b/ — 3 downscaled, EXIF-stripped burst
-                       frames forming a pHash+dHash bridge that yields the #538
-                       "passenger" (#544). A synthetic bridge can't survive the
-                       dHash gate (#524), so these are committed static files.
+  passenger-bridge-a/ + passenger-bridge-b/ — 2 + 1 drawn JPEGs: a balloon
+                       that drifts over misty hills. The one in b/ is alike to
+                       both in a/, which are not alike to each other (#538,
+                       #544). See the README in a/.
 
 Usage:
   python scripts/make_qa_sandbox.py [--force]
@@ -70,6 +69,8 @@ EXPECTED_COUNTS = {
     "walker-exclusions": 5,
     "videos": 2,
     "live-photo": 2,
+    "passenger-bridge-a": 2,
+    "passenger-bridge-b": 1,
     # #187: scoring-mixed exercises the per-dimension scoring wiring
     # end-to-end. 3 files at the root + 1 nested under Downloads/.
     # _content_files() ignores subdirectories, so EXPECTED_COUNTS counts
@@ -81,6 +82,10 @@ EXPECTED_COUNTS = {
 }
 
 
+# Kept by --force, and not counted as fixture files.
+_NOT_FIXTURES = {".gitkeep", "README.md"}
+
+
 def _ensure_dir(name: str) -> Path:
     p = SANDBOX / name
     p.mkdir(parents=True, exist_ok=True)
@@ -88,7 +93,7 @@ def _ensure_dir(name: str) -> Path:
 
 
 def _content_files(p: Path) -> list[Path]:
-    """Regular (non-symlink) files in the fixture dir, excluding .gitkeep.
+    """Regular (non-symlink) files in the fixture dir, excluding _NOT_FIXTURES.
 
     Symlinks are intentionally excluded from this tally so they don't
     inflate the per-fixture EXPECTED_COUNTS check. Currently only
@@ -99,7 +104,7 @@ def _content_files(p: Path) -> list[Path]:
         f for f in p.iterdir()
         if f.is_file()
         and not f.is_symlink()
-        and f.name != ".gitkeep"
+        and f.name not in _NOT_FIXTURES
     ]
 
 
@@ -111,14 +116,14 @@ def _is_complete(name: str) -> bool:
 
 
 def _clear(p: Path) -> None:
-    """Remove every artifact under ``p`` except ``.gitkeep``.
+    """Remove every artifact under ``p`` except ``_NOT_FIXTURES``.
 
     Iterates ``iterdir()`` directly (not ``_content_files``) so symlinks
     are also unlinked — ``--force`` should produce a clean slate, not
     leave stale symlinks pointing at deleted-and-regenerated targets.
     """
     for f in p.iterdir():
-        if f.name == ".gitkeep":
+        if f.name in _NOT_FIXTURES:
             continue
         f.unlink()
 
@@ -556,6 +561,61 @@ def make_live_photo(force: bool) -> None:
     print(f"  {name}/      -> 2 files (IMG_0001.HEIC + IMG_0001.MOV pair)")
 
 
+def _balloon_over_hills(step: int) -> Image.Image:
+    """A red balloon over misty hills, 480x320. From one ``step`` to the next it
+    drifts down to the right; nothing else moves.
+
+    The numbers were searched for, by the distances in
+    qa/sandbox/passenger-bridge-a/README.md. Measure again after any change.
+    The hills are soft on purpose: with more detail in the picture, the scan
+    would also join the first and the last one as "same scene, the camera moved
+    a little", and the bridge would not be needed.
+    """
+    w, h = 480, 320
+    # In heights of the picture, so x goes from 0 to 1.5.
+    y, x = np.meshgrid((np.arange(h) + 0.5) / h, (np.arange(w) + 0.5) / h, indexing="ij")
+
+    def paint(under: np.ndarray, colour: tuple[int, int, int], inside: np.ndarray, blur: float) -> np.ndarray:
+        cover = (1 / (1 + np.exp(-inside / blur)))[..., None]
+        return under * (1 - cover) + np.array(colour) * cover
+
+    down = np.clip(y / 0.6, 0, 1)[..., None]
+    picture = np.array([92, 128, 176]) * (1 - down) + np.array([236, 206, 178]) * down
+    glow = np.exp(-((x - 0.6) ** 2 + (y - 0.26) ** 2) / (2 * 0.51 ** 2))
+    picture = picture + glow[..., None] * np.array([56, 32, -16])
+    for top, height, waves, start, colour in (
+        (0.53, 0.09, 1.17, 5.72, (164, 162, 172)),
+        (0.68, 0.05, 0.78, 0.48, (116, 126, 140)),
+        (0.85, 0.06, 0.81, 3.57, (62, 78, 86)),
+    ):
+        ridge = top + height * np.sin(2 * np.pi * waves * x + start)
+        picture = paint(picture, colour, y - ridge, blur=0.04)
+    centre_x, centre_y = 0.5 + 0.07 * step, 0.29 + 0.03 * step
+    picture = paint(picture, (176, 52, 40), 0.042 - np.hypot(x - centre_x, y - centre_y), blur=0.0025)
+    return Image.fromarray(np.clip(np.rint(picture), 0, 255).astype(np.uint8))
+
+
+def make_passenger_bridge(force: bool) -> None:
+    """The #538 case: b/scene_bridge is alike to both files in a/, and those two
+    are not alike to each other. So one group holds two files that stay."""
+    names = ("passenger-bridge-a", "passenger-bridge-b")
+    if not force and all(map(_is_complete, names)):
+        print("  passenger-bridge-a/, passenger-bridge-b/ -> already complete, skipping")
+        return
+    pa, pb = map(_ensure_dir, names)
+    _clear(pa)
+    _clear(pb)
+    # No date: both that stay are UNDATED. The better quality makes scene_right the
+    # largest file, and so the Ref, whatever the version of libjpeg.
+    for path, step, quality in (
+        (pa / "scene_left.jpg", -1, 88),
+        (pb / "scene_bridge.jpg", 0, 88),
+        (pa / "scene_right.jpg", 1, 93),
+    ):
+        _balloon_over_hills(step).save(str(path), "JPEG", quality=quality)
+    print("  passenger-bridge-a/ -> 2 files; passenger-bridge-b/ -> 1 file")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Generate qa/sandbox/ fixtures")
     parser.add_argument("--force", action="store_true",
@@ -577,6 +637,7 @@ def main() -> int:
     make_videos(args.force)
     make_live_photo(args.force)
     make_scoring_mixed(args.force)
+    make_passenger_bridge(args.force)
     print("Done.")
     return 0
 

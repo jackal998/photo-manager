@@ -3,7 +3,7 @@
 Source: `migration_manifest_v6.sqlite` (grouping 6 scan of the full library, 40k rows). Selector:
 `select_testset.py <manifest> <outdir>` (read-only, seeded `random.Random(20261106)`, whole groups only).
 `selection.csv` beside this file holds the full source paths and is a LOCAL work file (gitignored here).
-The copy to the owner's NAS folder was done on 2026-11-06 (see §Baseline); `ROOT.local.txt` holds the root.
+The copy to the owner's NAS folder was done on 2026-11-06 (see §Baseline); `ROOT.local.txt` holds the root. Photo file names in this file and in `select_testset.py` are made-up stand-ins for the real ones.
 
 ## Totals
 
@@ -16,8 +16,8 @@ The copy to the owner's NAS folder was done on 2026-11-06 (see §Baseline); `ROO
 | NAS share 2 (J) | 543 files, 5.22 GiB |
 
 Checks the script asserts: no duplicate `source_path`; every selected `group_id` is complete (all manifest
-rows of that group are included); the seven regression fixture basenames (eclipse `MVIMG_20200621_160439.jpg`,
-`MVIMG_20200621_160730.jpg`, `IMG_8511.JPG`; torii `IMG_1391/1393/1395/1397.DNG`) are present.
+rows of that group are included); the seven regression fixture basenames (eclipse `MVIMG_20000101_120000.jpg`,
+`MVIMG_20000101_120251.jpg`, `IMG_0201.JPG`; torii `IMG_0301/0303/0305/0307.DNG`) are present.
 
 ## Per category (categories run in this order; "blocked" = candidates already taken by an earlier category)
 

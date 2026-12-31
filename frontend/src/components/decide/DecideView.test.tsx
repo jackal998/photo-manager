@@ -180,7 +180,9 @@ describe("changing the choice", () => {
 
 describe("after a decision", () => {
   it("the bar says what was done, with a small picture per file", async () => {
-    await show([group(1, 3), group(2, 4), group(3)]);
+    const large = group(1, 3);
+    large.items.forEach((item) => (item.file_size_bytes = 9000));
+    await show([large, group(2, 4), group(3)]);
     press("Enter");
     await look();
     const message = byId(DECIDE_MESSAGE);

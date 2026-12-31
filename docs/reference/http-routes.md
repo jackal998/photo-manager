@@ -17,9 +17,11 @@ Every operation in the OpenAPI document, sorted by path then method. Generated a
 | POST | /api/cleaning/open-bin | Post Open Bin |
 | GET | /api/cleaning/places | Get Places |
 | GET | /api/cleaning/progress | Get Progress |
+| GET | /api/cleaning/room | Get Room |
 | POST | /api/cleaning/stop | Post Stop |
 | PATCH | /api/decision | Patch Decision |
 | POST | /api/execute | Post Execute |
+| POST | /api/execute/question | Post Execute Question |
 | GET | /api/fs/browse | Fs Browse |
 | GET | /api/grouping | Get Grouping |
 | POST | /api/grouping | Post Grouping |

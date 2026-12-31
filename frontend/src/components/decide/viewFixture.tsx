@@ -136,10 +136,17 @@ function readList(route: string): Response {
 function decideGroups(body: DecideGroupsRequest): Response {
   const isOpen = ({ file_paths }: DecideGroupsRequest["groups"][number]) =>
     saved.some((g) => !g.handled && g.items[0].file_path === file_paths[0]);
+  const isAllMarked = ({ file_paths }: DecideGroupsRequest["groups"][number]) =>
+    saved.some((g) => g.items[0].file_path === file_paths[0] && g.items.every((row) => row.user_decision === "delete"));
   // All of them or none.
-  if (!body.groups.every(isOpen)) return json({ detail: { code: "group_changed" } }, 409);
+  if (!body.groups.every(isOpen) || (body.as_marked && body.groups.some(isAllMarked))) {
+    return json({ detail: { code: "group_changed" } }, 409);
+  }
   const groups = body.groups.map((one) =>
-    decided({ manifest_path: body.manifest_path, confirmed_locked: [], ...one })
+    decided(
+      { manifest_path: body.manifest_path, confirmed_locked: [], delete_paths: [], lock_paths: [], ...one },
+      body.as_marked
+    )
   );
   server.pages.push(body);
   return json({ groups });
@@ -151,13 +158,13 @@ function decide(body: DecideGroupRequest): Response {
   return json(result);
 }
 
-function decided(body: DecideGroupRequest) {
+function decided(body: DecideGroupRequest, isAsMarked = false) {
   const target = saved.find((g) => g.items[0].file_path === body.file_paths[0])!;
   const state = (item: FileRow) =>
     ({ file_path: item.file_path, decision: item.user_decision, locked: item.is_locked }) as RowState;
   const before = target.items.map(state);
   const handled_before = target.handled ?? false;
-  for (const item of target.items) {
+  for (const item of isAsMarked ? [] : target.items) {
     if (body.lock_paths.includes(item.file_path)) {
       Object.assign(item, { user_decision: "", is_locked: true });
       continue;

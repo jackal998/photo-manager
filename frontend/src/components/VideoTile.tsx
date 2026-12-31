@@ -1,12 +1,10 @@
 // VideoTile — a single video tile inside GroupGrid.
 //
-// Renders row.thumbnail_url as a poster image (the /api/image endpoint falls
-// through to the Shell/WIC thumbnail provider for video paths too, so this
-// resolves to a real decoded frame — see infrastructure/image_service.py's
-// GetImage rescue attempt, which also benefits Qt since it's shared
-// infrastructure). The poster is best-effort: onError falls back to the dark
-// background. A play affordance (▶ glyph) is shown over the poster (or the
-// dark fallback) until the user clicks.
+// Renders row.thumbnail_url as a poster image (the /api/image endpoint
+// gives the first frame of a video, or 404 when nothing on the server can take
+// one: then the browser takes it itself, see lib/videoStill.ts). Without any
+// picture the dark background stays. A play affordance (▶ glyph) is shown over
+// the poster (or the dark fallback) until the user clicks.
 //
 // On CLICK: mounts a native <video controls autoPlay> using the V1/V2
 // mediaUrl() + transcode-fallback swap pattern (same [useTranscode,
@@ -27,6 +25,7 @@ import { mediaUrl } from "@/api/client";
 import { canPlayHevc, prefersTranscodedVideo } from "@/lib/videoCapabilities";
 import { noteTranscodeChosen } from "@/lib/hevcHint";
 import { useGroupMedia } from "@/hooks/useGroupMedia";
+import { useStill } from "@/hooks/useStill";
 import { cn } from "@/lib/utils";
 import type { FileRow } from "@/api/types";
 
@@ -58,9 +57,8 @@ export function VideoTile({
   // Whether the user has clicked to mount the player yet.
   const [playerMounted, setPlayerMounted] = useState(false);
 
-  // Whether the poster <img> failed to load — falls back to the dark
-  // background (the ▶ glyph stays either way).
-  const [posterFailed, setPosterFailed] = useState(false);
+  // Null: the dark background (the ▶ glyph stays either way).
+  const { src: poster, onError: onPosterError } = useStill(row.thumbnail_url);
 
   // Per-tile independent transcode-fallback state — same pattern as
   // PreviewPane.tsx:62-69 and FullResViewer.tsx:76-89.
@@ -81,7 +79,6 @@ export function VideoTile({
     setSwapAttempted(false);
     setVideoFailed(false);
     setCanPlay(false);
-    setPosterFailed(false);
   }, [row.file_path]);
 
   // #869 — tell the HEVC notice when this tile's player runs the transcode.
@@ -153,17 +150,17 @@ export function VideoTile({
         // Poster frame (or dark fallback on load failure) with play
         // affordance — before user clicks.
         <div className="absolute inset-0 flex items-center justify-center">
-          {!posterFailed && (
+          {poster !== null && (
             <img
               data-testid={testId ? `${testId}-poster` : undefined}
-              src={row.thumbnail_url}
+              src={poster}
               alt=""
               className={cn(
                 "absolute inset-0 w-full h-full",
                 isWhole ? "object-contain" : "object-cover"
               )}
               draggable={false}
-              onError={() => setPosterFailed(true)}
+              onError={onPosterError}
             />
           )}
           {playLabel === undefined ? (
@@ -209,6 +206,7 @@ export function VideoTile({
               row.file_path,
               useTranscode ? { transcode: "h264" } : undefined
             )}
+            poster={poster ?? undefined}
             controls
             autoPlay
             className="absolute inset-0 w-full h-full object-contain"

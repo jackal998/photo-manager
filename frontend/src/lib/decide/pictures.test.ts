@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { factsOf } from "./caption";
+import * as videoStill from "@/lib/videoStill";
 import { PictureLoader, type Picture } from "./pictureLoader";
 import {
   closeUpPicture,
@@ -126,6 +127,35 @@ describe("PictureLoader", () => {
     expect(changed).toHaveBeenCalledTimes(1);
     expect(loader.get("/a").state).toBe("loading");
     expect(images[1].src).toBe("/b");
+  });
+});
+
+describe("a video that the server has no picture of", () => {
+  const video = "/api/image?path=a.mov&size=512";
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows the picture that the browser takes from it", async () => {
+    vi.stubGlobal("Image", class {
+      src = "";
+      naturalWidth = 512;
+      naturalHeight = 288;
+      decode = () => (this.src.startsWith("blob:") ? Promise.resolve() : Promise.reject(new Error("404")));
+    });
+    const drop = vi.fn();
+    const ask = vi.spyOn(videoStill, "askForStill").mockImplementation((_, done) => {
+      done("blob:taken");
+      return drop;
+    });
+    const loader = new PictureLoader();
+    loader.want([video, "/api/image?path=damaged.jpg&size=512"]);
+    await vi.waitFor(() => expect(loader.getVersion()).toBe(2));
+    expect(ask.mock.calls.map(([path]) => path)).toEqual(["a.mov"]);
+    expect(loader.get(video)).toEqual({ ...ready(512, 288), url: "blob:taken" });
+    loader.want([]);
+    expect(drop).toHaveBeenCalled();
   });
 });
 

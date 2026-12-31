@@ -35,6 +35,9 @@ from PIL import Image
 
 from scanner.camera_moved import best_shift
 
+# One more when a change here gives other numbers: scans remember them (R-SCAN-26).
+SIMILARITY_RECIPE = 1
+
 SIGNATURE_SIDE = 256
 GLANCE_SIDE = 64
 CELL = SIGNATURE_SIDE // GLANCE_SIDE

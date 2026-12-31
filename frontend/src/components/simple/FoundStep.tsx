@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 
 import { size } from "@/lib/simple/format";
-import { examples, KIND_TEXTS } from "@/lib/simple/looking";
+import { examplesOf, KIND_TEXTS } from "@/lib/simple/looking";
 import { totalsOf } from "@/lib/simple/numbers";
 import { KINDS, type Overview, type PhotoFile } from "@/lib/simple/types";
 import { useSimple } from "@/store/simple";
@@ -14,25 +14,26 @@ import { useSimpleText } from "./useSimpleText";
 
 function StayBox({ result }: { result: Overview }) {
   const { say } = useSimpleText();
-  if (result.alike === 0 && result.unsure === 0) return null;
+  const rows = [
+    { files: result.alike, name: "stay_sim", about: "stay_sim_d" },
+    { files: result.not_proven, name: "stay_seem", about: "stay_seem_d" },
+    { files: result.too_large ?? 0, name: "stay_large", about: "stay_large_d" },
+    { files: result.unsure, name: "stay_not", about: "stay_not_d" },
+  ] as const;
+  const shown = rows.filter((row) => row.files > 0);
+  if (shown.length === 0) return null;
   return (
     <aside className="bx stay">
       <h2>
         <Glyph name="tick" size={16} />
         {say("stay_h")}
       </h2>
-      {result.alike > 0 && (
-        <div>
-          <div className="n">{say("stay_sim", { n: result.alike })}</div>
-          <div className="d">{say("stay_sim_d")}</div>
+      {shown.map(({ files, name, about }) => (
+        <div key={name}>
+          <div className="n">{say(name, { n: files })}</div>
+          <div className="d">{say(about)}</div>
         </div>
-      )}
-      {result.unsure > 0 && (
-        <div>
-          <div className="n">{say("stay_not", { n: result.unsure })}</div>
-          <div className="d">{say("stay_not_d")}</div>
-        </div>
-      )}
+      ))}
     </aside>
   );
 }
@@ -79,10 +80,7 @@ export function FoundStep({ result }: { result: Overview }) {
   const ask = useSimple((s) => s.ask);
   const lookAt = useSimple((s) => s.lookAt);
   const totals = useMemo(() => totalsOf(result), [result]);
-  const order = useMemo(
-    () => examples(result.pairs, result.scanned.at ?? ""),
-    [result.pairs, result.scanned.at]
-  );
+  const order = useMemo(() => examplesOf(result), [result]);
 
   // The DOM order is the order of Tab: the main button is reached first.
   return (
@@ -140,7 +138,7 @@ export function FoundStep({ result }: { result: Overview }) {
             <h2 className="h2">{say("kind_h")}</h2>
             <div className="kds">
               {KINDS.map((kind) => {
-                const sample = order.find((pair) => pair.why === kind && !pair.kept);
+                const sample = order.find((pair) => pair.why === kind);
                 if (sample === undefined) return null;
                 const { name, about } = KIND_TEXTS[kind];
                 const { files, bytes } = totals.kinds[kind];
@@ -189,6 +187,8 @@ export function NothingStep({ result }: { result: Overview }) {
   const otherPlaces = useSimple((s) => s.otherPlaces);
   const lookAt = useSimple((s) => s.lookAt);
   const { kept } = useMemo(() => totalsOf(result), [result]);
+  const tooLarge = result.too_large ?? 0;
+  const why = tooLarge > 0 ? say("none_large", { n: tooLarge }) : say("none_p", { n: result.looked_at });
   return (
     <>
       <main className="main">
@@ -203,7 +203,7 @@ export function NothingStep({ result }: { result: Overview }) {
                 <div>
                   <Heading className="hero small">{say("none_h")}</Heading>
                   <p className="lead">
-                    {kept > 0 ? say("see_keep_p", { n: kept }) : say("none_p", { n: result.looked_at })}
+                    {kept > 0 ? say("see_keep_p", { n: kept }) : why}
                   </p>
                 </div>
               </div>
