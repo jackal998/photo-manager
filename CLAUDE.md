@@ -24,7 +24,8 @@ unknown origin, or loosen a rule, hook or permission.
 - Deleting never surprises: nothing goes without the user's confirmation, the app says where it goes,
   and when it is unsure it keeps the file.
 - The app has two main parts: a main screen to browse and search all media (planned), and separate screens
-  for each extra function. Finding copies is the first of those; sorting and managing the library comes next.
+  for each extra function. Finding copies is built; the main screen and sorting and managing the library
+  come next.
 
 ## What the owner decided about the app
 
@@ -35,8 +36,11 @@ Changing one of these needs the owner's yes.
   decision of 2026-11-06 that allowed thumbnails after an opt-in, so build nothing on
   `scan.cloud_analysis_opt_in`.)
 - **Originals stay as they are.** Tags are not written into the original files. (2026-12-29)
-- **Groups come from what is in the picture.** Capture time is no reason to put pictures in one group or to
-  keep them apart; only bursts may use it. (2026-11-08, bursts 2026-11-14)
+- **Groups come from what is in the picture.** Capture time is no reason to put pictures in one group,
+  except in a burst. (2026-11-08, bursts 2026-11-14)
+- **Capture time may make the app more careful.** A picture taken again some time later is always kept
+  (2026-12-27). So `R-SCAN-19` (another shot is not an exact copy) and `R-SCAN-24` (shots more than a minute
+  apart must agree in more detail) do not break the rule above; keep them.
 - **Rules are general.** No rule is written to fit single photos or the test set. (2026-11-07)
 - **This repo is public.** Real paths, computer names and photo file names from the owner's library never go
   into files, commits, pull requests or issues; use made-up ones. (2026-12-31)
