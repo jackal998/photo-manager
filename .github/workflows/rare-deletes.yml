@@ -52,7 +52,10 @@ jobs:
         env:
           PYTHONUNBUFFERED: "1"
           PYTHONIOENCODING: utf-8
-        run: python -m qa.windows.rare_deletes --out "$env:RUNNER_TEMP\rare"
+        run: |
+          python broken.py asks_nothing "$env:RUNNER_TEMP\rare\1"
+          python broken.py only_windows_refuses "$env:RUNNER_TEMP\rare\2"
+          python broken.py room_for_all "$env:RUNNER_TEMP\rare\3"
 
       - name: Keep the pictures and the logs
         if: always()
