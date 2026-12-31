@@ -1,0 +1,1 @@
+Replace the per-action confirmation gates with shared working rules, and scan every pull request for secrets (#1185).
