@@ -39,18 +39,15 @@ class Disk:
     file: Path
     letter: str
 
-    @classmethod
-    def make(cls, folder: Path, letter: str, megabytes: int = 1200) -> Disk:
-        disk = cls(folder / f"{letter}.vhdx", letter)
-        disk._part(
-            f'create vdisk file="{disk.file}" maximum={megabytes} type=expandable',
-            f'select vdisk file="{disk.file}"',
+    def make(self, megabytes: int = 1200) -> None:
+        self._part(
+            f'create vdisk file="{self.file}" maximum={megabytes} type=expandable',
+            f'select vdisk file="{self.file}"',
             "attach vdisk",
             "create partition primary",
-            f"format fs=ntfs quick label=made_up_{letter}",
-            f"assign letter={letter}",
+            f"format fs=ntfs quick label=made_up_{self.letter}",
+            f"assign letter={self.letter}",
         )
-        return disk
 
     @property
     def root(self) -> Path:
@@ -76,6 +73,11 @@ class Disk:
             ctypes.windll.kernel32.CloseHandle(handle)
         if error:
             raise OSError(error, "the disk could not be taken away")
+
+    def away(self) -> None:
+        """For good, also when it is away already or was not finished."""
+        if self.root.exists():
+            self.pull()
 
     def plug_in(self) -> None:
         self._part(f'select vdisk file="{self.file}"', "attach vdisk")

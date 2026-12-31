@@ -1,5 +1,8 @@
 """Deleting where it can go wrong, on a real Windows: ``python -m qa.windows.rare_deletes``.
 
+NOT ON YOUR OWN COMPUTER. It makes disks, a share and drive letters, changes the settings of Recycle
+Bins and deletes for good. It starts only on a runner of GitHub, or with ``--i-can-lose-this-computer``.
+
 The app runs as the user has it, in a browser. Made-up photos go through both ways of deleting:
 Execute in "All tools", and the simple cleanup. The disks are made for it, see places.py.
 
@@ -22,10 +25,11 @@ PASSED WHEN, after every answer (written down before the first run):
      What lay in the bin before is still there.
   2. As many files went as ``Step`` says, so that a run that deletes nothing does not pass.
   3. The page says the same as the disk: Execute names exactly the marked files that are still
-     there, the simple way says how many went and how many did not.
+     there, the simple way says how many went and how many did not. Copies larger than the whole bin
+     are not among the latter: the simple way names them once, on the page with the result.
   4. In the list exactly the files that went have the outcome "deleted". The delete log says so of
      exactly these, and so does the record of deleted files.
-  5. The app answers within 5 s all the time, and each run ends within 60 s; within 90 s when a
+  5. While files go the app answers within 5 s, and each run ends within 60 s; within 90 s when a
      disk is taken away.
 """
 from __future__ import annotations
@@ -91,6 +95,7 @@ _ANSWER_S = 5.0
 _RUN_S = 60.0
 _PULLED_RUN_S = 90.0
 _ALL = -1
+_LETTERS = "PQRST"
 
 
 @dataclass
@@ -101,7 +106,7 @@ class Step:
     to_bin: int | None
     for_good: int = 0
     ticks: int = 0
-    before: Callable[[], None] | None = None
+    emptied: Disk | None = None  # its bin, by the user, before the question
     meanwhile: Callable[[Callable[[], int]], None] | None = None
     after: Callable[[], None] | None = None
     limit: float = _RUN_S
@@ -109,15 +114,26 @@ class Step:
 
 @dataclass
 class Case:
-    folders: list[str]
-    disks: list[Disk]
-    steps: list[Step]
-    clean: list[Callable[[], None]] = field(default_factory=list)
+    root: Path
+    folders: list[str] = field(default_factory=list)
+    disks: list[Disk] = field(default_factory=list)
+    steps: list[Step] = field(default_factory=list)
+    clean: list[Callable[[], object]] = field(default_factory=list)  # the last one first
+
+    def disk(self, letter: str) -> Disk:
+        disk = Disk(self.root / f"{letter}.vhdx", letter)
+        self.clean.append(disk.away)
+        disk.make()
+        self.disks.append(disk)
+        return disk
+
+    def without_and_with_tick(self, to_bin: int, for_good: int, ticks: int = 1) -> None:
+        self.steps = [Step(to_bin), Step(0, for_good, ticks)]
 
 
 def write_pairs(folder: Path, name: str, sizes: list[int]) -> None:
     """Of each size a photo and its exact copy. What fills them up to that size stands behind the picture."""
-    folder.mkdir(parents=True, exist_ok=True)
+    folder.mkdir(parents=True)  # not one that is there already
     for number, size in enumerate(sizes):
         dice = random.Random(f"{name}{number}")
         photo = folder / f"{name}_{number:03}.jpg"
@@ -137,66 +153,62 @@ def thrown_away_before(disk: Disk) -> None:
 # The cases ----------------------------------------------------------------------------------
 
 
-def small(root: Path) -> Case:
-    good, tiny = Disk.make(root, "P"), Disk.make(root, "Q")
+def small(case: Case) -> None:
+    good, tiny = case.disk("P"), case.disk("Q")
     tiny.set_bin(10)
     write_pairs(good.root / "photos", "good", [_MB] * 2)
     write_pairs(tiny.root / "photos", "tiny", [3 * _MB] * 5 + [12 * _MB])
     for disk in (good, tiny):
         thrown_away_before(disk)  # so 8.9 MB are left in the small one, and 9.9 after it was emptied
-    steps = [Step(to_bin=2 + 2), Step(to_bin=3, before=tiny.empty_bin)]
-    return Case([str(good.root / "photos"), str(tiny.root / "photos")], [good, tiny], steps)
+    case.folders = [str(good.root / "photos"), str(tiny.root / "photos")]
+    case.steps = [Step(to_bin=2 + 2), Step(to_bin=3, emptied=tiny)]
 
 
-def _without_and_with_tick(folders: list[str], disks: list[Disk], to_bin: int, for_good: int, ticks: int = 1) -> Case:
-    return Case(folders, disks, [Step(to_bin), Step(0, for_good, ticks)])
-
-
-def off(root: Path) -> Case:
-    good, bad = Disk.make(root, "P"), Disk.make(root, "Q")
+def off(case: Case) -> None:
+    good, bad = case.disk("P"), case.disk("Q")
     bad.set_bin(50, is_off=True)
     write_pairs(good.root / "photos", "good", [_MB] * 2)
     write_pairs(bad.root / "photos", "off", [_MB] * 3)
-    return _without_and_with_tick([str(good.root / "photos"), str(bad.root / "photos")], [good, bad], 2, 3)
+    case.folders = [str(good.root / "photos"), str(bad.root / "photos")]
+    case.without_and_with_tick(2, 3)
 
 
-def subst(root: Path) -> Case:
-    good = Disk.make(root, "P")
+def subst(case: Case) -> None:
+    good = case.disk("P")
     write_pairs(good.root / "photos", "good", [_MB] * 2)
     write_pairs(good.root / "letter" / "photos", "letter", [_MB] * 3)
-    places.letter_for("T", good.root / "letter")
-    case = _without_and_with_tick([str(good.root / "photos"), "T:\\photos"], [good], 2, 3)
     case.clean.append(lambda: places.letter_away("T"))
-    return case
+    places.letter_for("T", good.root / "letter")
+    case.folders = [str(good.root / "photos"), "T:\\photos"]
+    case.without_and_with_tick(2, 3)
 
 
-def link(root: Path) -> Case:
-    good, other, bad = (Disk.make(root, letter) for letter in "PQR")
+def link(case: Case) -> None:
+    good, other, bad = (case.disk(letter) for letter in "PQR")
     bad.set_bin(50, is_off=True)
     write_pairs(good.root / "photos", "good", [_MB] * 2)
     write_pairs(other.root / "photos", "other", [_MB] * 3)
     write_pairs(bad.root / "photos", "off", [_MB] * 3)
     places.link(good.root / "to other", other.root / "photos")
     places.link(good.root / "to off", bad.root / "photos")
-    folders = [str(good.root / name) for name in ("photos", "to other", "to off")]
-    return _without_and_with_tick(folders, [good, other, bad], 2 + 3, 3)
+    case.folders = [str(good.root / name) for name in ("photos", "to other", "to off")]
+    case.without_and_with_tick(2 + 3, 3)
 
 
-def share(root: Path) -> Case:
-    good = Disk.make(root, "P")
+def share(case: Case) -> None:
+    good = case.disk("P")
     write_pairs(good.root / "photos", "good", [_MB] * 2)
-    folder = root / "shared"
+    folder = case.root / "shared"
     write_pairs(folder / "a", "name", [_MB] * 3)
     write_pairs(folder / "b", "letter", [_MB] * 3)
-    places.share("madeup", folder, "S")
-    folders = [str(good.root / "photos"), r"\\localhost\madeup\a", "S:\\b"]
-    case = _without_and_with_tick(folders, [good], 2, 6, ticks=2)
     case.clean.append(lambda: places.share_away("madeup", "S"))
-    return case
+    places.share("madeup", folder, "S")
+    case.folders = [str(good.root / "photos"), r"\\localhost\madeup\a", "S:\\b"]
+    case.without_and_with_tick(2, 6, ticks=2)
 
 
-def pulled(root: Path) -> Case:
-    good, stick = Disk.make(root, "P"), Disk.make(root, "Q")
+def pulled(case: Case) -> None:
+    good, stick = case.disk("P"), case.disk("Q")
     write_pairs(good.root / "photos", "good", [_MB] * 2)
     write_pairs(stick.root / "photos", "pulled", [200_000] * 100)
 
@@ -205,8 +217,9 @@ def pulled(root: Path) -> Case:
             time.sleep(0.01)
         stick.pull()
 
+    case.folders = [str(good.root / "photos"), str(stick.root / "photos")]
     first = Step(to_bin=None, meanwhile=pull, after=stick.plug_in, limit=_PULLED_RUN_S)
-    return Case([str(good.root / "photos"), str(stick.root / "photos")], [good, stick], [first, Step(to_bin=_ALL)])
+    case.steps = [first, Step(to_bin=_ALL)]
 
 
 CASES = {one.__name__: one for one in (small, off, subst, link, share, pulled)}
@@ -397,13 +410,17 @@ class Books:
     def forget(self, paths: set[str]) -> None:
         self._ended |= paths
 
-    def in_bins(self) -> set[str]:
-        found = {name: total for disk in self._case.disks for name, total in disk.in_bin().items()}
+    def emptied(self, disk: Disk) -> None:
+        self.forget(self._in_bins([disk]))
+        self.older[disk.letter] = {}
+
+    def _in_bins(self, disks: list[Disk]) -> set[str]:
+        found = {name: total for disk in disks for name, total in disk.in_bin().items()}
         return {path for path, total in self.sums.items() if found.get(os.path.basename(path)) == total}
 
     def check(self) -> tuple[list[str], set[str]]:
         """What is wrong, and the files that are gone for good."""
-        there, in_bins = self.there(), self.in_bins()
+        there, in_bins = self.there(), self._in_bins(self._case.disks)
         changed = [f"changed: {path}" for path in there if sha256(path) != self.sums[path]]
         twice = [f"both in the bin and still there: {path}" for path in there & in_bins]
         older = [
@@ -427,11 +444,11 @@ class Books:
 
 
 def _one_step(way: Execute | Simple, step: Step, books: Books, url: str, deleted: set[str]) -> tuple[list[str], Said]:
-    if step.before is not None:
-        books.forget(books.in_bins())
-        books.older = dict.fromkeys(books.older, {})
-        step.before()
+    if step.emptied is not None:
+        books.emptied(step.emptied)
+        step.emptied.empty_bin()
     marked, there = way.going(), books.there()
+    copies = {path for path in there if path.endswith(" copy.jpg")}
     helper = None
     if step.meanwhile is not None:
         helper = Thread(target=step.meanwhile, args=(lambda: len(marked - books.there()),), daemon=True)
@@ -449,13 +466,18 @@ def _one_step(way: Execute | Simple, step: Step, books: Books, url: str, deleted
     went = there - books.there()
     deleted |= went
     wrong, lost = books.check()
+    # One of each pair, whichever the app keeps, as long as the other one stays.
+    pairs = {path.replace(" copy.jpg", ".jpg") for path in copies}
+    if {path.replace(" copy.jpg", ".jpg") for path in marked} != pairs or len(marked) != len(pairs):
+        wrong.append(f"{len(marked)} are marked, and {len(pairs)} pairs are left")
     in_bin = len(went - lost)
     books.forget(lost)
     print(f"    {len(marked)} marked, {in_bin} to a bin, {len(lost)} for good, {len(marked - went)} stay; "
           f"{seconds:.1f} s, slowest answer {heart.slowest:.2f} s")
-    if len(lost) != step.for_good:
+    agreed = marked if step.ticks else set()  # with a tick for each drive that still has some
+    if lost != agreed or len(lost) != step.for_good:
         wrong.append(f"{len(lost)} gone for good, {step.for_good} agreed: {sorted(lost)}")
-    if step.for_good and f"{step.for_good} files for good" not in said.question and step.ticks == 1:
+    if step.for_good and not re.search(rf"\b{step.for_good} files for good", said.question):
         wrong.append("the question did not say how many go for good")
     wanted = len(marked) if step.to_bin == _ALL else step.to_bin
     if not 0 < in_bin < len(marked) if wanted is None else in_bin != wanted:
@@ -493,9 +515,9 @@ def run(name: str, way: str, root: Path) -> list[str]:
         "PYTHONIOENCODING": "utf-8",
     }
     problems: list[str] = []
-    case, server = None, None
+    case, server = Case(root), None
     try:
-        case = CASES[name](root)
+        CASES[name](case)
         books = Books(case, data)
         port = _free_port()
         url = f"http://127.0.0.1:{port}"
@@ -526,10 +548,11 @@ def run(name: str, way: str, root: Path) -> list[str]:
         if server is not None:
             server.kill()
             server.wait(30)
-        for clean in case.clean if case else ():
-            clean()
-        for disk in case.disks if case else ():
-            disk.pull()
+        for clean in reversed(case.clean):
+            try:
+                clean()
+            except Exception:
+                problems.append(f"not cleaned up: {traceback.format_exc()}")
     return problems
 
 
@@ -542,7 +565,12 @@ def main() -> int:
     parser.add_argument("--out", type=Path, required=True, help="an empty folder, for the disks and the pictures")
     parser.add_argument("--case", action="append", choices=[*CASES])
     parser.add_argument("--way", action="append", choices=[*WAYS])
+    parser.add_argument("--i-can-lose-this-computer", action="store_true", dest="is_spare")
     args = parser.parse_args()
+    if not (args.is_spare or os.environ.get("GITHUB_ACTIONS") == "true"):
+        parser.error("this makes disks and deletes for good: only on a computer that is thrown away afterwards")
+    if taken := [letter for letter in _LETTERS if os.path.exists(f"{letter}:\\")]:
+        parser.error(f"these drive letters are in use: {', '.join(taken)}")
     table = ["| case | way | result | seconds |", "|---|---|---|---|"]
     failed = 0
     for name in args.case or CASES:
