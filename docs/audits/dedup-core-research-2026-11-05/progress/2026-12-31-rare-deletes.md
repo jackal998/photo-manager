@@ -22,13 +22,13 @@ the list, the delete log and the record of deleted files said what was on the di
 answer took longer than 0.02 s, no run longer than 3 s.
 
 **One line is not always met.** In two of the first eight runs with the disk taken away the page said
-something wrong about it. Nothing was lost, and the list and the log were right.
+something wrong about it. Nothing was lost, and the list and the log named the right files.
 
 - One run called 10 files "not found" that were still on the disk. They stayed marked and went the next
   time. For a moment Windows no longer knows the files and still knows the drive.
 - One run called one file "gone for good" that was in the bin. The disk went right after Windows had moved that
   file, so Windows could not tell where it lies, and `infrastructure/to_bin.py` takes that for a loss. The app
-  then deletes nothing more on that drive until it is opened again.
+  then deletes nothing more on that drive until it is opened again. The delete log gives the wrong reason too.
 
 Both err to the careful side, so the app is as it was. The test names them when they happen.
 

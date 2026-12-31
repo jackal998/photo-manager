@@ -129,6 +129,9 @@ def share(name: str, folder: Path, letter: str) -> None:
     _run("net", "use", f"{letter}:", rf"\\localhost\{name}", "/persistent:no")
 
 
-def share_away(name: str, letter: str) -> None:
+def net_letter_away(letter: str) -> None:
     _run("net", "use", f"{letter}:", "/delete", "/y")
+
+
+def share_away(name: str) -> None:
     _power(f"Remove-SmbShare -Name '{name}' -Force")

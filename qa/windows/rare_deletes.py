@@ -104,7 +104,6 @@ _ANSWER_S = 5.0
 _RUN_S = 60.0
 _PULLED_RUN_S = 90.0
 _ALL = -1
-_NOT_FOUND = "Files Not Found"
 _CLAIM = "did not land in the Recycle Bin and is gone for good"
 _LETTERS = "PQRST"
 
@@ -121,7 +120,7 @@ class Step:
     meanwhile: Callable[[Callable[[], int]], None] | None = None
     after: Callable[[], None] | None = None
     limit: float = _RUN_S
-    is_pulled: bool = False
+    pulled: str = ""  # the disk that goes away meanwhile
 
 
 @dataclass
@@ -213,7 +212,7 @@ def share(case: Case) -> None:
     folder = case.root / "shared"
     write_pairs(folder / "a", "name", [_MB] * 3)
     write_pairs(folder / "b", "letter", [_MB] * 3)
-    case.clean.append(lambda: places.share_away("madeup", "S"))
+    case.clean += [lambda: places.share_away("madeup"), lambda: places.net_letter_away("S")]
     places.share("madeup", folder, "S")
     case.folders = [str(good.root / "photos"), r"\\localhost\madeup\a", "S:\\b"]
     case.without_and_with_tick(2, 6, ticks=2)
@@ -230,7 +229,7 @@ def pulled(case: Case) -> None:
         stick.pull()
 
     case.folders = [str(good.root / "photos"), str(stick.root / "photos")]
-    first = Step(to_bin=None, meanwhile=pull, after=stick.plug_in, limit=_PULLED_RUN_S, is_pulled=True)
+    first = Step(to_bin=None, meanwhile=pull, after=stick.plug_in, limit=_PULLED_RUN_S, pulled=str(stick.root))
     case.steps = [first, Step(to_bin=_ALL)]
 
 
@@ -248,6 +247,7 @@ class Said:
     # Execute only: the files that it names as still there.
     named: set[str] | None = None
     trouble: str = ""  # files that are gone, but not as they should be
+    missing: str = ""  # Execute only: files that it did not find
     known: str = ""  # how line 3 fails, when it is in a way that the text at the top describes
     # The simple way only.
     went: int | None = None
@@ -295,8 +295,8 @@ class Execute:
             EXECUTE_RESULT_GONE, EXECUTE_RESULT_MISSING, EXECUTE_RESULT_FAILED, EXECUTE_RESULT_KEPT)}
         stays = f"{texts[EXECUTE_RESULT_FAILED]}\n{texts[EXECUTE_RESULT_KEPT]}"
         named = {line.split(" — ")[0].strip() for line in stays.splitlines() if ".jpg" in line}
-        trouble = f"{texts[EXECUTE_RESULT_GONE]}\n{texts[EXECUTE_RESULT_MISSING]}".strip()
-        return Said(question, stays.strip() or "(nothing)", named=named, trouble=trouble)
+        return Said(question, stays.strip() or "(nothing)", named=named, trouble=texts[EXECUTE_RESULT_GONE],
+                    missing=texts[EXECUTE_RESULT_MISSING])
 
 
 class Simple:
@@ -348,6 +348,10 @@ WAYS = {"execute": Execute, "simple": Simple}
 def _text(page: Page, testid: str) -> str:
     found = page.get_by_test_id(testid)
     return found.inner_text() if found.count() else ""
+
+
+def _files_in(text: str) -> set[str]:
+    return set(re.findall(r"(?:[A-Z]:|/)[^\n:]*?\.jpg", text))
 
 
 def _wait(page: Page, is_so: Callable[[], bool], seconds: float) -> None:
@@ -457,6 +461,18 @@ class Books:
         return logs, record
 
 
+def _known(step: Step, said: Said, in_bin: set[str], stays: set[str]) -> str:
+    """What the page said wrongly, when it is nothing but what the text at the top describes."""
+    claimed, not_found = _files_in(said.trouble), _files_in(said.missing)
+    if not step.pulled or not all(path.startswith(step.pulled) for path in claimed | not_found):
+        return ""
+    if said.trouble and not (_CLAIM.lower() in said.trouble.lower() and len(claimed) == 1 and claimed <= in_bin):
+        return ""
+    if not not_found <= stays or (said.named is not None and said.named | not_found != stays):
+        return ""
+    return "; ".join([_CLAIM] * len(claimed) + [f"{len(not_found)} files not found"] * bool(not_found))
+
+
 def _one_step(way: Execute | Simple, step: Step, books: Books, url: str, deleted: set[str]) -> tuple[list[str], Said]:
     if step.emptied is not None:
         books.emptied(step.emptied)
@@ -498,16 +514,12 @@ def _one_step(way: Execute | Simple, step: Step, books: Books, url: str, deleted
         wrong.append(f"{in_bin} went to a bin, not {'some' if wanted is None else wanted}")
     if went - marked:
         wrong.append(f"not marked, and gone: {sorted(went - marked)}")
-    if step.is_pulled and not lost and _CLAIM.lower() in said.trouble.lower():
-        said.known = _CLAIM
-    elif said.trouble or (said.named is not None and said.named != marked - went):
-        # Of all that stay, some as not found, and none of those that went.
-        not_found = set(re.findall(r"^\S.*\.jpg$", said.trouble, re.MULTILINE))
-        if step.is_pulled and _NOT_FOUND in said.trouble and said.named | not_found == marked - went:
-            said.known = f"{len(not_found)} times: {_NOT_FOUND}"
-        else:
-            wrong.append(f"the page tells of trouble: {said.trouble or 'none'}; it names others than stay: "
-                         f"{sorted((said.named or set()) ^ (marked - went))}")
+    stays = marked - went
+    if said.trouble or said.missing or (said.named is not None and said.named != stays):
+        said.known = _known(step, said, went - lost, stays)
+        if not said.known:
+            wrong.append(f"the page tells of trouble: {said.trouble} {said.missing}; it names others than stay: "
+                         f"{sorted((said.named or set()) ^ stays)}")
     if said.went is not None and said.went != len(went):
         wrong.append(f"the page says that {said.went} went, and {len(went)} did")
     if said.stayed is not None and said.stayed != len(marked - went):
@@ -562,7 +574,7 @@ def run(name: str, way: str, root: Path, notes: list[str]) -> list[str]:
                     if said.known:
                         notes.append(f"but the page said of the disk taken away, wrongly: {said.known}")
                     page.screenshot(path=str(root.parent / f"{name}_{way}_{number}.png"))
-                    if said.known == _CLAIM:
+                    if _CLAIM in said.known:
                         break  # the app deletes nothing more there until it is opened again
             except Exception:
                 page.screenshot(path=str(root.parent / f"{name}_{way}_error.png"))
