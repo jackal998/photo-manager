@@ -65,6 +65,7 @@ from infrastructure.manifest_repository import (
     listed_files,
     may_hold_skip_directory,
 )
+from infrastructure.unreadable_files import count_unreadable, read_unreadable
 from scanner.hasher import compute_sha256
 from scanner.media import is_video
 
@@ -113,6 +114,7 @@ class _Listed(NamedTuple):
     scanned: dict[str, Any]
     last: dict[str, Any] | None  # see last_cleared
     looked_at: int
+    unreadable: int | None
     deleted: int
 
 
@@ -154,6 +156,7 @@ def _read_list(list_path: str) -> _Listed | None:
         files, others = listed_files(conn)
         kept = kept_in(conn)
         looked_at = conn.execute("SELECT COUNT(*) FROM migration_manifest").fetchone()[0]
+        unreadable = count_unreadable(conn)
     gone = {file.file_path for file in others if file.outcome == "deleted"}
     deleted = sum(file.outcome == "deleted" for file in others)
     here = {file.file_path: file for file in files}
@@ -165,7 +168,7 @@ def _read_list(list_path: str) -> _Listed | None:
     live = [file for some in (files, others) for file in some if file.content_identifier]
     if clips := _clips_of_staying_photos(live, leaving):
         pairs = _pairs(here, marked, kept, going - clips)
-    return _Listed(_clips_with_photos(pairs), files, copies, scanned, _said(last, gone), looked_at, deleted)
+    return _Listed(_clips_with_photos(pairs), files, copies, scanned, _said(last, gone), looked_at, unreadable, deleted)
 
 
 def _pairs(
@@ -312,6 +315,8 @@ def overview(list_path: str, part: Part = "question") -> dict[str, Any] | None:
         ),
         "scanned": listed.scanned,
         "looked_at": listed.looked_at,
+        # Not among those looked at. None when the scan did not write them down.
+        "unreadable": listed.unreadable,
         "deleted": listed.deleted,
         "alike": len(alike) - unsure,
         "unsure": unsure,
@@ -352,6 +357,7 @@ def older_list(list_path: str) -> dict[str, Any] | None:
         "is_older": True,
         "scanned": scanned,
         "looked_at": looked_at,
+        "unreadable": None,
         "deleted": len(deleted),
         **nothing,
         "pairs": [],
@@ -411,6 +417,12 @@ def _sums(pairs: list[Pair]) -> dict[str, Any]:
         kinds[pair.why]["bytes"] += _bytes(pair)
         videos += files - 1 + is_video(pair.copy.file_path)
     return {"videos": videos, "kept": kept, "kinds": dict(kinds)}
+
+
+def unreadable_files(list_path: str) -> list[dict[str, str]]:
+    """The files that the scan could not read, only to be shown: nothing here takes one of them."""
+    with closing(open_to_read(list_path)) as conn:
+        return [{"path": path, "why": why} for path, why in read_unreadable(conn)]
 
 
 def last_cleared(list_path: str) -> dict[str, Any] | None:

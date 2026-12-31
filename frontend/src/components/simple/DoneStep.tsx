@@ -11,6 +11,7 @@ import type { Cleared, Overview, Reason } from "@/lib/simple/types";
 import { useSimple } from "@/store/simple";
 import { SIMPLE_GO_ON, SIMPLE_KEPT, SIMPLE_OPEN_BIN, SIMPLE_OTHER, SIMPLE_SIMILAR } from "@/testids";
 import { Glyph, Heading, NoteLine, TopBar } from "./parts";
+import { UnreadableLine } from "./UnreadableLine";
 import { useSimpleText } from "./useSimpleText";
 
 const REASONS: Record<Reason, TextKey> = {
@@ -180,6 +181,7 @@ export function DoneStep({ result, last }: { result: Overview; last: Cleared }) 
               </button>
             </div>
           </section>
+          <UnreadableLine result={result} />
         </div>
       </main>
       <TopBar />

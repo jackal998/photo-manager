@@ -4,18 +4,19 @@ WEB-ONLY. What only a live run settles: a real scan writes down which file each 
 compared with, the window shows exactly those, and only those go (R-CLEAN rules).
 
 Fixture: qa/web/_simple_photos.py — 7 copies of two kinds, 3 smaller versions of photos, and two photos
-of one place.
+of one place; and two broken files.
 
   1. The app opens on the simple way. One button searches the ticked folder.
   2. The result names the 7 copies; nothing is deleted. The look-alikes stay, and so do the
-     smaller versions: that they are copies is not proven.
+     smaller versions: that they are copies is not proven. One line says that 2 files could not
+     be read; pressed, it names them with their folder.
   3. "Keep this one too" on one pair: every number says 5, the pair stays in its place.
   4. The question says Recycle Bin; "Not now" has the focus and changes nothing.
      With a full bin (the numbers of the bin are made up in the browser) it cannot be
      answered with yes; back from the emptied bin it can. Copies larger than the bin are named.
   5. After the yes, exactly the 5 shown files are gone, the kept copy is not.
   6. The page loaded again opens on that result. "All tools" shows the same list, and the
-     way back leads here again.
+     way back leads here again. The line about the broken files is there again too.
   7. The list is put back to how it is when the app is killed in the middle of that clearing
      (the server of the scenarios cannot be killed). The page then opens on "interrupted".
   8. The list is made one of an older version. The page says so, and still what was interrupted.
@@ -68,6 +69,9 @@ from qa.web.testid_constants import (
     SIMPLE_SEE,
     SIMPLE_START,
     SIMPLE_SUM,
+    SIMPLE_UNREADABLE,
+    SIMPLE_UNREADABLE_CLOSE,
+    SIMPLE_UNREADABLE_LIST,
     SIMPLE_VIEW,
     SIMPLE_YES,
 )
@@ -105,6 +109,30 @@ def _going(page: Page) -> set[str]:
         if page.get_by_test_id(SIMPLE_NEXT).is_disabled():
             return paths
         page.get_by_test_id(SIMPLE_NEXT).click()
+
+
+def _write_broken(folder: Path) -> list[Path]:
+    """One photo that is cut off, and a file of zeros that only has the name of one."""
+    folder.mkdir()
+    cut_off, zeros = folder / "cut off.jpg", folder / "zeros.jpg"
+    whole = (folder.parent / "album" / "IMG_0000.jpg").read_bytes()
+    cut_off.write_bytes(whole[: len(whole) // 2])
+    zeros.write_bytes(bytes(5000))
+    return [cut_off, zeros]
+
+
+def _read_the_broken_ones(page: Page, broken: list[Path]) -> None:
+    line = page.get_by_test_id(SIMPLE_UNREADABLE)
+    expect(line).to_contain_text(f"{len(broken)} more files could not be read. All of them stay.")
+    line.click()
+    rows = page.get_by_test_id(SIMPLE_UNREADABLE_LIST).get_by_role("listitem")
+    expect(rows).to_have_count(len(broken))
+    for row, path in zip(rows.all(), broken, strict=True):
+        expect(row).to_contain_text(path.name)
+        expect(row).to_contain_text(str(path.parent))
+    expect(page.get_by_test_id(SIMPLE_UNREADABLE_CLOSE)).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(page.get_by_test_id(SIMPLE_UNREADABLE_LIST)).to_have_count(0)
 
 
 def _look(page: Page) -> set[str]:
@@ -274,6 +302,7 @@ def run(*, base_url: str) -> None:
     tmpdir = Path(tempfile.mkdtemp(prefix="qa_s91_"))
     photos = tmpdir / "photos"
     write_photos(photos)
+    broken = _write_broken(photos / "broken")
     before = {str(path) for path in photos.rglob("*.jpg")}
     _choose(base_url, photos)
     try:
@@ -287,6 +316,7 @@ def run(*, base_url: str) -> None:
             expect(page.get_by_test_id(SIMPLE_CLEAR)).to_contain_text(f"{COPIES} files")
             expect(page.get_by_text("2 photos that look alike")).to_be_visible()
             expect(page.get_by_text(f"{SMALLER} photos that seem to be copies")).to_be_visible()
+            _read_the_broken_ones(page, broken)
 
             going = _look(page)
             _ask_with_a_full_bin(ctx)
@@ -302,6 +332,7 @@ def run(*, base_url: str) -> None:
             _expect_step(page, "done", timeout=60_000)
             gone = before - {str(path) for path in photos.rglob("*.jpg")}
             print(f"probe_status: s91 {len(gone)} files gone, {len(going)} were shown")
+            assert all(path.exists() for path in broken), "a file that could not be read is gone"
             assert gone == going, f"other files are gone than shown: {gone ^ going}"
             assert not any(Path(path).name.startswith("sent_") for path in gone), "a smaller version is gone"
             expect(page.get_by_test_id(SIMPLE_OPEN_BIN)).to_be_visible()
@@ -309,6 +340,7 @@ def run(*, base_url: str) -> None:
             page.reload()
             _expect_step(page, "done")
             expect(page.get_by_test_id(SIMPLE_HEADING)).to_contain_text(f"{COPIES - 1} files")
+            _read_the_broken_ones(page, broken)
             page.get_by_test_id(SIMPLE_ALL_TOOLS).click()
             expect(page.get_by_test_id(MAIN_STATUS_BAR)).to_contain_text("group")
             page.get_by_test_id(MENU_SIMPLE).click()

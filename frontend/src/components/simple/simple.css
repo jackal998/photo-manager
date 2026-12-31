@@ -371,10 +371,34 @@
     align-items: center;
     gap: 8px;
     min-height: 36px;
-    order: -1;
     & > .el {
       flex: 1 1 0;
       min-width: 200px;
+    }
+  }
+  .top-lines {
+    order: -1;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .bad {
+    align-self: flex-start;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+    text-align: left;
+    cursor: pointer;
+    & > .see {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex: none;
+      font-weight: 600;
+    }
+    &:hover > .see {
+      text-decoration: underline;
     }
   }
   .two {
@@ -837,6 +861,49 @@
     justify-content: flex-end;
     gap: 12px;
     padding: 16px 28px 24px;
+  }
+}
+
+/* The files that could not be read. The rows have one height, so that only those in sight
+   are drawn; the whole folder is in the tip. */
+.simple-dialog .names {
+  height: min(392px, calc(100vh - 320px));
+  min-height: 112px;
+  overflow: auto;
+  border-top: 1px solid var(--color-group-line);
+  border-bottom: 1px solid var(--color-group-line);
+  &:focus-visible {
+    outline: 2px solid #24211e;
+    outline-offset: 2px;
+  }
+  .one {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 56px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-content: center;
+    gap: 0 16px;
+    padding-right: 12px;
+    border-top: 1px solid var(--color-group-line);
+    &:first-child {
+      border-top: 0;
+    }
+    & > * {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    & > .dim {
+      color: var(--color-ink-muted);
+    }
+    & > .at {
+      grid-column: 1 / -1;
+      font-size: 13px;
+      color: var(--color-ink-muted);
+    }
   }
 }
 
