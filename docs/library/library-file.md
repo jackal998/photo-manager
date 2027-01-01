@@ -52,8 +52,9 @@ disappear, until that one is scanned again.
 `pictures.sqlite` (`infrastructure/made_pictures.py`) knows a picture by the SHA-256 of the file it was made from, so it
 outlives a moved file and a library that was made again. A scan puts in those it had to make anyway.
 `core/app_service/library_pictures.py` makes the others in the background: the newest first, two at a time, at the
-lowest priority of Windows, not while a scan runs. It can be paused, and after a restart it goes on where it was. When many
-photos in a row cannot be reached, the drive is away: it looks again every five minutes. It stops while less than
+lowest priority of Windows, not while a scan runs. It can be paused, and after a restart it goes on where it was. A
+drive is asked once whether it is there, and its photos wait when it is not. What could not be read is tried again after
+five minutes, then less and less often, and at once when a drive is back. It stops while less than
 3 GB are free on the disk. What nobody here can make a picture of is tried again after three days. The
 pictures of photos that are gone are removed at the next start or scan.
 

@@ -131,16 +131,16 @@ def _answers(drive: str, paths: list[str]) -> bool:
 
 
 @router.get("/api/library/away")
-def get_away(request: Request) -> dict[str, bool]:
-    """Whether a drive with photos cannot be reached now. It can take some seconds to answer."""
+def get_away(request: Request) -> dict[str, list[str]]:
+    """The drives with photos that cannot be reached now. It can take some seconds to answer."""
     library = _library(request)
     drives: dict[str, list[str]] = {}
     for path in library.paths() if library.is_there else []:
         drives.setdefault(os.path.splitdrive(path)[0], []).append(path)
-    is_away = any(not _answers(Path(drive).anchor if drive else "", paths) for drive, paths in drives.items())
-    if not is_away:
+    away = [drive for drive, paths in drives.items() if not _answers(Path(drive).anchor if drive else "", paths)]
+    if not away:
         _maker(request).look_again()
-    return {"away": is_away}
+    return {"away": away}
 
 
 @router.get("/api/library/photo/{number}")
@@ -159,6 +159,8 @@ def get_photo(number: int, request: Request) -> dict[str, Any]:
 def get_small(number: int, request: Request) -> Response:
     """The small picture, also while the drive is away. 404: nobody here can make one; 503: not now."""
     try:
+        if not _is_waited_for(request):  # scrolled past while it stood in the queue
+            return Response(status_code=503)
         jpeg = _maker(request).picture_of(number, lambda: _is_waited_for(request))
     except NoLongerWanted:
         return Response(status_code=503)

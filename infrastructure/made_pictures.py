@@ -91,7 +91,8 @@ class MadePictures:
                 old = [(one,) for one, in db.execute(f"SELECT sha256 FROM {table}") if one not in wanted]  # noqa: S608
                 with db:
                     db.executemany(f"DELETE FROM {table} WHERE sha256 = ?", old)  # noqa: S608
-            db.execute("PRAGMA incremental_vacuum").fetchall()
+            # Not execute(): before Python 3.12 that gives back one page and stops.
+            db.executescript("PRAGMA incremental_vacuum")
 
     @contextmanager
     def _open(self) -> Iterator[sqlite3.Connection]:

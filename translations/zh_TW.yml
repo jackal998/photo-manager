@@ -982,6 +982,7 @@ web:
     go_on: "繼續"
     pause: "先暫停"
     away: "放照片的地方現在連不上"
+    away_drives: "有個放照片的地方現在連不上：{drives}"
     away_why: "還是可以看小圖。要看原始大小，請先打開 NAS 或接上硬碟。照片都沒有不見。"
     again: "再試一次"
     photos: "照片"
@@ -989,8 +990,14 @@ web:
     empty: "這裡還沒有照片。先找一次重複的照片，所有照片就會出現在這裡。"
     kept: "{n} 張，全部留在你自己的裝置上"
     no_picture: "沒有預覽"
+    item: "1 張"
     items: "{n} 張"
     years: "跳到年份"
+    clearing: "正在清理重複的照片"
+    clearing_stopped: "上次清理到一半就停了"
+    searching: "正在找重複的照片，找完後新的照片會出現在這裡"
+    see: "去看看"
+    see_what: "看看處理到哪裡"
   # The simple way (frontend/src/components/simple).
   simple:
     top_title: "簡單清理"

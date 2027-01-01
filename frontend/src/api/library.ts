@@ -24,7 +24,7 @@ async function ask<T>(path: string, method: "GET" | "POST" = "GET"): Promise<T> 
 
 export const getPhotos = () => ask<PhotosAnswer>("photos");
 export const getState = () => ask<{ changes: number; photos: number; small: SmallPictures }>("state");
-export const getAway = () => ask<{ away: boolean }>("away");
+export const getAway = () => ask<{ away: string[] }>("away");
 export const getPhoto = (number: number) => ask<PhotoDetails>(`photo/${number}`);
 export const openFolder = (number: number) => ask<unknown>(`photo/${number}/folder`, "POST");
 export const pauseSmall = (isPaused: boolean) => ask<{ small: SmallPictures }>(`pause/${isPaused}`, "POST");

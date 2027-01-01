@@ -45,6 +45,7 @@ from app.web.models import (
     SaveResult,
 )
 from app.web.routes._path_guard import validate_manifest, validate_under_roots
+from core.app_service.library_fill import take_out_deleted
 from core.app_service.path_safety import below_by_name
 
 router = APIRouter()
@@ -187,6 +188,9 @@ async def post_execute(body: ExecuteRequest, request: Request) -> ExecuteResult:
         except Exception as exc:
             raise HTTPException(status_code=422, detail=f"Execute failed: {exc}") from exc
 
+    # The answer does not wait for it.
+    if (library := getattr(request.app.state, "library", None)) is not None:
+        loop.run_in_executor(None, take_out_deleted, library, result["success_paths"])
     return ExecuteResult(**result)
 
 

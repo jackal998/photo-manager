@@ -27,6 +27,8 @@ export function useLibraryText() {
   return {
     t,
     count: (number: number) => formats.number.format(number),
+    items: (number: number) =>
+      number === 1 ? t("web.library.item", "1 item") : t("web.library.items", "{n} items", { n: formats.number.format(number) }),
     /** "12月24日 星期四"; with the year when it is not this one. */
     day: (iso: string) => dayOf(iso, false),
     /** With the year and the time. */

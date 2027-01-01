@@ -5,7 +5,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Bar } from "@/components/simple/parts";
 import "@/components/simple/simple.css";
 import { useLibrary } from "@/store/library";
-import { LIBRARY_AWAY, LIBRARY_CLEAN, LIBRARY_PAUSE, LIBRARY_READING, LIBRARY_VIEW } from "@/testids";
+import { useAppStore } from "@/store/useAppStore";
+import { LIBRARY_AWAY, LIBRARY_CLEAN, LIBRARY_ELSEWHERE, LIBRARY_PAUSE, LIBRARY_READING, LIBRARY_VIEW } from "@/testids";
 import "./library.css";
 import { PhotoView } from "./PhotoView";
 import { Timeline, type TimelineHandle } from "./Timeline";
@@ -60,11 +61,16 @@ function Reading() {
 function Away() {
   const { t } = useLibraryText();
   const askDrives = useLibrary((s) => s.askDrives);
+  const drives = useLibrary((s) => s.away.join(", "));
   const [isAsking, setIsAsking] = useState(false);
   return (
     <section className="card warn" role="status" data-testid={LIBRARY_AWAY}>
       <div className="tx">
-        <b>{t("web.library.away", "The place with the photos cannot be reached now")}</b>
+        <b>
+          {drives === ""
+            ? t("web.library.away", "The place with the photos cannot be reached now")
+            : t("web.library.away_drives", "A place with photos cannot be reached now: {drives}", { drives })}
+        </b>
         <span>
           {t(
             "web.library.away_why",
@@ -87,21 +93,51 @@ function Away() {
   );
 }
 
+/** What goes on behind this screen, or needs the user there. */
+function Elsewhere() {
+  const { t } = useLibraryText();
+  const clearing = useLibrary((s) => s.clearing);
+  const show = useLibrary((s) => s.show);
+  const isSearching = useAppStore((s) => s.scan.status === "running");
+  if (clearing === null && !isSearching) return null;
+  return (
+    <section className={clearing === "stopped" ? "card warn" : "card"} role="status" data-testid={LIBRARY_ELSEWHERE}>
+      <div className="tx">
+        <b>
+          {clearing === "stopped"
+            ? t("web.library.clearing_stopped", "The last clean-up stopped halfway")
+            : clearing === "running"
+              ? t("web.library.clearing", "Copies are being cleared now")
+              : t("web.library.searching", "The search for copies is running. New photos show up here when it is done.")}
+        </b>
+      </div>
+      <button type="button" className="bt" onClick={() => show(false)}>
+        {clearing === "stopped" ? t("web.library.see_what", "See what was done") : t("web.library.see", "Have a look")}
+      </button>
+    </section>
+  );
+}
+
 export function PhotosView() {
   const { t, count } = useLibraryText();
   const photos = useLibrary((s) => s.photos);
-  const isAway = useLibrary((s) => s.isAway);
+  const isAway = useLibrary((s) => s.away.length > 0);
   const show = useLibrary((s) => s.show);
   const isWorking = useLibrary((s) => s.small !== null && (s.small.state === "working" || s.small.state === "waiting"));
   const timeline = useRef<TimelineHandle>(null);
   const [open, setOpen] = useState<number | null>(null);
 
-  useEffect(() => void useLibrary.getState().askDrives(), []);
+  useEffect(() => {
+    void useLibrary.getState().askDrives();
+    void useLibrary.getState().askClearing();
+  }, []);
   useEffect(() => {
     const look = () => {
       if (document.hidden) return;
-      void useLibrary.getState().look();
-      if (useLibrary.getState().isAway) void useLibrary.getState().askDrives();
+      const { look: lookAgain, askDrives, askClearing, away, clearing } = useLibrary.getState();
+      void lookAgain();
+      if (away.length > 0) void askDrives();
+      if (clearing === "running") void askClearing();
     };
     look();
     const timer = setInterval(look, isWorking ? WORKING_MS : QUIET_MS);
@@ -110,6 +146,10 @@ export function PhotosView() {
 
   // By its number: new photos can come in front of it.
   const at = open === null || photos === null ? -1 : photos.findIndex((photo) => photo.number === open);
+  // It is not there any more. When it comes back, it does not open by itself.
+  useEffect(() => {
+    if (open !== null && photos !== null && at < 0) setOpen(null);
+  }, [open, photos, at]);
   const move = useCallback((to: number) => setOpen(useLibrary.getState().photos?.[to]?.number ?? null), []);
 
   return (
@@ -128,11 +168,12 @@ export function PhotosView() {
         {photos !== null && (
           <span className="kept">
             <Lock />
-            {t("web.library.kept", "{n} items. They all stay on your own devices.", { n: count(photos.length) })}
+            {t("web.library.kept", "Photos and videos: {n}. They all stay on your own devices.", { n: count(photos.length) })}
           </span>
         )}
       </header>
       <div className="notices">
+        <Elsewhere />
         {isAway && <Away />}
         <Reading />
       </div>

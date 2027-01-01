@@ -8,6 +8,7 @@ import { Glyph } from "@/components/simple/parts";
 import { endLoadOnLeave } from "@/lib/endLoad";
 import type { Photo } from "@/lib/library/layout";
 import { prefersTranscodedVideo } from "@/lib/videoCapabilities";
+import { useLibrary } from "@/store/library";
 import { LIBRARY_FOLDER, LIBRARY_LARGE, LIBRARY_PHOTO, LIBRARY_SAME_DAY, LIBRARY_STRIP } from "@/testids";
 import { SmallPicture } from "./SmallPicture";
 import { useLibraryText } from "./useLibraryText";
@@ -114,9 +115,10 @@ export function PhotoView({ photos, at, onMove, onClose, onSameDay }: PhotoViewP
   const [details, setDetails] = useState<{ number: number; of: PhotoDetails } | null>(null);
   const [isFolderLost, setIsFolderLost] = useState(false);
   const { number } = photo;
+  const changes = useLibrary((s) => s.changes);
+  useEffect(() => setIsFolderLost(false), [number]);
   useEffect(() => {
     let isWanted = true;
-    setIsFolderLost(false);
     getPhoto(number).then(
       (of) => isWanted && setDetails({ number, of }),
       () => undefined
@@ -124,7 +126,7 @@ export function PhotoView({ photos, at, onMove, onClose, onSameDay }: PhotoViewP
     return () => {
       isWanted = false;
     };
-  }, [number]);
+  }, [number, changes]); // its files may be others after a change
   // In a narrow window not all of the strip can be seen.
   useEffect(() => {
     strip.current?.querySelector("[aria-current]")?.scrollIntoView?.({ inline: "center", block: "nearest" });

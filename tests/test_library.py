@@ -10,6 +10,7 @@ from pathlib import Path
 import random
 import shutil
 import sqlite3
+import sys
 import threading
 
 from PIL import Image
@@ -64,6 +65,25 @@ def _scan(*folders: Path) -> Library:
                  _CancelToken(), bus, keep_facts=FillLibrary(sources.values()))
     assert bus.finished_paths, bus.failed_msgs
     return Library()
+
+
+def _link(place: Path, folder: Path) -> None:
+    """A junction on Windows: an ordinary user may make one, and it is what people have there."""
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(folder), str(place))
+    else:
+        place.symlink_to(folder, target_is_directory=True)
+
+
+def _clock_in(year: int) -> type[datetime]:
+    class Ahead(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz).replace(year=year)
+
+    return Ahead
 
 
 def _rows(library: Library, sql: str) -> list[tuple]:
@@ -208,7 +228,7 @@ def test_the_place_of_a_drive_inside_a_folder_leads_nowhere_when_the_drive_is_aw
     (drive / "2024").mkdir(parents=True)
     _photo(drive / "2024" / "deep.jpg", 4, second=4)
     _photo(drive / "three.jpg", 3, second=3)
-    (photos / "mounted").symlink_to(drive, target_is_directory=True)
+    _link(photos / "mounted", drive)
     FillLibrary([photos])([], {})
     library = Library()
     library.keep([SeenFile(str(photos / "mounted" / "three.jpg"), 1, 1, "three", None, "photo"),
@@ -222,7 +242,7 @@ def test_the_place_of_a_drive_inside_a_folder_leads_nowhere_when_the_drive_is_aw
 
 def test_one_folder_under_two_names_is_one_folder(photos, tmp_path):
     number = _numbers(_scan(photos))["one.jpg"]
-    (tmp_path / "other name").symlink_to(photos, target_is_directory=True)
+    _link(tmp_path / "other name", photos)
 
     _photo(photos / "one.jpg", 9)
     library = _scan(tmp_path / "other name")
@@ -231,6 +251,35 @@ def test_one_folder_under_two_names_is_one_folder(photos, tmp_path):
     assert _numbers(library)["one.jpg"] == number
     (photos / "one.jpg").unlink()
     assert list(_numbers(_scan(photos))) == ["two.jpg"]
+
+
+def test_a_folder_that_only_got_a_capital_letter_is_the_same_folder(photos):
+    _photo(photos / "trip" / "four.jpg", 4, second=4)
+    library = _scan(photos)
+    number, before = _numbers(library)["four.jpg"], len(library.paths())
+    (photos / "trip").rename(photos / "Trip")
+    library = _scan(photos)
+    _photo(photos / "Trip" / "four.jpg", 9, second=4)
+
+    _scan(photos)
+
+    assert str(photos / "Trip" / "four.jpg") in library.paths()
+    assert len(library.paths()) == before
+    assert _numbers(library)["four.jpg"] == number
+
+
+def test_a_name_goes_also_when_the_clock_was_put_back(photos, monkeypatch):
+    library = _scan(photos)
+    number = _numbers(library)["one.jpg"]
+    with monkeypatch.context() as ahead:
+        ahead.setattr("infrastructure.library.datetime", _clock_in(2040))
+        library.say([number], "Mochi")
+    library.say([number], "Mochi", is_so=False)
+
+    assert library.labels(number) == []
+    library.path.unlink()
+    shutil.rmtree(library.copies)
+    assert library.labels(number) == []
 
 
 @pytest.mark.parametrize("at_once", [True, False])
@@ -373,7 +422,7 @@ def test_a_damaged_library_is_made_again_from_its_copy_and_the_text(photos, dama
     library = _scan(photos)
     numbers = _numbers(library)
     library.say([numbers["one.jpg"]], "before the copy")
-    assert library.copy(date(2027, 1, 2))
+    assert library.copy(date(2024, 3, 2))
     library.say([numbers["one.jpg"]], "after the copy")
     data = bytearray(library.path.read_bytes())
     where = slice(0, 4096) if damage == "start" else slice(4096, len(data))
@@ -398,10 +447,10 @@ def test_a_damaged_library_is_made_again_from_its_copy_and_the_text(photos, dama
 def test_a_damaged_copy_is_passed_over(photos):
     library = _scan(photos)
     numbers = _numbers(library)
-    library.copy(date(2027, 1, 1))
+    library.copy(date(2024, 3, 1))
     library.say([numbers["one.jpg"]], "Mochi")
-    library.copy(date(2027, 1, 2))
-    (library.copies / "library-2027-01-02.sqlite").write_bytes(b"nothing")
+    library.copy(date(2024, 3, 2))
+    (library.copies / "library-2024-03-02.sqlite").write_bytes(b"nothing")
     library.path.unlink()
 
     assert library.labels(numbers["one.jpg"]) == ["Mochi"]
@@ -591,12 +640,12 @@ def test_an_empty_file_is_a_damaged_one(photos, what):
     library = _scan(photos)
     numbers = _numbers(library)
     library.say([1], "Mochi")
-    library.copy(date(2027, 1, 2))
+    library.copy(date(2024, 3, 2))
     library.say([2], "Mochi")
-    library.copy(date(2027, 1, 3))
+    library.copy(date(2024, 3, 3))
     library.path.write_bytes(b"")
     if what == "copy":
-        (library.copies / "library-2027-01-03.sqlite").write_bytes(b"")
+        (library.copies / "library-2024-03-03.sqlite").write_bytes(b"")
 
     assert library.labels(1) == library.labels(2) == ["Mochi"]
     assert _numbers(library) == numbers
@@ -607,7 +656,7 @@ def test_a_copy_made_with_a_wrong_clock_is_not_the_newest(photos):
     library.copy(date(2035, 1, 1))
     _photo(photos / "three.jpg", 3, second=3)
     numbers = _numbers(_scan(photos))
-    library.copy(date(2027, 1, 2))
+    library.copy(date(2024, 3, 2))
     library.path.unlink()
 
     assert set(library.paths()) == {str(path) for path in photos.rglob("*.jpg")}

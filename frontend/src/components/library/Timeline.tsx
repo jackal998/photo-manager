@@ -26,7 +26,7 @@ const rowWith = (rows: readonly Row[], at: number) =>
   rows.findIndex((row) => row.kind === "photos" && row.tiles[row.tiles.length - 1].at >= at);
 
 export function Timeline({ photos, onOpen, ref }: TimelineProps) {
-  const { t, count, day } = useLibraryText();
+  const { t, day, items: itemsOf } = useLibraryText();
   const scroller = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -105,7 +105,7 @@ export function Timeline({ photos, onOpen, ref }: TimelineProps) {
               return (
                 <div key={item.key} className="line day" style={style} data-testid={LIBRARY_DAY} data-day={row.day}>
                   <h2>{row.day === "" ? t("web.library.undated", "No date") : day(row.day)}</h2>
-                  <span>{t("web.library.items", "{n} items", { n: count(row.count) })}</span>
+                  <span>{itemsOf(row.count)}</span>
                 </div>
               );
             }
@@ -146,7 +146,7 @@ export function Timeline({ photos, onOpen, ref }: TimelineProps) {
             onClick={() => virtual.scrollToIndex(row, { align: "start" })}
           >
             {year === "" ? t("web.library.undated", "No date") : year}
-            {year === "" && <small>{t("web.library.items", "{n} items", { n: count(inYear) })}</small>}
+            {year === "" && <small>{itemsOf(inYear)}</small>}
           </button>
         ))}
       </nav>

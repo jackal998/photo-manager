@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from contextlib import closing
 import io
+import os
+from pathlib import Path
 import shutil
 import sqlite3
 import threading
@@ -128,8 +130,7 @@ def test_a_scan_goes_first(photos, start):
     assert len(asked) == 2
 
 
-def test_a_drive_that_is_away_says_nothing_about_the_photos(photos, start, monkeypatch):
-    monkeypatch.setattr(library_pictures, "_MISSING_IN_A_ROW", 2)
+def test_a_drive_that_is_away_says_nothing_about_the_photos(photos, start):
     library = _scan(photos)
     _forget_all()
     photos.rename(photos.with_name("unplugged"))
@@ -141,6 +142,67 @@ def test_a_drive_that_is_away_says_nothing_about_the_photos(photos, start, monke
     photos.with_name("unplugged").rename(photos)
     maker.look_again()
     assert _wait(maker, READY)["done"] == 2
+
+
+def test_a_folder_that_is_gone_does_not_hold_up_the_others(photos, start):
+    (photos / "gone").mkdir()
+    for number in range(30):  # the newest ones, so they come first
+        _photo(photos / "gone" / f"{number}.jpg", 100 + number, second=30 + number)
+    _scan(photos)
+    _forget_all()
+    shutil.rmtree(photos / "gone")
+
+    assert _wait(start(), AWAY) == {"state": AWAY, "done": 2, "all": 32}
+
+
+class _Sleeping:
+    """A network drive that is switched off: each question to it waits."""
+
+    def __init__(self, monkeypatch) -> None:
+        self.asked, self.is_on = 0, threading.Event()
+        exists, drive = os.path.exists, Path(__file__).anchor
+
+        def ask(path) -> bool:
+            if path != drive:
+                return exists(path)
+            self.asked += 1
+            return self.is_on.wait(20)
+
+        monkeypatch.setattr(library_pictures.os.path, "exists", ask)
+        monkeypatch.setattr(library_pictures, "_PATIENCE_S", 0.1)
+
+
+def test_a_drive_that_does_not_answer_is_asked_once_and_counts_when_it_wakes_up(photos, start, monkeypatch):
+    for number in range(30):
+        _photo(photos / f"many {number}.jpg", 100 + number, second=number)
+    numbers = _numbers(_scan(photos))
+    _forget_all()
+    drive = _Sleeping(monkeypatch)
+    maker = start()
+    try:
+        _wait(maker, AWAY)
+        before = time.monotonic()
+        assert {maker.picture_of(number) for number in numbers.values()} == {None}
+        assert time.monotonic() - before < 1
+        assert drive.asked == 1
+    finally:
+        drive.is_on.set()
+
+    until = time.monotonic() + 10
+    while maker.picture_of(numbers["one.jpg"]) is None:
+        assert time.monotonic() < until
+        time.sleep(0.01)
+
+
+def test_a_file_that_another_program_holds_is_tried_again(photos, start, monkeypatch):
+    _scan(photos)
+    _forget_all()
+    with monkeypatch.context() as held:
+        held.setattr(library_pictures, "_can_be_read", lambda path: False)
+        maker = start(lambda path, side, wanted: None)
+        _wait(maker, AWAY)
+
+    assert MadePictures().without() == set()
 
 
 def test_the_page_gets_a_picture_before_its_turn(photos, start):

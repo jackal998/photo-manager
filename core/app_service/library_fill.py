@@ -40,7 +40,12 @@ class FillLibrary:
             ]
             seen = {one.path for one in files}
             others = [path for path in self._library.paths() if path not in seen]
-            here = under_sources(self._sources, others)
+            # Windows takes "trip" and "Trip" for one name, and the scan may have found the other one this time.
+            spelled = {os.path.normcase(path): path for path in seen}
+            here = {
+                path: spelled.get(os.path.normcase(as_scanned), as_scanned)
+                for path, as_scanned in under_sources(self._sources, others).items()
+            }
             gone = set(gone_from(self._sources, here.values()))
             now_at = {path: as_scanned for path, as_scanned in here.items() if path != as_scanned and as_scanned in seen}
             self._library.keep(files, [path for path, as_scanned in here.items() if as_scanned in gone], now_at)
@@ -106,6 +111,16 @@ def _place(facts: Collection[Fact]) -> tuple[float | None, float | None]:
     if not lats or not lons or lats[-1] - lats[0] > _ONE_PLACE or lons[-1] - lons[0] > _ONE_PLACE:
         return None, None
     return (lats[0], lons[0]) if abs(lats[0]) <= 90 and abs(lons[0]) <= 180 else (None, None)
+
+
+def take_out_deleted(library: Library, deleted: Iterable[str]) -> None:
+    """Files that the app itself has just deleted: they are not shown until the next scan."""
+    try:
+        gone = [path for path in deleted if not os.path.lexists(path)]
+        if gone and library.is_there:
+            library.keep((), gone)
+    except Exception as error:  # noqa: BLE001 - the files are deleted all the same; the next scan sees it too
+        logger.warning("The library does not know yet which files were deleted: {}", error)
 
 
 def gone_from(sources: Iterable[Path], paths: Iterable[str]) -> list[str]:

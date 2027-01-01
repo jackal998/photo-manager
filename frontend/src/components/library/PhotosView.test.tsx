@@ -5,9 +5,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Photo } from "@/lib/library/layout";
 import { useLibrary } from "@/store/library";
-import { LIBRARY_AWAY, LIBRARY_FOLDER, LIBRARY_LARGE, LIBRARY_PAUSE, LIBRARY_PHOTO, LIBRARY_READING } from "@/testids";
+import { LIBRARY_AWAY, LIBRARY_ELSEWHERE, LIBRARY_FOLDER, LIBRARY_LARGE, LIBRARY_PAUSE, LIBRARY_PHOTO, LIBRARY_READING } from "@/testids";
 import { PhotosView } from "./PhotosView";
 import { PhotoView } from "./PhotoView";
+import { SmallPicture } from "./SmallPicture";
 
 const api = vi.hoisted(() => ({
   getPhotos: vi.fn(),
@@ -17,6 +18,8 @@ const api = vi.hoisted(() => ({
   openFolder: vi.fn(),
   pauseSmall: vi.fn(),
 }));
+const cleaning = vi.hoisted(() => ({ getClearing: vi.fn(), getCleaning: vi.fn() }));
+vi.mock("@/api/client", async (original) => ({ ...(await original<object>()), ...cleaning }));
 vi.mock("@/api/library", async (original) => ({ ...(await original<object>()), ...api }));
 
 const photo = (number: number, over: Partial<Photo> = {}): Photo => ({
@@ -33,7 +36,9 @@ const atFirst = useLibrary.getState();
 beforeEach(() => {
   vi.clearAllMocks();
   useLibrary.setState({ ...atFirst, isShown: true, photos: PHOTOS, changes: 1 }, true);
-  api.getAway.mockResolvedValue({ away: false });
+  api.getAway.mockResolvedValue({ away: [] });
+  cleaning.getClearing.mockResolvedValue({ running: false });
+  cleaning.getCleaning.mockResolvedValue({ found: null });
   api.getPhoto.mockImplementation(async (number: number) => ({
     taken: "2024-05-05T14:32:00",
     files: [{ folder: "D:\\Trip", name: number === 3 ? "film.mp4" : `${number}.jpg`, size: 1 }],
@@ -56,13 +61,46 @@ describe("the screen", () => {
 
   it("says that the drive is away until it is back", async () => {
     api.getState.mockResolvedValue(small("away"));
-    api.getAway.mockResolvedValue({ away: true });
+    api.getAway.mockResolvedValue({ away: ["N:"] });
     render(<PhotosView />);
     expect(await screen.findByTestId(LIBRARY_AWAY)).toHaveTextContent("Nothing is lost");
+    expect(screen.getByTestId(LIBRARY_AWAY)).toHaveTextContent("N:");
     expect(screen.queryByTestId(LIBRARY_READING)).toBeNull();
-    api.getAway.mockResolvedValue({ away: false });
+    api.getAway.mockResolvedValue({ away: [] });
     await act(async () => fireEvent.click(screen.getByText("Try again")));
     expect(screen.queryByTestId(LIBRARY_AWAY)).toBeNull();
+  });
+});
+
+describe("a clearing that was cut off", () => {
+  it("is said at once, and a click leads to what became of it", async () => {
+    api.getState.mockResolvedValue(small("ready", 20));
+    cleaning.getCleaning.mockResolvedValue({ found: { last: { interrupted: true }, is_older: false } });
+    render(<PhotosView />);
+    expect(await screen.findByTestId(LIBRARY_ELSEWHERE)).toHaveTextContent("stopped halfway");
+    fireEvent.click(screen.getByText("See what was done"));
+    expect(useLibrary.getState().isShown).toBe(false);
+  });
+});
+
+describe("a small picture", () => {
+  const image = () => document.querySelector("img")!;
+
+  it("that did not come is asked for again only when there is hope", () => {
+    render(<SmallPicture photo={photo(1)} />);
+    fireEvent.error(image());
+    expect(screen.getByText("No preview")).toBeInTheDocument();
+    const failed = image();
+    for (let more = 0; more < 2; more += 1) {
+      act(() => useLibrary.setState({ tries: useLibrary.getState().tries + 1 }));
+      expect(image()).not.toBe(failed);
+      fireEvent.error(image());
+    }
+    const last = image();
+    fireEvent.load(last);
+    expect(screen.queryByText("No preview")).toBeNull();
+    act(() => useLibrary.setState({ tries: useLibrary.getState().tries + 1 }));
+    expect(image()).toBe(last);
   });
 });
 

@@ -5,7 +5,7 @@ import { Activity, useEffect, useState } from "react";
 
 import App from "./App";
 import { PhotosView } from "./components/library/PhotosView";
-import { SimpleView } from "./components/simple/SimpleView";
+import { SimpleView, Wait } from "./components/simple/SimpleView";
 import { useBeforeUnloadGuard } from "./hooks/useBeforeUnloadGuard";
 import { useScanSSE } from "./hooks/useScanSSE";
 import { useI18nStore } from "./i18n/useI18nStore";
@@ -34,6 +34,11 @@ export default function Root() {
   const isAllBuilt = useSimple((s) => s.isAllBuilt);
   return (
     <>
+      {isLibrary === null && isTextReady && (
+        <div className="simple">
+          <Wait />
+        </div>
+      )}
       {isLibrary === true && isTextReady && <PhotosView />}
       <Activity mode={isLibrary === false && view === "simple" ? "visible" : "hidden"}>
         <SimpleView isTextReady={isTextReady} />

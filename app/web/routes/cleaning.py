@@ -21,6 +21,7 @@ from pydantic import BaseModel
 from app.web.routes._path_guard import list_key, validate_manifest
 from app.web.routes.review import _merge_roots
 from core.app_service import cleaning
+from core.app_service.library_fill import take_out_deleted
 from infrastructure import deleted_places, user_places
 
 router = APIRouter()
@@ -148,6 +149,7 @@ async def post_clear(body: ClearRequest, request: Request) -> dict[str, Any]:
             logger.exception("The clearing ended early: {}", error)
         finally:
             state.execute_lock.release()
+        await loop.run_in_executor(None, take_out_deleted, state.library, progress.deleted)
 
     state.cleaning_task = asyncio.create_task(run())
     return progress.as_dict()

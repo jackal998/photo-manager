@@ -1531,6 +1531,7 @@ def execute_row_testid(group_id: str, basename: str) -> str:
 # ---------------------------------------------------------------------------
 
 LIBRARY_VIEW = "library-view"
+LIBRARY_ELSEWHERE = "library-elsewhere"
 LIBRARY_CLEAN = "library-clean"
 LIBRARY_ROWS = "library-rows"
 LIBRARY_DAY = "library-day"

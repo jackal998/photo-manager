@@ -45,7 +45,7 @@ function CurrentStep({ isTextReady }: { isTextReady: boolean }) {
 const WAIT_MS = 300;
 
 /** The page has nothing to show yet. That is said only when it takes long. */
-function Wait() {
+export function Wait() {
   const { say } = useSimpleText();
   const [isLong, setIsLong] = useState(false);
   useEffect(() => {

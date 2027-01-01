@@ -313,6 +313,7 @@ export const SIMPLE_UNREADABLE = "simple-unreadable";
 export const SIMPLE_UNREADABLE_LIST = "simple-unreadable-list";
 export const SIMPLE_UNREADABLE_CLOSE = "simple-unreadable-close";
 export const LIBRARY_VIEW = "library-view";
+export const LIBRARY_ELSEWHERE = "library-elsewhere";
 export const LIBRARY_CLEAN = "library-clean";
 export const LIBRARY_ROWS = "library-rows";
 export const LIBRARY_DAY = "library-day";

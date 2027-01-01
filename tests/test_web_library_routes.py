@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import os
 from pathlib import Path
 import shutil
 import time
@@ -12,6 +13,7 @@ import pytest
 
 from app.web.main import create_app
 from app.web.routes import execute
+from core.app_service.library_fill import take_out_deleted
 from infrastructure.library import Library, SeenFile
 from infrastructure.made_pictures import MadePictures
 from tests.test_library import _app_data, _numbers, _photo, _scan, photos  # noqa: F401 - fixtures
@@ -32,7 +34,7 @@ def _size(jpeg: bytes) -> tuple[int, int]:
 def test_before_the_first_scan_there_is_nothing_and_no_file_is_made(client, tmp_path):
     assert client.get("/api/library/photos").json() == {"changes": 0, "days": [], "undated": []}
     assert client.get("/api/library/state").json()["changes"] == 0
-    assert client.get("/api/library/away").json() == {"away": False}
+    assert client.get("/api/library/away").json() == {"away": []}
     assert not (tmp_path / "app" / "library").exists()
 
 
@@ -82,7 +84,7 @@ def test_while_the_drive_is_away_the_small_picture_is_there_and_the_page_can_say
     assert client.get(f"/api/library/photo/{number}/small").status_code == 200
     photos.rename(photos.with_name("unplugged"))
 
-    assert client.get("/api/library/away").json() == {"away": True}
+    assert client.get("/api/library/away").json() == {"away": [os.path.splitdrive(photos)[0]]}
     assert client.get(f"/api/library/photo/{number}/small").status_code == 200
     assert client.get(f"/api/library/photo/{number}/large").status_code == 503
     assert client.get(f"/api/library/photo/{number}/video").status_code == 503
@@ -93,7 +95,20 @@ def test_a_folder_that_the_user_moved_is_no_drive_that_is_away(client, photos, t
     Library().keep([SeenFile(str(tmp_path / "before" / f"{i}.jpg"), 1, 1, str(i), None, "photo") for i in range(50)])
     _scan(photos)
 
-    assert client.get("/api/library/away").json() == {"away": False}
+    assert client.get("/api/library/away").json() == {"away": []}
+
+
+def test_files_that_the_app_has_deleted_are_not_shown(client, photos, tmp_path):  # noqa: F811
+    shutil.copy(photos / "one.jpg", photos / "trip" / "again.jpg")
+    library = _scan(photos)
+    number, before = _numbers(library)["one.jpg"], library.changes()
+    (photos / "trip" / "again.jpg").unlink()
+
+    take_out_deleted(library, [str(photos / "trip" / "again.jpg"), str(photos / "two.jpg"), "/not in the library.jpg"])
+
+    assert [one["name"] for one in client.get(f"/api/library/photo/{number}").json()["files"]] == ["one.jpg"]
+    assert library.changes() > before
+    assert set(_numbers(library)) == {path.name for path in photos.rglob("*.jpg")}
 
 
 def test_a_video_is_played_in_parts(client, tmp_path):

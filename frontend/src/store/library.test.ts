@@ -8,6 +8,8 @@ const api = vi.hoisted(() => ({
   getAway: vi.fn(),
   pauseSmall: vi.fn(),
 }));
+const cleaning = vi.hoisted(() => ({ getClearing: vi.fn(), getCleaning: vi.fn() }));
+vi.mock("@/api/client", async (original) => ({ ...(await original<object>()), ...cleaning }));
 vi.mock("@/api/library", async (original) => ({ ...(await original<object>()), ...api }));
 
 const SMALL = { state: "ready", done: 1, all: 1 };
@@ -76,5 +78,39 @@ describe("new photos", () => {
     expect(window.location.search).toBe("");
     library.getState().show(false);
     expect(window.location.search).toBe("?simple");
+  });
+});
+
+describe("the drives", () => {
+  it("are not asked again before they have answered", async () => {
+    const library = await openedAt("/");
+    let answer: (of: { away: string[] }) => void = () => undefined;
+    api.getAway.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const both = [library.getState().askDrives(), library.getState().askDrives()];
+    answer({ away: ["N:"] });
+    await Promise.all(both);
+    expect(api.getAway).toHaveBeenCalledTimes(1);
+    expect(library.getState().away).toEqual(["N:"]);
+
+    const { tries } = library.getState();
+    api.getAway.mockResolvedValue({ away: [] });
+    await library.getState().askDrives();
+    expect(library.getState()).toMatchObject({ away: [], tries: tries + 1 });
+  });
+});
+
+describe("the last clearing", () => {
+  it.each([
+    ["running", { running: true }, null, "running"],
+    ["cut off", { running: false }, { last: { interrupted: true }, is_older: false }, "stopped"],
+    ["cut off, before another search", { running: false }, { last: { interrupted: true }, is_older: true }, null],
+    ["done", { running: false }, { last: {}, is_older: false }, null],
+    ["not there", { running: false }, null, null],
+  ])("is %s", async (_, clearing, found, said) => {
+    cleaning.getClearing.mockResolvedValue(clearing);
+    cleaning.getCleaning.mockResolvedValue({ found });
+    const library = await openedAt("/");
+    await library.getState().askClearing();
+    expect(library.getState().clearing).toBe(said);
   });
 });
