@@ -1,7 +1,7 @@
-# Browse, search and labels: the plan (second version of 2026-12-28, decisions of 2026-12-29)
+# Browse, search and labels: the plan (second version of 2026-12-28, decisions up to 2027-01-02)
 
-Status: only the [search trial](trial.md) is built. The browsing screen is being drawn; its program is written
-when the trial has passed. The de-dup part does not change.
+Status: the [search trial](https://github.com/jackal998/photo-manager/blob/claude/dazzling-bardeen-bc5ws0/docs/library/trial.md) is a page of its own on a branch of its own.
+Steps 1 to 3 of "Order of work" are being built; [library-file.md](https://github.com/jackal998/photo-manager/blob/claude/library-file/docs/library/library-file.md) is step 1. The de-dup part does not change.
 
 The first version put folder names, labels and time first and the content of the pictures sixth. The
 owner turned that around: nobody can list beforehand what they will look for (a scene, a waterfall, a
@@ -18,7 +18,9 @@ knows no technical setting. Every photo stays where it is.
   a limit: sending a library to a large model is easy, and is a risk for safety and privacy. So a model that
   needs a graphics card or a service is not chosen, also when it is better. When a small model does not know a word, the user narrows by
   looking, or teaches a name.
-- The browsing screen is drawn and shown now. Its program waits for the bars in "When it is good enough".
+- The library file and the browsing screen are built now, and do not wait for the bars in "When it is good enough"
+  (2027-01-02). Browsing must be fully usable without any search. Steps 4 to 7 come after the owner has used
+  steps 1 to 3.
 - Labels are not written into the originals. An export may come later.
 
 ## What the code has today
@@ -43,11 +45,10 @@ It is never replaced by a scan.
 
 - `photo`: a permanent number. One picture is one photo, however many copies of it there are.
 - `file`: where the copies are: path, size, time, SHA-256, fingerprint, and whether it was there last time.
-- `label` and `photo_label`: what is said about a photo, by whom (a person, the file, a folder name, a
-  model with its version) and how sure it is.
+- `label`: what a person said about a photo. What a model said is kept in a second file, see part 3.
 
 **2. The same photo after a change.** Tried in this order: same SHA-256; same fingerprint of the
-picture; the chain in the record of deleted files. Photos that only look alike are never joined.
+picture; with step 4, the chain in the record of deleted files. Photos that only look alike are never joined.
 A file whose picture changed at the same path (an edit) keeps the photo when the date taken is
 unchanged; if not, it is a new photo and the old one is "not found". A drive that does not
 answer never makes a photo "not found".
@@ -177,7 +178,8 @@ and the second model follow only if the first answers leave a gap. If it disappo
 
 Then, each line one small PR or a few, with the screens drawn and shown before they are built:
 
-1. The library file: permanent numbers, the small pictures kept, daily copy, a place for the traces.
+1. The library file: permanent numbers, daily copy, filled from a normal scan. Then the small pictures kept and a
+   place for the traces, in a second file.
 2. Whole picture, parts and colours of every photo and video, made in the background. It can be stopped and
    goes on where it was.
 3. The browsing screen with one search field: all photos by time, search by any sentence or by a photo,
@@ -209,7 +211,7 @@ scores leave it.
 
 ## To run on the owner's computer
 
-Done on 2026-12-28 with `count_facts.py`, on a full scan of 40,241 files (31,072 different contents):
+Done on 2026-12-28 with [`count_facts.py`](https://github.com/jackal998/photo-manager/blob/claude/dazzling-bardeen-bc5ws0/docs/library/count_facts.py), on a full scan of 40,241 files (31,072 different contents):
 
 | | Number | With a date | With a place |
 |---|---|---|---|
