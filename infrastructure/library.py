@@ -179,7 +179,9 @@ class Library:
     def say(self, photos: Collection[int], said: str, is_so: bool = True) -> None:
         """A person gives photos a name, or takes it away. On the disk in the text file first."""
         with self._writing() as db:
-            now = datetime.now().astimezone()
+            # Never before what was said last: a clock can be put back, and the newest counts.
+            last, = db.execute("SELECT coalesce(max(at), 0) FROM label").fetchone()
+            now = max(datetime.now().astimezone(), datetime.fromtimestamp(last).astimezone())
             lines = []
             for photo in photos:
                 contents = [content for content, in db.execute("SELECT content FROM known WHERE photo = ?", (photo,))]
