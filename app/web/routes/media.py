@@ -171,16 +171,20 @@ def get_media(
     - 501: ffmpeg not installed (TranscodeUnavailable)
     - 500: ffmpeg exited non-zero or produced no output (TranscodeError)
     """
-    from infrastructure.transcode_service import (
-        TranscodeError,
-        TranscodeUnavailable,
-    )
-
     allowed_roots: list[Path] = getattr(request.app.state, "allowed_roots", [])
     resolved = validate_under_roots(path, allowed_roots)
 
     if not resolved.exists():
         raise HTTPException(status_code=404, detail=f"file not found: {path!r}")
+    return serve_video(resolved, transcode, request)
+
+
+def serve_video(resolved: Path, transcode: str, request: Request) -> StreamingResponse:
+    """The bytes of a file that the caller has found to be allowed and there."""
+    from infrastructure.transcode_service import (
+        TranscodeError,
+        TranscodeUnavailable,
+    )
 
     range_header = request.headers.get("range", "")
 

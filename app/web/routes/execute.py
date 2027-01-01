@@ -484,7 +484,13 @@ def post_reveal(body: RevealRequest, request: Request) -> RevealResult:
         501 non-Windows platform
         500 subprocess error
     """
-    # Localhost guard — reveal must only fire from the local machine.
+    _only_from_here(request)
+    open_folder_of(validate_under_roots(body.file_path, _allowed_roots(request)), request)
+    return RevealResult(status="ok")
+
+
+def _only_from_here(request: Request) -> None:
+    """Localhost guard — reveal must only fire from the local machine."""
     client_host = request.client.host if request.client else ""
     if client_host not in ("127.0.0.1", "::1", "localhost"):
         raise HTTPException(
@@ -492,9 +498,10 @@ def post_reveal(body: RevealRequest, request: Request) -> RevealResult:
             detail={"code": "permission_denied", "message": "reveal only allowed from localhost"},
         )
 
-    roots = _allowed_roots(request)
-    resolved = validate_under_roots(body.file_path, roots)
 
+def open_folder_of(resolved: Path, request: Request) -> None:
+    """Open Explorer on a file that the caller has found to be allowed."""
+    _only_from_here(request)
     # Platform guard.
     if not _is_windows():
         raise HTTPException(
@@ -511,5 +518,3 @@ def post_reveal(body: RevealRequest, request: Request) -> RevealResult:
             status_code=500,
             detail=f"Failed to launch Explorer: {exc}",
         ) from exc
-
-    return RevealResult(status="ok")

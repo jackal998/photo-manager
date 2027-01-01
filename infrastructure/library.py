@@ -164,6 +164,24 @@ class Library:
         with self._reading() as db:
             return db.execute("SELECT id, sha256 FROM photo WHERE is_here = 1 ORDER BY taken DESC, id DESC").fetchall()
 
+    def timeline(self) -> tuple[int, list[tuple[int, str, str, str | None, int | None, int | None]]]:
+        """The number of changes, and every photo that is there: number, content, kind, date, width and height. The
+        newest first, those without a date last. The clip of a Live Photo is not one of them: its photo is."""
+        with self._reading() as db:
+            return db.execute("SELECT changes FROM about").fetchone()[0], db.execute(
+                "SELECT id, sha256, kind, taken, width, height FROM photo WHERE is_here = 1 AND NOT (kind = 'video' AND live IN"
+                " (SELECT live FROM photo WHERE is_here = 1 AND kind = 'photo' AND live IS NOT NULL))"
+                " ORDER BY taken DESC, id DESC").fetchall()
+
+    def changes(self) -> int:
+        with self._reading() as db:
+            return db.execute("SELECT changes FROM about").fetchone()[0]
+
+    def taken(self, photo: int) -> str | None:
+        with self._reading() as db:
+            row = db.execute("SELECT taken FROM photo WHERE id = ?", (photo,)).fetchone()
+            return row[0] if row else None
+
     def files_of(self, photo: int) -> tuple[str | None, list[SeenFile]]:
         """The content its small picture shows, and the files of a photo that are there."""
         with self._reading() as db:
