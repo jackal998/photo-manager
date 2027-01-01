@@ -184,6 +184,14 @@ class Library:
         with self._reading() as db:
             return db.execute("SELECT id, sha256 FROM photo WHERE is_here = 1 ORDER BY taken DESC, id DESC").fetchall()
 
+    def paths_of_all(self) -> dict[int, list[str]]:
+        """The files of every photo."""
+        found: dict[int, list[str]] = {}
+        with self._reading() as db:
+            for photo, path in db.execute("SELECT photo, path FROM file"):
+                found.setdefault(photo, []).append(path)
+        return found
+
     def files_of(self, photo: int) -> tuple[str | None, list[SeenFile]]:
         """The content its small picture shows, and the files of a photo that are there."""
         with self._reading() as db:
