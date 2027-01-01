@@ -206,7 +206,7 @@ class Library:
         with self._writing() as db:
             # Never before what was said last: a clock can be put back, and the newest counts.
             last, = db.execute("SELECT coalesce(max(at), 0) FROM label").fetchone()
-            now = max(datetime.now().astimezone(), datetime.fromtimestamp(last).astimezone())
+            now = datetime.fromtimestamp(max(datetime.now().timestamp(), last)).astimezone()
             lines = []
             for photo in photos:
                 contents = [content for content, in db.execute("SELECT content FROM known WHERE photo = ?", (photo,))]
