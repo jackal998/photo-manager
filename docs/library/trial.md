@@ -189,6 +189,7 @@ of writing a word, old and simplified signs, 2.3 MB, 19 MB of memory, under 1 ms
   many people say, not what one circle says. For such a word the user still has to add what it is.
 - **On the page:** under the clue stands what its words can mean. A click looks for that too, a second click takes it back, several may be chosen.
   Nothing is chosen for the user, and the typed word stays: it counts half beside a chosen meaning, and in names of folders and in letters it counts in full.
+  As long as none is chosen, all of them help a little, see "Chinese words, helped by their English".
 
 Words drawn by chance from all nouns of the dictionary, right are the photos whose descriptions name the meaning. Share of them in the first 24:
 
@@ -391,7 +392,28 @@ With one word it was not worse. So in a clue of several words such a word counts
 
 Screenshots are 23% to 26% of the first 24 for photos then, by chance it would be 21%.
 
-The whole program (before this last change), old page against new, on two draws from these pictures (145 cards, dates made up): all words 45% to 59% before and 68% to 79% now; with the years 17% to 29% before and 75% to 83% now.
+#### Chinese words, helped by their English (2027-01-01)
+
+On a fresh draw from the owner's library scenes were the weak part: with all words and no year 29% in the first 24, pictures of text 67%. The model reads English better than Chinese, so
+every typed word that the dictionary knows now brings all its English meanings along. What was typed counts in full, for the meanings together half of that, and of several meanings the one that
+fits a photo best counts for that photo, so none is taken for the right one. Once the user chooses a meaning of a word, only that one counts for it.
+
+Each photo is looked for by clues from people's words (700) and by cards of the local model (184). Half A chose among ten ways, half B was looked at once. In the first 24, before and now:
+
+| Words | People, A | People, B | Model, A | Model, B |
+|---|---|---|---|---|
+| one | 21%, 24% | 25%, 28% | 33%, 36% | 40%, 43% |
+| two | 45%, 49% | 44%, 47% | 54%, 59% | 48%, 53% |
+| three | 59%, 61% | 59%, 61% | 64%, 67% | 61%, 63% |
+| four | 67%, 70% | 74%, 76% | 66%, 73% | 75%, 78% |
+
+- With four words 39% to 54% of the photos come nearer and 15% to 28% go further away. So it is a small gain, but one in every row.
+- The kind of a document is found better: 36% of the first 24 are right before, 44% now (50 clues). For any noun 32% of the first 24 were screenshots before, 24% now. Cards for single documents stay
+  about the same.
+- It costs time: one more sentence for the model for each meaning, in the middle 1 for one word and 7 for four, 13 in one of ten. That was 0.04 s each here. What was asked before is remembered.
+- **Tried and left out:** leaving one word out in turn, so that a wrong one does less harm. It was worse in both sets (three words 59% to 56-57%).
+
+The whole program (before the last two changes), old page against new, on two draws from these pictures (145 cards, dates made up): all words 45% to 59% before and 68% to 79% now; with the years 17% to 29% before and 75% to 83% now.
 
 ## What decides
 

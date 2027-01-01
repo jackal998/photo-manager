@@ -54,6 +54,8 @@ _LOAD_ROWS = 20_000
 _SEVERAL = 3.0
 # What the typed word itself still counts once the user said what it means. See docs/library/trial.md.
 _WORD_WITH_MEANING = 0.5
+# And what all that the dictionary knows of the typed words counts beside them, when the user chose no meaning.
+_CAN_MEAN = 0.5
 # What a photo loses for each year (or month, for a clue about a month) outside a time that is said loosely, the most it can lose, and
 # how far away one without a date is taken to be. People are often wrong by a year or two.
 _OFF, _MOST_OFF, _UNDATED_OFF = 1.0, 4.0, 1.5
@@ -90,6 +92,8 @@ class Clue:
     weights: Sequence[float] = ()
     # For each word of which the user said what it means: those meanings, each with the vector of its English.
     meant: Sequence[Sequence[tuple[Meaning, np.ndarray]]] = ()
+    # For each other word of the dictionary what it can mean, as vectors of the English.
+    can_mean: Sequence[Sequence[np.ndarray]] = ()
     # Times that were said loosely.
     about: Sequence[Sequence[Span]] = ()
 
@@ -143,6 +147,10 @@ class Library:
         for sentence, weight in zip_longest(clue.sentences, clue.weights, fillvalue=1.0):
             score += weight * self._fit(sentence, part_weight) / _WORDS
         mentioned = _MENTIONED if len(clue.names) > 1 else 0.0
+        for vectors in clue.can_mean:
+            # Any of the meanings will do, so that none is taken for the right one.
+            fits = [self._fit(vector, part_weight) for vector in vectors]
+            score += (_CAN_MEAN * max(clue.weights, default=1.0) / len(clue.can_mean) / _WORDS) * np.max([fit - fit.mean() for fit in fits], axis=0)
         for chosen in clue.meant:
             # Of several meanings any will do.
             fits = [self._fit(vector, part_weight) for _, vector in chosen]

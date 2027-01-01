@@ -987,16 +987,20 @@ def test_the_words_of_a_clue_are_told_apart(meanings, text, words):
     assert list(meanings.within(text)) == words
 
 
-def test_a_meaning_is_only_offered_until_the_user_chooses_it(tmp_path, photos):
+def test_what_a_word_can_mean_helps_but_the_typed_word_leads_until_the_user_chooses(tmp_path, photos):
     class Model(ColourModel):
         """Takes the nickname for something red, and knows what a taxi and an excavator are."""
 
+        nickname = (1, 0, 0, 0)
+
         def sentence(self, text):
-            return super().sentence({"小黃": "red", "taxi": "green", "excavator": "blue"}.get(text, text))
+            known = {"小黃": self.nickname, "taxi": (0, 1, 0, 0), "excavator": (0, 0, 1, 0), "yellow dog": (0, 0, 0, 0)}
+            return np.array(known[text], np.float32)
 
     library, names = _read(tmp_path / "store", photos, ColourModel())
     with closing(traces.open_store(tmp_path / "store", "colours")) as db:
-        ask = TestClient(page.build(tmp_path / "store", db, library, Model())).post
+        model = Model()
+        ask = TestClient(page.build(tmp_path / "store", db, library, model)).post
         first = lambda **more: [names[group[0]] for group in ask("/api/search", json={"text": "小黃"} | more).json()["groups"]]
         assert {"english": "taxi", "chinese": "計程車", "where": "tw"} in ask("/api/search", json={"text": "小黃"}).json()["meanings"]["小黃"]
         assert first()[0] == "a.jpg"
@@ -1005,3 +1009,5 @@ def test_a_meaning_is_only_offered_until_the_user_chooses_it(tmp_path, photos):
         assert chosen.index("a.jpg") < chosen.index("c.jpg")  # the word itself is still heard
         assert set(first(meanings={"小黃": ["taxi", "excavator"]})[:2]) == {"b.jpg", "c.jpg"}
         assert first(meanings={"小黃": ["not in the list"], "別的": ["taxi"]}) == first()
+        model.nickname = (0, 0, 0, 0)  # a word the model has never heard: each of its meanings comes, and none is taken for the right one
+        assert set(first()[:2]) == {"b.jpg", "c.jpg"}
