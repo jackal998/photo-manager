@@ -294,7 +294,7 @@ graphics card, release b13465 (fingerprints: `llama-b13465-bin-win-cpu-x64.zip` 
 9e3aa2bfe94f6c991dda3ad4b1f5b4b73cec563123eb9b0a67d2bd0e5012d096). The files and the unpacked llama.cpp stand in `library-trial/writer`; a model file with another SHA-256 is refused. It is given the small pictures only and no address, runs at low priority,
 goes on after a stop, and prints numbers only. One wrong thing in a third of the cards and the year that is a little off are put in by dice.
 
-**When the model may write the cards.** Set before its first answer was seen, and not lowered afterwards. What the model is asked may be changed on one draw of 50 free pictures. Then it is asked once
+**When the model may write the cards.** Set before its first answer was seen; the owner eased the first two points after the second round, see below. What the model is asked may be changed on one draw of 50 free pictures. Then it is asked once
 about another draw of 100, photos and made-up documents, and that decides:
 
 1. at least 95 of 100 cards can be used: four different short things in Traditional Chinese, a subject and a sentence;
@@ -333,7 +333,12 @@ photo the words that share a sign with its main thing are left out, and three of
 | 4 the same order of the two versions | beyond chance | 56 better, 6 worse | 49 better, 7 worse | passed |
 
 The cards that are written are vague enough and seldom invented, but 13 were not written. In 12 of these there are foreign words or numbers in the picture, and the model copies them instead of
-translating. So the pictures left out are not a random part. There is no third round without the owner: either they write about 20 cards themselves, or they change the line.
+translating. So the pictures left out are not a random part.
+
+**The line was eased after this result, by the owner (2027-01-01).** They were told that it means easing it after the fact, and chose it over writing about 20 cards themselves. From now on only the cards that
+are written are judged: at most one in ten may have an invented main thing (second round: 3 of 87), and 3 and 4 stay as they are. What is not written is made up for by drawing more photos. By this line
+the model as of `30a418d` may write the cards. Two things to keep in mind when reading a score: photos with foreign words in them are tested less, and no card of the owner's photos is checked for invented things, as no cloud
+AI may see them.
 
 What people wrote are descriptions made in front of the photo, not memories, so 3 compares with the nearest thing there is. For the made-up documents nobody wrote any: there only 1 and 2 count.
 
