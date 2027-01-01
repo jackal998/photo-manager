@@ -57,6 +57,21 @@ photos in a row cannot be reached, the drive is away: it looks again every five 
 3 GB are free on the disk. What nobody here can make a picture of is tried again after three days. The
 pictures of photos that are gone are removed at the next start or scan.
 
+## The screen of all photos
+
+`GET /api/library/photos` gives the whole library in one answer, about 25 bytes a photo: number, shape and version. So the
+page knows its full height at once and only builds the rows in view. The server makes this answer when it starts and keeps it until
+something changes. A photo is asked for by its number (`/api/library/photo/{number}/small`, `/large`, `/video`), never by a path.
+
+Measured on 2027-01-02 in the cloud with 31,000 made-up photos, four cores, no graphics card, window of 1440 x 900:
+
+| | |
+|---|---|
+| Page opened until all photos in view are there | 0.20 to 0.27 s |
+| Scrolling, from picture to picture of the screen | 16.5 ms in the middle, 20 to 24 ms for the slowest 5 %, no empty screen |
+| Jump to another year | 0.13 s |
+| A photo opened | 0.09 s |
+
 ## Tables
 
 `photo`: what is shown of it, taken from its file with the oldest date. `taken` is local time at the

@@ -274,6 +274,7 @@ export const GMC_MUTE_BUTTON = "gmc-mute-button";
 export const GMC_VOLUME_SLIDER = "gmc-volume-slider";
 export const MENU_SIMPLE = "menu-simple";
 export const SIMPLE_VIEW = "simple-view";
+export const SIMPLE_PHOTOS = "simple-photos";
 export const SIMPLE_ALL_TOOLS = "simple-all-tools";
 export const SIMPLE_HEADING = "simple-heading";
 export const SIMPLE_NOTE = "simple-note";
@@ -311,6 +312,20 @@ export const SIMPLE_SIMILAR = "simple-similar";
 export const SIMPLE_UNREADABLE = "simple-unreadable";
 export const SIMPLE_UNREADABLE_LIST = "simple-unreadable-list";
 export const SIMPLE_UNREADABLE_CLOSE = "simple-unreadable-close";
+export const LIBRARY_VIEW = "library-view";
+export const LIBRARY_CLEAN = "library-clean";
+export const LIBRARY_ROWS = "library-rows";
+export const LIBRARY_DAY = "library-day";
+export const LIBRARY_TILE = "library-tile";
+export const LIBRARY_YEAR = "library-year";
+export const LIBRARY_READING = "library-reading";
+export const LIBRARY_PAUSE = "library-pause";
+export const LIBRARY_AWAY = "library-away";
+export const LIBRARY_PHOTO = "library-photo";
+export const LIBRARY_LARGE = "library-large";
+export const LIBRARY_STRIP = "library-strip";
+export const LIBRARY_FOLDER = "library-folder";
+export const LIBRARY_SAME_DAY = "library-same-day";
 
 export function rowFileTestid(groupId: string, basename: string): string {
   return `row-file-${groupId}-${basename}`;

@@ -61,6 +61,10 @@ class MadePictures:
             return {sha256: (width, height) for sha256, width, height in db.execute(
                 "SELECT sha256, width, height FROM picture INDEXED BY picture_size")}
 
+    def count(self) -> int:
+        with self._open() as db:
+            return db.execute("SELECT count(*) FROM picture INDEXED BY picture_size").fetchone()[0]
+
     def without(self) -> set[str]:
         """Those that nobody here can make, and that are not due to be tried again."""
         with self._open() as db:

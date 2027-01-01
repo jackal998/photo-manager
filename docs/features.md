@@ -117,6 +117,7 @@ Each entry lives in its Area file under [`features/`](features/). The table belo
 | [Web preview pane — video playback (V1 streaming)](features/web-ui.md#web-preview-pane--video-playback-v1-streaming) | Web UI |
 | [Web preview pane — video transcode fallback (V2 H.264)](features/web-ui.md#web-preview-pane--video-transcode-fallback-v2-h264) | Web UI |
 | [Web — Action dialog (Set Action by Field)](features/web-ui.md#web--action-dialog-set-action-by-field) | Web UI |
+| [Web — all photos](features/web-ui.md#web--all-photos) | Web UI |
 | [Web — app shell never scrolls; the tree does (#894)](features/web-ui.md#web--app-shell-never-scrolls-the-tree-does-894) | Web UI |
 | [Web — Context menu: Apply best-copy decisions to this group](features/web-ui.md#web--context-menu-apply-best-copy-decisions-to-this-group) | Web UI |
 | [Web — Context menu: stays inside the window (#897)](features/web-ui.md#web--context-menu-stays-inside-the-window-897) | Web UI |

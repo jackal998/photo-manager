@@ -1435,6 +1435,7 @@ MENU_SIMPLE = "menu-simple"
 """First in the menu bar of the full screen: back to the simple way."""
 
 SIMPLE_VIEW = "simple-view"
+SIMPLE_PHOTOS = "simple-photos"
 SIMPLE_ALL_TOOLS = "simple-all-tools"
 SIMPLE_HEADING = "simple-heading"
 SIMPLE_NOTE = "simple-note"
@@ -1523,3 +1524,23 @@ def execute_row_testid(group_id: str, basename: str) -> str:
         ``"execute-row-{group_id}-{basename}"``
     """
     return f"execute-row-{group_id}-{basename}"
+
+
+# ---------------------------------------------------------------------------
+# All photos (components/library). The number of a photo is in ``data-number``.
+# ---------------------------------------------------------------------------
+
+LIBRARY_VIEW = "library-view"
+LIBRARY_CLEAN = "library-clean"
+LIBRARY_ROWS = "library-rows"
+LIBRARY_DAY = "library-day"
+LIBRARY_TILE = "library-tile"
+LIBRARY_YEAR = "library-year"
+LIBRARY_READING = "library-reading"
+LIBRARY_PAUSE = "library-pause"
+LIBRARY_AWAY = "library-away"
+LIBRARY_PHOTO = "library-photo"
+LIBRARY_LARGE = "library-large"
+LIBRARY_STRIP = "library-strip"
+LIBRARY_FOLDER = "library-folder"
+LIBRARY_SAME_DAY = "library-same-day"

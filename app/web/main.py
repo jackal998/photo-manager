@@ -30,7 +30,7 @@ from app.web.routes.fs import router as fs_router
 from app.web.routes.health import router as health_router
 from app.web.routes.i18n import router as i18n_router
 from app.web.routes.image import router as image_router
-from app.web.routes.library import router as library_router
+from app.web.routes.library import PhotosAnswer, router as library_router
 from app.web.routes.media import router as media_router
 from app.web.routes.review import router as review_router
 from app.web.routes.scan import router as scan_router
@@ -96,6 +96,8 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         library, small_pictures, image_service.make, is_busy=lambda: registry.running_count() > 0
     )
     app.state.picture_maker.look_again()
+    app.state.photos_answer = PhotosAnswer(library, small_pictures)
+    threading.Thread(target=app.state.photos_answer.prepare, name="first-photos", daemon=True).start()
     # On its own thread: the window must not wait for it.
     threading.Thread(
         target=clean_up,

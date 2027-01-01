@@ -7,12 +7,15 @@ files, on a network drive too, and run in the worker threads of FastAPI.
 from __future__ import annotations
 
 from itertools import groupby
+import json
 import os
 from pathlib import Path
+import sqlite3
+import threading
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import Response
 from loguru import logger
 
 from app.web.routes.execute import open_folder_of
@@ -22,6 +25,7 @@ from app.web.security import rejection_reason
 from core.app_service.library_pictures import PictureMaker
 from infrastructure.image_service import NoLongerWanted
 from infrastructure.library import Library, NewerLibrary, SeenFile
+from infrastructure.made_pictures import MadePictures
 
 
 def _only_this_computer(request: Request) -> None:
@@ -34,8 +38,8 @@ def _only_this_computer(request: Request) -> None:
 
 router = APIRouter(dependencies=[Depends(_only_this_computer)])
 
-# So many files of each drive are asked for before the drive counts as away.
-_FILES_ASKED = 3
+# About so many files of each drive are looked for before it counts as away.
+_FILES_ASKED = 20
 _LARGEST = 2560
 
 
@@ -47,30 +51,57 @@ def _maker(request: Request) -> PictureMaker:
     return request.app.state.picture_maker
 
 
-@router.get("/api/library/photos")
-def get_photos(request: Request) -> Response:
+class PhotosAnswer:
     """All photos by day, the newest first: ``[number, width / height in hundredths, version, 1 for a video]``.
 
     The whole library in one answer, about 30 bytes a photo: so the page knows the height of everything, and a
-    jump to any year is there at once. The version changes with the picture, so the page may keep the small one.
+    jump to any year is there at once. It is kept until something changes, and made when the app starts: the page
+    asks for it first. The version changes with the picture, so the page may keep the small one.
     """
-    library = _library(request)
-    if not library.is_there:
-        return JSONResponse({"changes": 0, "days": [], "undated": []})
+
+    def __init__(self, library: Library, pictures: MadePictures) -> None:
+        self._library = library
+        self._pictures = pictures
+        self._lock = threading.Lock()
+        self._made: tuple[tuple[int, int], bytes] | None = None
+
+    def get(self) -> bytes:
+        if not self._library.is_there:
+            return b'{"changes":0,"days":[],"undated":[]}'
+        with self._lock:
+            now = self._library.changes(), self._pictures.count()
+            if self._made is None or self._made[0] != now:
+                self._made = now, self._make()
+            return self._made[1]
+
+    def prepare(self) -> None:
+        """Before anybody asks."""
+        try:
+            self.get()
+        except (sqlite3.Error, OSError, NewerLibrary) as exc:
+            logger.warning("The photos of the library cannot be read: {!r}", exc)
+
+    def _make(self) -> bytes:
+        changes, photos = self._library.timeline()
+        sizes = self._pictures.sizes()
+
+        def line(row: tuple) -> list[Any]:
+            number, sha256, kind, _, width, height = row
+            width, height = sizes.get(sha256) or (width or 4, height or 3)
+            return [number, round(100 * width / height), sha256[:8], *([1] if kind == "video" else [])]
+
+        by_day = {day: [line(row) for row in rows] for day, rows in groupby(photos, lambda row: (row[3] or "")[:10])}
+        undated = by_day.pop("", [])
+        return json.dumps({"changes": changes, "days": list(by_day.items()), "undated": undated}, separators=(",", ":")).encode()
+
+
+@router.get("/api/library/photos")
+def get_photos(request: Request) -> Response:
+    """All photos: see :class:`PhotosAnswer`."""
     try:
-        changes, photos = library.timeline()
+        return Response(request.app.state.photos_answer.get(), media_type="application/json")
     except NewerLibrary:
         raise HTTPException(status_code=409, detail={"code": "newer_library"}) from None
-    sizes = request.app.state.small_pictures.sizes()
-
-    def line(row: tuple) -> list[Any]:
-        number, sha256, kind, _, width, height = row
-        width, height = sizes.get(sha256) or (width or 4, height or 3)
-        return [number, round(100 * width / height), sha256[:8], *([1] if kind == "video" else [])]
-
-    by_day = {day: [line(row) for row in rows] for day, rows in groupby(photos, lambda row: (row[3] or "")[:10])}
-    undated = by_day.pop("", [])
-    return JSONResponse({"changes": changes, "days": list(by_day.items()), "undated": undated})
 
 
 @router.get("/api/library/state")
@@ -78,9 +109,9 @@ def get_state(request: Request) -> dict[str, Any]:
     """Whether there is something new to show, and how far the small pictures are."""
     library = _library(request)
     if not library.is_there:
-        return {"changes": 0, "small": {"state": "ready", "done": 0, "all": 0}}
+        return {"changes": 0, "photos": 0, "small": {"state": "ready", "done": 0, "all": 0}}
     try:
-        return {"changes": library.changes(), "small": _maker(request).status()}
+        return {"changes": library.changes(), "photos": library.count(), "small": _maker(request).status()}
     except NewerLibrary:
         raise HTTPException(status_code=409, detail={"code": "newer_library"}) from None
 
@@ -92,16 +123,21 @@ def post_pause(is_paused: bool, request: Request) -> dict[str, Any]:
     return {"small": _maker(request).status()}
 
 
+def _answers(drive: str, paths: list[str]) -> bool:
+    """A drive that is there can still hold an empty place for another one. So some files are looked for too, from
+    all over it: the user may have moved a folder."""
+    some = paths[:: max(1, len(paths) // _FILES_ASKED)]
+    return (not drive or os.path.exists(drive)) and any(os.path.exists(path) for path in some)
+
+
 @router.get("/api/library/away")
 def get_away(request: Request) -> dict[str, bool]:
     """Whether a drive with photos cannot be reached now. It can take some seconds to answer."""
     library = _library(request)
-    asked: dict[str, list[str]] = {}
+    drives: dict[str, list[str]] = {}
     for path in library.paths() if library.is_there else []:
-        some = asked.setdefault(os.path.splitdrive(path)[0], [])
-        if len(some) < _FILES_ASKED:
-            some.append(path)
-    is_away = any(not any(os.path.exists(path) for path in some) for some in asked.values())
+        drives.setdefault(os.path.splitdrive(path)[0], []).append(path)
+    is_away = any(not _answers(Path(drive).anchor if drive else "", paths) for drive, paths in drives.items())
     if not is_away:
         _maker(request).look_again()
     return {"away": is_away}

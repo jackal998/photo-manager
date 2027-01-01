@@ -197,6 +197,11 @@ class Library:
         with self._reading() as db:
             return db.execute("SELECT changes FROM about").fetchone()[0]
 
+    def count(self) -> int:
+        """The photos and videos that are there."""
+        with self._reading() as db:
+            return db.execute("SELECT count(*) FROM photo WHERE is_here = 1").fetchone()[0]
+
     def taken(self, photo: int) -> str | None:
         with self._reading() as db:
             row = db.execute("SELECT taken FROM photo WHERE id = ?", (photo,)).fetchone()

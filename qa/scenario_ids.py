@@ -389,6 +389,7 @@ ALL_SCENARIOS = [
     # WEB-ONLY — the largest group opens first, one click keeps all that are left without a
     # mark, and Undo opens them again after a visit to the list.
     "s93_largest_first",
+    "s94_all_photos",
 ]
 
 # Scenario ids that exist ONLY as qa/web/ Playwright drivers — the removed
@@ -422,4 +423,5 @@ WEB_ONLY_SCENARIOS: frozenset[str] = frozenset({
     "s91_simple_cleaning",
     "s92_unchanged_files",
     "s93_largest_first",
+    "s94_all_photos",
 })

@@ -29,6 +29,15 @@ Every operation in the OpenAPI document, sorted by path then method. Generated a
 | GET | /api/health | Health |
 | GET | /api/i18n/{locale} | Get I18N |
 | GET | /api/image | Get Image |
+| GET | /api/library/away | Get Away |
+| POST | /api/library/pause/{is_paused} | Post Pause |
+| GET | /api/library/photo/{number} | Get Photo |
+| POST | /api/library/photo/{number}/folder | Post Folder |
+| GET | /api/library/photo/{number}/large | Get Large |
+| GET | /api/library/photo/{number}/small | Get Small |
+| GET | /api/library/photo/{number}/video | Get Video |
+| GET | /api/library/photos | Get Photos |
+| GET | /api/library/state | Get State |
 | PATCH | /api/lock | Patch Lock |
 | GET | /api/manifest | Get Manifest |
 | GET | /api/media | Get Media |

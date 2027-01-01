@@ -89,6 +89,13 @@ def test_while_the_drive_is_away_the_small_picture_is_there_and_the_page_can_say
     assert client.get(f"/api/library/photo/{number}").json()["files"]
 
 
+def test_a_folder_that_the_user_moved_is_no_drive_that_is_away(client, photos, tmp_path):  # noqa: F811
+    Library().keep([SeenFile(str(tmp_path / "before" / f"{i}.jpg"), 1, 1, str(i), None, "photo") for i in range(50)])
+    _scan(photos)
+
+    assert client.get("/api/library/away").json() == {"away": False}
+
+
 def test_a_video_is_played_in_parts(client, tmp_path):
     video = tmp_path / "film.mp4"
     video.write_bytes(bytes(range(200)))

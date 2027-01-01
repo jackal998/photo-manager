@@ -1,0 +1,341 @@
+/* The screen of all photos (drawing of 2026-12-29, "Main" and "Photo"). Buttons, header and colours
+   are those of the simple way (simple/simple.css). */
+
+.photos {
+  background: var(--color-app);
+
+  .nav {
+    display: flex;
+    gap: 4px;
+    margin-left: 12px;
+    & > button {
+      height: 36px;
+      padding: 0 14px;
+      border-radius: 8px;
+      font-size: 15px;
+      cursor: pointer;
+      &:hover {
+        background: var(--color-panel-hover);
+      }
+      &[aria-current] {
+        background: #efe4d2;
+        font-weight: 700;
+      }
+    }
+  }
+  .kept {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--color-ink-muted);
+  }
+
+  .notices {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: 100%;
+    max-width: 1376px;
+    margin: 0 auto;
+    padding: 0 32px;
+    & > * {
+      margin-top: 16px;
+    }
+    &:not(:empty) {
+      padding-bottom: 12px;
+    }
+  }
+  .card {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 24px;
+    padding: 16px 20px;
+    border: 1px solid var(--s-line);
+    border-radius: 12px;
+    background: var(--color-panel);
+    font-size: 15px;
+    line-height: 24px;
+    & > .tx {
+      flex: 1 1 420px;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    &.warn {
+      background: var(--color-caution-bg);
+      border-color: var(--color-caution-line);
+      color: var(--color-caution-ink);
+    }
+  }
+
+  .empty {
+    margin: auto;
+    padding: 32px;
+    font-size: 18px;
+    line-height: 28px;
+  }
+  .shelf {
+    flex: 1 1 0;
+    min-height: 0;
+    display: flex;
+    width: 100%;
+    max-width: 1376px;
+    margin: 0 auto;
+  }
+  .reel {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow-y: scroll;
+    padding: 0 16px 0 32px;
+    &:focus-visible {
+      outline: 2px solid var(--s-ink);
+      outline-offset: -2px;
+    }
+  }
+  .line {
+    position: absolute;
+    inset: 0 0 auto;
+    display: flex;
+    gap: 8px;
+  }
+  .day {
+    align-items: flex-end;
+    padding-bottom: 10px;
+    & > h2 {
+      font-size: 18px;
+      line-height: 26px;
+      font-weight: 700;
+    }
+    & > span {
+      font-size: 13px;
+      line-height: 24px;
+      color: var(--color-ink-muted);
+    }
+  }
+  .tile {
+    position: relative;
+    flex: none;
+    height: 190px;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #ece4d6;
+    cursor: pointer;
+    & > img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+  }
+  .sign {
+    position: absolute;
+    left: 8px;
+    bottom: 8px;
+    display: inline-flex;
+    align-items: center;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 6px;
+    background: #24211e;
+    color: #fff;
+    font-size: 13px;
+  }
+  .none {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    padding: 0 8px;
+    text-align: center;
+    font-size: 13px;
+    color: var(--color-ink-muted);
+  }
+
+  .years {
+    flex: none;
+    width: 136px;
+    overflow-y: auto;
+    padding: 16px 16px 24px 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    & > h2 {
+      padding: 0 12px 6px;
+      font-size: 13px;
+      color: var(--color-ink-muted);
+    }
+    & > button {
+      flex: none;
+      min-height: 36px;
+      padding: 4px 12px;
+      border-radius: 8px;
+      text-align: left;
+      font-size: 15px;
+      cursor: pointer;
+      &:hover {
+        background: var(--color-panel-hover);
+      }
+      &[aria-current] {
+        background: #efe4d2;
+        font-weight: 700;
+      }
+      & > small {
+        display: block;
+        font-size: 13px;
+        font-weight: 400;
+        color: var(--color-ink-muted);
+      }
+    }
+  }
+  @container simple (max-width: 760px) {
+    .kept {
+      display: none;
+    }
+    .reel {
+      padding-left: 16px;
+    }
+    .years {
+      width: 96px;
+    }
+  }
+}
+
+/* One photo, over everything. */
+.photo {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  flex-direction: row;
+
+  .stage {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    background: #1c1a18;
+    color: #f5efe6;
+  }
+  .stage > header {
+    flex: none;
+    padding: 12px 16px;
+  }
+  .onDark {
+    background: #2c2823;
+    border-color: #57503f;
+    color: #f5efe6;
+    &:hover:not(:disabled) {
+      background: #3a352e;
+    }
+  }
+  .middle-row {
+    flex: 1 1 0;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 0 16px;
+  }
+  .turn {
+    flex: none;
+    width: 56px;
+    height: 56px;
+    padding: 0;
+    border-radius: 50%;
+    &:disabled {
+      visibility: hidden;
+    }
+  }
+  .whole {
+    position: relative;
+    flex: 1 1 0;
+    min-width: 0;
+    height: 100%;
+    & > img,
+    & > video {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+  }
+  .says {
+    position: absolute;
+    left: 50%;
+    bottom: 12px;
+    transform: translateX(-50%);
+    max-width: 90%;
+    padding: 8px 14px;
+    border-radius: 8px;
+    background: var(--color-caution-bg);
+    color: var(--color-caution-ink);
+    font-size: 14px;
+  }
+  .strip {
+    flex: none;
+    display: flex;
+    justify-content: safe center;
+    gap: 8px;
+    padding: 12px 16px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    & > button {
+      flex: none;
+      width: 96px;
+      height: 64px;
+      border: 3px solid transparent;
+      border-radius: 6px;
+      overflow: hidden;
+      cursor: pointer;
+      &[aria-current] {
+        border-color: #fff;
+      }
+      & > img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+    }
+  }
+  .stage button:focus-visible {
+    outline-color: #fff;
+  }
+  aside {
+    flex: none;
+    width: 360px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    padding: 24px;
+    background: var(--color-panel);
+    font-size: 15px;
+    line-height: 24px;
+    h2 {
+      font-size: 18px;
+      font-weight: 700;
+      color: inherit;
+    }
+    dt {
+      font-size: 13px;
+      color: var(--color-ink-muted);
+    }
+    dd {
+      margin-bottom: 12px;
+      overflow-wrap: anywhere;
+    }
+    .acts {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+  }
+  @container simple (max-width: 900px) {
+    aside {
+      width: 260px;
+      padding: 16px;
+    }
+  }
+}
