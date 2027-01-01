@@ -419,7 +419,7 @@ Each photo is looked for by clues from people's words (700) and by cards of the 
   draws together (198): four words 70 nearer and 35 further away, one word 49 and 68, and as many in the first 24 as before.
 - **On the owner's library it did not pass** (`b6a74d0` against `938543c`, a third draw, 109 cards). Of the 55 kept back, all words bring 40% in place of 38% into the first 24, but all words with the years
   54% in place of 56%, and both had to rise. Over both halves more cards come nearer than go further away (all words 41 and 34, all words and years 40 and 28, two words 40 and 18), so the
-  small gain may be real, but a draw of this size cannot show it. The owner's page stays on `938543c`. Whether this stays in is decided with the larger model, which is asked with and without it.
+  small gain may be real, but a draw of this size cannot show it. The owner's page stays on `938543c`. It stays in for the next version, see the larger model below.
 - It costs time: one more sentence for the model for each meaning, in the middle 1 for one word and 7 for four, 13 in one of ten. That was 0.04 s each here. What was asked before is remembered.
 - **Tried and left out:** leaving one word out in turn, so that a wrong one does less harm. It was worse in both sets (three words 59% to 56-57%).
 
@@ -439,13 +439,27 @@ Both were tried on half A (601 clues of photos, 67 of documents; B was not looke
 
 So how the words are put together is used up. What is left is how well the model sees.
 
-#### The larger model: what to try, and what decides (set before any of it was downloaded)
+#### The larger model: not worth it (2027-01-01; the line was set before the download)
 
-Same makers, same licence (Apache 2.0), same way of working. Nothing of it is downloaded before the owner says yes.
+Same makers, same licence (Apache 2.0), same way of working. Downloaded to the cloud only, with the owner's yes, and asked with public pictures.
 
 - Asked on half B, that nothing of this was chosen on: clues from people's words, cards of the local model, and the made-up documents. Same small pictures, same ranking, any-word vector made anew.
 - **Worth it** if with four words the share of photos in the first 24 rises by 5 points or more in both sets, and documents do not fall by more than 2.
 - Also measured: pictures a second, memory, and the time of one search. Every photo has to be read anew with it, so the owner decides with these numbers in hand.
+
+Photos in the first 24 with four words, 4,454 pictures, whole pictures only:
+
+| | Clues from people's words (372) | Cards of the local model (212) | Documents (35 and 42) | Pictures a second | Memory for them | One sentence |
+|---|---|---|---|---|---|---|
+| now: base, 224 px | 74.5% | 65.6% | 34%, 60% | 10.9 | 0.8 GB | 0.03 s |
+| So400m, 224 px | 75.5% | 66.5% | 31%, 57% | 1.7 | 1.4 GB | 0.19 s |
+| Large, 256 px | 73.1% | 68.9% | 29%, 57% | 2.6 | 1.3 GB | 0.13 s |
+
+- **Neither reaches the line**, 5 points in both sets. With fewer words it is the same: between 2 points less and 5 more. So the model stays.
+- They were used rightly: a whole description in Chinese brings its photo to the first place in 36% (base), 41% and 46% of 250 tries, in English in 52%, 51% and 50%. They understand Chinese a little better, but a vague clue
+  does not say more to a model that sees more.
+- The half that looks at pictures was the one with 4-bit numbers, as it is now. The full one (1.3 to 1.7 GB) was not tried.
+- **The English meanings help all three**, also on this half that nothing was chosen on: without them, with four words, 153 photos are further away and 60 nearer for clues from people's words (base). They stay in.
 
 The whole program (before the last two changes), old page against new, on two draws from these pictures (145 cards, dates made up): all words 45% to 59% before and 68% to 79% now; with the years 17% to 29% before and 75% to 83% now.
 
