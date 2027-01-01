@@ -77,6 +77,15 @@ def _link(place: Path, folder: Path) -> None:
         place.symlink_to(folder, target_is_directory=True)
 
 
+def _clock_in(year: int) -> type[datetime]:
+    class Ahead(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz).replace(year=year)
+
+    return Ahead
+
+
 def _rows(library: Library, sql: str) -> list[tuple]:
     with closing(sqlite3.connect(library.path)) as db:
         return db.execute(sql).fetchall()
@@ -242,6 +251,35 @@ def test_one_folder_under_two_names_is_one_folder(photos, tmp_path):
     assert _numbers(library)["one.jpg"] == number
     (photos / "one.jpg").unlink()
     assert list(_numbers(_scan(photos))) == ["two.jpg"]
+
+
+def test_a_folder_that_only_got_a_capital_letter_is_the_same_folder(photos):
+    _photo(photos / "trip" / "four.jpg", 4, second=4)
+    library = _scan(photos)
+    number, before = _numbers(library)["four.jpg"], len(library.paths())
+    (photos / "trip").rename(photos / "Trip")
+    library = _scan(photos)
+    _photo(photos / "Trip" / "four.jpg", 9, second=4)
+
+    _scan(photos)
+
+    assert str(photos / "Trip" / "four.jpg") in library.paths()
+    assert len(library.paths()) == before
+    assert _numbers(library)["four.jpg"] == number
+
+
+def test_a_name_goes_also_when_the_clock_was_put_back(photos, monkeypatch):
+    library = _scan(photos)
+    number = _numbers(library)["one.jpg"]
+    with monkeypatch.context() as ahead:
+        ahead.setattr("infrastructure.library.datetime", _clock_in(2040))
+        library.say([number], "Mochi")
+    library.say([number], "Mochi", is_so=False)
+
+    assert library.labels(number) == []
+    library.path.unlink()
+    shutil.rmtree(library.copies)
+    assert library.labels(number) == []
 
 
 @pytest.mark.parametrize("at_once", [True, False])

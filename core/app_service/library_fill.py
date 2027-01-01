@@ -40,7 +40,12 @@ class FillLibrary:
             ]
             seen = {one.path for one in files}
             others = [path for path in self._library.paths() if path not in seen]
-            here = under_sources(self._sources, others)
+            # Windows takes "trip" and "Trip" for one name, and the scan may have found the other one this time.
+            spelled = {os.path.normcase(path): path for path in seen}
+            here = {
+                path: spelled.get(os.path.normcase(as_scanned), as_scanned)
+                for path, as_scanned in under_sources(self._sources, others).items()
+            }
             gone = set(gone_from(self._sources, here.values()))
             now_at = {path: as_scanned for path, as_scanned in here.items() if path != as_scanned and as_scanned in seen}
             self._library.keep(files, [path for path, as_scanned in here.items() if as_scanned in gone], now_at)
