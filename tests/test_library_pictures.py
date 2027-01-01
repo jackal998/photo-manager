@@ -158,9 +158,9 @@ def test_a_folder_that_is_gone_does_not_hold_up_the_others(photos, start):
 class _Sleeping:
     """A network drive that is switched off: each question to it waits."""
 
-    def __init__(self, monkeypatch) -> None:
+    def __init__(self, monkeypatch, photos: Path) -> None:
         self.asked, self.is_on = 0, threading.Event()
-        exists, drive = os.path.exists, Path(__file__).anchor
+        exists, drive = os.path.exists, photos.anchor
 
         def ask(path) -> bool:
             if path != drive:
@@ -177,7 +177,7 @@ def test_a_drive_that_does_not_answer_is_asked_once_and_counts_when_it_wakes_up(
         _photo(photos / f"many {number}.jpg", 100 + number, second=number)
     numbers = _numbers(_scan(photos))
     _forget_all()
-    drive = _Sleeping(monkeypatch)
+    drive = _Sleeping(monkeypatch, photos)
     maker = start()
     try:
         _wait(maker, AWAY)
