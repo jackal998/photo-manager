@@ -73,6 +73,12 @@ def _hashes(folder: Path) -> dict[str, str]:
     return {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in folder.rglob("*") if path.is_file()}
 
 
+def _tick_only(page: Page, folder: Path) -> None:
+    expect(page.get_by_test_id(SIMPLE_START)).to_be_visible()
+    for box in page.get_by_test_id(SIMPLE_VIEW).get_by_role("checkbox").all():
+        box.set_checked(str(folder) in box.locator("xpath=..").inner_text())
+
+
 def _go_to_year(page: Page, year: str) -> None:
     page.locator(f'[data-testid="{LIBRARY_YEAR}"][data-year="{year}"]').click()
 
@@ -165,8 +171,9 @@ def run(*, base_url: str) -> None:
             page.goto("/?simple")
             start, other = page.get_by_test_id(SIMPLE_START), page.get_by_test_id(SIMPLE_OTHER)
             expect(start.or_(other)).to_be_visible()
-            if other.is_visible():  # the result of another scenario
+            if other.is_visible():  # the result of another scenario, whose folders are ticked again
                 other.click()
+                _tick_only(page, photos)
             start.click()
             _expect_step(page, "found", timeout=60_000)
             expect(page.get_by_test_id(SIMPLE_PHOTOS)).to_be_visible()
