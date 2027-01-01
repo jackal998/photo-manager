@@ -33,22 +33,27 @@ Which number a file gets, in this order:
 Rules 2 and 3 never give a number to a file while a file with another picture holds it. So two
 pictures that differ are never one photo: when the picture as it was before an edit turns up again, it is a photo of its own.
 
-Numbers are never used twice.
+A number is not given to another photo later. Only when the library and all its copies are lost does counting start
+again, and then the photos in `said.jsonl` get the numbers they had.
+
+One folder that is scanned under two names, as a drive letter and as the name of the network drive, is one folder.
 
 ## Gone, or out of reach
 
 A file counts as gone only when its folder was looked at and it is not in it, and the scanned folder itself answers and is
 not empty. So neither a NAS that is switched off nor the empty place of a stick makes a photo disappear, and a file
 that could not be read is still there. A photo without any file is not shown, and keeps its number and its names: when
-the file comes back, so do they.
+the file comes back, so do they. Another stick under the letter of the first one does make the photos of the first one
+disappear, until that one is scanned again.
 
 ## Tables
 
 `photo`: what is shown of it, taken from its file with the oldest date. `taken` is local time at the
 place, as on the clock of a camera. Most videos hold UTC: then the offset a phone noted is used, and without one the
 zone of this computer. A camera that writes its own local time into a field meant for UTC is shown some hours off.
-`file`: one row for each path. `known`: every content a photo ever had. `label`: what people said; `is_so` 0 means that a
-person took it away. `about.changes` goes up with every change. `user_version` is the version of the format: a library of a newer
+`file`: one row for each path that is there. `known`: every content a photo ever had. `label`: what people said, and when;
+`is_so` 0 means that a person took it away. `about.changes` goes up with every change. `about.said`: so many bytes of `said.jsonl`
+are in here. Whoever opens the library puts in what comes after them: the app stopped in between, or this is a copy. `user_version` is the version of the format: a library of a newer
 version is not touched.
 
 ## `said.jsonl`, version 1
@@ -59,5 +64,5 @@ UTF-8 text, one JSON object on each line. Skip a line that cannot be read, an `e
 {"v": 1, "at": "2027-01-02T14:05:09+08:00", "event": "label", "photo": 1204, "contents": ["9f86…", "60303…"], "said": "Mochi", "is_so": true}
 ```
 
-`contents` are the SHA-256 and the fingerprints of the photo at that time. Find the photo by these; the number is only a
-hint. The last line about one photo and one `said` counts.
+`contents` are the SHA-256 and the fingerprints that belonged to the photo at that time: without the library, find the photo by
+these. The last line about one photo and one `said` counts.

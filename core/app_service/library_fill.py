@@ -31,9 +31,9 @@ class FillLibrary:
             files = [
                 seen_file(one, extracts.get(one.record.path)) for one in results if _can_be_text(one.record.path)
             ]
-            self._library.keep(files)
             seen = {one.path for one in files}
-            self._library.not_there(gone_from(self._sources, [p for p in self._library.paths_here() if p not in seen]))
+            others = [path for path in self._library.paths() if path not in seen]
+            self._library.keep(files, gone_from(self._sources, others), other_spellings(others, seen))
             self._library.copy()
         except NewerLibrary:
             logger.warning("A newer version of the app made the library; this scan is not in it")
@@ -105,9 +105,35 @@ def _names_in(folder: Path) -> set[str] | None:
     try:
         return set(os.listdir(folder))
     except (FileNotFoundError, NotADirectoryError):
-        return set()
+        # The place of a drive that is away leads nowhere, and the folder it is in still names it.
+        return None if os.path.lexists(folder) else set()
     except OSError:
         return None
+
+
+def other_spellings(others: Collection[str], paths: Iterable[str]) -> dict[str, str]:
+    """Which of ``others`` is one of ``paths`` under another name: a drive letter and the name of the
+    network drive, or a link. Otherwise one file would count as two."""
+    if not others:
+        return {}
+    folders: dict[str, tuple[int, int] | None] = {}
+    drives: dict[str, bool] = {}  # to ask a drive that is away takes seconds, each time
+
+    def place(path: str) -> tuple[tuple[int, int] | None, str]:
+        folder, name = os.path.split(path)
+        if folder not in folders:
+            drive = Path(folder).anchor
+            if drive not in drives:
+                drives[drive] = os.path.exists(drive)
+            try:
+                found = os.stat(folder) if drives[drive] else os.stat_result([0] * 10)
+                folders[folder] = (found.st_dev, found.st_ino) if found.st_ino else None
+            except OSError:
+                folders[folder] = None
+        return folders[folder], os.path.normcase(name)
+
+    now = {place(path): path for path in paths}
+    return {path: now[where] for path in others if (where := place(path))[0] is not None and where in now}
 
 
 def _can_be_text(path: Path) -> bool:

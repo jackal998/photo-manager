@@ -571,7 +571,7 @@ def run_pipeline(
     with the scan's temporary file.
 
     ``keep_facts`` receives what the scan learned about every file, before anything
-    is decided. Only ``scripts/scan_replay.py`` passes it.
+    is decided: the library (:mod:`core.app_service.library_fill`), or a script that plays a scan again.
 
     ``known_files`` is what earlier scans read of each file. It is used, unless the config
     asks to read every file, and it gets what this scan reads, also when it is cancelled.

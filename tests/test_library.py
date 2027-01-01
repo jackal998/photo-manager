@@ -10,6 +10,7 @@ from pathlib import Path
 import random
 import shutil
 import sqlite3
+import threading
 
 from PIL import Image
 import pytest
@@ -19,6 +20,7 @@ from core.app_service.cancel_token import _CancelToken
 from core.app_service.dtos import ScanConfig
 from core.app_service.library_fill import FillLibrary
 from core.app_service.scan_runner import run_pipeline
+from infrastructure import library as library_file
 from infrastructure.library import VERSION, Library, NewerLibrary, SeenFile
 from scanner import hasher
 from tests.test_cleaning import CID, _clip, _live_photo
@@ -71,7 +73,7 @@ def _rows(library: Library, sql: str) -> list[tuple]:
 
 def _numbers(library: Library) -> dict[str, int]:
     """The photo of each file that is there, by the name of the file."""
-    return {Path(path).name: photo for path, photo in _rows(library, "SELECT path, photo FROM file WHERE is_here = 1")}
+    return {Path(path).name: photo for path, photo in _rows(library, "SELECT path, photo FROM file")}
 
 
 def _shown(library: Library) -> set[int]:
@@ -201,6 +203,56 @@ def test_a_drive_that_does_not_answer_makes_no_photo_gone(photos, tmp_path):
     assert _shown(Library()) == shown
 
 
+def test_the_place_of_a_drive_inside_a_folder_leads_nowhere_when_the_drive_is_away(photos, tmp_path):
+    drive = tmp_path / "drive"
+    drive.mkdir()
+    _photo(drive / "three.jpg", 3, second=3)
+    (photos / "mounted").symlink_to(drive, target_is_directory=True)
+    FillLibrary([photos])([], {})
+    library = Library()
+    library.keep([SeenFile(str(photos / "mounted" / "three.jpg"), 1, 1, "three", None, "photo")])
+    drive.rename(tmp_path / "pulled out")
+
+    FillLibrary([photos])([], {})
+
+    assert set(library.paths()) == {str(photos / "mounted" / "three.jpg")}
+
+
+def test_one_folder_under_two_names_is_one_folder(photos, tmp_path):
+    number = _numbers(_scan(photos))["one.jpg"]
+    (tmp_path / "other name").symlink_to(photos, target_is_directory=True)
+
+    _photo(photos / "one.jpg", 9)
+    library = _scan(tmp_path / "other name")
+
+    assert len(library.paths()) == 2
+    assert _numbers(library)["one.jpg"] == number
+    assert _numbers(_scan(photos)) == _numbers(library)
+
+
+def test_pictures_that_an_older_version_could_not_tell_apart_are_two_photos():
+    library = Library()
+    files = [SeenFile("/a.jpg", 1, 1, "a", "old", "photo"), SeenFile("/b.jpg", 1, 1, "b", "old", "photo")]
+    library.keep(files)
+    assert len(_shown(library)) == 1
+
+    library.keep([files[0]._replace(picture="new a"), files[1]._replace(picture="new b")])
+
+    assert len(_shown(library)) == 2
+
+
+def test_what_was_said_last_counts_when_two_photos_turn_out_to_be_one():
+    library = Library()
+    files = [SeenFile("/a.jpg", 1, 1, "a", "old a", "photo"), SeenFile("/b.jpg", 1, 1, "b", "old b", "photo")]
+    library.keep(files)
+    library.say([1], "Mochi", is_so=False)
+    library.say([2], "Mochi")
+
+    library.keep([one._replace(picture="new") for one in files])
+
+    assert library.labels(1) == ["Mochi"]
+
+
 def test_a_file_that_the_scan_could_not_read_is_still_there(photos):
     shown = _shown(_scan(photos))
     (photos / "one.jpg").unlink()
@@ -251,11 +303,7 @@ def _tagged(tag: str):
     return type("Extract", (), {"exif_date_tag": tag})()
 
 
-def test_a_video_has_the_time_of_the_place_it_was_taken_at(monkeypatch):
-    monkeypatch.setenv("TZ", "Asia/Taipei")
-    if hasattr(library_fill.os, "fork"):  # not on Windows: there the zone is the one of the computer
-        import time
-        time.tzset()
+def test_a_video_has_the_time_of_the_place_it_was_taken_at():
     utc = datetime(2024, 5, 5, 20, 30).replace(tzinfo=library_fill.timezone.utc)
     here = utc.astimezone().replace(tzinfo=None)
     video = _Result()
@@ -353,7 +401,7 @@ def test_a_damaged_copy_is_passed_over(photos):
     assert _numbers(library) == numbers
 
 
-def test_a_name_is_in_the_text_file_or_nowhere(photos, monkeypatch):
+def test_a_name_that_did_not_fit_on_the_disk_is_nowhere(photos, monkeypatch):
     library = _scan(photos)
     number = _numbers(library)["one.jpg"]
 
@@ -364,6 +412,117 @@ def test_a_name_is_in_the_text_file_or_nowhere(photos, monkeypatch):
     with pytest.raises(OSError):
         library.say([number], "Mochi")
     assert library.labels(number) == []
+    assert library.said_path.read_bytes() == b""
+
+
+def test_what_was_said_is_there_when_the_app_stopped_before_it_was_in_the_library(photos, monkeypatch):
+    library = _scan(photos)
+    number = _numbers(library)["one.jpg"]
+
+    def stop(*_):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as stopped, pytest.raises(KeyboardInterrupt):
+        stopped.setattr(library_file, "_say", stop)
+        library.say([number], "Mochi")
+
+    assert library.labels(number) == ["Mochi"]
+
+
+def test_an_edited_photo_keeps_its_names_when_its_copy_was_deleted(photos):
+    shutil.copy(photos / "one.jpg", photos / "copy.jpg")
+    library = _scan(photos)
+    number = _numbers(library)["one.jpg"]
+    library.say([number], "Mochi")
+    (photos / "copy.jpg").unlink()
+    _photo(photos / "one.jpg", 9)  # edited: another picture, the same date
+
+    library = _scan(photos)
+
+    assert _numbers(library)["one.jpg"] == number
+    assert library.labels(number) == ["Mochi"]
+
+
+@pytest.mark.parametrize("with_copy", [True, False])
+def test_names_stay_apart_when_the_picture_before_an_edit_came_back(photos, with_copy):
+    original = (photos / "one.jpg").read_bytes()
+    library = _scan(photos)
+    edited = _numbers(library)["one.jpg"]
+    library.say([edited], "Mochi")
+    _photo(photos / "one.jpg", 9)
+    _scan(photos)
+    (photos / "before.jpg").write_bytes(original)
+    _scan(photos)
+    before = _numbers(library)["before.jpg"]
+    library.copy()
+    library.say([edited], "Mochi", is_so=False)
+    library.say([edited], "edited")
+    library.say([before], "dog")
+    if not with_copy:
+        shutil.rmtree(library.copies)
+    library.path.unlink()
+
+    library = _scan(photos)
+
+    numbers = _numbers(library)
+    assert numbers["one.jpg"] == edited and numbers["before.jpg"] == before
+    assert library.labels(edited) == ["edited"]
+    assert library.labels(before) == ["dog"]
+
+
+def test_two_windows_of_the_app_start_at_once(photos):
+    wanted = _numbers(_scan(photos))
+    for path in (Library().path, *Library().copies.iterdir()):
+        path.unlink()
+    troubles: list[BaseException] = []
+
+    def work(number: int) -> None:
+        try:
+            for time in range(5):
+                Library().say([library_numbers[0]], f"{number} {time}")
+                Library().copy()
+        except BaseException as error:  # noqa: BLE001
+            troubles.append(error)
+
+    library_numbers = list(_numbers(_scan(photos)).values())
+    assert len(library_numbers) == len(wanted)
+    Library().path.unlink()
+    threads = [threading.Thread(target=work, args=(number,)) for number in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert troubles == []
+    assert len(Library().labels(library_numbers[0])) == 20
+
+
+@pytest.mark.parametrize("what", ["library", "copy"])
+def test_an_empty_file_is_a_damaged_one(photos, what):
+    library = _scan(photos)
+    numbers = _numbers(library)
+    library.say([1], "Mochi")
+    library.copy(date(2027, 1, 2))
+    library.say([2], "Mochi")
+    library.copy(date(2027, 1, 3))
+    library.path.write_bytes(b"")
+    if what == "copy":
+        (library.copies / "library-2027-01-03.sqlite").write_bytes(b"")
+
+    assert library.labels(1) == library.labels(2) == ["Mochi"]
+    assert _numbers(library) == numbers
+
+
+def test_a_copy_made_with_a_wrong_clock_is_not_the_newest(photos):
+    library = _scan(photos)
+    library.copy(date(2035, 1, 1))
+    _photo(photos / "three.jpg", 3, second=3)
+    numbers = _numbers(_scan(photos))
+    library.copy(date(2027, 1, 2))
+    library.path.unlink()
+
+    assert set(library.paths()) == {str(path) for path in photos.rglob("*.jpg")}
+    assert _numbers(library) == numbers
 
 
 def test_a_copy_a_day_when_something_changed_and_older_ones_grow_thin(photos):

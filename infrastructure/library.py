@@ -9,7 +9,7 @@ Nothing here opens a photo or video.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import closing, contextmanager
 from datetime import date, datetime
 import json
@@ -17,7 +17,9 @@ import os
 from pathlib import Path
 import shutil
 import sqlite3
+from types import MappingProxyType
 from typing import Any, NamedTuple
+from urllib.parse import quote
 
 from loguru import logger
 
@@ -27,8 +29,9 @@ VERSION = 1
 PERSON = "person"
 
 _CREATE = """
-CREATE TABLE about (changes INTEGER NOT NULL);
-INSERT INTO about VALUES (0);
+-- said: so many bytes of the text file are in here. What comes after them was said, and not written here.
+CREATE TABLE about (changes INTEGER NOT NULL, said INTEGER NOT NULL);
+INSERT INTO about VALUES (0, 0);
 -- What is shown of a photo is taken from one of its files. None is there: is_here is 0.
 CREATE TABLE photo (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -45,7 +48,6 @@ CREATE INDEX photo_by_time ON photo (is_here, taken DESC, id DESC);
 CREATE TABLE file (
     path     TEXT    PRIMARY KEY,
     photo    INTEGER NOT NULL REFERENCES photo (id),
-    is_here  INTEGER NOT NULL DEFAULT 1,
     size     INTEGER NOT NULL,
     mtime_ns INTEGER NOT NULL,
     sha256   TEXT    NOT NULL,
@@ -66,6 +68,7 @@ CREATE TABLE label (
     said   TEXT    NOT NULL,
     by     TEXT    NOT NULL,
     is_so  INTEGER NOT NULL,   -- 0: a person took it away, and it stays away
+    at     REAL    NOT NULL,   -- seconds since 1970
     PRIMARY KEY (photo, said, by)) WITHOUT ROWID;
 """
 # The newest copies, and from before them the newest one of each month.
@@ -96,8 +99,11 @@ _COLUMNS = ", ".join(SeenFile._fields)
 
 class _Row(NamedTuple):
     photo: int
-    is_here: bool
     file: SeenFile
+
+
+class _Empty(sqlite3.DatabaseError):
+    """A file without anything in it, as a full disk or a broken-off copy leaves it."""
 
 
 class NewerLibrary(Exception):
@@ -113,64 +119,57 @@ class Library:
 
     # --- Files ----------------------------------------------------------------------------
 
-    def keep(self, files: Iterable[SeenFile]) -> None:
-        """Take over what a scan saw. Each file is given to its photo, a known one or a new one."""
+    def keep(self, files: Iterable[SeenFile], gone: Collection[str] = (), now_at: Mapping[str, str] = MappingProxyType({})) -> None:
+        """Take over what a scan saw: each file is given to its photo, a known one or a new one. The
+        photos of files that are ``gone`` keep their number and their names. ``now_at``: the path, as it is
+        called in ``files``, of a file that is in the library under another one."""
         seen = {one.path: one for one in files}
         with self._writing() as db:
-            rows = {
-                row[2]: _Row(row[0], bool(row[1]), SeenFile._make(row[2:]))
-                for row in db.execute(f"SELECT photo, is_here, {_COLUMNS} FROM file")  # noqa: S608
-            }
-            changed = {
-                path: one for path, one in seen.items()
-                if path not in rows or not rows[path].is_here or rows[path].file != one
-            }
-            if not changed:
-                return
-            photos = _Given(db, seen, rows).photos
-            before = {rows[path].photo for path in changed if path in rows}
-            db.executemany(
-                f"INSERT INTO file (photo, {_COLUMNS}) VALUES ({', '.join('?' * (1 + len(SeenFile._fields)))})"  # noqa: S608
-                " ON CONFLICT (path) DO UPDATE SET is_here = 1, photo = excluded.photo, "
-                + ", ".join(f"{name} = excluded.{name}" for name in SeenFile._fields[1:]),
-                [(photos[path], *one) for path, one in changed.items()],
-            )
-            db.executemany(
-                "INSERT OR REPLACE INTO known VALUES (?, ?)",
-                {(content, photos[path]) for path, one in changed.items() for content in (one.sha256, one.picture) if content},
-            )
-            _show(db, before | {photos[path] for path in changed})
+            rows = {row[1]: _Row(row[0], SeenFile._make(row[1:])) for row in db.execute(f"SELECT photo, {_COLUMNS} FROM file")}  # noqa: S608
+            left = set()
+            for old, new in now_at.items():
+                if old in rows and new not in rows:
+                    rows[new] = rows[old]._replace(file=rows[old].file._replace(path=new))
+                    db.execute("UPDATE file SET path = ? WHERE path = ?", (new, old))
+            for path in (*gone, *now_at):
+                if path in rows:
+                    left.add(rows.pop(path).photo)
+                    db.execute("DELETE FROM file WHERE path = ?", (path,))
+            changed = {path: one for path, one in seen.items() if path not in rows or rows[path].file != one}
+            if changed:
+                photos = _Given(db, seen, rows).photos
+                left |= {rows[path].photo for path in changed if path in rows} | {photos[path] for path in changed}
+                db.executemany(
+                    f"INSERT OR REPLACE INTO file (photo, {_COLUMNS}) VALUES ({', '.join('?' * (1 + len(SeenFile._fields)))})",  # noqa: S608
+                    [(photos[path], *one) for path, one in changed.items()],
+                )
+                db.executemany(
+                    "INSERT OR REPLACE INTO known VALUES (?, ?)",
+                    {(content, photos[path]) for path, one in changed.items() for content in (one.sha256, one.picture) if content},
+                )
+            _show(db, left)
 
-    def paths_here(self) -> list[str]:
+    def paths(self) -> list[str]:
+        """Of every file that was there when somebody looked last."""
         with self._reading() as db:
-            return [path for path, in db.execute("SELECT path FROM file WHERE is_here = 1")]
-
-    def not_there(self, paths: Collection[str]) -> None:
-        """Somebody looked, and these files are gone. Their photos keep number and labels."""
-        if not paths:
-            return
-        with self._writing() as db:
-            photos = {
-                photo for path in paths for photo, in db.execute("SELECT photo FROM file WHERE path = ?", (path,))
-            }
-            db.executemany("UPDATE file SET is_here = 0 WHERE path = ?", [(path,) for path in paths])
-            _show(db, photos)
+            return [path for path, in db.execute("SELECT path FROM file")]
 
     # --- What people said -----------------------------------------------------------------
 
     def say(self, photos: Collection[int], said: str, is_so: bool = True) -> None:
         """A person gives photos a name, or takes it away. On the disk in the text file first."""
         with self._writing() as db:
-            at = datetime.now().astimezone().isoformat(timespec="seconds")
+            now = datetime.now().astimezone()
             lines = []
             for photo in photos:
                 contents = [content for content, in db.execute("SELECT content FROM known WHERE photo = ?", (photo,))]
                 if not contents:
                     raise KeyError(photo)
-                lines.append({"v": VERSION, "at": at, "event": "label", "photo": photo, "contents": contents,
+                lines.append({"v": VERSION, "at": now.isoformat(timespec="seconds"), "event": "label", "photo": photo, "contents": contents,
                               "said": said, "is_so": is_so})
-            _add_lines(self.said_path, lines)
-            _say(db, photos, said, is_so)
+            size = _add_lines(self.said_path, lines)
+            _say(db, photos, said, is_so, now.timestamp())
+            db.execute("UPDATE about SET said = ?", (size,))
 
     def labels(self, photo: int) -> list[str]:
         with self._reading() as db:
@@ -182,17 +181,25 @@ class Library:
     @contextmanager
     def _reading(self) -> Iterator[sqlite3.Connection]:
         with self._noticing_damage(), closing(self._open()) as db:
+            if db.execute("SELECT said FROM about").fetchone()[0] != _size(self.said_path):
+                with _change(db):
+                    self._catch_up(db)
             yield db
 
     @contextmanager
     def _writing(self) -> Iterator[sqlite3.Connection]:
-        with self._noticing_damage(), closing(self._open()) as db:
-            db.execute("BEGIN IMMEDIATE")
-            before = db.total_changes
-            with db:
-                yield db
-                if db.total_changes != before:
-                    db.execute("UPDATE about SET changes = changes + 1")
+        with self._noticing_damage(), closing(self._open()) as db, _change(db):
+            self._catch_up(db)
+            yield db
+
+    def _catch_up(self, db: sqlite3.Connection) -> None:
+        """What was said and is not in here: the app or the computer stopped in between, or this is a copy."""
+        done, size = db.execute("SELECT said FROM about").fetchone()[0], _size(self.said_path)
+        if done == size:
+            return
+        for line in _lines(self.said_path, done if done < size else 0):  # smaller: it is another file
+            _say_again(db, line)
+        db.execute("UPDATE about SET said = ?", (size,))
 
     @contextmanager
     def _noticing_damage(self) -> Iterator[None]:
@@ -200,16 +207,24 @@ class Library:
         try:
             yield
         except sqlite3.DatabaseError as error:
-            if _is_damage(error):
+            if is_damage(error):
                 self._put_aside(error)
             raise
+
+    @contextmanager
+    def _alone(self) -> Iterator[None]:
+        """One window of the app at a time. The lock goes with the program that holds it."""
+        self.folder.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(self.folder / "lock", timeout=60, isolation_level=None)) as lock:
+            lock.execute("BEGIN EXCLUSIVE")
+            yield
 
     def _open(self) -> sqlite3.Connection:
         if self.path.exists():
             try:
                 return _connected(self.path)
             except sqlite3.DatabaseError as error:
-                if not _is_damage(error):  # in use, or the disk is full
+                if not is_damage(error):  # in use, or the disk is full
                     raise
                 self._put_aside(error)
         self._make_again()
@@ -217,12 +232,15 @@ class Library:
 
     def _put_aside(self, error: Exception) -> None:
         """One damaged file is kept, for somebody who knows how to read it."""
-        logger.error("The library file is damaged and is made again: {}", error)
-        try:
-            self._without_leftovers()
-            os.replace(self.path, self.path.with_name("damaged.sqlite"))
-        except OSError as trouble:  # somebody is still reading it
-            logger.warning("The damaged library stays for now: {}", trouble)
+        with self._alone():
+            if not self.path.exists() or _is_whole(self.path):  # another window of the app was quicker
+                return
+            logger.error("The library file is damaged and is made again: {}", error)
+            try:
+                self._without_leftovers()
+                os.replace(self.path, self.path.with_name("damaged.sqlite"))
+            except OSError as trouble:  # somebody is still reading it
+                logger.warning("The damaged library stays for now: {}", trouble)
 
     def _without_leftovers(self) -> None:
         """What belongs to another library.sqlite would damage the next one."""
@@ -230,26 +248,22 @@ class Library:
             self.path.with_name(self.path.name + end).unlink(missing_ok=True)
 
     def _make_again(self) -> None:
-        """From the newest copy that is whole, and from the text file all that was said since."""
-        self.folder.mkdir(parents=True, exist_ok=True)
-        part = self.folder / "library.part"
-        part.unlink(missing_ok=True)
-        for copy in self._copies():
-            shutil.copyfile(copy, part)
-            if _is_whole(part):
-                break
-            logger.error("A copy of the library is damaged: {}", copy.name)
-            part.unlink()
-        with closing(sqlite3.connect(part)) as db:
-            if db.execute("PRAGMA user_version").fetchone()[0] == 0:
-                db.executescript(f"BEGIN; {_CREATE} PRAGMA user_version = {VERSION}; COMMIT;")
-            with db:
-                for line in _lines(self.said_path):
-                    _say_again(db, line)
-        _on_disk(part)
-        if self.path.exists():  # another window of the app was quicker
-            part.unlink()
-        else:
+        """From the newest copy that is whole. What was said since then is in the text file."""
+        with self._alone():
+            if self.path.exists():  # another window of the app was quicker
+                return
+            part = self.folder / "library.part"
+            part.unlink(missing_ok=True)
+            for copy in self._copies():
+                shutil.copyfile(copy, part)
+                if _is_whole(part):
+                    break
+                logger.error("A copy of the library is damaged: {}", copy.name)
+                part.unlink()
+            if not part.exists():
+                with closing(sqlite3.connect(part)) as db:
+                    db.executescript(f"BEGIN; {_CREATE} PRAGMA user_version = {VERSION}; COMMIT;")
+            _on_disk(part)
             self._without_leftovers()
             os.replace(part, self.path)
 
@@ -260,8 +274,8 @@ class Library:
         if not self.path.exists():
             return False
         day = (today or date.today()).isoformat()
-        copies = self._copies()
-        with self._reading() as db:
+        with self._reading() as db, self._alone():
+            copies = self._copies()
             if copies and _changes(copies[0]) == db.execute("SELECT changes FROM about").fetchone()[0]:
                 return False
             self.copies.mkdir(exist_ok=True)
@@ -271,18 +285,18 @@ class Library:
             part = self.copies / "new.part"
             part.unlink(missing_ok=True)
             db.execute("VACUUM INTO ?", (str(part),))
-        if not _is_whole(part):
-            part.unlink()
-            logger.error("The copy of the library is damaged; the older copies stay")
-            return False
-        _on_disk(part)
-        os.replace(part, self.copies / f"library-{day}.sqlite")
-        self._thin_out()
-        return True
+            if not _is_whole(part):
+                part.unlink()
+                logger.error("The copy of the library is damaged; the older copies stay")
+                return False
+            _on_disk(part)
+            os.replace(part, self.copies / f"library-{day}.sqlite")
+            self._thin_out()
+            return True
 
     def _copies(self) -> list[Path]:
-        """The newest first."""
-        return sorted(self.copies.glob("library-????-??-??.sqlite"), reverse=True)
+        """The newest first. The clock of a computer can be wrong, so the number of changes counts."""
+        return sorted(self.copies.glob("library-????-??-??.sqlite"), key=lambda one: (_changes(one), one.name), reverse=True)
 
     def _thin_out(self) -> None:
         copies = self._copies()
@@ -303,7 +317,7 @@ class _Given:
 
     def __init__(self, db: sqlite3.Connection, seen: dict[str, SeenFile], rows: dict[str, _Row]) -> None:
         self._db = db
-        others = {path: row.file for path, row in rows.items() if row.is_here and path not in seen}
+        others = {path: row.file for path, row in rows.items() if path not in seen}
         everything = others | seen
         pictures = {one.sha256: one.picture for one in everything.values() if one.picture}
         groups: dict[str, list[SeenFile]] = defaultdict(list)
@@ -314,29 +328,32 @@ class _Given:
         given: dict[str, int] = {}
         joined: dict[int, int] = {}
 
-        def give(ways: Callable[[SeenFile], Iterable[int | None]], taken: Collection[int] = ()) -> None:
+        def give(ways: Callable[[SeenFile], Iterable[int | None]], keys: Iterable[str], taken: set[int]) -> None:
             """Each group without a photo takes the oldest it may have by ``ways``."""
-            for key, files in groups.items():
+            for key in keys:
                 if key in given:
                     continue
-                possible = {_last(joined, photo) for one in files for photo in ways(one) if photo is not None}
+                possible = {_last(joined, photo) for one in groups[key] for photo in ways(one) if photo is not None}
                 possible = possible.difference(taken)
                 if possible:
                     given[key] = min(possible)
                     joined.update((photo, given[key]) for photo in possible if photo != given[key])
-                    if isinstance(taken, set):
-                        taken.update(possible)
+                    taken.update(possible)
 
         def unchanged(one: SeenFile) -> Iterable[int | None]:
             row = rows.get(one.path)
-            return [row.photo] if row is not None and row.is_here and row.file.sha256 == one.sha256 else []
+            return [row.photo] if row is not None and row.file.sha256 == one.sha256 else []
 
-        # Two groups may share a photo here: copies whose fingerprints are from two versions of the app.
-        give(unchanged)
         # A photo that has one of its files as it was is not given to another picture.
+        now = [key for key, files in groups.items() if any(one.path in seen for one in files)]
+        taken: set[int] = set()
+        give(unchanged, now, taken)
+        # Files that were not looked at this time can have the fingerprint of an older version of the app. They
+        # stay where they are, also when their copy, looked at now, is in a group of its own.
+        give(unchanged, groups.keys() - set(now), set())
         taken = {_last(joined, photo) for photo in given.values()}
-        give(lambda one: (known.get(one.sha256), known.get(one.picture)), taken)
-        give(lambda one: [rows[one.path].photo] if one.path in rows and _is_edited(rows[one.path], one) else [], taken)
+        give(lambda one: (known.get(one.sha256), known.get(one.picture)), now, taken)
+        give(lambda one: [rows[one.path].photo] if one.path in rows and _is_edited(rows[one.path], one) else [], now, taken)
         for key in groups:
             if key not in given:
                 given[key] = db.execute("INSERT INTO photo DEFAULT VALUES").lastrowid
@@ -348,9 +365,7 @@ class _Given:
         """Two photos turned out to be one picture."""
         for table in ("file", "known"):
             self._db.execute(f"UPDATE {table} SET photo = ? WHERE photo = ?", (into, photo))  # noqa: S608
-        self._db.execute("UPDATE OR IGNORE label SET photo = ? WHERE photo = ?", (into, photo))
-        self._db.execute("DELETE FROM label WHERE photo = ?", (photo,))
-        self._db.execute("DELETE FROM photo WHERE id = ?", (photo,))
+        _pass_on(self._db, photo, into)
 
 
 def _last(joined: dict[int, int], photo: int) -> int:
@@ -360,14 +375,14 @@ def _last(joined: dict[int, int], photo: int) -> int:
 
 
 def _is_edited(row: _Row, now: SeenFile) -> bool:
-    return row.is_here and now.taken is not None and row.file.taken == now.taken and row.file.kind == now.kind
+    return now.taken is not None and row.file.taken == now.taken and row.file.kind == now.kind
 
 
 def _show(db: sqlite3.Connection, photos: Collection[int]) -> None:
     """Take what is shown of ``photos`` from the best of their files that are there."""
     for photo in photos:
         files = [SeenFile._make(row) for row in db.execute(
-            f"SELECT {_COLUMNS} FROM file WHERE photo = ? AND is_here = 1", (photo,))]  # noqa: S608
+            f"SELECT {_COLUMNS} FROM file WHERE photo = ?", (photo,))]  # noqa: S608
         if not files:
             db.execute("UPDATE photo SET is_here = 0 WHERE id = ?", (photo,))
             continue
@@ -382,33 +397,57 @@ def _show(db: sqlite3.Connection, photos: Collection[int]) -> None:
         )
 
 
-def _say(db: sqlite3.Connection, photos: Iterable[int], said: str, is_so: bool) -> None:
-    db.executemany("INSERT OR REPLACE INTO label VALUES (?, ?, ?, ?)", [(photo, said, PERSON, is_so) for photo in photos])
+def _say(db: sqlite3.Connection, photos: Iterable[int], said: str, is_so: bool, at: float) -> None:
+    db.executemany("INSERT OR REPLACE INTO label VALUES (?, ?, ?, ?, ?)", [(photo, said, PERSON, is_so, at) for photo in photos])
+
+
+def _pass_on(db: sqlite3.Connection, photo: int, into: int) -> None:
+    """A photo ends, and another one takes over what was said about it. What was said last counts."""
+    db.execute(
+        "INSERT INTO label SELECT ?, said, by, is_so, at FROM label WHERE photo = ? ON CONFLICT (photo, said, by)"
+        " DO UPDATE SET is_so = excluded.is_so, at = excluded.at WHERE excluded.at > at", (into, photo))
+    db.execute("DELETE FROM label WHERE photo = ?", (photo,))
+    db.execute("DELETE FROM photo WHERE id = ?", (photo,))
 
 
 def _say_again(db: sqlite3.Connection, line: dict[str, Any]) -> None:
-    """A line of the text file. Its photo is found by what it shows, and only then by its number."""
+    """A line of the text file. The number says which photo, and the contents that the photo had then are its own."""
     try:
         if line["event"] != "label":
             return
-        contents, said, is_so, number = line["contents"], str(line["said"]), bool(line["is_so"]), int(line["photo"])
-        marks = ", ".join("?" * len(contents))
-        found = db.execute(f"SELECT min(photo) FROM known WHERE content IN ({marks})", contents).fetchone()[0]  # noqa: S608
+        contents, said, is_so, number = set(line["contents"]), str(line["said"]), bool(line["is_so"]), int(line["photo"])
+        at = datetime.fromisoformat(line["at"]).timestamp()
+        known = dict(db.execute(f"SELECT content, photo FROM known WHERE content IN ({', '.join('?' * len(contents))})", [*contents]))  # noqa: S608
     except (KeyError, TypeError, ValueError, sqlite3.Error):
         return
-    if found is None:
-        is_free = db.execute("SELECT 1 FROM photo WHERE id = ?", (number,)).fetchone() is None
-        found = db.execute("INSERT INTO photo (id) VALUES (?)", (number if is_free else None,)).lastrowid
-    db.executemany("INSERT OR IGNORE INTO known VALUES (?, ?)", [(content, found) for content in contents])
-    _say(db, [found], said, is_so)
+    db.execute("INSERT OR IGNORE INTO photo (id) VALUES (?)", (number,))
+    db.executemany("INSERT OR REPLACE INTO known VALUES (?, ?)", [(content, number) for content in contents])
+    _say(db, [number], said, is_so, at)
+    for other in set(known.values()) - {number}:  # it was joined with this one, unless it has a picture of its own
+        if db.execute("SELECT 1 FROM known WHERE photo = ?1 UNION ALL SELECT 1 FROM file WHERE photo = ?1", (other,)).fetchone() is None:
+            _pass_on(db, other, number)
+
+
+@contextmanager
+def _change(db: sqlite3.Connection) -> Iterator[None]:
+    db.execute("BEGIN IMMEDIATE")
+    with db:
+        before = db.total_changes
+        yield
+        if db.total_changes != before:
+            db.execute("UPDATE about SET changes = changes + 1")
 
 
 def _connected(path: Path) -> sqlite3.Connection:
-    db = sqlite3.connect(path, timeout=10, isolation_level=None)
+    where = path.absolute().as_posix()
+    uri = f"file://{'' if where.startswith('/') else '/'}{quote(where)}?mode=rw"  # never makes an empty one
+    db = sqlite3.connect(uri, uri=True, timeout=10, isolation_level=None)
     try:
         version = db.execute("PRAGMA user_version").fetchone()[0]
         if version > VERSION:
             raise NewerLibrary(f"version {version}")
+        if version == 0:
+            raise _Empty
         db.execute("PRAGMA journal_mode = WAL")  # the page reads while a scan writes
         db.execute("SELECT changes FROM about").fetchone()
     except BaseException:
@@ -417,24 +456,26 @@ def _connected(path: Path) -> sqlite3.Connection:
     return db
 
 
-def _is_damage(error: sqlite3.DatabaseError) -> bool:
-    return getattr(error, "sqlite_errorcode", 0) & 0xFF in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+def is_damage(error: sqlite3.DatabaseError) -> bool:
+    return isinstance(error, _Empty) or getattr(error, "sqlite_errorcode", 0) & 0xFF in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
 
 
 def _is_whole(path: Path) -> bool:
     try:
         with closing(sqlite3.connect(path)) as db:
-            return db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+            return (db.execute("PRAGMA user_version").fetchone()[0] != 0
+                    and db.execute("PRAGMA integrity_check").fetchone()[0] == "ok")
     except sqlite3.Error:
         return False
 
 
-def _changes(path: Path) -> int | None:
+def _changes(path: Path) -> int:
+    """-1 when it cannot be read."""
     try:
         with closing(sqlite3.connect(path)) as db:
             return db.execute("SELECT changes FROM about").fetchone()[0]
     except sqlite3.Error:
-        return None
+        return -1
 
 
 def _on_disk(path: Path) -> None:
@@ -442,28 +483,40 @@ def _on_disk(path: Path) -> None:
         os.fsync(handle.fileno())
 
 
-def _add_lines(path: Path, lines: list[dict[str, Any]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+def _size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except FileNotFoundError:
+        return 0
+
+
+def _add_lines(path: Path, lines: list[dict[str, Any]]) -> int:
+    """All of them or none. Returns the size of the file."""
+    data = b"".join(json.dumps(line, ensure_ascii=False).encode() + b"\n" for line in lines)
     with path.open("ab+") as handle:
-        if handle.tell():
+        size = handle.seek(0, os.SEEK_END)
+        if size:
             handle.seek(-1, os.SEEK_END)
             if handle.read(1) != b"\n":  # the last time was cut off
-                handle.write(b"\n")
-        handle.write(b"".join(json.dumps(line, ensure_ascii=False).encode() + b"\n" for line in lines))
-        handle.flush()
-        os.fsync(handle.fileno())
+                data = b"\n" + data
+        try:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        except OSError:
+            handle.truncate(size)
+            raise
+    return size + len(data)
 
 
-def _lines(path: Path) -> Iterator[dict[str, Any]]:
+def _lines(path: Path, start: int) -> Iterator[dict[str, Any]]:
     """A line that was cut off by a full disk is skipped."""
-    try:
-        with path.open("rb") as handle:
-            for data in handle:
-                try:
-                    line = json.loads(data)
-                except ValueError:
-                    continue
-                if isinstance(line, dict):
-                    yield line
-    except FileNotFoundError:
-        return
+    with path.open("rb") as handle:
+        handle.seek(start)
+        for data in handle:
+            try:
+                line = json.loads(data)
+            except ValueError:
+                continue
+            if isinstance(line, dict):
+                yield line
