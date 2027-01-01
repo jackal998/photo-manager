@@ -420,6 +420,30 @@ Each photo is looked for by clues from people's words (700) and by cards of the 
 - It costs time: one more sentence for the model for each meaning, in the middle 1 for one word and 7 for four, 13 in one of ten. That was 0.04 s each here. What was asked before is remembered.
 - **Tried and left out:** leaving one word out in turn, so that a wrong one does less harm. It was worse in both sets (three words 59% to 56-57%).
 
+#### What is still not found, and why (2027-01-01)
+
+30 clues of four words, drawn by chance from those whose public photo is not in the first 24. Somebody who took no part looked at the photo and at the first 12 results, as small pictures: in 12 cases
+at least half of the results fit the words as well as the photo does, so only more words can help. In 18 (14 to 21, some are close) worse ones came first. Mostly one of two things: a
+word that was remembered wrongly took all the places (one "salad" in a clue about a ruin: 10 of 12 are food), or pages of text stood where photos should.
+
+Both were tried on half A (601 clues of photos, 67 of documents; B was not looked at), and neither is built. Photos that come into the first 24 and those that fall out, all with four words:
+
+| Tried | In | Out |
+|---|---|---|
+| every fourth place for what fits best without one of the words | 6 | 10 |
+| each word once more by itself, with a limit to what one can add (best of 6 settings) | 3 | 3 |
+| pages of text step back unless the clue fits them as a kind (best of 6 settings) | 6 | 4 |
+
+So how the words are put together is used up. What is left is how well the model sees.
+
+#### The larger model: what to try, and what decides (set before any of it was downloaded)
+
+Same makers, same licence (Apache 2.0), same way of working. Nothing of it is downloaded before the owner says yes.
+
+- Asked on half B, that nothing of this was chosen on: clues from people's words, cards of the local model, and the made-up documents. Same small pictures, same ranking, any-word vector made anew.
+- **Worth it** if with four words the share of photos in the first 24 rises by 5 points or more in both sets, and documents do not fall by more than 2.
+- Also measured: pictures a second, memory, and the time of one search. Every photo has to be read anew with it, so the owner decides with these numbers in hand.
+
 The whole program (before the last two changes), old page against new, on two draws from these pictures (145 cards, dates made up): all words 45% to 59% before and 68% to 79% now; with the years 17% to 29% before and 75% to 83% now.
 
 ## What decides
