@@ -36,7 +36,8 @@ INSERT INTO about VALUES (0, 0);
 CREATE TABLE photo (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
     is_here INTEGER NOT NULL DEFAULT 0,
-    sha256  TEXT,
+    sha256  TEXT,     -- stays when the last file is gone, as does the next
+    picture TEXT,
     kind    TEXT,     -- 'photo' or 'video'
     taken   TEXT,     -- local time, '2024-04-01T10:22:31'
     width   INTEGER,
@@ -58,7 +59,8 @@ CREATE TABLE file (
     height   INTEGER,
     lat      REAL,
     lon      REAL,
-    live     TEXT) WITHOUT ROWID;
+    live     TEXT,
+    recipe   TEXT    NOT NULL) WITHOUT ROWID;  -- the way the fingerprint was made
 CREATE INDEX file_by_photo ON file (photo);
 -- Every content a photo ever had, by SHA-256 and by fingerprint. A file that comes back is known.
 CREATE TABLE known (content TEXT PRIMARY KEY, photo INTEGER NOT NULL REFERENCES photo (id)) WITHOUT ROWID;
@@ -92,6 +94,7 @@ class SeenFile(NamedTuple):
     lat: float | None = None
     lon: float | None = None
     live: str | None = None
+    recipe: str = ""
 
 
 _COLUMNS = ", ".join(SeenFile._fields)
@@ -140,19 +143,36 @@ class Library:
                 if path in rows:
                     left.add(rows.pop(path).photo)
                     db.execute("DELETE FROM file WHERE path = ?", (path,))
-            changed = {path: one for path, one in seen.items() if path not in rows or rows[path].file != one}
-            if changed:
-                photos = _Given(db, seen, rows).photos
-                left |= {rows[path].photo for path in changed if path in rows} | {photos[path] for path in changed}
-                db.executemany(
-                    f"INSERT OR REPLACE INTO file (photo, {_COLUMNS}) VALUES ({', '.join('?' * (1 + len(SeenFile._fields)))})",  # noqa: S608
-                    [(photos[path], *one) for path, one in changed.items()],
-                )
-                db.executemany(
-                    "INSERT OR REPLACE INTO known VALUES (?, ?)",
-                    {(content, photos[path]) for path, one in changed.items() for content in (one.sha256, one.picture) if content},
-                )
+            if any(path not in rows or rows[path].file != one for path, one in seen.items()):
+                left |= self._give(db, seen, rows)
             _show(db, left)
+
+    def _give(self, db: sqlite3.Connection, seen: dict[str, SeenFile], rows: dict[str, _Row]) -> set[int]:
+        """Each file to its photo. Returns the photos that have other files now."""
+        given = _Given(db, seen, rows)
+        everything = {path: row.file for path, row in rows.items()} | seen
+        changed = [
+            (given.photos[path], one) for path, one in everything.items()
+            if path not in rows or rows[path] != (given.photos[path], one)
+        ]
+        contents = {(content, photo) for photo, one in changed for content in (one.sha256, one.picture) if content}
+        named = {photo for photo, in db.execute("SELECT DISTINCT photo FROM label")}
+        known = dict(db.execute("SELECT content, photo FROM known"))
+        self._note(db, [
+            {"event": "joined", "photo": photo, "into": into} for photo, into in given.joined.items() if photo in named
+        ] + [
+            {"event": "contents", "photo": photo, "contents": sorted(content for content, whose in contents if whose == photo)}
+            for photo in sorted({whose for content, whose in contents if known.get(content) != whose} & (
+                named | {into for photo, into in given.joined.items() if photo in named}))
+        ])
+        for photo, into in given.joined.items():
+            _join(db, photo, into)
+        db.executemany(
+            f"INSERT OR REPLACE INTO file (photo, {_COLUMNS}) VALUES ({', '.join('?' * (1 + len(SeenFile._fields)))})",  # noqa: S608
+            [(photo, *one) for photo, one in changed],
+        )
+        db.executemany("INSERT OR REPLACE INTO known VALUES (?, ?)", contents)
+        return {rows[one.path].photo for _, one in changed if one.path in rows} | {photo for photo, _ in changed}
 
     def paths(self) -> list[str]:
         """Of every file that was there when somebody looked last."""
@@ -200,11 +220,15 @@ class Library:
                 contents = [content for content, in db.execute("SELECT content FROM known WHERE photo = ?", (photo,))]
                 if not contents:
                     raise KeyError(photo)
-                lines.append({"v": VERSION, "at": now.isoformat(timespec="seconds"), "event": "label", "photo": photo, "contents": contents,
-                              "said": said, "is_so": is_so})
-            size = _add_lines(self.said_path, lines)
+                lines.append({"event": "label", "photo": photo, "contents": contents, "said": said, "is_so": is_so})
+            self._note(db, lines, now)
             _say(db, photos, said, is_so, now.timestamp())
-            db.execute("UPDATE about SET said = ?", (size,))
+
+    def _note(self, db: sqlite3.Connection, events: list[dict[str, Any]], now: datetime | None = None) -> None:
+        """In the text file first. When the app stops before it is in the library, the next one who opens it takes it over."""
+        if events:
+            at = (now or datetime.now().astimezone()).isoformat(timespec="milliseconds")
+            db.execute("UPDATE about SET said = ?", (_add_lines(self.said_path, [{"v": VERSION, "at": at, **one} for one in events]),))
 
     def labels(self, photo: int) -> list[str]:
         with self._reading() as db:
@@ -232,9 +256,16 @@ class Library:
         done, size = db.execute("SELECT said FROM about").fetchone()[0], _size(self.said_path)
         if done == size:
             return
-        for line in _lines(self.said_path, done if done < size else 0):  # smaller: it is another file
+        is_other = size < done  # it was deleted, or is one of before
+        for line in _lines(self.said_path, 0 if is_other else done):
             _say_again(db, line)
         db.execute("UPDATE about SET said = ?", (size,))
+        if is_other:
+            self._note(db, [
+                {"event": "label", "photo": photo, "said": said, "is_so": bool(is_so), "at": _iso(at), "contents": [
+                    content for content, in db.execute("SELECT content FROM known WHERE photo = ?", (photo,))]}
+                for photo, said, is_so, at in db.execute("SELECT photo, said, is_so, at FROM label ORDER BY at").fetchall()
+            ])
 
     @contextmanager
     def _noticing_damage(self) -> Iterator[None]:
@@ -343,36 +374,38 @@ class Library:
 
 
 class _Given:
-    """To which photo each seen file belongs.
+    """To which photo each file belongs: ``photos``, and which photos turned out to be one: ``joined``.
 
     Files with the same bytes, or the same fingerprint of the picture, are one photo. In this order:
-    the photo a file had when it has not changed; a photo that once had this content and has no
-    other now; for a file whose picture was changed at its place, the photo it had when its date is
-    the same. Everything else is new. So two pictures that differ are never one photo."""
+    the photo a file had when it has not changed; the photo that had this content last; for a file whose
+    picture was changed at its place, the photo it had when its date is the same; a photo that had this
+    content once. Everything else is new. So two pictures that differ are never one photo."""
 
     def __init__(self, db: sqlite3.Connection, seen: dict[str, SeenFile], rows: dict[str, _Row]) -> None:
-        self._db = db
         others = {path: row.file for path, row in rows.items() if path not in seen}
         everything = others | seen
         pictures = {one.sha256: one.picture for one in everything.values() if one.picture}
         groups: dict[str, list[SeenFile]] = defaultdict(list)
         for one in everything.values():
             groups[one.picture or pictures.get(one.sha256) or one.sha256].append(one)
-        known = dict(db.execute("SELECT content, photo FROM known"))
-
+        self.joined: dict[int, int] = {}
         given: dict[str, int] = {}
-        joined: dict[int, int] = {}
+        taken: set[int] = set()
 
-        def give(ways: Callable[[SeenFile], Iterable[int | None]], keys: Iterable[str], taken: set[int]) -> None:
-            """Each group without a photo takes the oldest it may have by ``ways``."""
+        def give(ways: Callable[[SeenFile], Iterable[int | None]], keys: Iterable[str], is_one: bool, but: Collection[int]) -> None:
+            """Each group without a photo takes the oldest it may have by ``ways``. ``is_one``: all of these show
+            the picture of the group now, so they are one photo."""
             for key in keys:
                 if key in given:
                     continue
-                possible = {_last(joined, photo) for one in groups[key] for photo in ways(one) if photo is not None}
-                possible = possible.difference(taken)
-                if possible:
-                    given[key] = min(possible)
-                    joined.update((photo, given[key]) for photo in possible if photo != given[key])
+                possible = {_last(self.joined, photo) for one in groups[key] for photo in ways(one) if photo is not None}
+                possible = possible.difference(but)
+                if not possible:
+                    continue
+                given[key] = min(possible)
+                taken.add(given[key])
+                if is_one:
+                    self.joined.update((photo, given[key]) for photo in possible if photo != given[key])
                     taken.update(possible)
 
         def unchanged(one: SeenFile) -> Iterable[int | None]:
@@ -381,26 +414,40 @@ class _Given:
 
         # A photo that has one of its files as it was is not given to another picture.
         now = [key for key, files in groups.items() if any(one.path in seen for one in files)]
-        taken: set[int] = set()
-        give(unchanged, now, taken)
-        # Files that were not looked at this time can have the fingerprint of an older version of the app. They
-        # stay where they are, also when their copy, looked at now, is in a group of its own.
-        give(unchanged, groups.keys() - set(now), set())
-        taken = {_last(joined, photo) for photo in given.values()}
-        give(lambda one: (known.get(one.sha256), known.get(one.picture)), now, taken)
-        give(lambda one: [rows[one.path].photo] if one.path in rows and _is_edited(rows[one.path], one) else [], now, taken)
+        give(unchanged, now, True, taken)
+        # A file that was not looked at this time can have the fingerprint of an older version of the app. It stays
+        # where it is, also when its copy, looked at now, is in a group of its own.
+        recipes = {one.recipe for one in seen.values()}
+        for key in groups.keys() - set(now):
+            is_older = recipes.isdisjoint(one.recipe for one in groups[key])
+            give(unchanged, [key], True, () if is_older else taken)
+        shown: dict[str, int] = {}
+        for sha256, picture, photo in db.execute("SELECT sha256, picture, id FROM photo ORDER BY is_here, id DESC"):
+            shown.update({content: photo for content in (sha256, picture) if content})
+        known = dict(db.execute("SELECT content, photo FROM known"))
+        give(lambda one: (shown.get(one.sha256), shown.get(one.picture)), now, True, taken)
+        give(lambda one: [rows[one.path].photo] if one.path in rows and _is_edited(rows[one.path], one) else [], now, False, taken)
+        give(lambda one: [known.get(one.picture)], now, False, taken)
+        give(lambda one: [known.get(one.sha256)], now, False, taken)
         for key in groups:
             if key not in given:
                 given[key] = db.execute("INSERT INTO photo DEFAULT VALUES").lastrowid
-        self.photos = {one.path: _last(joined, given[key]) for key, files in groups.items() for one in files}
-        for photo in joined:
-            self._join(photo, _last(joined, photo))
+        self.photos = {one.path: _last(self.joined, given[key]) for key, files in groups.items() for one in files}
+        self.joined = {photo: _last(self.joined, photo) for photo in self.joined}
 
-    def _join(self, photo: int, into: int) -> None:
-        """Two photos turned out to be one picture."""
-        for table in ("file", "known"):
-            self._db.execute(f"UPDATE {table} SET photo = ? WHERE photo = ?", (into, photo))  # noqa: S608
-        _pass_on(self._db, photo, into)
+
+def _join(db: sqlite3.Connection, photo: int, into: int) -> None:
+    """Two photos turned out to be one picture. What was said last counts."""
+    for table in ("file", "known"):
+        db.execute(f"UPDATE {table} SET photo = ? WHERE photo = ?", (into, photo))  # noqa: S608
+    for said, is_so, at in db.execute("SELECT said, is_so, at FROM label WHERE photo = ?", (photo,)).fetchall():
+        _say(db, [into], said, is_so, at)
+    db.execute("DELETE FROM label WHERE photo = ?", (photo,))
+    db.execute("DELETE FROM photo WHERE id = ?", (photo,))
+
+
+# More than SQLite can count is no number of a photo.
+_NUMBERS = 2**62
 
 
 def _last(joined: dict[int, int], photo: int) -> int:
@@ -426,41 +473,39 @@ def _show(db: sqlite3.Connection, photos: Collection[int]) -> None:
         placed = next((one for one in files if one.lat is not None), best)
         live = next((one.live for one in files if one.live), None)
         db.execute(
-            "UPDATE photo SET is_here = 1, sha256 = ?, kind = ?, taken = ?, width = ?, height = ?, lat = ?, lon = ?,"
+            "UPDATE photo SET is_here = 1, sha256 = ?, picture = ?, kind = ?, taken = ?, width = ?, height = ?, lat = ?, lon = ?,"
             " live = ? WHERE id = ?",
-            (best.sha256, best.kind, best.taken, best.width, best.height, placed.lat, placed.lon, live, photo),
+            (best.sha256, best.picture, best.kind, best.taken, best.width, best.height, placed.lat, placed.lon, live, photo),
         )
 
 
 def _say(db: sqlite3.Connection, photos: Iterable[int], said: str, is_so: bool, at: float) -> None:
-    db.executemany("INSERT OR REPLACE INTO label VALUES (?, ?, ?, ?, ?)", [(photo, said, PERSON, is_so, at) for photo in photos])
-
-
-def _pass_on(db: sqlite3.Connection, photo: int, into: int) -> None:
-    """A photo ends, and another one takes over what was said about it. What was said last counts."""
-    db.execute(
-        "INSERT INTO label SELECT ?, said, by, is_so, at FROM label WHERE photo = ? ON CONFLICT (photo, said, by)"
-        " DO UPDATE SET is_so = excluded.is_so, at = excluded.at WHERE excluded.at > at", (into, photo))
-    db.execute("DELETE FROM label WHERE photo = ?", (photo,))
-    db.execute("DELETE FROM photo WHERE id = ?", (photo,))
+    db.executemany(
+        "INSERT INTO label VALUES (?, ?, ?, ?, ?) ON CONFLICT (photo, said, by)"
+        " DO UPDATE SET is_so = excluded.is_so, at = excluded.at WHERE excluded.at >= at",
+        [(photo, said, PERSON, is_so, at) for photo in photos])
 
 
 def _say_again(db: sqlite3.Connection, line: dict[str, Any]) -> None:
-    """A line of the text file. The number says which photo, and the contents that the photo had then are its own."""
-    try:
-        if line["event"] != "label":
-            return
-        contents, said, is_so, number = set(line["contents"]), str(line["said"]), bool(line["is_so"]), int(line["photo"])
-        at = datetime.fromisoformat(line["at"]).timestamp()
-        known = dict(db.execute(f"SELECT content, photo FROM known WHERE content IN ({', '.join('?' * len(contents))})", [*contents]))  # noqa: S608
-    except (KeyError, TypeError, ValueError, sqlite3.Error):
-        return
-    db.execute("INSERT OR IGNORE INTO photo (id) VALUES (?)", (number,))
-    db.executemany("INSERT OR REPLACE INTO known VALUES (?, ?)", [(content, number) for content in contents])
-    _say(db, [number], said, is_so, at)
-    for other in set(known.values()) - {number}:  # it was joined with this one, unless it has a picture of its own
-        if db.execute("SELECT 1 FROM known WHERE photo = ?1 UNION ALL SELECT 1 FROM file WHERE photo = ?1", (other,)).fetchone() is None:
-            _pass_on(db, other, number)
+    """A line of the text file. What does not look like one is skipped."""
+    match line:
+        case {"event": "joined", "photo": int(number), "into": int(into)} if 0 < number < _NUMBERS and 0 < into < _NUMBERS and number != into:
+            db.execute("INSERT OR IGNORE INTO photo (id) VALUES (?)", (into,))
+            _join(db, number, into)
+        case {"event": "label" | "contents", "photo": int(number), "contents": [*contents]} if 0 < number < _NUMBERS and all(
+                isinstance(one, str) for one in contents):
+            db.execute("INSERT OR IGNORE INTO photo (id) VALUES (?)", (number,))
+            db.executemany("INSERT OR REPLACE INTO known VALUES (?, ?)", [(content, number) for content in contents])
+            match line:
+                case {"event": "label", "said": str(said), "is_so": bool(is_so), "at": str(at)}:
+                    try:
+                        _say(db, [number], said, is_so, datetime.fromisoformat(at).timestamp())
+                    except (ValueError, OverflowError):
+                        logger.warning("A line of what people said has no time that can be read")
+
+
+def _iso(at: float) -> str:
+    return datetime.fromtimestamp(at).astimezone().isoformat(timespec="milliseconds")
 
 
 @contextmanager
@@ -546,6 +591,8 @@ def _add_lines(path: Path, lines: list[dict[str, Any]]) -> int:
 
 def _lines(path: Path, start: int) -> Iterator[dict[str, Any]]:
     """A line that was cut off by a full disk is skipped."""
+    if not path.exists():
+        return
     with path.open("rb") as handle:
         handle.seek(start)
         for data in handle:

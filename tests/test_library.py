@@ -151,7 +151,7 @@ def test_a_version_that_takes_other_fingerprints_tears_no_photo_apart(tmp_path):
     library = Library()
     library.keep([_seen("a/one", "s1", "old"), _seen("b/one", "s2", "old")])
 
-    library.keep([_seen("a/one", "s1", "new")])
+    library.keep([_seen("a/one", "s1", "new")._replace(recipe="2")])
 
     assert len(set(_numbers(library).values())) == 1
     assert len(_rows(library, "SELECT id FROM photo")) == 1
@@ -205,17 +205,19 @@ def test_a_drive_that_does_not_answer_makes_no_photo_gone(photos, tmp_path):
 
 def test_the_place_of_a_drive_inside_a_folder_leads_nowhere_when_the_drive_is_away(photos, tmp_path):
     drive = tmp_path / "drive"
-    drive.mkdir()
+    (drive / "2024").mkdir(parents=True)
+    _photo(drive / "2024" / "deep.jpg", 4, second=4)
     _photo(drive / "three.jpg", 3, second=3)
     (photos / "mounted").symlink_to(drive, target_is_directory=True)
     FillLibrary([photos])([], {})
     library = Library()
-    library.keep([SeenFile(str(photos / "mounted" / "three.jpg"), 1, 1, "three", None, "photo")])
+    library.keep([SeenFile(str(photos / "mounted" / "three.jpg"), 1, 1, "three", None, "photo"),
+                  SeenFile(str(photos / "mounted" / "2024" / "deep.jpg"), 1, 1, "deep", None, "photo")])
     drive.rename(tmp_path / "pulled out")
 
     FillLibrary([photos])([], {})
 
-    assert set(library.paths()) == {str(photos / "mounted" / "three.jpg")}
+    assert len(library.paths()) == 2
 
 
 def test_one_folder_under_two_names_is_one_folder(photos, tmp_path):
@@ -227,18 +229,23 @@ def test_one_folder_under_two_names_is_one_folder(photos, tmp_path):
 
     assert len(library.paths()) == 2
     assert _numbers(library)["one.jpg"] == number
-    assert _numbers(_scan(photos)) == _numbers(library)
+    (photos / "one.jpg").unlink()
+    assert list(_numbers(_scan(photos))) == ["two.jpg"]
 
 
-def test_pictures_that_an_older_version_could_not_tell_apart_are_two_photos():
+@pytest.mark.parametrize("at_once", [True, False])
+def test_pictures_that_an_older_version_could_not_tell_apart_are_two_photos(at_once):
     library = Library()
     files = [SeenFile("/a.jpg", 1, 1, "a", "old", "photo"), SeenFile("/b.jpg", 1, 1, "b", "old", "photo")]
     library.keep(files)
     assert len(_shown(library)) == 1
 
-    library.keep([files[0]._replace(picture="new a"), files[1]._replace(picture="new b")])
+    new = [files[0]._replace(picture="new a", recipe="2"), files[1]._replace(picture="new b", recipe="2")]
+    library.keep(new if at_once else new[:1])
+    if not at_once:
+        library.keep(new[1:])
 
-    assert len(_shown(library)) == 2
+    assert len(set(_numbers(library).values())) == len(_shown(library)) == 2
 
 
 def test_what_was_said_last_counts_when_two_photos_turn_out_to_be_one():
@@ -440,6 +447,88 @@ def test_an_edited_photo_keeps_its_names_when_its_copy_was_deleted(photos):
     library = _scan(photos)
 
     assert _numbers(library)["one.jpg"] == number
+    assert library.labels(number) == ["Mochi"]
+
+
+@pytest.mark.parametrize("order", [["Mochi", "dog", "edited"], ["Mochi", "edited", "dog"], ["Mochi", "dog"]])
+def test_the_text_alone_gives_every_name_to_its_photo(photos, order):
+    original = (photos / "one.jpg").read_bytes()
+    library = _scan(photos)
+    number = {"Mochi": _numbers(library)["one.jpg"]}
+    library.say([number["Mochi"]], "Mochi")
+    _photo(photos / "one.jpg", 9)
+    _scan(photos)
+    (photos / "before.jpg").write_bytes(original)
+    number |= {"edited": number["Mochi"], "dog": _numbers(_scan(photos))["before.jpg"]}
+    for said in order[1:]:
+        library.say([number[said]], said)
+    shutil.rmtree(library.copies)
+    library.path.unlink()
+
+    numbers = _numbers(_scan(photos))
+
+    assert library.labels(numbers["one.jpg"]) == sorted(set(order) - {"dog"})
+    assert library.labels(numbers["before.jpg"]) == ["dog"]
+
+
+def test_the_text_knows_which_photos_were_joined():
+    library = Library()
+    files = [SeenFile("/a.jpg", 1, 1, "a", "old a", "photo"), SeenFile("/b.jpg", 1, 1, "b", "old b", "photo")]
+    library.keep(files)
+    library.say([2], "Mochi")
+    library.keep([one._replace(picture="new", recipe="2") for one in files])
+    library.path.unlink()
+
+    assert library.labels(1) == ["Mochi"]
+    assert library.labels(2) == []
+
+
+def test_an_edited_and_renamed_photo_keeps_its_number_when_the_original_is_put_back(photos):
+    original = (photos / "one.jpg").read_bytes()
+    library = _scan(photos)
+    number = _numbers(library)["one.jpg"]
+    library.say([number], "Mochi")
+    _photo(photos / "one.jpg", 9)
+    _scan(photos)
+    (photos / "one.jpg").rename(photos / "z edited.jpg")
+    (photos / "one.jpg").write_bytes(original)
+
+    numbers = _numbers(_scan(photos))
+
+    assert numbers["z edited.jpg"] == number != numbers["one.jpg"]
+
+
+@pytest.mark.parametrize("now", ["gone", "an older one"])
+def test_the_text_file_is_made_whole_again(photos, now):
+    library = _scan(photos)
+    numbers = _numbers(library)
+    library.say([numbers["one.jpg"]], "Mochi")
+    older = library.said_path.read_bytes()
+    library.say([numbers["one.jpg"]], "Mochi", is_so=False)
+    library.say([numbers["two.jpg"]], "dog")
+    library.said_path.unlink()
+    if now == "an older one":
+        library.said_path.write_bytes(older)
+
+    _scan(photos)
+    for path in (library.path, *library.copies.iterdir()):
+        path.unlink()
+
+    assert library.labels(numbers["one.jpg"]) == []
+    assert library.labels(numbers["two.jpg"]) == ["dog"]
+
+
+def test_a_line_that_makes_no_sense_is_skipped(photos):
+    library = _scan(photos)
+    number = _numbers(library)["one.jpg"]
+    with library.said_path.open("a", encoding="utf-8") as said:
+        for line in ('{"event": "label", "photo": 1, "contents": [null], "said": "x", "is_so": true, "at": "2027-01-01"}',
+                     '{"event": "label", "photo": 99999999999999999999, "contents": ["a"], "said": "x", "is_so": true, "at": "2027-01-01"}',
+                     '{"event": "label", "photo": 1, "contents": ["a"], "said": "x", "is_so": true, "at": "soon"}',
+                     '{"event": "joined", "photo": 1, "into": 1}', '{"event": "dance"}', "[]", "nonsense"):
+            said.write(line + "\n")
+    library.say([number], "Mochi")
+
     assert library.labels(number) == ["Mochi"]
 
 
