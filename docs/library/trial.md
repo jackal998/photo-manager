@@ -408,8 +408,15 @@ Each photo is looked for by clues from people's words (700) and by cards of the 
 | four | 67%, 70% | 74%, 76% | 66%, 73% | 75%, 78% |
 
 - With four words 39% to 54% of the photos come nearer and 15% to 28% go further away. So it is a small gain, but one in every row.
-- The kind of a document is found better: 36% of the first 24 are right before, 44% now (50 clues). For any noun 32% of the first 24 were screenshots before, 24% now. Cards for single documents stay
-  about the same.
+- **Once more on a draw that nothing was chosen on**, with the program itself (233 cards of the model, 231 clues from people's words; nearer / further away):
+
+  | Words | Model | nearer / further | People | nearer / further |
+  |---|---|---|---|---|
+  | one | 23%, 22% | 106 / 57 | 19%, 20% | 93 / 47 |
+  | two | 32%, 37% | 142 / 42 | 40%, 46% | 105 / 51 |
+  | four | 58%, 60% | 100 / 61 | 70%, 73% | 94 / 38 |
+- The kind of a document is found better: 36% of the first 24 are right before, 44% now (50 clues). For any noun 32% of the first 24 were screenshots before, 24% now. Cards for single documents, all
+  draws together (198): four words 70 nearer and 35 further away, one word 49 and 68, and as many in the first 24 as before.
 - It costs time: one more sentence for the model for each meaning, in the middle 1 for one word and 7 for four, 13 in one of ten. That was 0.04 s each here. What was asked before is remembered.
 - **Tried and left out:** leaving one word out in turn, so that a wrong one does less harm. It was worse in both sets (three words 59% to 56-57%).
 
