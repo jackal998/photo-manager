@@ -12,6 +12,7 @@ from loguru import logger
 from infrastructure.library import Library, NewerLibrary, SeenFile
 from scanner.dedup import HashResult
 from scanner.facts import RECORDED, Fact
+from scanner.hasher import HASH_RECIPE_VERSION
 from scanner.media_extract import MediaExtract
 
 _VIDEOS = frozenset({"mp4", "mov"})
@@ -33,7 +34,10 @@ class FillLibrary:
             ]
             seen = {one.path for one in files}
             others = [path for path in self._library.paths() if path not in seen]
-            self._library.keep(files, gone_from(self._sources, others), other_spellings(others, seen))
+            here = under_sources(self._sources, others)
+            gone = set(gone_from(self._sources, here.values()))
+            now_at = {path: as_scanned for path, as_scanned in here.items() if path != as_scanned and as_scanned in seen}
+            self._library.keep(files, [path for path, as_scanned in here.items() if as_scanned in gone], now_at)
             self._library.copy()
         except NewerLibrary:
             logger.warning("A newer version of the app made the library; this scan is not in it")
@@ -53,6 +57,7 @@ def seen_file(result: HashResult, extract: MediaExtract | None) -> SeenFile:
         kind="video" if record.file_type in _VIDEOS else "photo",
         taken=taken.isoformat(timespec="seconds") if taken else None,
         width=result.pixel_width, height=result.pixel_height, lat=lat, lon=lon, live=result.content_identifier,
+        recipe=str(HASH_RECIPE_VERSION),
     )
 
 
@@ -105,35 +110,40 @@ def _names_in(folder: Path) -> set[str] | None:
     try:
         return set(os.listdir(folder))
     except (FileNotFoundError, NotADirectoryError):
-        # The place of a drive that is away leads nowhere, and the folder it is in still names it.
-        return None if os.path.lexists(folder) else set()
+        # The place of a drive that is away leads nowhere, and the folder around it still names it.
+        there = next((one for one in (folder, *folder.parents) if os.path.lexists(one)), None)
+        return set() if there is not None and os.path.exists(there) else None
     except OSError:
         return None
 
 
-def other_spellings(others: Collection[str], paths: Iterable[str]) -> dict[str, str]:
-    """Which of ``others`` is one of ``paths`` under another name: a drive letter and the name of the
-    network drive, or a link. Otherwise one file would count as two."""
-    if not others:
-        return {}
-    folders: dict[str, tuple[int, int] | None] = {}
+def under_sources(sources: Iterable[Path], paths: Iterable[str]) -> dict[str, str]:
+    """Those of ``paths`` that are in one of the folders ``sources``, and what each is called there. A folder can have
+    two names: a drive letter and the name of the network drive, or a link. Otherwise one file would count as two."""
+    sources = list(sources)
+    real_sources = [(source, Path(os.path.realpath(source))) for source in sources]
     drives: dict[str, bool] = {}  # to ask a drive that is away takes seconds, each time
+    folders: dict[Path, Path | None] = {}
 
-    def place(path: str) -> tuple[tuple[int, int] | None, str]:
-        folder, name = os.path.split(path)
+    def folder_here(folder: Path) -> Path | None:
+        if any(folder.is_relative_to(source) for source in sources):
+            return folder
+        if folder.anchor not in drives:
+            drives[folder.anchor] = os.path.exists(folder.anchor)
+        if not drives[folder.anchor]:
+            return None
+        real = Path(os.path.realpath(folder))
+        return next((source / real.relative_to(known) for source, known in real_sources if real.is_relative_to(known)), None)
+
+    found = {}
+    for path in paths:
+        folder = Path(path).parent
         if folder not in folders:
-            drive = Path(folder).anchor
-            if drive not in drives:
-                drives[drive] = os.path.exists(drive)
-            try:
-                found = os.stat(folder) if drives[drive] else os.stat_result([0] * 10)
-                folders[folder] = (found.st_dev, found.st_ino) if found.st_ino else None
-            except OSError:
-                folders[folder] = None
-        return folders[folder], os.path.normcase(name)
-
-    now = {place(path): path for path in paths}
-    return {path: now[where] for path in others if (where := place(path))[0] is not None and where in now}
+            folders[folder] = folder_here(folder)
+        here = folders[folder]
+        if here is not None:
+            found[path] = path if here == folder else str(here / os.path.basename(path))
+    return found
 
 
 def _can_be_text(path: Path) -> bool:
