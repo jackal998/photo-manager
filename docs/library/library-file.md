@@ -59,6 +59,8 @@ pictures of photos that are gone are removed at the next start or scan.
 
 ## The screen of all photos
 
+![All photos, by day (drawn pictures)](all-photos.png)
+
 `GET /api/library/photos` gives the whole library in one answer, about 25 bytes a photo: number, shape and version. So the
 page knows its full height at once and only builds the rows in view. The server makes this answer when it starts and keeps it until
 something changes. A photo is asked for by its number (`/api/library/photo/{number}/small`, `/large`, `/video`), never by a path.
