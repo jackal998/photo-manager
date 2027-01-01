@@ -117,6 +117,11 @@ class Library:
         self.said_path = self.folder / "said.jsonl"
         self.copies = self.folder / "copies"
 
+    @property
+    def is_there(self) -> bool:
+        """False before the first scan."""
+        return self.path.exists() or self.said_path.exists() or bool(self._copies())
+
     # --- Files ----------------------------------------------------------------------------
 
     def keep(self, files: Iterable[SeenFile], gone: Collection[str] = (), now_at: Mapping[str, str] = MappingProxyType({})) -> None:
@@ -153,6 +158,18 @@ class Library:
         """Of every file that was there when somebody looked last."""
         with self._reading() as db:
             return [path for path, in db.execute("SELECT path FROM file")]
+
+    def pictures_wanted(self) -> list[tuple[int, str]]:
+        """Each photo that is there, the newest first, and the content its small picture shows."""
+        with self._reading() as db:
+            return db.execute("SELECT id, sha256 FROM photo WHERE is_here = 1 ORDER BY taken DESC, id DESC").fetchall()
+
+    def files_of(self, photo: int) -> tuple[str | None, list[SeenFile]]:
+        """The content its small picture shows, and the files of a photo that are there."""
+        with self._reading() as db:
+            row = db.execute("SELECT sha256 FROM photo WHERE id = ?", (photo,)).fetchone()
+            files = db.execute(f"SELECT {_COLUMNS} FROM file WHERE photo = ? ORDER BY path", (photo,))  # noqa: S608
+            return (row[0] if row else None), [SeenFile._make(one) for one in files]
 
     # --- What people said -----------------------------------------------------------------
 

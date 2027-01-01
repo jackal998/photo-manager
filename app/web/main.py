@@ -13,7 +13,7 @@ import os
 import sys
 import threading
 from contextlib import asynccontextmanager
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from pathlib import Path
 from typing import Any, Optional
 
@@ -22,6 +22,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from starlette.responses import Response
 
+from app.web.registry import registry
 from app.web.routes.action import router as action_router
 from app.web.routes.cleaning import router as cleaning_router
 from app.web.routes.execute import router as execute_router
@@ -33,9 +34,20 @@ from app.web.routes.media import router as media_router
 from app.web.routes.review import router as review_router
 from app.web.routes.scan import router as scan_router
 from app.web.routes.settings import router as settings_router
+from core.app_service.library_pictures import PictureMaker
 from infrastructure.housekeeping import clean_up, trim_logs
+from infrastructure.library import Library
 from infrastructure.logging import get_delete_log_directory, get_log_directory
+from infrastructure.made_pictures import MadePictures
 from infrastructure.settings import load_settings
+
+
+def _copy_of(library: Library) -> Callable[[], int]:
+    """For what people said since the last scan. It frees nothing."""
+    def copy() -> int:
+        library.copy()
+        return 0
+    return copy
 
 
 @asynccontextmanager
@@ -76,12 +88,20 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.transcode_service = transcode_service
     image_service = _img_svc_mod.ImageService(settings, first_frame=transcode_service.first_frame)
     app.state.image_service = image_service
+    library, small_pictures = Library(), MadePictures()
+    app.state.library = library
+    app.state.small_pictures = small_pictures
+    app.state.picture_maker = PictureMaker(
+        library, small_pictures, image_service.make, is_busy=lambda: registry.running_count() > 0
+    )
+    app.state.picture_maker.look_again()
     # On its own thread: the window must not wait for it.
     threading.Thread(
         target=clean_up,
         args=(
             image_service.trim_disk_cache,
             transcode_service.trim_disk_cache,
+            _copy_of(library),
             lambda: trim_logs(Path(get_log_directory()), Path(get_delete_log_directory())),
         ),
         name="clean-up",
@@ -117,9 +137,9 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         if cleaning is not None:
             cleaning.stop.set()
 
-        # Shutdown: graceful scan cancel + join ---------------------------------
-        from app.web.registry import registry
+        app.state.picture_maker.end()
 
+        # Shutdown: graceful scan cancel + join ---------------------------------
         with registry._lock:
             running = [
                 t for t in registry._tasks.values() if t.status == "running"

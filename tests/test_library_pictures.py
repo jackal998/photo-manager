@@ -1,0 +1,235 @@
+"""The small pictures of the library: made in the background from made-up photos, and kept."""
+from __future__ import annotations
+
+from contextlib import closing
+import io
+import shutil
+import sqlite3
+import threading
+import time
+
+from PIL import Image
+import pytest
+
+from core.app_service import library_pictures
+from core.app_service.library_pictures import AWAY, FULL, PAUSED, READY, PictureMaker
+from infrastructure import made_pictures
+from infrastructure.image_service import ImageService
+from infrastructure.library import Library
+from infrastructure.made_pictures import Made, MadePictures
+from tests.test_library import _app_data, _numbers, _photo, _scan, photos  # noqa: F401 - fixtures
+
+
+@pytest.fixture
+def start(tmp_path):
+    """Starts a maker over the library, as the app does."""
+    made = []
+
+    def _start(make=None, is_busy=lambda: False) -> PictureMaker:
+        made.append(PictureMaker(Library(), MadePictures(), make or ImageService().make, is_busy))
+        made[-1].look_again()
+        return made[-1]
+
+    yield _start
+    for one in made:
+        one.end()
+
+
+def _wait(maker: PictureMaker, state: str) -> dict:
+    until = time.monotonic() + 15
+    while maker.status()["state"] != state or (state == READY and maker.status()["done"] < maker.status()["all"]):
+        assert time.monotonic() < until, maker.status()
+        time.sleep(0.01)
+    return maker.status()
+
+
+def _forget_all() -> None:
+    MadePictures().forget_others(())
+
+
+def _jpeg(width: int = 40, height: int = 30) -> bytes:
+    out = io.BytesIO()
+    Image.new("RGB", (width, height), "teal").save(out, "JPEG")
+    return out.getvalue()
+
+
+def test_every_photo_gets_a_small_picture_and_no_file_is_touched(photos, start):
+    upright = _photo(photos / "upright.jpg", 3, second=3)
+    with Image.open(upright) as image:
+        exif = image.getexif()
+        exif[0x0112] = 6  # the camera was held on its side
+        image.save(upright, exif=exif)
+    before = {path: path.read_bytes() for path in photos.rglob("*.jpg")}
+    library = _scan(photos)
+    _forget_all()
+
+    maker = start()
+    status = _wait(maker, READY)
+
+    numbers = _numbers(library)
+    assert status["done"] == status["all"] == len(set(numbers.values()))
+    with Image.open(io.BytesIO(maker.picture_of(numbers["upright.jpg"]))) as small:
+        assert small.size == (300, 400)
+    assert maker.picture_of(numbers["one.jpg"])
+    assert before == {path: path.read_bytes() for path in photos.rglob("*.jpg")}
+
+
+def test_the_pictures_a_scan_made_are_not_made_again(photos, start):
+    _scan(photos)
+    asked = []
+
+    _wait(start(lambda path, side, wanted: asked.append(path)), READY)
+
+    assert asked == []
+
+
+def test_it_goes_on_where_it_was_and_pausing_holds_it(photos, start):
+    for number in range(40):
+        _photo(photos / f"many {number}.jpg", 100 + number, second=number)
+    _scan(photos)
+    _forget_all()
+    asked: list[str] = []
+    held = threading.Event()
+
+    def make(path, side, wanted):
+        asked.append(path)
+        held.wait(5)
+        return _jpeg()
+
+    first = start(make)
+    while len(asked) < 2:
+        time.sleep(0.01)
+    first.pause(True)
+    held.set()
+    _wait(first, PAUSED)
+    while first.status()["done"] < 16:  # those it was at
+        time.sleep(0.01)
+    time.sleep(0.2)
+    assert len(asked) == 16
+    first.end()
+
+    _wait(start(make), READY)
+
+    assert len(asked) == len(set(asked)) == 42
+
+
+def test_a_scan_goes_first(photos, start):
+    _scan(photos)
+    _forget_all()
+    is_scanning, asked = [True], []
+    maker = start(lambda path, side, wanted: asked.append(path) or _jpeg(), lambda: is_scanning[0])
+
+    time.sleep(0.2)
+    assert asked == []
+    is_scanning[0] = False
+    maker.look_again()
+
+    _wait(maker, READY)
+    assert len(asked) == 2
+
+
+def test_a_drive_that_is_away_says_nothing_about_the_photos(photos, start, monkeypatch):
+    monkeypatch.setattr(library_pictures, "_MISSING_IN_A_ROW", 2)
+    library = _scan(photos)
+    _forget_all()
+    photos.rename(photos.with_name("unplugged"))
+    maker = start()
+
+    _wait(maker, AWAY)
+    assert maker.picture_of(_numbers(library)["one.jpg"]) is None
+
+    photos.with_name("unplugged").rename(photos)
+    maker.look_again()
+    assert _wait(maker, READY)["done"] == 2
+
+
+def test_the_page_gets_a_picture_before_its_turn(photos, start):
+    number = _numbers(_scan(photos))["two.jpg"]
+    _forget_all()
+    maker = start(is_busy=lambda: True)
+
+    assert maker.picture_of(number)
+
+    shutil.rmtree(photos)
+    assert maker.picture_of(number)  # kept: it is there without the drive
+    assert maker.picture_of(12345) is None
+
+
+def test_a_file_that_changed_since_the_scan_is_shown_but_not_kept(photos, start):
+    number = _numbers(_scan(photos))["one.jpg"]
+    _forget_all()
+    _photo(photos / "one.jpg", 9, quality=40)
+    maker = start(is_busy=lambda: True)
+
+    assert maker.picture_of(number)
+    assert MadePictures().sizes() == {}
+
+
+def test_what_nobody_can_make_is_not_tried_all_the_time(photos, start, monkeypatch):
+    number = _numbers(_scan(photos))["one.jpg"]
+    _forget_all()
+    asked = []
+
+    def cannot(path, side, wanted):
+        asked.append(path)
+
+    _wait(start(cannot), READY)
+    _wait(maker := start(cannot), READY)
+    assert maker.picture_of(number) == b""
+    assert len(asked) == 2
+
+    monkeypatch.setattr(made_pictures, "_today", lambda: 10**6)
+    _wait(start(cannot), READY)
+    assert len(asked) == 4
+
+
+def test_the_disk_is_not_filled(photos, start, monkeypatch):
+    _scan(photos)
+    _forget_all()
+    monkeypatch.setattr(made_pictures, "_ROOM_LEFT", 2**62)
+
+    _wait(start(), FULL)
+
+    assert MadePictures().sizes() == {}
+
+
+def test_pictures_of_photos_that_are_gone_are_not_kept(photos, start):
+    _scan(photos)
+    (photos / "one.jpg").unlink()
+    _scan(photos)
+
+    _wait(start(), READY)
+
+    assert len(MadePictures().sizes()) == 1
+
+
+def test_a_damaged_file_of_pictures_is_made_again(tmp_path):
+    pictures = MadePictures()
+    pictures.keep([Made("a", _jpeg())])
+    path = tmp_path / "app" / "library" / "pictures.sqlite"
+    path.write_bytes(b"not a database" * 1000)
+
+    with pytest.raises(sqlite3.DatabaseError):
+        pictures.get("a")
+
+    assert pictures.get("a") is None
+    pictures.keep([Made("a", _jpeg(50, 20))])
+    assert pictures.sizes() == {"a": (50, 20)}
+
+
+def test_the_room_of_pictures_that_go_is_given_back(tmp_path):
+    pictures = MadePictures()
+    noise = [Image.effect_noise((400, 400), 90 + number) for number in range(40)]
+    for number, image in enumerate(noise):
+        out = io.BytesIO()
+        image.save(out, "JPEG")
+        pictures.keep([Made(str(number), out.getvalue())])
+    path = tmp_path / "app" / "library" / "pictures.sqlite"
+
+    def pages() -> int:
+        with closing(sqlite3.connect(path)) as db:
+            return db.execute("PRAGMA page_count").fetchone()[0]
+
+    full = pages()
+    pictures.forget_others({"0"})
+    assert pages() < full / 4

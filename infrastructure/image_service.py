@@ -710,6 +710,10 @@ class ImageService:
         """
         return self._get_image(path, size, source_mtime_ns, is_wanted)
 
+    def make(self, path: str, side: int, is_wanted: Callable[[], bool] = lambda: True) -> bytes | None:
+        """The picture, for somebody who keeps it: made from the file, past the caches. None when nobody here can."""
+        return self._load_from_source(path, side, is_wanted) or None
+
     def image_disk_cache_path(
         self, path: str, size: int, source_mtime_ns: int | None = None
     ) -> Path:
