@@ -1,0 +1,63 @@
+# The library file
+
+What the app knows of every photo and video, kept from one scan to the next. The list of a scan is replaced
+by the next one and knows a file by its path; the library is never replaced, and gives each photo a number that stays.
+
+**Where:** the folder `library` in the data folder of the app (`%LOCALAPPDATA%\PhotoManager`), on the disk of
+this computer. It holds paths, dates and places, so do not publish it. Nothing in it is ever sent anywhere.
+
+| File | What | Can it be made again |
+|---|---|---|
+| `library.sqlite` | photos, their files, and the names people gave them. About 30 MB for 40,000 files | from a copy, and the names from `said.jsonl` |
+| `said.jsonl` | what people said, one line each. Lines are only ever added | no. This is the one to keep |
+| `copies/library-2027-01-02.sqlite` | a copy of each day on which the library changed, looked through when it was made. The newest five stay, and of the six months before them the newest one each | yes |
+| `damaged.sqlite` | the last library that could not be read, if there ever was one | |
+
+**Written by:** `infrastructure/library.py`. **Filled by:** every normal scan, `core/app_service/library_fill.py`. It
+takes over what the scan has read and opens no photo. When that fails, the scan goes on and the next one fills it.
+
+## One picture is one photo
+
+Files with the same bytes, or with the same fingerprint of the picture (`scanner/picture_digest.py`, for videos
+`scanner/movie_digest.py`), are one photo. A rating, a date or a keyword that another program wrote into a copy does not
+matter. A picture that only looks the same is another photo.
+
+Which number a file gets, in this order:
+
+1. It has not changed: the photo it had.
+2. Its content, or the picture in it, was seen before, under any name: that photo. This is a moved, renamed or
+   restored file.
+3. Its picture was changed at its place and the date taken is the same: the photo it had. This is an edit.
+4. A new number.
+
+Rules 2 and 3 never give a number to a file while a file with another picture holds it. So two
+pictures that differ are never one photo: when the picture as it was before an edit turns up again, it is a photo of its own.
+
+Numbers are never used twice.
+
+## Gone, or out of reach
+
+A file counts as gone only when its folder was looked at and it is not in it, and the scanned folder itself answers and is
+not empty. So neither a NAS that is switched off nor the empty place of a stick makes a photo disappear, and a file
+that could not be read is still there. A photo without any file is not shown, and keeps its number and its names: when
+the file comes back, so do they.
+
+## Tables
+
+`photo`: what is shown of it, taken from its file with the oldest date. `taken` is local time at the
+place, as on the clock of a camera. Most videos hold UTC: then the offset a phone noted is used, and without one the
+zone of this computer. A camera that writes its own local time into a field meant for UTC is shown some hours off.
+`file`: one row for each path. `known`: every content a photo ever had. `label`: what people said; `is_so` 0 means that a
+person took it away. `about.changes` goes up with every change. `user_version` is the version of the format: a library of a newer
+version is not touched.
+
+## `said.jsonl`, version 1
+
+UTF-8 text, one JSON object on each line. Skip a line that cannot be read, an `event` and a key that you do not know.
+
+```json
+{"v": 1, "at": "2027-01-02T14:05:09+08:00", "event": "label", "photo": 1204, "contents": ["9f86…", "60303…"], "said": "Mochi", "is_so": true}
+```
+
+`contents` are the SHA-256 and the fingerprints of the photo at that time. Find the photo by these; the number is only a
+hint. The last line about one photo and one `said` counts.

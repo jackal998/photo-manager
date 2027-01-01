@@ -16,6 +16,7 @@ from app.web.models import ScanTask, WebScanRequest
 from app.web.registry import registry
 from core.app_service.cancel_token import _CancelToken
 from core.app_service.dtos import ScanConfig
+from core.app_service.library_fill import FillLibrary
 from core.app_service.scan_runner import run_pipeline
 from core.app_service.thumbnail_handover import KeepThumbnail
 from infrastructure.read_files import ReadFiles
@@ -207,6 +208,7 @@ def _run_scan(
     try:
         run_pipeline(
             config, cancel_token, bus, keep_thumbnail,
+            keep_facts=FillLibrary(config.sources.values()),
             shot_answers=TwoShotsMemory(), known_files=ReadFiles(read_recipe()),
         )
     except Exception as exc:  # pylint: disable=broad-exception-caught
