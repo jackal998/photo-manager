@@ -21,7 +21,7 @@ from tokenizers import Tokenizer, models, pre_tokenizers
 
 from infrastructure import model_files
 from infrastructure.model_files import BROKEN, MISSING, NO_PLACE, NO_ROOM, OFFLINE, PICTURES, READY, SENTENCES, WORDS, ModelFile, ModelFiles
-from infrastructure.onnx_table import _field, _number, without_table
+from infrastructure.onnx_numbers import _field, _number, numbers_in_file
 from infrastructure.search_model import WIDTH, SearchModel
 
 
@@ -243,16 +243,17 @@ def _onnx(graph: bytes) -> bytes:
 
 
 _TABLE = np.random.default_rng(1).normal(size=(50, WIDTH)).astype(np.float32)
+_MORE = np.random.default_rng(3).normal(size=WIDTH).astype(np.float32)  # large enough to be left in the file
 _COLOURS = np.random.default_rng(2).normal(size=(3, WIDTH)).astype(np.float32)
 
 
 @pytest.fixture(name="model")
 def _model(tmp_path: Path) -> SearchModel:
-    """A sentence is the mean of the rows of its words; a picture is its mean colour."""
+    """A sentence is the mean of the rows of its words, and something added; a picture is its mean colour."""
     (tmp_path / SENTENCES.name).write_bytes(_onnx(
         _node("Gather", ["table", "input_ids"], "rows") + _node("ReduceMean", ["rows", "second"], "flat")
-        + _node("Squeeze", ["flat", "second"], "pooler_output")
-        + _tensor("second", np.array([1])) + _tensor("table", _TABLE)
+        + _node("Squeeze", ["flat", "second"], "mean") + _node("Add", ["mean", "more"], "pooler_output")
+        + _tensor("second", np.array([1])) + _tensor("more", _MORE) + _tensor("table", _TABLE)
         + _place(11, "input_ids", 7, 2) + _place(12, "pooler_output", 1, 2)))
     (tmp_path / PICTURES.name).write_bytes(_onnx(
         _node("ReduceMean", ["pixel_values", "sides"], "small") + _node("Squeeze", ["small", "sides"], "colour")
@@ -271,10 +272,10 @@ def _unit(vector: np.ndarray) -> np.ndarray:
 
 def test_a_sentence_is_computed_as_by_the_whole_model(model: SearchModel) -> None:
     english, other = np.load(Path(model_files.__file__).with_name("any_word.npy"))
-    red_beach = _unit((_TABLE[7] + _TABLE[9] + _TABLE[1] + 61 * _TABLE[0]) / 64)
+    red_beach = _unit((_TABLE[7] + _TABLE[9] + _TABLE[1] + 61 * _TABLE[0]) / 64 + _MORE)
     np.testing.assert_allclose(model.sentence("Red BEACH"), red_beach - english, atol=1e-6)
 
-    sea = _unit((_TABLE[11] + _TABLE[1] + 62 * _TABLE[0]) / 64)
+    sea = _unit((_TABLE[11] + _TABLE[1] + 62 * _TABLE[0]) / 64 + _MORE)
     np.testing.assert_allclose(model.sentence("海"), sea - other, atol=1e-6)
 
 
@@ -310,11 +311,23 @@ def test_pictures_of_any_kind_become_vectors(model: SearchModel) -> None:
     np.testing.assert_array_equal(model.pictures([red])[0], found[0])
 
 
-def test_the_largest_table_stays_on_the_disk(model: SearchModel, tmp_path: Path) -> None:
+def test_the_numbers_of_the_model_stay_in_its_file(model: SearchModel, tmp_path: Path) -> None:
     del model
-    path = tmp_path / SENTENCES.name
-    small, name, table = without_table(path)
+    whole = numbers_in_file(tmp_path / SENTENCES.name)
 
-    assert name == "table"
-    np.testing.assert_array_equal(table, _TABLE)
-    assert len(small) < path.stat().st_size - _TABLE.nbytes + 200
+    assert (whole.folder, whole.rows) == (tmp_path.resolve(), "table")
+    np.testing.assert_array_equal(whole.table, _TABLE)
+    assert len(whole.small) < 2000 < _MORE.nbytes < _TABLE.nbytes
+
+
+def test_the_file_of_the_model_may_be_a_link(model: SearchModel, tmp_path: Path) -> None:
+    before = model.sentence("red beach")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    for file in (WORDS, SENTENCES):
+        (tmp_path / file.name).rename(elsewhere / file.name)
+        try:
+            (tmp_path / file.name).symlink_to(elsewhere / file.name)
+        except OSError:
+            pytest.skip("this account of Windows may not make links")
+    np.testing.assert_array_equal(SearchModel(ModelFiles(tmp_path)).sentence("red beach"), before)

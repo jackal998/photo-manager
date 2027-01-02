@@ -10,11 +10,16 @@ from contextlib import suppress
 from typing import Any
 
 from core.app_service.library_traces import TraceMaker
+from core.app_service.search_find import Asked, Finder
 from infrastructure.library import Library
 from infrastructure.made_pictures import MadePictures
-from infrastructure.model_files import ModelFiles
+from infrastructure.model_files import SENTENCES, WORDS, ModelFiles
 from infrastructure.search_model import NAME, SearchModel
 from infrastructure.traces import Traces
+
+
+class NotReady(Exception):
+    """The user has not switched the search on, or its model is still being fetched."""
 
 
 class Search:
@@ -22,7 +27,9 @@ class Search:
         self, library: Library, pictures: MadePictures, files: ModelFiles, is_busy: Callable[[], bool] = lambda: False,
     ) -> None:
         self.files = files
-        self._maker = TraceMaker(library, pictures, Traces(NAME), self.files, SearchModel(self.files, threads=1), is_busy)
+        traces, model = Traces(NAME), SearchModel(self.files, threads=1)
+        self._maker = TraceMaker(library, pictures, traces, self.files, model, is_busy)
+        self._finder = Finder(library, traces, model)
         self._is_paused = False
         if self.is_on:
             self.start()
@@ -34,6 +41,22 @@ class Search:
 
     def status(self) -> dict[str, Any]:
         return {"on": self.is_on, "paused": self._is_paused, "model": self.files.status(), "photos": self._maker.status()}
+
+    @property
+    def can_find(self) -> bool:
+        """What understands a sentence is here. Photos can be found as soon as they were looked at."""
+        return self.files.has(WORDS) and self.files.has(SENTENCES)
+
+    def prepare(self) -> None:
+        """Somebody is about to search."""
+        if self.can_find:
+            self._finder.prepare()
+
+    def find(self, asked: Asked) -> dict[str, Any]:
+        """Raises :class:`NotReady` while the model is not here."""
+        if not self.can_find:
+            raise NotReady
+        return self._finder.find(asked)
 
     def start(self) -> None:
         """The user wants it. Also to try again what failed."""
@@ -60,3 +83,4 @@ class Search:
     def end(self) -> None:
         self.files.stop()
         self._maker.end()
+        self._finder.end()

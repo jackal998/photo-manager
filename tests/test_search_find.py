@@ -1,0 +1,123 @@
+"""A search from what was typed to the photos: a real scan of made-up photos, a tiny model, the app's own addresses."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+import pytest
+
+from app.web.main import create_app
+from core.app_service import search_find
+from infrastructure.app_data import app_data_root
+from infrastructure.library import Library
+from infrastructure.model_files import PICTURES, SENTENCES, WORDS
+from tests.test_library import _app_data, _photo, _scan  # noqa: F401 - fixture
+from tests.test_library_traces import _until
+from tests.test_search_model import _model  # noqa: F401 - fixture
+
+
+@pytest.fixture
+def client(model, tmp_path, monkeypatch):  # noqa: F811
+    """The app after a scan, with the search switched on and every photo looked at."""
+    folder = tmp_path / "photos"
+    folder.mkdir()
+    for seed, name in enumerate(("sea", "sea again", "dinner", "street"), 1):
+        place = {"sea": (34, 135), "street": (25, 121)}.get(name)  # in Japan and in Taiwan
+        _photo(folder / f"{name}.jpg", seed=seed, place=place)
+        (folder / f"{name}.jpg").write_bytes((folder / f"{name}.jpg").read_bytes().replace(b"2024:05:05", b"202%d:05:05" % seed))
+    _scan(folder)
+    there = app_data_root() / "search-model"
+    there.mkdir()
+    for file in (PICTURES, WORDS, SENTENCES):
+        (there / file.name).write_bytes((tmp_path / file.name).read_bytes())
+    monkeypatch.setattr("infrastructure.model_files.ModelFiles.has", lambda self, file: self.path(file).exists())
+    with TestClient(create_app(), base_url="http://127.0.0.1") as browser:
+        _until(lambda: browser.get("/api/search/state").json()["photos"]["parts"] == 4)
+        yield browser
+
+
+def _find(client: TestClient, **question) -> dict:
+    answer = client.post("/api/search/find", json=question)
+    assert answer.status_code == 200, answer.text
+    return answer.json()
+
+
+def _numbers() -> dict[str, int]:
+    return {Path(paths[0]).stem: photo for photo, paths in Library().paths_of_all().items()}
+
+
+def test_every_photo_is_in_the_answer_and_the_named_folder_comes_first(client: TestClient) -> None:
+    number = _numbers()
+    found = _find(client, said=["sea again"])
+
+    assert sorted(photo for group in found["groups"] for photo in group) == sorted(number.values())
+    assert found["groups"][0][0] == number["sea again"]
+    assert (found["all"], found["left"], found["next"]) == (4, 4, 4)
+
+
+def test_picked_photos_are_not_shown_again_and_their_days_are_told(client: TestClient) -> None:
+    number = _numbers()
+    found = _find(client, said=["red"], right=[[number["sea"]]], wrong=[[number["street"]]])
+
+    shown = {photo for group in (*found["groups"], *found["around"]) for photo in group}
+    assert number["sea"] not in shown and number["street"] not in shown
+    assert len(found["days"]) == found["on_days"] == 1
+    only = _find(client, said=["red"], days=found["days"])
+    assert [photo for group in only["groups"] for photo in group] == [number["sea"]]
+
+
+def test_a_time_is_kept_or_only_preferred(client: TestClient) -> None:
+    taken = {photo.number: photo.taken for photo in Library().facts_of_all()}
+    year = taken[_numbers()["sea"]][:4]
+
+    strict, loose = _find(client, said=[year]), _find(client, said=[year], is_loose=True)
+    assert {taken[photo][:4] for group in strict["groups"] for photo in group} == {year}
+    assert strict["is_timed"] and loose["left"] == 4
+    assert taken[loose["groups"][0][0]][:4] == year
+
+
+def test_a_place_is_named_and_photos_from_elsewhere_are_left_out(client: TestClient) -> None:
+    number = _numbers()
+    found = _find(client, said=["日本的 red beach"])
+    assert found["places"] == [{"name": "日本", "only": True, "photos": 1}]
+    assert number["street"] not in {photo for group in found["groups"] for photo in group}
+    assert sorted(found["unknown_place"]) == sorted([number["sea again"], number["dinner"]])
+    assert _find(client, said=["日本的 red beach"], places={"日本": False})["left"] == 4
+
+
+def test_a_new_photo_can_be_found_without_a_restart(client: TestClient, tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(search_find, "_LOOK_AGAIN_S", 0.05)
+    assert _find(client, said=["red"])["all"] == 4
+    _photo(tmp_path / "photos" / "new.jpg", seed=9)
+    _scan(tmp_path / "photos")
+    client.app.state.search.look_again()
+    client.app.state.picture_maker.look_again()
+
+    client.app.state.search._finder._wake.set()
+    client.app.state.search._finder._wake.clear()
+    _until(lambda: _find(client, said=["red"])["all"] == 5)
+
+
+def test_the_memory_is_given_back_when_nobody_searches(client: TestClient, monkeypatch) -> None:
+    finder = client.app.state.search._finder
+    _find(client, said=["red"])
+    monkeypatch.setattr(search_find, "_LOOK_AGAIN_S", 0.01)
+    monkeypatch.setattr(search_find, "_KEPT_S", -1.0)
+    finder._wake.set()
+    _until(lambda: finder._ranking is None)
+    finder._wake.clear()
+
+    monkeypatch.setattr(search_find, "_KEPT_S", 60.0)
+    assert _find(client, said=["red"])["all"] == 4
+
+
+def test_nobody_can_search_before_the_model_is_here(client: TestClient) -> None:
+    (app_data_root() / "search-model" / SENTENCES.name).unlink()
+    assert client.post("/api/search/prepare").status_code == 200
+    answer = client.post("/api/search/find", json={"said": ["red"]})
+    assert (answer.status_code, answer.json()["detail"]["code"]) == (409, "search_not_ready")
+
+
+def test_a_page_of_somebody_else_cannot_search(client: TestClient) -> None:
+    assert client.post("/api/search/find", json={}, headers={"Host": "photos.example"}).status_code == 403
+    assert client.post("/api/search/find", json={"colour": "plaid"}).status_code == 422

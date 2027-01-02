@@ -1,0 +1,147 @@
+"""Answers a search: what was typed and picked goes in, groups of photos come out, the best first.
+
+What is compared lies in memory, about 400 MB for 31,000 photos. It is read when somebody is about to search, and given back when
+nobody has searched for a while.
+"""
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+import threading
+import time
+from typing import Any
+
+from loguru import logger
+
+from core.app_service.search_rank import Clue, Ranking
+from core.app_service.search_when import split_time
+from infrastructure.library import Library
+from infrastructure.places import Place, Places
+from infrastructure.search_model import SearchModel
+from infrastructure.traces import Traces
+
+# Photos sent at once. The page asks for the next ones as the user comes near the end, down to the last.
+_SHOWN = 120
+# How many photos from around the time of the picked ones stand in a row of their own.
+_AROUND = 12
+# While the photos are still being looked at, those that were added are taken in so often.
+_LOOK_AGAIN_S = 30.0
+_KEPT_S = 15 * 60.0
+
+
+@dataclass(frozen=True)
+class Asked:
+    said: Sequence[str] = ()  # each line that was typed
+    # Each the photo that was picked, then those that look nearly the same and that the page showed as one with it.
+    right: Sequence[Sequence[int]] = ()
+    wrong: Sequence[Sequence[int]] = ()
+    let_go: Sequence[int] = ()  # photos that were picked, and that the user took out again
+    colour: str = ""
+    # What the user decided about a place: only from there, or not only.
+    places: dict[str, bool] = field(default_factory=dict)
+    days: Sequence[int] = ()  # only photos of these days, such as 20120503
+    # The user is not sure of the time: photos from shortly before and after it are wanted too.
+    is_loose: bool = False
+    start: int = 0
+
+
+class Finder:
+    def __init__(self, library: Library, traces: Traces, model: SearchModel) -> None:
+        self._library, self._traces, self._model = library, traces, model
+        self._places: Places | None = None
+        self._ranking: Ranking | None = None
+        self._made_of: tuple[int, int] | None = None
+        self._asked_at = 0.0
+        self._making, self._starting = threading.Lock(), threading.Lock()
+        self._wake = threading.Event()
+        self._is_ending = False
+        self._thread: threading.Thread | None = None
+
+    def prepare(self) -> None:
+        """Somebody is about to search: read everything now, so that the first answer comes at once."""
+        with self._starting:
+            self._asked_at = time.monotonic()
+            if not self._is_ending and (self._thread is None or not self._thread.is_alive()):
+                self._thread = threading.Thread(target=self._keep_ready, name="search", daemon=True)
+                self._thread.start()
+
+    def end(self) -> None:
+        self._is_ending = True
+        self._wake.set()
+
+    def find(self, asked: Asked) -> dict[str, Any]:
+        self.prepare()
+        ranking = self._ranking or self._make()
+        places = self._places
+        assert places is not None
+        clue, found_places, is_timed = self._understand(asked, ranking, places)
+        ranked = ranking.rank(clue)
+
+        done = {photo for group in (*asked.right, *asked.wrong) for photo in group}
+        # What stands in the row of photos from the same time does not come a second time below it.
+        minutes = ranking.around((photo for group in asked.right for photo in group), done.union(asked.let_go))
+        around, _ = ranking.moments(list(minutes), _AROUND, done, clue.wrong)
+        done.update(photo for group in around for photo in group)
+        groups, then = ranking.moments(ranked, _SHOWN, done, clue.wrong, asked.start, set(asked.let_go))
+
+        bound = [place for place in found_places if place.is_strict]
+        unknown = ranking.unknown_place(bound) if bound else set()
+        days = ranking.days_of(clue.right)
+        return {
+            "groups": groups, "next": then, "left": len(ranked), "all": len(ranking),
+            "around": around, "minutes": [minutes[group[0]] for group in around],
+            "places": [{"name": place.name, "only": place.is_strict, "photos": int(ranking.taken_in(place)[0].sum())}
+                       for place in found_places],
+            "unknown_place": [photo for group in groups for photo in group if photo in unknown],
+            "is_timed": is_timed, "is_newest": clue.is_newest,
+            "undated": ranking.undated() if is_timed or clue.is_newest else 0,
+            "days": days, "on_days": ranking.taken_on(days),
+        }
+
+    def _understand(self, asked: Asked, ranking: Ranking, places: Places) -> tuple[Clue, list[Place], bool]:
+        times, about, names, found, is_newest = [], [], [], [], False
+        for text in asked.said:
+            words, when = split_time(text)
+            (about if asked.is_loose else times).extend(when.times)
+            about += when.about
+            is_newest |= when.is_newest
+            words, here = places.named(words, lambda place: ranking.taken_in(place)[0].any(), asked.places)
+            found += here
+            names += [words] if words else []
+        is_timed = bool(times or about)
+        if asked.days:
+            times.append([(day, day) for day in asked.days])
+        return Clue(
+            sentence=self._model.sentence(" ".join(names)) if names else None, names=names, times=times, about=about,
+            is_newest=is_newest, right=[group[0] for group in asked.right], wrong=[group[0] for group in asked.wrong],
+            colour=asked.colour, places=[(place, self._model.sentence(place.name)) for place in found]), found, is_timed
+
+    # --- In the background -----------------------------------------------------------------
+
+    def _keep_ready(self) -> None:
+        while not self._is_ending:
+            try:
+                if self._ranking is None or self._made_of != self._now():
+                    self._make(is_again=True)
+                    self._model.sentence("a")  # so that the half of the model for sentences is there as well
+            except Exception as error:  # noqa: BLE001 - the next question tries again, and tells the page
+                logger.warning("The search is not ready: {!r}", error)
+            self._wake.wait(_LOOK_AGAIN_S)
+            with self._starting:
+                if time.monotonic() - self._asked_at > _KEPT_S:
+                    self._ranking = None
+                    self._thread = None
+                    return
+
+    def _now(self) -> tuple[int, int]:
+        """Another one when there is something new to compare."""
+        return self._library.changes(), self._traces.looked()
+
+    def _make(self, is_again: bool = False) -> Ranking:
+        with self._making:
+            if self._ranking is None or is_again:
+                now = self._now()
+                self._places = self._places or Places()
+                self._ranking = Ranking(self._library.facts_of_all(), self._traces.all(), self._places)
+                self._made_of = now
+            return self._ranking

@@ -123,6 +123,7 @@ a = Analysis(
         ("translations", "translations"),
         # Numbers that infrastructure/search_model.py reads from beside itself.
         ("infrastructure/any_word.npy", "infrastructure"),
+        ("infrastructure/places.npz", "infrastructure"),
         # Built SPA for the web shell. `app.web.main` resolves
         # Path(__file__).parents[2]/frontend/dist, which under a frozen
         # onedir build is <_internal>/frontend/dist — exactly this dest.

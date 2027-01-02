@@ -48,6 +48,11 @@ class Traces(MadeFile):
                     db.execute("INSERT INTO about VALUES (?)", (self._model,))
             return dict(db.execute("SELECT sha256, look FROM trace INDEXED BY trace_look"))
 
+    def looked(self) -> int:
+        """Another number whenever pictures were looked at, or looked at more closely."""
+        with self._open() as db:
+            return db.execute("SELECT coalesce(sum(look), 0) FROM trace INDEXED BY trace_look").fetchone()[0]
+
     def keep(self, traces: Iterable[Trace]) -> None:
         rows = [(one.sha256, one.look, one.colours.astype(np.float16).tobytes(), one.vectors.astype(np.float16).tobytes()) for one in traces]
         with self._open() as db:
@@ -62,8 +67,9 @@ class Traces(MadeFile):
         return (np.frombuffer(row[0], np.float16), np.frombuffer(row[1], np.float16)) if row else None
 
     def all(self) -> Iterator[Trace]:
+        """Those of this model."""
         with self._open() as db:
-            rows = db.execute("SELECT sha256, look, colours, vectors FROM trace")
+            rows = db.execute("SELECT sha256, look, colours, vectors FROM trace WHERE EXISTS (SELECT 1 FROM about WHERE model = ?)", (self._model,))
             while some := rows.fetchmany(_ROWS):
                 for sha256, look, colours, vectors in some:
                     yield Trace(sha256, look, np.frombuffer(colours, np.float16), np.frombuffer(vectors, np.float16).reshape(-1, WIDTH))

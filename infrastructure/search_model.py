@@ -15,7 +15,7 @@ import numpy as np
 from PIL import Image
 
 from infrastructure.model_files import PICTURES, REVISION, SENTENCES, WORDS, ModelFiles
-from infrastructure.onnx_table import without_table
+from infrastructure.onnx_numbers import Model, numbers_in_file
 from infrastructure.quiet_onnxruntime import onnxruntime
 
 # Names the traces: those of another model cannot be compared with these.
@@ -40,7 +40,7 @@ class SearchModel:
         self._files, self._threads = files, threads
         self._lock = threading.Lock()
         self._pictures: Any = None
-        self._sentences: tuple[Any, Any, str, np.ndarray] | None = None
+        self._sentences: tuple[Any, Any, Model] | None = None
         self._any_word = np.load(_ANY_WORD)
         # The next round of a search asks for the same sentences again.
         self._plain = lru_cache(maxsize=2000)(self._read)
@@ -67,30 +67,32 @@ class SearchModel:
         with self._lock:
             if self._sentences is None:
                 self._sentences = self._load_sentences()
-            words, session, rows, table = self._sentences
+            words, session, model = self._sentences
         pieces = [one for one in words.encode(text.lower()).ids if one not in _NO_WORDS][: _PIECES - 1] + [_END]
         row = np.zeros((1, _PIECES), np.int64)
         row[0, : len(pieces)] = pieces
         # The model gets only the rows of its table that the sentence needs, and where they are among these.
         needed, places = np.unique(row, return_inverse=True)
         return _unit(session.run(["pooler_output"], {
-            "input_ids": places.reshape(row.shape).astype(np.int64), rows: table[needed]})[0])[0]
+            "input_ids": places.reshape(row.shape).astype(np.int64), model.rows: model.table[needed]})[0])[0]
 
-    def _load_sentences(self) -> tuple[Any, Any, str, np.ndarray]:
+    def _load_sentences(self) -> tuple[Any, Any, Model]:
         from tokenizers import Tokenizer  # pylint: disable=import-outside-toplevel  # 0.1 s and memory only who searches pays
 
         words = Tokenizer.from_file(str(self._files.path(WORDS)))
         words.padding = words.truncation = None
-        small, rows, table = without_table(self._files.path(SENTENCES))
-        return words.compile(), _session(small, 0, is_small=True), rows, table
+        model = numbers_in_file(self._files.path(SENTENCES))
+        return words.compile(), _session(model.small, 0, model.folder), model
 
 
-def _session(model: str | bytes, threads: int, is_small: bool = False) -> Any:
+def _session(model: str | bytes, threads: int, folder: Path | None = None) -> Any:
+    """``folder`` has the numbers of a model that is given without them."""
     runtime = onnxruntime()
     options = runtime.SessionOptions()
     options.intra_op_num_threads = threads
-    if is_small:
-        # No second, rearranged copy of the numbers: 190 MB less, and 15 ms more for a sentence.
+    if folder is not None:
+        options.add_session_config_entry("session.model_external_initializers_file_folder_path", str(folder))
+        # No rearranged copy of the numbers in memory: 330 MB less, and 40 ms more for a sentence.
         options.add_session_config_entry("session.disable_prepacking", "1")
     return runtime.InferenceSession(model, options, providers=["CPUExecutionProvider"])
 

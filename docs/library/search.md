@@ -1,7 +1,7 @@
 # The search by words
 
-State on 2027-01-02: being built, in small steps. In the code: the model and how it comes, and looking at the photos in the
-background. Not yet: several moments of a video, the ranking, the search field. So nobody can switch it on from the screen. Browsing works without all of this.
+State on 2027-01-02: being built, in small steps. In the code: the model and how it comes, looking at the photos in the
+background, and finding them. Not yet: several moments of a video, the search field. So nobody can switch it on from the screen. Browsing works without all of this.
 
 ## The model
 
@@ -18,8 +18,9 @@ its base size (Google, Apache 2.0), and it runs on the processor of the user's c
   size before. Nothing about the library is sent. `infrastructure/model_files.py` fixes the version and the SHA-256 of each
   file. A cut line or a closed app goes on from where it was. It stops before less than 3 GB are left on the disk.
 - **It lies in** `search-model` in the folder of the app's own data. When it is deleted, it can be fetched again.
-- **Memory:** the largest table of the text half stays on the disk (`infrastructure/onnx_table.py`). Measured with the
-  trial: about 1 GB while somebody searches, which 1.1 GB on the disk would not suggest.
+- **Memory:** the numbers of the text half stay in its file, and the system reads them from there (`infrastructure/onnx_numbers.py`).
+  It needs 40 MB of its own in place of 690, and is loaded in 0.1 s in place of 0.7. What it computes is the same to the last digit.
+  Measured on Linux. Whether Windows leaves them in the file as well is not checked yet; if it does not, it is about 350 MB.
 - **Nothing is reported.** As it is published, `onnxruntime` tells Microsoft a number for the computer, its system, processor and
   memory, and the name of the program, as soon as it is loaded. `infrastructure/quiet_onnxruntime.py` turns that off before,
   with the switch that the package offers for it, and is the only place that loads it. Two tests watch over both.
@@ -62,3 +63,39 @@ year takes 80 to 110 ms without it, and 95 to 155 ms while it looks.
 
 `GET /api/search/state` tells how far all is, `POST /api/search/start` switches it on, `POST /api/search/pause/{true|false}` pauses
 the download and the looking. It is on from the moment the folder `search-model` is there.
+
+## Finding
+
+`core/app_service/search_find.py` takes what was typed and picked, `core/app_service/search_rank.py` puts all photos in order.
+No photo is cut off: the best come first, and who scrolls comes to the last. There is no list of categories.
+
+- **The words** are compared with the picture as a whole and with its best part, half and half. Several lines are one sentence.
+  Words in the name of a folder or a file count as well, unless most files have them.
+- **Picked photos** say what is meant better than words do. What they share, and few other photos have, counts; together never
+  more than twice as much as a sentence, so that a word which is added later is still heard. "Not this" counts half, and takes those
+  away that look nearly the same.
+- **Time** is read by rules (`search_when.py`) and not guessed from the picture: 2015, 去年, 3 days ago, in May. "Around 2015"
+  only prefers it. "Recent" means the last times that this happened, not a number of days.
+- **Places** come from the coordinates of the photos. Who asks for scenery of Japan never gets a photo that is known to be from
+  Taiwan. Those of which nobody knows the place come after those that are surely from there, and are marked. A photo without a
+  coordinate gets the place from those before and after it. The list of places (`infrastructure/places.npz`, 4.6 MB, made from
+  [GeoNames](https://www.geonames.org), CC BY 4.0, by `scripts/build_places.py`) works without a network. It has no sights such as 富士山.
+- **Around the same time:** up to 12 photos from two hours before or after the picked ones stand in a row of their own.
+
+The rules and every number in them come from the search trial (`docs/library/trial.md` on the branch `claude/dazzling-bardeen-bc5ws0`),
+which the owner used on the real library. They were set on random sets of public photos that people had described, and checked on others.
+On 263 random questions with public photos the first 24 of the app and of the trial were the same to 99%. What the trial
+also has and the app does not: it reads the letters in the pictures, and knows slang words.
+
+**What looking at the parts brings** (4,752 questions, 1,179 public photos, all with their parts; a right photo is among the first):
+
+| | Whole pictures only | With the best part, half and half |
+|---|---|---|
+| 6 | 65.9% | 67.0% |
+| 24 | 79.6% | 80.5% |
+| The next 20 after some picks: so many of them fit (600 tries) | 28.5% | 30.0% |
+
+Little, but more than chance. It costs nobody time, for it is done in the background once everything can be found.
+
+**Time and memory,** 31,000 made-up photos on four cores: 50 to 60 ms for an answer, and about 60 ms more for a new sentence. All
+that is compared is about 400 MB. It is read in 2 s when somebody opens the search, and given back after 15 minutes without a question.
