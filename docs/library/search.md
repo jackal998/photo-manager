@@ -55,7 +55,7 @@ are made from the videos themselves, after all small pictures and only while the
 and are kept beside the small pictures: about 100 KB for a video. Six made-up films that begin in black were not found at all
 by what they show later, and with their moments all six were among the first five of 46. It takes 0.3 s for a
 4K video on a fast disk: of one longer than a minute, each moment is the nearest whole picture before it, so that nothing between
-has to be decoded. When files are deleted and when the app closes, a video that is being read is let go
+has to be decoded. When files are deleted and when the app closes, a video that is being read for this is let go
 within a tenth of a second, and read again later. When a moment cannot be had, the others are used, and the video is tried again
 after three days. What comes then is looked at too.
 

@@ -95,15 +95,18 @@ class MadePictures(MadeFile):
             return [jpeg for jpeg, in db.execute("SELECT jpeg FROM moment WHERE sha256 = ? AND number > 0 ORDER BY number", (sha256,))]
 
     def keep_moments(self, sha256: str, jpegs: Sequence[bytes]) -> None:
-        """Without any, or with an empty one, it is tried again after some days. Raises :class:`DiskFull` before the disk is."""
+        """An empty one leaves what an earlier try brought. While any is missing, it is tried again after some days.
+
+        Raises :class:`DiskFull` before the disk is."""
         rows = [(sha256, number, _today(), jpeg) for number, jpeg in enumerate(jpegs, 1) if jpeg]
-        if len(rows) < max(1, len(jpegs)):
-            rows.append((sha256, 0, _today(), b""))
         with self._open() as db:
             self._leave_room()
             with db:
-                db.execute("DELETE FROM moment WHERE sha256 = ?", (sha256,))
+                db.executemany("DELETE FROM moment WHERE sha256 = ? AND number = ?", [(sha256, 0), *(row[:2] for row in rows)])
                 db.executemany("INSERT INTO moment VALUES (?, ?, ?, ?)", rows)
+                there, = db.execute("SELECT count(*) FROM moment WHERE sha256 = ?", (sha256,)).fetchone()
+                if not jpegs or there < len(jpegs):
+                    db.execute("INSERT INTO moment VALUES (?, 0, ?, ?)", (sha256, _today(), b""))
 
     def forget_others(self, wanted: Collection[str]) -> None:
         """Take away the pictures of photos that are gone."""
