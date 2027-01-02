@@ -7,8 +7,8 @@
 
 ``read`` takes the code from the current folder, the photos from a list of the app, and opens
 both for reading only. ``pairs`` does to the photos of a group and the one with 100 % what the
-scan does to two pictures: the percentage, and each check that opens or resizes them. It decodes
-them in full. ``compare`` prints numbers; with ``--names`` also the paths, for use on
+scan does to two pictures: the percentage, and the checks that resize them. It decodes them
+in full. SQLite may put two small files of its own beside the list while it reads it. ``compare`` prints numbers; with ``--names`` also the paths, for use on
 the owner's computer alone."""
 from __future__ import annotations
 

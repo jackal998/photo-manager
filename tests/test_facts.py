@@ -119,6 +119,18 @@ def test_a_south_written_in_another_way_is_still_the_south(mark):
     assert _exif(gps={1: mark, 2: HOME[0], 3: "E", 4: HOME[1]}) == _exif(place=HOME, south=True)
 
 
+@pytest.mark.parametrize(("one", "other"), [
+    ({1: "S", 3: "?", 4: HOME[1]}, {1: "N", 3: "?", 4: HOME[1]}),
+    ({1: "?", 3: "E", 4: HOME[1]}, {1: "?", 3: "W", 4: HOME[1]}),
+    ({1: "South", 3: "E", 4: HOME[1]}, {1: "North", 3: "E", 4: HOME[1]}),
+    ({1: "S"}, {1: "N"}),
+], ids=["the other side is unknown", "the first side is unknown", "in words", "no longitude"])
+def test_two_sides_are_two_places_also_when_the_rest_cannot_be_read(one, other):
+    one, other = (_exif(gps={2: HOME[0], **fields}) for fields in (one, other))
+    assert not held_by(one, other) and not held_by(other, one)
+    assert held_by(one, one)
+
+
 def test_a_place_on_an_unknown_side_is_not_taken_for_the_north():
     assert not held_by(_exif(place=HOME), _exif(gps={1: "?", 2: HOME[0], 3: "E", 4: HOME[1]}))
 

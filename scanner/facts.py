@@ -167,24 +167,29 @@ def exif_facts(exif: Image.Exif) -> Iterator[Fact]:
     values = [gps.get(2), gps.get(4)]
     if all(value is None for value in values):
         return
+    marks = [_letter(gps.get(1)), _letter(gps.get(3))]
     try:
-        sides = [_side(gps.get(1), "NS"), _side(gps.get(3), "EW")]
+        sides = [_side(marks[0], "NS"), _side(marks[1], "EW")]
         lat, lon = (side * sum(float(part) / 60**n for n, part in enumerate(value)) for side, value in zip(sides, values))
         if not math.isfinite(lat + lon):
             raise ValueError("no number")
     except (TypeError, ValueError, ZeroDivisionError):  # x/0 is an error or no number: it depends on the version
         if not _NOTHING.fullmatch(re.sub(r"nan|[(),]", "", repr(values))):
-            yield "text", repr(values)
+            yield "text", repr((*marks, *values))
         return
     yield from _place_facts(lat, lon)
 
 
-def _side(mark: object, known: str) -> int:
-    """1 for north and east, also when nothing is said; -1 for south and west. Some programs
-    write the letter in another way: as bytes, or with more zeros behind it."""
+def _letter(mark: object) -> str:
+    """The side of a place. Some programs write it as bytes, or with more zeros behind it."""
     if isinstance(mark, bytes):
         mark = mark.decode("latin-1")
-    letter = str(mark or "").strip(" \0").upper() or known[0]
+    return str(mark or "").strip(" \0").upper()
+
+
+def _side(letter: str, known: str) -> int:
+    """1 for north and east, also when nothing is said; -1 for south and west."""
+    letter = letter or known[0]
     if letter not in tuple(known):
         raise ValueError("a place on no side")
     return -1 if letter == known[1] else 1
