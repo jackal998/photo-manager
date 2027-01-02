@@ -45,11 +45,15 @@ class SearchModel:
         # The next round of a search asks for the same sentences again.
         self._plain = lru_cache(maxsize=2000)(self._read)
 
-    def pictures(self, images: Sequence[Image.Image]) -> np.ndarray:
+    def be_ready(self) -> Any:
+        """Loads the half for pictures, and raises when it cannot be loaded."""
         with self._lock:
             if self._pictures is None:
                 self._pictures = _session(str(self._files.path(PICTURES)), self._threads)
-            session = self._pictures
+            return self._pictures
+
+    def pictures(self, images: Sequence[Image.Image]) -> np.ndarray:
+        session = self.be_ready()
         pixels = np.stack([
             np.asarray(image.convert("RGB").resize((_SIDE, _SIDE), Image.Resampling.BILINEAR), np.float32) for image in images])
         return _unit(session.run(["pooler_output"], {"pixel_values": (pixels / 127.5 - 1).transpose(0, 3, 1, 2)})[0])
