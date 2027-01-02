@@ -25,6 +25,7 @@ _LARGE = 100_000
 # they are there and nowhere else, while 日本料理 is also eaten in Taiwan.
 _BEFORE = re.compile(r"(?:在|去|到|從|从|住|\b(?:in|to|at|from|near)\s)\s*$", re.IGNORECASE)
 _AFTER = re.compile(r"\s*(?:$|(?:附近|旁邊|旁边|拍的|拍|玩的|裡的|裡|里的|的)|[,，、。;；/]|\s|(?=旅[行遊游]|之[旅行]|自由行|[風风街夜雪海]景|景色|海[邊边灘滩]))")
+_AND = re.compile(r"\s*(?:以及|還有|还有|或者|或是|[和跟與与及或&]|\b(?:and|or)\b)\s*", re.IGNORECASE)
 # So many bits that two of the 380,000 names, or a typed word and one of them, have the same number about never.
 _BITS = 44
 
@@ -95,9 +96,9 @@ class Places:
                 continue
             place = replace(place, is_strict=(decided or {}).get(place.name, place.is_strict))
             found.append(place)
-            at = end
+            at = self._other_behind(clue, typed, end) or end
             if not place.is_strict:
-                kept += place.name
+                kept += place.name + clue[end:at]
                 continue
             before, after = _BEFORE.search(kept), _AFTER.match(clue, end)
             # "住" says something of the picture, "在" does not.
@@ -116,8 +117,18 @@ class Places:
         owners = self._owners_of(typed[at:end])
         areas, towns = owners[owners >= 0].tolist(), (-1 - owners[owners < 0]).tolist()
         large = max([*self._people[areas], *self._town_people[towns]]) >= _LARGE
-        spoken_of = _BEFORE.search(kept) or _AFTER.match(clue, end) or self._place_at(clue, typed, end)
+        other = self._other_behind(clue, typed, end)
+        if other:  # 日本和台灣的夜景: what is said of the last is meant of both
+            spoken_of = _BEFORE.search(kept) or self._place(clue, typed, other, self._place_at(clue, typed, other) or other, "").is_strict
+        else:
+            spoken_of = _BEFORE.search(kept) or _AFTER.match(clue, end) or self._place_at(clue, typed, end)
         return Place(clue[at:end], bool(large and spoken_of), frozenset(areas), tuple(sorted(towns)))
+
+    def _other_behind(self, clue: str, typed: str, at: int) -> int | None:
+        """Where another place begins that is joined to the one that ended here. 日本和歌山 has none: 和 is the first sign of the other."""
+        joined = _AND.match(clue, at)
+        end = self._place_at(clue, typed, joined.end()) if joined else None
+        return joined.end() if joined and end and end > (self._place_at(clue, typed, at) or 0) else None
 
     def _place_at(self, clue: str, typed: str, at: int) -> int | None:
         """Where the longest name that begins here ends."""

@@ -602,6 +602,36 @@ def test_a_moment_that_did_not_come_is_tried_again_after_some_days_and_the_other
     assert len(asked) == 2
 
 
+def test_a_second_try_that_brings_less_takes_nothing_away(film, monkeypatch):
+    """Catches: a slow drive at the second try throws away the good moments of the first."""
+    answers = iter([[b"a", b"", b"c"], [b"", b"", b""], [], [b"", b"b", b""]])
+    for day, moments in ((100, [b"a", b"c"]), (104, [b"a", b"c"]), (108, [b"a", b"c"]), (112, [b"a", b"b", b"c"])):
+        monkeypatch.setattr(made_pictures, "_today", lambda day=day: day)
+        _run_once(_moments_maker(lambda *_: next(answers)))
+        assert MadePictures().moments(_sha(film)) == moments
+    monkeypatch.setattr(made_pictures, "_today", lambda: 200)
+    assert MadePictures().with_moments() == {_sha(film)}  # complete: not due again
+
+
+def test_when_the_user_pauses_the_search_no_further_video_is_opened(film, monkeypatch):
+    monkeypatch.setattr(library_pictures, "_AT_ONCE", 1)
+    (film.parent / "another.mp4").write_bytes(film.read_bytes() + b"more")
+    _scan(film.parent)
+    asked, is_wanted = [], threading.Event()
+    is_wanted.set()
+
+    def make(path, *_):
+        asked.append(path)
+        is_wanted.clear()
+        return [b"start"]
+
+    _run_once(_moments_maker(make, wants=is_wanted.is_set))
+    assert len(asked) == 1
+    is_wanted.set()
+    _run_once(_moments_maker(make, wants=is_wanted.is_set))
+    assert len(asked) == 2
+
+
 def test_an_error_nobody_thought_of_does_not_ask_for_the_same_video_without_end(film):
     asked = []
 

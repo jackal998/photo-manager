@@ -208,7 +208,11 @@ def _anywhere(_place) -> bool:
     ("和歌山", "", ["和歌山"]), ("住日本", "住", ["日本"]), ("日本的風景", "風景", ["日本"]), ("在花蓮拍的海", "海", ["花蓮"]),
     ("東京 夜景", "夜景", ["東京"]), ("韓國首爾", "", ["韓國", "首爾"]), ("冲绳", "", ["冲绳"]), ("food in Osaka", "food", ["Osaka"]),
     ("日本旅行", "旅行", ["日本"]), ("日本海邊", "海邊", ["日本"]), ("日本神社", "日本神社", []), ("日本遊戲", "日本遊戲", []),
-    ("日本料理", "日本料理", []), ("大阪燒", "大阪燒", []), ("高山", "高山", []), ("a nice view", "a nice view", []), ("實驗", "實驗", []),
+    # Of two places that are joined, what is said of the last is meant of both. 和 can also begin the next word.
+    ("日本和台灣", "", ["日本", "台灣"]), ("日本與台灣的夜景", "夜景", ["日本", "台灣"]), ("京都或大阪的寺廟", "寺廟", ["京都", "大阪"]),
+    ("日本、韓國和台灣", "", ["日本", "韓國", "台灣"]), ("temples in Kyoto and Osaka", "temples", ["Kyoto", "Osaka"]),
+    ("日本和歌山", "", ["日本", "和歌山"]), ("日本和服", "日本和服", []), ("日本和牛", "日本和牛", []), ("東京與海", "東京與海", []),
+    ("韓國或日本料理", "韓國或日本料理", []), ("日本料理", "日本料理", []), ("大阪燒", "大阪燒", []), ("高山", "高山", []), ("a nice view", "a nice view", []), ("實驗", "實驗", []),
 ])
 def test_a_place_binds_only_when_it_is_large_and_spoken_of_as_a_place(world: Places, clue: str, words: str, bound: list[str]) -> None:
     left, found = world.named(clue, _anywhere)

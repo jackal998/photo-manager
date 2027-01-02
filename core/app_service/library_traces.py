@@ -64,7 +64,7 @@ class TraceMaker:
             return False
         try:
             return self._traces.is_empty()
-        except sqlite3.Error:
+        except (sqlite3.Error, OSError):  # Windows does not throw away a damaged file while another thread has it open
             return True
 
     def pause(self, is_paused: bool) -> None:

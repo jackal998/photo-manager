@@ -60,7 +60,7 @@ are made from the videos themselves, after all small pictures and only while the
 and are kept beside the small pictures: about 100 KB for a video. Six made-up films that begin in black were not found at all
 by what they show later, and with their moments all six were among the first five of 46. It takes 0.3 s for a
 4K video on a fast disk: of one longer than a minute, each moment is the nearest whole picture before it, so that nothing between
-has to be decoded. When files are deleted and when the app closes, a video that is being read is let go
+has to be decoded. When files are deleted and when the app closes, a video that is being read for this is let go
 within a tenth of a second, and read again later. When a moment cannot be had, the others are used, and the video is tried again
 after three days. What comes then is looked at too.
 
@@ -98,7 +98,7 @@ No photo is cut off: the best come first, and who scrolls comes to the last. The
   any will do (去年和今年), and two that can be true together both have to be (May, 2015), also on two lines. A year that is
   chosen from the list beside the field always has to be true as well. Chinese has no space
   between words, so short words of time count only where a word can begin: 日本周遊 is not this week, and the 約 in 紐約 is no
-  "about". The price is that 台北上週 without a space is not understood as a time, while 台北 上週 is.
+  "about". The price is that 上週四川菜 reads as last Thursday and that 台北上週 without a space is not understood as a time, while 台北 上週 is.
 - **Places** come from the coordinates of the photos. A place that is spoken of as a place binds: who asks for
   日本, 日本的風景, 日本旅行 or 日本海邊 gets no photo that is known to be from Taiwan, also when there is none from Japan, and not in
   the row beside the picked ones either. In 日本料理 or 日本神社 it is a kind of thing: those from Japan come first, those from
