@@ -26,6 +26,11 @@ class Server(uvicorn.Server):
         super().__init__(config)
         self._changing: set[object] = set()
 
+    def run(self, sockets: Any = None) -> None:
+        # Not the loop that Windows has by default: when a browser is gone before it is let in, that one stops listening for good.
+        with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
+            runner.run(self.serve(sockets=sockets))
+
     async def startup(self, sockets: Any = None) -> None:
         self.config.loaded_app = self._watched(self.config.loaded_app)
         await super().startup(sockets=sockets)

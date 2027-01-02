@@ -1,1 +1,1 @@
-The app ends when it is closed, also when a page was left in the middle of loading. An Execute that is under way is finished first, and a clean-up stops after the file that it is at (#1206).
+On Windows the app no longer stops answering when a page is gone before it was let in. It ends when it is closed, also when a page was left in the middle of loading. An Execute that is under way is finished first, and a clean-up stops after the file that it is at (#1206).
