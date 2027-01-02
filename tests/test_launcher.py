@@ -365,3 +365,45 @@ def test_the_window_keeps_the_layout_for_the_next_start(tmp_path, monkeypatch):
 
     assert launcher.run_web() == 0
     assert started == {"private_mode": False, "storage_path": str(tmp_path / "webview")}
+
+
+def test_it_starts_by_a_double_click(monkeypatch):
+    """Catches: the packed app has no output then, and every start ends in an error window of uvicorn."""
+    import uvicorn
+
+    monkeypatch.setenv("PHOTO_MANAGER_WEB_SMOKE", "1")
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    with pytest.raises(ValueError):
+        uvicorn.Config("app.web.main:create_app")  # what it is about
+
+    def start() -> int:
+        uvicorn.Config("app.web.main:create_app")
+        print("nobody sees this")
+        return 0
+
+    monkeypatch.setattr(launcher, "run_web_smoke", start)
+    assert launcher.main() == 0
+    sys.stdout.close()
+    sys.stderr.close()
+
+
+def test_a_helper_process_of_a_scan_does_not_open_the_app_again(monkeypatch):
+    """Catches: in the packed app each helper of a scan of 24 files or more is a whole second app."""
+    def helped():
+        raise SystemExit(0)  # in a helper it does the work, and ends
+
+    monkeypatch.setattr("multiprocessing.freeze_support", helped)
+    monkeypatch.setattr(launcher, "run_web", lambda: pytest.fail("the app was opened"))
+    monkeypatch.setattr(launcher, "run_web_smoke", lambda: pytest.fail("the app was opened"))
+    with pytest.raises(SystemExit):
+        launcher.main()
+
+
+def test_the_smoke_start_fails_when_no_helper_can_be_started(monkeypatch):
+    server, thread = _RecordingServer(), _RecordingThread()
+    server.started = True
+    monkeypatch.setattr(launcher, "_serve_uvicorn", lambda port: (server, thread))
+    monkeypatch.setattr(launcher, "_wait_for_health", lambda port: True)
+    monkeypatch.setattr(launcher, "_has_helpers", lambda: False)
+    assert launcher.run_web_smoke(port=8765) == 1
