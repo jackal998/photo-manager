@@ -1,1 +1,1 @@
-The packed Windows app can start again with today's numpy and scipy (#1198).
+The packed Windows app can start again with today's numpy and scipy, also by a double click, and a scan of many files no longer opens the app several times (#1198).
