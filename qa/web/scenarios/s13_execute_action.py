@@ -327,6 +327,21 @@ def _patch_locale(base_url: str, locale: str) -> None:
         resp.read()
 
 
+def _sheet_text(confirm_sheet, locale_label: str) -> str:
+    """The text of the confirm sheet, read once the Recycle-Bin sentence is in it.
+
+    The sheet opens at once, but while the app asks how much room is in the bin, a
+    waiting line stands where the sentence goes.
+    """
+    expect(
+        confirm_sheet,
+        f"[{locale_label}] the confirm sheet must always carry the Recycle-Bin sentence",
+    ).to_contain_text(
+        _CONFIRM_COPY[locale_label]["safety"], use_inner_text=True, timeout=10_000
+    )
+    return confirm_sheet.inner_text()
+
+
 def _probe_confirm_body(
     page,
     confirm_sheet,
@@ -397,7 +412,7 @@ def _probe_confirm_body(
     )
 
     # 4. The safety sentence, verbatim, in both locales.
-    sheet_text = confirm_sheet.inner_text()
+    sheet_text = _sheet_text(confirm_sheet, locale_label)
     assert copy["safety"] in sheet_text, (
         f"[{locale_label}] the confirm sheet must always carry the "
         f"Recycle-Bin sentence {copy['safety']!r}; got {sheet_text!r}"
@@ -592,7 +607,7 @@ def _run_full_delete_phase(base_url: str) -> None:
             # Sanity: the confirmation sheet body should mention a digit (the
             # count of files to be deleted).  This is a soft check — we do not
             # assert the exact wording to avoid coupling to copy changes.
-            confirm_text = confirm_sheet.inner_text()
+            confirm_text = _sheet_text(confirm_sheet, "en")
             assert re.search(r"[1-9]", confirm_text), (
                 f"All-delete confirmation sheet text does not mention a row "
                 f"count (expected at least one digit 1-9): {confirm_text!r}"
@@ -803,7 +818,7 @@ def _run_mixed_manifest_phase(base_url: str) -> None:
             #    does not) ────────────────────────────────────────────────────
             confirm_sheet = page.get_by_test_id(EXECUTE_ALL_DELETE_CONFIRM)
             confirm_sheet.wait_for(state="visible", timeout=10_000)
-            confirm_text = confirm_sheet.inner_text()
+            confirm_text = _sheet_text(confirm_sheet, "en")
             assert group_a_id in confirm_text, (
                 f"All-delete confirm body must name the qualifying group "
                 f"({group_a_id!r}) so the user knows which group triggered "
@@ -929,7 +944,7 @@ def _run_mixed_manifest_phase(base_url: str) -> None:
             scoped_totals = (
                 page.get_by_test_id(EXECUTE_DELETE_CONFIRM_TOTALS).inner_text().strip()
             )
-            scoped_sheet_text = confirm_sheet.inner_text()
+            scoped_sheet_text = _sheet_text(confirm_sheet, "en")
             # The ROW list with the reason lines subtracted. The out-of-scope
             # row's basename legitimately appears INSIDE a reason line — it is
             # group A's Ref, and "Identical to <ref>" must keep naming it
