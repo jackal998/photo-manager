@@ -154,6 +154,14 @@ also has and the app does not: it knows slang words.
 | With one word that is written in it (744) | 60% | 92% | 88% |
 | Two words that are written in it (1,198) | 7% | 90% | 90% |
 
+On the owner's real photos, with clues drawn afresh, a right photo is among the first 24 (the wanted photos and 3,000 others were
+read by the app, the rest still had the texts of the trial):
+
+| | Trial page | Without letters | This |
+|---|---|---|---|
+| Pictures of text (20 and 13 clues) | 50%, 77% | 30%, 54% | 50%, 77% |
+| What a picture shows (84 and 96 clues) | 29%, 29% | 33%, 32% | 32%, 30% |
+
 The trial counted a word of the clue in a page of text for half even when nothing else of the clue was there, and that pushed scenes down.
 
 **What looking at the parts brings** (4,752 questions, 1,179 public photos, all with their parts; a right photo is among the first):
