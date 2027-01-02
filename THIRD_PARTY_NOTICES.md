@@ -66,6 +66,15 @@ against the SHA-256 in `infrastructure/model_files.py`.
   (<https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX>, version `dedd1e35000301332db9d8d769b3c0f9d5af72ad`)
 - **Licence:** Apache License 2.0 (<https://www.apache.org/licenses/LICENSE-2.0>)
 
+## GeoNames (the places of the search)
+
+`_internal\infrastructure\places.npz` says which country, region and district a coordinate lies in, and knows the names of places
+in Chinese, Japanese and English.
+
+- **Source:** GeoNames, <https://www.geonames.org>, files of <https://download.geonames.org/export/dump/>, December 2026
+- **Changed:** shortened and packed by `scripts/build_places.py`; the names are in it as numbers only
+- **Licence:** Creative Commons Attribution 4.0 (<https://creativecommons.org/licenses/by/4.0/>)
+
 ---
 
 ## GNU Lesser General Public License v3 — as shipped in the FFmpeg build above

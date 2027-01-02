@@ -16,11 +16,12 @@ import pytest
 
 from core.app_service import library_pictures
 from core.app_service.library_pictures import AWAY, FULL, PAUSED, READY, PictureMaker
-from infrastructure import made_pictures
-from infrastructure.image_service import ImageService
+from infrastructure import made_file, made_pictures
+from infrastructure.image_service import ImageService, NoLongerWanted
 from infrastructure.library import Library
 from infrastructure.made_pictures import Made, MadePictures
 from tests.test_library import _app_data, _numbers, _photo, _scan, photos  # noqa: F401 - fixtures
+from tests.waits import until
 
 
 @pytest.fixture
@@ -39,10 +40,11 @@ def start(tmp_path):
 
 
 def _wait(maker: PictureMaker, state: str) -> dict:
-    until = time.monotonic() + 15
-    while maker.status()["state"] != state or (state == READY and maker.status()["done"] < maker.status()["all"]):
-        assert time.monotonic() < until, maker.status()
-        time.sleep(0.01)
+    def is_there() -> bool:
+        now = maker.status()
+        return now["state"] == state and (state != READY or now["done"] >= now["all"])
+
+    until(is_there, maker.status)
     return maker.status()
 
 
@@ -204,10 +206,7 @@ def test_a_drive_that_is_back_is_taken_up_although_another_one_stays_away(photos
     photos.with_name("one.jpg").rename(photos / "one.jpg")
     maker.drives_are_away({"E:"})
 
-    until = time.monotonic() + 10
-    while maker.status()["done"] < 1:
-        assert time.monotonic() < until, maker.status()
-        time.sleep(0.01)
+    until(lambda: maker.status()["done"] >= 1, maker.status)
 
 
 def test_a_photo_that_is_exchanged_while_it_is_read_is_not_kept_as_the_old_one(photos):
@@ -351,7 +350,7 @@ def test_what_nobody_can_make_is_not_tried_all_the_time(photos, start, monkeypat
 def test_the_disk_is_not_filled(photos, start, monkeypatch):
     _scan(photos)
     _forget_all()
-    monkeypatch.setattr(made_pictures, "_ROOM_LEFT", 2**62)
+    monkeypatch.setattr(made_file, "ROOM_LEFT", 2**62)
 
     _wait(start(), FULL)
 
@@ -482,10 +481,7 @@ def test_a_changed_file_is_not_read_in_the_background(photos, start):
 
 
 def _until_done(maker: PictureMaker, number: int) -> None:
-    until = time.monotonic() + 10
-    while maker.status()["done"] < number:
-        assert time.monotonic() < until, maker.status()
-        time.sleep(0.01)
+    until(lambda: maker.status()["done"] >= number, maker.status)
 
 
 def test_the_room_of_pictures_that_go_is_given_back(tmp_path):
@@ -504,3 +500,206 @@ def test_the_room_of_pictures_that_go_is_given_back(tmp_path):
     full = pages()
     pictures.forget_others({"0"})
     assert pages() < full / 4
+
+
+# --- Moments of videos, for the search by words ------------------------------------------------
+
+
+@pytest.fixture
+def film(photos):  # noqa: F811
+    """A file that is a video by its name. What it shows is made up in each test."""
+    path = photos / "film.mp4"
+    path.write_bytes(b"a film")
+    _scan(photos)
+    return path
+
+
+def _moments_maker(make_moments, is_deleting=lambda: False, wants=lambda: True) -> PictureMaker:
+    return PictureMaker(
+        Library(), MadePictures(), lambda *_: _jpeg(), is_deleting=is_deleting, make_moments=make_moments, wants_moments=wants)
+
+
+def _run_once(maker: PictureMaker) -> None:
+    maker.look_again()
+    until(lambda: maker.status()["state"] == READY)
+    maker.end()
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_only_a_video_gets_moments_once_and_only_when_somebody_wants_to_search(film):
+    asked = []
+
+    def make(path, _side, _is_wanted):
+        asked.append(path)
+        return [b"start", b"middle", b"end"]
+
+    _run_once(_moments_maker(make, wants=lambda: False))
+    assert asked == []
+
+    for _ in range(2):
+        _run_once(_moments_maker(make))
+    assert asked == [str(film)]
+    assert MadePictures().moments(_sha(film)) == [b"start", b"middle", b"end"]
+    assert MadePictures().with_moments() == {_sha(film)}
+
+
+def test_a_video_is_let_go_for_a_clearing_and_its_moments_are_made_afterwards(film, monkeypatch):
+    """Catches: Windows cannot delete a video that is being read, or what was broken off is taken for all there is."""
+    monkeypatch.setattr(library_pictures, "_STAND_BACK_S", 0.05)
+    is_deleting, is_reading, rounds = threading.Event(), threading.Event(), []
+
+    def make(_path, _side, is_wanted):
+        rounds.append(1)
+        is_reading.set()
+        if len(rounds) == 1:
+            until(lambda: not is_wanted())
+            return [b"only the start"]
+        return [b"start", b"end"]
+
+    maker = _moments_maker(make, is_deleting=is_deleting.is_set)
+    maker.look_again()
+    assert is_reading.wait(15)
+    is_deleting.set()
+    before = time.monotonic()
+    maker.let_go()
+    assert time.monotonic() - before < 5
+    assert MadePictures().moments(_sha(film)) == []
+    is_deleting.clear()
+    until(lambda: maker.status()["state"] == READY)
+    maker.end()
+    assert MadePictures().moments(_sha(film)) == [b"start", b"end"]
+
+
+def test_a_video_that_nobody_can_read_is_tried_again_after_some_days(film, monkeypatch):
+    asked = []
+    for day in (100, 101, 104):
+        monkeypatch.setattr(made_pictures, "_today", lambda day=day: day)
+        _run_once(_moments_maker(lambda *_: asked.append(1) or []))
+    assert len(asked) == 2
+    assert MadePictures().moments(_sha(film)) == []
+
+
+def test_a_moment_that_did_not_come_is_tried_again_after_some_days_and_the_others_are_used_meanwhile(film, monkeypatch):
+    asked, answers = [], iter([[b"a", b"", b"c"], [b"a", b"b", b"c"]])
+    for day, moments in ((100, 2), (101, 2), (104, 3), (108, 3)):
+        monkeypatch.setattr(made_pictures, "_today", lambda day=day: day)
+        _run_once(_moments_maker(lambda *_: asked.append(1) or next(answers)))
+        assert MadePictures().how_many_moments() == {_sha(film): moments}
+    assert len(asked) == 2
+
+
+def test_a_second_try_that_brings_less_takes_nothing_away(film, monkeypatch):
+    """Catches: a slow drive at the second try throws away the good moments of the first."""
+    answers = iter([[b"a", b"", b"c"], [b"", b"", b""], [], [b"", b"b", b""]])
+    for day, moments in ((100, [b"a", b"c"]), (104, [b"a", b"c"]), (108, [b"a", b"c"]), (112, [b"a", b"b", b"c"])):
+        monkeypatch.setattr(made_pictures, "_today", lambda day=day: day)
+        _run_once(_moments_maker(lambda *_: next(answers)))
+        assert MadePictures().moments(_sha(film)) == moments
+    monkeypatch.setattr(made_pictures, "_today", lambda: 200)
+    assert MadePictures().with_moments() == {_sha(film)}  # complete: not due again
+
+
+def test_when_the_user_pauses_the_search_no_further_video_is_opened(film, monkeypatch):
+    monkeypatch.setattr(library_pictures, "_AT_ONCE", 1)
+    (film.parent / "another.mp4").write_bytes(film.read_bytes() + b"more")
+    _scan(film.parent)
+    asked, is_wanted = [], threading.Event()
+    is_wanted.set()
+
+    def make(path, *_):
+        asked.append(path)
+        is_wanted.clear()
+        return [b"start"]
+
+    _run_once(_moments_maker(make, wants=is_wanted.is_set))
+    assert len(asked) == 1
+    is_wanted.set()
+    _run_once(_moments_maker(make, wants=is_wanted.is_set))
+    assert len(asked) == 2
+
+
+def test_an_error_nobody_thought_of_does_not_ask_for_the_same_video_without_end(film):
+    asked = []
+
+    def make(*_):
+        asked.append(1)
+        raise ValueError("odd")
+    _run_once(_moments_maker(make))
+    assert len(asked) == 1
+
+
+def test_new_photos_come_before_the_moments_and_the_search_does_not_wait_for_these(film, photos):  # noqa: F811
+    """Catches: after a visit to an empty place the user waits until hours of films are read."""
+    (photos / "film2.mp4").write_bytes(b"another film")
+    (photos / "film3.mp4").write_bytes(b"a third film")
+    _scan(photos)
+    order, may_go_on = [], threading.Semaphore(0)
+
+    def make_moments(path, *_):
+        order.append("moments")
+        may_go_on.acquire(timeout=15)
+        return [path.encode()]
+
+    told = []
+    maker = PictureMaker(Library(), MadePictures(), lambda *_: order.append("small") or _jpeg(), tell=lambda: told.append(len(order)),
+                         make_moments=make_moments, wants_moments=lambda: True)
+    maker.look_again()
+    until(lambda: order.count("moments") == 2)
+    assert told and "moments" not in order[:told[0]]  # the small ones can be looked at already
+    maker._missing.add("on a drive that is away")
+    assert not maker.is_behind()
+    (photos / "new.mp4").write_bytes(b"a new film")  # of a photo the scan itself makes the small picture
+    _scan(photos)
+    before = len(order)
+    maker.look_again()
+    may_go_on.release(9)
+    until(lambda: "moments" in order[before:])
+    maker.end()
+    assert order[before:][0] == "small"
+
+
+def test_a_clearing_breaks_off_the_picture_of_a_video_that_the_page_waits_for(film):
+    """Catches: Windows cannot delete the video, because the page is just reading it."""
+    is_deleting, is_reading, answers = threading.Event(), threading.Event(), []
+
+    def make(path, _side, is_wanted):
+        is_reading.set()
+        until(lambda: not is_wanted())
+        raise NoLongerWanted(path)
+    maker = PictureMaker(Library(), MadePictures(), make, is_deleting=is_deleting.is_set)
+    page = threading.Thread(target=lambda: answers.append(maker.picture_of(_numbers(Library())["film.mp4"])))
+    page.start()
+    assert is_reading.wait(15)
+    is_deleting.set()
+    before = time.monotonic()
+    maker.let_go()
+    page.join(15)
+    assert time.monotonic() - before < 5
+    assert answers == [None]
+
+
+def test_closing_the_app_breaks_off_a_video(film):
+    is_reading, ended = threading.Event(), []
+
+    def make(_path, _side, is_wanted):
+        is_reading.set()
+        until(lambda: not is_wanted())
+        ended.append(1)
+        return []
+    maker = _moments_maker(make)
+    maker.look_again()
+    assert is_reading.wait(15)
+    maker.end()
+    assert ended and MadePictures().how_many_moments() == {}
+
+
+def test_the_moments_of_a_video_that_is_gone_are_not_kept(film, photos):  # noqa: F811
+    sha256 = _sha(film)
+    _run_once(_moments_maker(lambda *_: [b"start"]))
+    film.unlink()
+    _scan(photos)
+    _run_once(_moments_maker(lambda *_: [b"start"]))
+    assert MadePictures().moments(sha256) == []

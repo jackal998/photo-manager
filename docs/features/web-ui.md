@@ -18,6 +18,27 @@ Entries for the **Web UI** area of the feature inventory. The index and the sect
 
 ---
 
+### Web — find photos by words
+- **Area:** Web UI
+
+- **Entry point:** A card above [all photos](#web--all-photos) offers the search and says how much is fetched for it, once: 1.1 GB. Nothing is fetched before **Fetch it and begin** / 「下載並開始」. Once the model is there, the card gives way to a field ([frontend/src/components/library/SearchField.tsx](../../frontend/src/components/library/SearchField.tsx)) with a few examples below it.
+- **Trigger:** The user types what comes to mind, in Chinese or English and as vague as it is, and presses **Find** / 「找」. What was typed is taken as it is.
+- **Behaviour:** The photos that were found take the place of all photos ([SearchView.tsx](../../frontend/src/components/library/SearchView.tsx)), the closest first. None is cut off: who scrolls comes to the last one. A search goes on in rounds:
+  - A click on a photo picks it, **Not this kind** / 「不要這種」 refuses it, **Larger** / 「放大看」 opens it large, where both can be done too. The bar at the bottom counts them, and **Find again with these** / 「照這 N 張再找」 starts the next round. What was picked stands in a strip on top, where a click takes it out and **Spread out** / 「攤開來看」 shows each large enough to change it. Photos taken within two hours of the picked ones stand in a row of their own, with the time between.
+  - **Add something** / 「再加一句」 adds to what was typed: a year, a thing, a place. Beside it are the year, photos or videos only, and eight colours. **Only the days of the picked photos** / 「只看選到的照片那 N 天拍的」 keeps to those days. Each of these starts a round too and takes along what was picked.
+  - The line above the photos says how many fit, in which order they come, and how many new ones the step brought to the front; these have the mark **New here** / 「新換上來」. When not all photos have been looked at yet, it says how many cannot be found. **One step back** / 「回上一步」 shows what was there before the step at once, also before another topic, with what was picked.
+  - When something is picked or added and other words are typed, the user says which is meant: another topic, or other words for the same. The year, the kind and the colour stay as they are set.
+- **Conditions / variants:**
+  - Times and places are read from the words. A country, or a large place that is spoken of as a place, shows only photos that are not known to be from elsewhere; a button says so and can be switched off. Photos of which nobody knows the place come later and are marked. With a time, photos without a date are left out; with "recent" they come last. The line says how many. **Not sure of the time** / 「時間記不準，前後也一起找」 takes in what was before and after it.
+  - Photos that look nearly the same stand together as one, with **{n} more nearly the same** / 「幾乎一樣的還有 N 張」, which opens them.
+  - A small second model (21.5 MB) is fetched as well. Once all photos can be found, it reads in the background what is written in them. Each original is opened once more for it, and only read. It has no card of its own. From then on the search also counts when the typed words are written in a photo: on a sign, a menu, a document.
+  - While the model is fetched, and while the photos are looked at, the card shows how far it is, with **Pause** / 「先暫停」. Both go on after a restart. Photos can be found as soon as the model is there; the card says that the others follow, and how long it takes once that can be told. Without a network, with a full disk, or when the files cannot be kept or are wrong, it says so, with **Try again** / 「再試一次」.
+  - Photos are looked at on this computer only and never sent anywhere. Nothing here deletes, moves, renames or changes a file.
+  - There is no list of searches from before.
+- **Related:** [docs/library/search.md](../library/search.md); `app/web/routes/search.py`; `core/app_service/search_find.py`; `frontend/src/store/search.ts`; `frontend/src/lib/library/rounds.ts`. Names of places from [GeoNames](https://www.geonames.org), CC BY 4.0, named at the end of the page. QA scenario `qa/web/scenarios/s95_find_photos.py`.
+
+---
+
 ### Web — simple cleanup, the first page
 - **Area:** Web UI
 

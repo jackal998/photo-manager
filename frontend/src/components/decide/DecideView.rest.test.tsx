@@ -1,8 +1,9 @@
 // The groups that free the most come first, and the ones that are left can all be kept in
 // one step when they are not worth a look.
 
+import { cpuUsage } from "node:process";
 import { fireEvent, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Group } from "@/api/types";
 import {
@@ -281,20 +282,21 @@ describe("keep the rest", () => {
     expect([1, 2].map(savedMarks)).toEqual(["?", "?"]);
   });
 
-  // Two seconds here, and twelve when every group was looked up in the whole list. The clock
-  // of the fixture stands still, so this one takes the real one.
+  // Two seconds here, and twelve when every group was looked up in the whole list. Counted is the work of
+  // this process and not the clock, which runs on while the tests beside it have the processor.
   it("answers at once in a long list", async () => {
     const list = Array.from({ length: 7600 }, (_, at) => group(at + 1, 3));
     await show(list);
-    let started = vi.getRealSystemTime();
+    const workSince = (start: ReturnType<typeof cpuUsage>) => cpuUsage(start).user / 1000;
+    let started = cpuUsage();
     fireEvent.click(byId(DECIDE_KEEP_REST));
     expect(byId(DECIDE_SUMMARY)).toBeInTheDocument();
-    expect(vi.getRealSystemTime() - started).toBeLessThan(6000);
+    expect(workSince(started)).toBeLessThan(6000);
     await look();
-    started = vi.getRealSystemTime();
+    started = cpuUsage();
     fireEvent.click(byId(DECIDE_MESSAGE_UNDO));
     expect(byId(DECIDE_LEFT)).toHaveTextContent("7600 left to look at");
-    expect(vi.getRealSystemTime() - started).toBeLessThan(6000);
+    expect(workSince(started)).toBeLessThan(6000);
   }, 30_000);
 
   it("is not there for the last group: A keeps that one", async () => {

@@ -100,6 +100,18 @@ class SeenFile(NamedTuple):
 _COLUMNS = ", ".join(SeenFile._fields)
 
 
+class PhotoFacts(NamedTuple):
+    """What a search asks of a photo that is there."""
+
+    number: int
+    sha256: str
+    taken: str | None
+    lat: float | None
+    lon: float | None
+    is_video: bool
+    paths: list[str]
+
+
 class _Row(NamedTuple):
     photo: int
     file: SeenFile
@@ -220,6 +232,13 @@ class Library:
             for photo, path in db.execute("SELECT photo, path FROM file"):
                 found.setdefault(photo, []).append(path)
         return found
+
+    def facts_of_all(self) -> list[PhotoFacts]:
+        """Every photo that is there."""
+        paths = self.paths_of_all()
+        with self._reading() as db:
+            rows = db.execute(f"SELECT id, sha256, taken, lat, lon, kind = 'video' FROM photo WHERE {_SHOWN}").fetchall()  # noqa: S608
+        return [PhotoFacts(*row[:5], bool(row[5]), paths.get(row[0], [])) for row in rows]
 
     def files_of(self, photo: int) -> tuple[str | None, list[SeenFile]]:
         """The content its small picture shows, and the files of a photo that are there."""

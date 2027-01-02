@@ -1,0 +1,1 @@
+Photos can be found by words: type what comes to mind, pick the photos that come close, and find again with these. The model for it is 1.1 GB, is fetched only when you ask for it, and looks at your photos on this computer only. (#1203)
