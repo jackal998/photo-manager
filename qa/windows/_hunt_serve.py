@@ -2,6 +2,8 @@
 import ctypes
 from ctypes import wintypes
 import faulthandler
+import os
+import subprocess
 import sys
 import threading
 import time
@@ -38,6 +40,13 @@ def windows() -> None:
     user32.EnumWindows(kind(top), 0)
 
 
+ASK = """Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+$c = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ProcessIdProperty, PID)
+foreach ($w in [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $c)) {
+  foreach ($e in $w.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)) {
+    'HUNT text ' + $e.Current.ControlType.ProgrammaticName + ' id=' + $e.Current.AutomationId + ': ' + $e.Current.Name } }"""
+
+
 def watch() -> None:
     since = None
     while True:
@@ -53,14 +62,21 @@ def watch() -> None:
             continue
         since = since or time.monotonic()
         waited = time.monotonic() - since
-        if waited > 6 and int(waited) % 15 < 1:
+        if waited > 4 and int(waited) % 15 in (4, 5):
             print(f"HUNT stuck for {waited:.0f} s in thread {busy:#x}", flush=True)
             faulthandler.dump_traceback(sys.stdout, all_threads=True)
             windows()
+            done = subprocess.run(["powershell", "-NoProfile", "-Command", ASK.replace("PID", str(os.getpid()))],
+                                  capture_output=True, text=True, errors="replace", timeout=60)
+            print(done.stdout, done.stderr[:1500], flush=True)
 
 
 if __name__ == "__main__":
     threading.Thread(target=watch, daemon=True).start()
+    from infrastructure import to_bin
     from qa.web.serve import main
+
+    if os.environ.get("HUNT_HOLD") == "1":  # time to read the question before it is answered
+        to_bin._LOOK_FOR_A_QUESTION_S = 20.0
 
     main()

@@ -32,11 +32,12 @@ if __name__ == "__main__":
         problems = rd.run("pulled", "execute", root / "pulled_execute", notes)
         subprocess.Popen = _popen
         log = (root / "pulled_execute" / "server.log").read_text(encoding="utf-8", errors="replace")
-        is_hit = "HUNT stuck" in log
+        is_hit = "HUNT stuck" in log or "Windows asks about" in log
         hits += is_hit
         print(f"TURN {turn} {time.monotonic() - started:.0f} s hit={is_hit} {notes} {[p.strip().splitlines()[-1][:200] for p in problems]}", flush=True)
         if is_hit:
             plain = re.sub(r"\x1b\[[0-9;]*m", "", log)
-            print(plain[plain.index("/api/execute/question"):][:60_000], flush=True)
+            kept = [line for line in plain[plain.index("/api/execute/question"):].splitlines() if "/api/health" not in line]
+            print("\n".join(kept)[:40_000], flush=True)
         shutil.rmtree(root, ignore_errors=True)
     print(f"TOTAL turns={turn} hits={hits}")
