@@ -23,7 +23,7 @@ its base size (Google, Apache 2.0), and it runs on the processor of the user's c
   size before. Nothing about the library is sent. `infrastructure/model_files.py` fixes the version and the SHA-256 of each
   file. A cut line or a closed app goes on from where it was. It stops before less than 3 GB are left on the disk.
 - **It lies in** `search-model` in the folder of the app's own data. When it is deleted, it can be fetched again. Windows deletes no file
-  that is in use, and the sentence half is in use from the first search until 15 minutes after the last.
+  that is in use, and the sentence half is in use from the time the photos are shown until 15 minutes after the last search.
 - **Memory:** the numbers of the text half stay in its file, and the system reads them from there (`infrastructure/onnx_numbers.py`).
   It needs 40 MB of its own in place of 690, and is loaded in 0.1 s in place of 0.7. What it computes differs by less than a millionth.
   Measured on Linux. Whether Windows leaves them in the file as well is not checked yet; if it does not, it is about 350 MB.
@@ -129,7 +129,7 @@ Little, but more than chance. It costs nobody time, for it is done in the backgr
 **Photos that are added** while somebody scrolls come with the next question: those for the same one are taken from the same order.
 
 **Time and memory,** 31,000 made-up photos with all their parts, on four cores with Linux: 50 to 60 ms for an answer, and about
-60 ms more for a new sentence. It is read in about 2 s when somebody opens the search, 3 s when nothing of it is in the memory of the system yet: the photos and the model at the same time, and one sentence is computed, for only that brings the numbers from the disk. The app then has about 800 MB of memory of its
+60 ms more for a new sentence. Everything is read 3 s after the photos are shown, or at once when somebody opens the search before that. This takes about 2 s, and 3 s when nothing of it is in the memory of the system yet: the photos and the model at the same time, and one sentence is computed, for only that brings the numbers from the disk. The app then has about 800 MB of memory of its
 own: 300 MB are what is compared, 270 MB the file that cuts sentences into pieces, and the rest is left over from reading and
 not returned by Linux. While it is read again because photos were added, it is up to 1.3 GB for a moment. 15 minutes after the last
 question all of it is given up. Linux takes back only a part of that at once; Windows is not measured yet.

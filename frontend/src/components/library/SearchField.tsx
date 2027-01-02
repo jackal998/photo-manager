@@ -1,12 +1,14 @@
 // Where a clue is typed. After some rounds, other words can be another topic, or take the place of the old ones.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { useSearch } from "@/store/search";
 import { SEARCH_EXAMPLE, SEARCH_FIELD, SEARCH_GO, SEARCH_KEEP } from "@/testids";
 import { useLibraryText } from "./useLibraryText";
 
 const LONGEST = 300;
+// The photos in view come first.
+const GET_READY_AFTER_MS = 3000;
 
 export function Lens() {
   return (
@@ -28,6 +30,11 @@ export function SearchField({ text = "" }: { text?: string }) {
     setTyped(text);
   }
   const { begin, step, prepare } = useSearch.getState();
+  // Reading everything takes some seconds: who begins to type finds it done.
+  useEffect(() => {
+    const timer = window.setTimeout(prepare, GET_READY_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, [prepare]);
   const hasMore = useSearch(
     (s) => s.changes.size + (s.clue?.right.length ?? 0) + (s.clue?.wrong.length ?? 0) + (s.clue?.more.length ?? 0) > 0
   );

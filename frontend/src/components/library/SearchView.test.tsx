@@ -157,6 +157,19 @@ describe("before photos can be found", () => {
 });
 
 describe("a search", () => {
+  it("gets ready by itself soon after the photos are shown, so that the first answer comes at once", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(<PhotosView />);
+      await screen.findByTestId(SEARCH_FIELD);
+      expect(api.prepareSearch).not.toHaveBeenCalled();
+      await act(async () => vi.advanceTimersByTime(3000));
+      expect(api.prepareSearch).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows what was found in place of all photos, and leads back to them", async () => {
     await find();
     expect(asked()).toMatchObject({ said: ["beach"], start: 0 });
