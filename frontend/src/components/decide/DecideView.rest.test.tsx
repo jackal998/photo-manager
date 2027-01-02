@@ -281,20 +281,21 @@ describe("keep the rest", () => {
     expect([1, 2].map(savedMarks)).toEqual(["?", "?"]);
   });
 
-  // Two seconds here, and twelve when every group was looked up in the whole list. The clock
-  // of the fixture stands still, so this one takes the real one.
+  // Two seconds here, and twelve when every group was looked up in the whole list. Counted is the work of
+  // this process and not the clock, which runs on while the tests beside it have the processor.
   it("answers at once in a long list", async () => {
     const list = Array.from({ length: 7600 }, (_, at) => group(at + 1, 3));
     await show(list);
-    let started = vi.getRealSystemTime();
+    const workSince = (start: NodeJS.CpuUsage) => process.cpuUsage(start).user / 1000;
+    let started = process.cpuUsage();
     fireEvent.click(byId(DECIDE_KEEP_REST));
     expect(byId(DECIDE_SUMMARY)).toBeInTheDocument();
-    expect(vi.getRealSystemTime() - started).toBeLessThan(6000);
+    expect(workSince(started)).toBeLessThan(6000);
     await look();
-    started = vi.getRealSystemTime();
+    started = process.cpuUsage();
     fireEvent.click(byId(DECIDE_MESSAGE_UNDO));
     expect(byId(DECIDE_LEFT)).toHaveTextContent("7600 left to look at");
-    expect(vi.getRealSystemTime() - started).toBeLessThan(6000);
+    expect(workSince(started)).toBeLessThan(6000);
   }, 30_000);
 
   it("is not there for the last group: A keeps that one", async () => {
