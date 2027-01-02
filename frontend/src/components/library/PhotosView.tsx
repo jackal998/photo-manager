@@ -42,7 +42,9 @@ function Reading() {
     <section className="card" data-testid={LIBRARY_READING}>
       <div className="tx">
         <b>{t("web.library.reading", "You can look around already. The other small pictures follow.")}</b>
-        <Bar share={small.done / small.all} />
+        <div>{/* the bar is made for a row, and would have no height in this column */}
+          <Bar share={small.done / small.all} />
+        </div>
         <span className="dim">
           {t(
             "web.library.reading_n",

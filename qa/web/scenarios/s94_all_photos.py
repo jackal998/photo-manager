@@ -14,7 +14,8 @@ and the short film of s69. The server may know the photos of other scenarios too
   4. "Same day" leads to that day. The film plays.
   5. The folder is away: the small picture is still there, and the page says why it is small. Back again, it is large.
   6. "Clean up copies" leads to the result of the search. Loaded again, the page stays there, and the way back works.
-  7. All files have the bytes they had before.
+  7. While small pictures are still missing, the line that says so has a bar that can be seen.
+  8. All files have the bytes they had before.
 """
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ import shutil
 import tempfile
 
 from PIL import Image
-from playwright.sync_api import Locator, Page, expect
+from playwright.sync_api import Locator, Page, Route, expect
 
 from qa.web._pw import PWContext
 from qa.web._two_shots import scene
@@ -35,6 +36,7 @@ from qa.web.testid_constants import (
     LIBRARY_DAY,
     LIBRARY_LARGE,
     LIBRARY_PHOTO,
+    LIBRARY_READING,
     LIBRARY_ROWS,
     LIBRARY_SAME_DAY,
     LIBRARY_TILE,
@@ -160,6 +162,22 @@ def _look_while_the_folder_is_away(page: Page, folder: Path) -> None:
     page.keyboard.press("Escape")
 
 
+def _look_while_small_pictures_are_missing(page: Page) -> None:
+    """They come too fast here, so the answer says that only some are there."""
+    def half(route: Route) -> None:
+        response = route.fetch()
+        small = {"state": "working", "done": 40, "all": 100}
+        route.fulfill(response=response, json={**response.json(), "small": small})
+
+    page.route("**/api/library/state", half)
+    page.reload()
+    bar = page.get_by_test_id(LIBRARY_READING).get_by_role("progressbar")
+    expect(bar).to_have_attribute("aria-valuenow", "40")
+    box = bar.bounding_box()
+    assert box and box["height"] >= 4 and box["width"] >= 100, box
+    page.unroute("**/api/library/state")
+
+
 def run(*, base_url: str) -> None:
     """Search, then look at everything."""
     tmpdir = Path(tempfile.mkdtemp(prefix="qa_s94_"))
@@ -195,6 +213,7 @@ def run(*, base_url: str) -> None:
             page.get_by_test_id(SIMPLE_PHOTOS).click()
             expect(page.get_by_test_id(LIBRARY_VIEW)).to_be_visible()
             expect(page.get_by_test_id(SIMPLE_VIEW)).to_be_hidden()
+            _look_while_small_pictures_are_missing(page)
         assert _hashes(photos) == before
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
