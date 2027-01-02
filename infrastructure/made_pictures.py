@@ -46,6 +46,7 @@ class Made(NamedTuple):
 class MadePictures:
     def __init__(self, folder: Path | None = None) -> None:
         self._path = (folder or app_data_root() / "library") / "pictures.sqlite"
+        self._is_ready = False
 
     def get(self, sha256: str) -> bytes | None:
         """Empty for a file that nobody here can make a picture of, None when it was not tried."""
@@ -93,7 +94,6 @@ class MadePictures:
     @contextmanager
     def _open(self) -> Iterator[sqlite3.Connection]:
         """A damaged file is thrown away: whoever finds it fails, and the next one starts a new one."""
-        self._path.parent.mkdir(parents=True, exist_ok=True)
         try:
             with closing(self._connected()) as db:
                 yield db
@@ -102,9 +102,22 @@ class MadePictures:
                 logger.warning("The small pictures are damaged and are made again: {}", error)
                 for end in ("-wal", "-shm", ""):
                     self._path.with_name(self._path.name + end).unlink(missing_ok=True)
+                self._is_ready = False
             raise
 
     def _connected(self) -> sqlite3.Connection:
+        """The file is made ready once: that writes, and a page asks for a hundred pictures."""
+        if self._is_ready:
+            try:
+                return sqlite3.connect(f"{self._path.absolute().as_uri()}?mode=rw", uri=True, timeout=10)
+            except sqlite3.OperationalError as error:
+                logger.warning("The file of small pictures is not there any more: {}", error)
+        db = self._made_ready()
+        self._is_ready = True
+        return db
+
+    def _made_ready(self) -> sqlite3.Connection:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
         db = sqlite3.connect(self._path, timeout=10)
         try:
             db.execute("PRAGMA auto_vacuum = INCREMENTAL")  # counts for a new file only
