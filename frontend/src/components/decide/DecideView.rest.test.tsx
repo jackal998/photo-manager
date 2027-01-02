@@ -1,8 +1,10 @@
 // The groups that free the most come first, and the ones that are left can all be kept in
 // one step when they are not worth a look.
 
-import { fireEvent, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import process from "node:process";
+
+import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Group } from "@/api/types";
 import {
@@ -50,6 +52,36 @@ const sized = (n: number, size: number, marked: readonly number[] = []): Group =
   return made;
 };
 const MB = 1024 * 1024;
+
+/** The processor time of this process, in ms: waiting for other programs does not count. */
+function workOf(action: () => void): number {
+  const before = process.cpuUsage();
+  action();
+  const { user, system } = process.cpuUsage(before);
+  return (user + system) / 1000;
+}
+
+/** "Leave the rest as is" and its Undo in a list of this length. The least of a few rounds:
+ *  the first ones also compile the code, and any can be the one that clears the memory. */
+async function leastWork(length: number, rounds: number): Promise<{ click: number; undo: number }> {
+  await show(Array.from({ length }, (_, at) => group(at + 1, 3)));
+  const least = { click: Infinity, undo: Infinity };
+  for (let round = 0; round < rounds; round += 1) {
+    const click = workOf(() => {
+      fireEvent.click(byId(DECIDE_KEEP_REST));
+      expect(byId(DECIDE_SUMMARY)).toBeInTheDocument();
+    });
+    await look();
+    const undo = workOf(() => {
+      fireEvent.click(byId(DECIDE_MESSAGE_UNDO));
+      expect(byId(DECIDE_LEFT)).toHaveTextContent(`${length} left to look at`);
+    });
+    await look();
+    least.click = Math.min(least.click, click);
+    least.undo = Math.min(least.undo, undo);
+  }
+  return least;
+}
 
 describe("the largest first", () => {
   it("opens the groups by what they free, and says how much", async () => {
@@ -281,21 +313,16 @@ describe("keep the rest", () => {
     expect([1, 2].map(savedMarks)).toEqual(["?", "?"]);
   });
 
-  // Two seconds here, and twelve when every group was looked up in the whole list. The clock
-  // of the fixture stands still, so this one takes the real one.
-  it("answers at once in a long list", async () => {
-    const list = Array.from({ length: 7600 }, (_, at) => group(at + 1, 3));
-    await show(list);
-    let started = vi.getRealSystemTime();
-    fireEvent.click(byId(DECIDE_KEEP_REST));
-    expect(byId(DECIDE_SUMMARY)).toBeInTheDocument();
-    expect(vi.getRealSystemTime() - started).toBeLessThan(6000);
-    await look();
-    started = vi.getRealSystemTime();
-    fireEvent.click(byId(DECIDE_MESSAGE_UNDO));
-    expect(byId(DECIDE_LEFT)).toHaveTextContent("7600 left to look at");
-    expect(vi.getRealSystemTime() - started).toBeLessThan(6000);
-  }, 30_000);
+  // How the work grows, for seconds depend on the computer. Four times the list is about four
+  // times the work (2.4 to 3.7 measured, also on a busy computer), and 16 times when every
+  // group is looked up in the whole list. 8 is as far from the one as from the other.
+  it("does not get slow with the square of the list", async () => {
+    const short = await leastWork(1900, 3);
+    cleanup();
+    const long = await leastWork(7600, 2);
+    expect(long.click / short.click).toBeLessThan(8);
+    expect(long.undo / short.undo).toBeLessThan(8);
+  }, 120_000);
 
   it("is not there for the last group: A keeps that one", async () => {
     await show([sized(1, MB)]);

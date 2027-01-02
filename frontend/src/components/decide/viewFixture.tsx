@@ -134,17 +134,19 @@ function readList(route: string): Response {
 }
 
 function decideGroups(body: DecideGroupsRequest): Response {
-  const isOpen = ({ file_paths }: DecideGroupsRequest["groups"][number]) =>
-    saved.some((g) => !g.handled && g.items[0].file_path === file_paths[0]);
-  const isAllMarked = ({ file_paths }: DecideGroupsRequest["groups"][number]) =>
-    saved.some((g) => g.items[0].file_path === file_paths[0] && g.items.every((row) => row.user_decision === "delete"));
+  // Gone through once: it answers inside the click, so a long list must not be slow here.
+  const byFirstFile = new Map(saved.map((g) => [g.items[0].file_path, g]));
+  const targets = body.groups.map(({ file_paths }) => byFirstFile.get(file_paths[0]));
+  const isOpen = (g: Group | undefined): g is Group => g !== undefined && !g.handled;
+  const isAllMarked = (g: Group) => g.items.every((row) => row.user_decision === "delete");
   // All of them or none.
-  if (!body.groups.every(isOpen) || (body.as_marked && body.groups.some(isAllMarked))) {
+  if (!targets.every(isOpen) || (body.as_marked && targets.some(isAllMarked))) {
     return json({ detail: { code: "group_changed" } }, 409);
   }
-  const groups = body.groups.map((one) =>
+  const groups = body.groups.map((one, at) =>
     decided(
       { manifest_path: body.manifest_path, confirmed_locked: [], delete_paths: [], lock_paths: [], ...one },
+      targets[at],
       body.as_marked
     )
   );
@@ -153,13 +155,13 @@ function decideGroups(body: DecideGroupsRequest): Response {
 }
 
 function decide(body: DecideGroupRequest): Response {
-  const result = decided(body);
+  const target = saved.find((g) => g.items[0].file_path === body.file_paths[0])!;
+  const result = decided(body, target);
   server.decided.push(body);
   return json(result);
 }
 
-function decided(body: DecideGroupRequest, isAsMarked = false) {
-  const target = saved.find((g) => g.items[0].file_path === body.file_paths[0])!;
+function decided(body: DecideGroupRequest, target: Group, isAsMarked = false) {
   const state = (item: FileRow) =>
     ({ file_path: item.file_path, decision: item.user_decision, locked: item.is_locked }) as RowState;
   const before = target.items.map(state);
@@ -195,7 +197,8 @@ function patch(body: Patch): Response {
   }
   const { handled } = body;
   if (handled) {
-    const isNamed = (item: FileRow) => handled.file_paths.includes(item.file_path);
+    const named = new Set(handled.file_paths);
+    const isNamed = (item: FileRow) => named.has(item.file_path);
     for (const g of saved) if (g.items.some(isNamed)) g.handled = handled.value;
   }
   return json({ updated: body.decisions.length });
