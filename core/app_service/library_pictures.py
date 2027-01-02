@@ -3,10 +3,12 @@
 It reads the originals and writes only into ``infrastructure/made_pictures.py``. It can be paused,
 stands back while a scan runs or files are deleted, and goes on after a restart where it was, because what is there is not
 made again. A picture that the page asks for before its turn is made at once, and the others wait meanwhile.
+
+When all are made and the user wants to search by words, it takes some moments from the course of each video as well.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 import os
 from pathlib import Path
@@ -14,16 +16,22 @@ import sqlite3
 import sys
 import threading
 import time
+from typing import Any, TypeVar
 
 from loguru import logger
 
 from infrastructure.image_service import NoLongerWanted
 from infrastructure.library import Library, NewerLibrary, SeenFile
-from infrastructure.made_pictures import DiskFull, Made, MadePictures
+from infrastructure.made_file import DiskFull
+from infrastructure.made_pictures import Made, MadePictures
 from scanner.thumbnail import THUMBNAIL_SIDE
 
 # ``(path, side, is it still wanted?) -> JPEG``, None when nobody here can read the file.
 MakePicture = Callable[[str, int, Callable[[], bool]], "bytes | None"]
+# The same for some moments of a video, empty when nobody here can read it. One that did not come is empty itself.
+MakeMoments = Callable[[str, int, Callable[[], bool]], "list[bytes]"]
+
+_T = TypeVar("_T")
 
 READY, WORKING, WAITING, PAUSED, AWAY, FULL = "ready", "working", "waiting", "paused", "away", "full"
 
@@ -102,9 +110,13 @@ class PictureMaker:
     def __init__(
         self, library: Library, pictures: MadePictures, make: MakePicture,
         is_busy: Callable[[], bool] = lambda: False, is_deleting: Callable[[], bool] = lambda: False,
+        tell: Callable[[], None] = lambda: None,
+        make_moments: MakeMoments = lambda *_: [], wants_moments: Callable[[], bool] = lambda: False,
     ) -> None:
+        """``tell`` is called when there may be something new to look at."""
+        self._make_moments, self._wants_moments = make_moments, wants_moments
         self._library, self._pictures, self._make = library, pictures, make
-        self._is_busy, self._is_deleting = is_busy, is_deleting
+        self._is_busy, self._is_deleting, self._tell = is_busy, is_deleting, tell
         self._files = threading.Condition()
         self._in_hand = 0
         self._for_page, self._page_was_here = 0, float("-inf")
@@ -112,7 +124,7 @@ class PictureMaker:
         self._away: set[str] = set()
         self._wake = threading.Event()
         self._lock = threading.Lock()
-        self._is_ending = self._is_paused = self._has_more = False
+        self._is_ending = self._is_paused = self._has_more = self._is_at_moments = False
         self._state, self._all = WAITING, 0
         self._missing: set[str] = set()  # by their content; the page makes some of them before their turn
         self._thread: threading.Thread | None = None
@@ -122,6 +134,10 @@ class PictureMaker:
     def status(self) -> dict[str, int | str]:
         return {"state": PAUSED if self._is_paused and self._state != READY else self._state,
                 "done": self._all - len(self._missing), "all": self._all}
+
+    def is_behind(self) -> bool:
+        """It is making small pictures that the page needs."""
+        return self._state == WORKING and len(self._missing) > 0 and not self._is_at_moments
 
     def picture_of(self, photo: int, is_wanted: Callable[[], bool] = lambda: True) -> bytes | None:
         """The small picture of a photo, made now when it is not there yet. Empty when there can be
@@ -134,9 +150,14 @@ class PictureMaker:
             return known
         try:
             with self._page_waits():
-                jpeg = self._made_from(sha256, files, is_wanted, is_for_page=True)
+                jpeg = self._made_from(sha256, files, lambda path: self._make(path, THUMBNAIL_SIDE, lambda: is_wanted() and self._may_go_on()),
+                                       is_for_page=True)
         except (_NotThere, _NotNow):
             return None
+        except NoLongerWanted:
+            if is_wanted():  # files are being deleted
+                return None
+            raise
         except _Changed as now:
             return now.args[0] or b""
         try:
@@ -207,6 +228,7 @@ class PictureMaker:
             except Exception as error:  # noqa: BLE001 - the page must still be served
                 logger.exception("The small pictures are not made now: {}", error)
                 self._state = WAITING
+            self._tell()
             self._wake.clear()
             if not self._has_more and not self._is_ending:
                 self._wake.wait(None if self._state == READY else pause)
@@ -230,7 +252,7 @@ class PictureMaker:
                 return WAITING
             self._state = WORKING
             some, jobs = jobs[:_TOGETHER], jobs[_TOGETHER:]
-            results = self._attempt_all(some)
+            results = self._attempt_all(some, self._attempt)
             jobs = [job for job, result in zip(some, results, strict=True) if result is _NotNow] + jobs
             made = [Made(sha256, jpeg) for (_, sha256), jpeg in zip(some, results, strict=True) if isinstance(jpeg, bytes)]
             without = [sha256 for (_, sha256), jpeg in zip(some, results, strict=True) if jpeg is None]
@@ -238,15 +260,64 @@ class PictureMaker:
                 self._pictures.keep(made, without)
             self._missing.difference_update([one.sha256 for one in made], without)
             is_all_read = is_all_read and _NotThere not in results
-        return READY if is_all_read else AWAY
+        self._tell()
+        self._is_at_moments = True
+        try:
+            return READY if self._moments_round(paths) and is_all_read else AWAY
+        finally:
+            self._is_at_moments = False
 
-    def _attempt_all(self, jobs: list[tuple[int, str]]) -> list[bytes | None | type[Exception]]:
+    def _moments_round(self, paths: Mapping[int, Sequence[str]]) -> bool:
+        """The moments of the videos that have none yet. Whether all of them could be read."""
+        if not self._wants_moments():
+            return True
+        videos, there = {one.number for one in self._library.facts_of_all() if one.is_video}, self._pictures.with_moments()
+        left = [job for job in self._library.pictures_wanted() if job[0] in videos and job[1] not in there]
+        jobs = [job for job in left if any(map(self._drives.answers, paths.get(job[0], ())))]
+        is_all_read = len(jobs) == len(left)
+        while jobs and not self._has_more:  # the small pictures of new photos come first
+            self._wait_for_my_turn()
+            if self._is_ending or not self._wants_moments():
+                break
+            self._state = WORKING
+            some, jobs = jobs[:_AT_ONCE], jobs[_AT_ONCE:]
+            results = self._attempt_all(some, self._attempt_moments)
+            jobs = [job for job, result in zip(some, results, strict=True) if result is _NotNow] + jobs
+            for (_, sha256), jpegs in zip(some, results, strict=True):
+                if isinstance(jpegs, list):
+                    self._pictures.keep_moments(sha256, jpegs)
+            is_all_read = is_all_read and _NotThere not in results
+        return is_all_read
+
+    def _attempt_moments(self, job: tuple[int, str]) -> list[bytes] | type[Exception]:
+        def moments(path: str) -> list[bytes] | None:
+            jpegs = self._make_moments(path, THUMBNAIL_SIDE, self._may_go_on)
+            if not self._may_go_on():  # then it was broken off
+                raise _NotNow
+            return jpegs or None
+
+        try:
+            sha256, files = self._library.files_of(job[0])
+            return self._made_from(sha256, files, moments) or [] if sha256 == job[1] else _Changed
+        except (_Changed, _NotNow, _NotThere) as why:
+            return type(why)
+        except (sqlite3.Error, OSError, NewerLibrary) as error:
+            logger.debug("No moments of video {} now: {}", job[0], error)
+            return _NotThere
+        except Exception as error:  # noqa: BLE001 - a damaged video can raise anything
+            logger.debug("No moments of video {}: {}", job[0], error)
+            return []
+
+    def _may_go_on(self) -> bool:
+        return not self._is_ending and not self._is_deleting()
+
+    def _attempt_all(self, jobs: list[tuple[int, str]], attempt: Callable[[tuple[int, str]], Any]) -> list[Any]:
         """At the same time, on threads that do not keep the app open: a drive that went away can hold them for minutes."""
-        results: list[bytes | None | type[Exception]] = [_NotNow] * len(jobs)
+        results: list[Any] = [_NotNow] * len(jobs)
         waiting = list(enumerate(jobs))[::-1]
 
         def work() -> None:
-            _stand_back()
+            stand_back()
             while waiting:
                 self._let_page_go_first()
                 if self._is_ending or self._must_wait():
@@ -255,7 +326,7 @@ class PictureMaker:
                     at, job = waiting.pop()
                 except IndexError:  # the other one took the last
                     return
-                results[at] = self._attempt(job)
+                results[at] = attempt(job)
 
         threads = [threading.Thread(target=work, name="small-picture", daemon=True) for _ in range(_AT_ONCE)]
         for thread in threads:
@@ -276,18 +347,20 @@ class PictureMaker:
         if known is not None:  # the page was faster
             return known or None
         try:
-            return self._made_from(sha256, files, lambda: not self._is_ending)
+            return self._made_from(sha256, files, lambda path: self._make(path, THUMBNAIL_SIDE, self._may_go_on))
         except (_Changed, _NotNow) as why:
             return type(why)
-        except (_NotThere, NoLongerWanted):
+        except NoLongerWanted:
+            return _NotNow
+        except _NotThere:
             return _NotThere
         except Exception as error:  # noqa: BLE001 - a damaged photo can raise anything
             logger.debug("No small picture of photo {}: {}", job[0], error)
             return None
 
     def _made_from(
-        self, sha256: str, files: list[SeenFile], is_wanted: Callable[[], bool], *, is_for_page: bool = False
-    ) -> bytes | None:
+        self, sha256: str, files: list[SeenFile], make: Callable[[str], _T | None], *, is_for_page: bool = False
+    ) -> _T | None:
         """From any file of the photo that is as it was scanned: they all show the same picture. When there is none, the
         page gets the picture of one that was changed, in :class:`_Changed`."""
         changed, is_later = None, False
@@ -297,11 +370,11 @@ class PictureMaker:
                 continue
             with self._one_in_hand():
                 if is_as_scanned(file):
-                    jpeg = self._make(file.path, THUMBNAIL_SIDE, is_wanted)
+                    made = make(file.path)
                     # Asked again: it may have been exchanged or deleted while it was read.
                     if is_as_scanned(file):
-                        if jpeg is not None or _can_be_read(file.path):
-                            return jpeg
+                        if made is not None or _can_be_read(file.path):
+                            return made
                         is_later = True
                         continue
                 if os.path.exists(file.path):
@@ -311,7 +384,7 @@ class PictureMaker:
         if not is_for_page:
             raise _Changed
         with self._one_in_hand():
-            raise _Changed(self._make(changed.path, THUMBNAIL_SIDE, is_wanted))
+            raise _Changed(make(changed.path))
 
     @contextmanager
     def _one_in_hand(self) -> Iterator[None]:
@@ -377,7 +450,7 @@ def _can_be_read(path: str) -> bool:
     return True
 
 
-def _stand_back() -> None:
+def stand_back() -> None:
     """This thread gets the processor and the disk when nobody else wants them."""
     if sys.platform == "win32":  # pragma: no cover - the coverage gate runs on every system
         import ctypes
