@@ -21,9 +21,10 @@ _KM = 6371.0
 _LONGEST = 40
 # A smaller place is more often a word that happens to be a name too (高山, 萬博).
 _LARGE = 100_000
-# Around the name of a place, these say that it is meant as the place and not as a kind of thing.
+# Around the name of a place, these say that it is meant as the place and not as a kind of thing. So do a journey and a view:
+# they are there and nowhere else, while 日本料理 is also eaten in Taiwan.
 _BEFORE = re.compile(r"(?:在|去|到|從|从|住|\b(?:in|to|at|from|near)\s)\s*$", re.IGNORECASE)
-_AFTER = re.compile(r"\s*(?:$|(?:附近|旁邊|旁边|拍的|拍|玩的|裡的|裡|里的|的)|[,，、。;；/]|\s)")
+_AFTER = re.compile(r"\s*(?:$|(?:附近|旁邊|旁边|拍的|拍|玩的|裡的|裡|里的|的)|[,，、。;；/]|\s|(?=旅[行遊游]|之[旅行]|自由行|[風风街夜雪海]景|景色|海[邊边灘滩]))")
 # So many bits that two of the 380,000 names, or a typed word and one of them, have the same number about never.
 _BITS = 44
 

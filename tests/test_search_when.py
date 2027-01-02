@@ -5,7 +5,7 @@ from datetime import date
 
 import pytest
 
-from core.app_service.search_when import When, split_time
+from core.app_service.search_when import When, split_time, split_times
 
 TODAY = date(2026, 3, 4)  # a Wednesday
 
@@ -27,6 +27,15 @@ TODAY = date(2026, 3, 4)  # a Wednesday
     ("2014年12月至2015年2月", "", (20141200, 20150299)), ("2015年5月到7月", "", (20150500, 20150799)),
     ("2015-5-3~2015-5-10", "", (20150503, 20150510)), ("8月15日 2014", "", (20140815, 20140815)), ("May 2015", "", (20150500, 20150599)),
     ("2015年的12月", "", (20151200, 20151299)),
+    # 約 is the end of a word here, and no "about".
+    ("紐約 2015", "紐約", (20150000, 20159999)), ("紐約去年", "紐約", (20250000, 20259999)), ("婚約 2015年", "婚約", (20150000, 20159999)),
+    ("民國一百零一年", "", (20120000, 20129999)), ("民國一百一十年", "", (20210000, 20219999)),
+    ("2015至今", "", (20150000, 99999999)), ("2015年到現在的貓", "貓", (20150000, 99999999)), ("since May 2015", "", (20150500, 99999999)),
+    ("2015年3月以前", "", (1, 20150399)), ("before May 2015", "", (1, 20150499)), ("上個月以後", "", (20260200, 99999999)),
+    ("2015年5月3日到5日", "", (20150503, 20150505)), ("去年12月到2月", "", (20251200, 20260299)),
+    ("between 2013 and 2015", "", (20130000, 20159999)), ("2015年前門", "前門", (20150000, 20159999)),
+    ("2015年後院", "後院", (20150000, 20159999)), ("2015年拍賣會", "拍賣會", (20150000, 20159999)), ("三年前後院的貓", "後院的貓", (20230000, 20239999)),
+    ("小孩這週", "小孩", (20260302, 20260308)), ("上週天氣", "天氣", (20260223, 20260301)),
 ])
 def test_the_time_in_a_clue_is_told_apart_from_its_words(text, words, span):
     assert split_time(text, TODAY) == (words, When(times=[[span]]))
@@ -34,7 +43,8 @@ def test_the_time_in_a_clue_is_told_apart_from_its_words(text, words, span):
 
 @pytest.mark.parametrize("text", ["實驗", "1080p 50mm", "IMG_2012", "2012-99", "型號 2077", "101 年級", "月亮", "年輕人", "三天兩夜",
                                   "日本周遊", "日本週末", "日本月台", "晚上月亮", "海上月亮", "附近三天兩夜", "數十年前", "1000年前",
-                                  "目前年齡", "今天氣很好"])
+                                  "目前年齡", "今天氣很好", "過去年輕時", "失去年輕", "如今年輕人", "史前年代", "戰前年代",
+                                  "今日本料理"])
 def test_words_that_only_look_like_a_time_stay_words(text):
     assert split_time(text, TODAY) == (text, When())
 
@@ -49,6 +59,7 @@ def test_recent_asks_for_the_newest_and_not_for_a_picture_of_it(text, words):
     ("大概2015年的海邊", "海邊", (20150000, 20159999)),
     ("海邊 2015年左右", "海邊", (20150000, 20159999)),
     ("party around 2015", "party", (20150000, 20159999)),
+    ("約2015年的海邊", "海邊", (20150000, 20159999)),
     ("好像是2013-2014前後 露營", "露營", (20130000, 20149999)),
 ])
 def test_a_time_that_is_said_loosely_is_no_wall(text, words, span):
@@ -59,6 +70,23 @@ def test_a_time_that_is_said_loosely_is_no_wall(text, words, span):
     ("去年和今年", ""), ("2025 2026", ""), ("2025年或2026年的海", "海"), ("2025 beach 2026", "beach"), ("去年、今年", "")])
 def test_of_two_times_that_exclude_each_other_any_will_do(text, words):
     assert split_time(text, TODAY) == (words, When(times=[[(20250000, 20259999), (20260000, 20269999)]]))
+
+
+@pytest.mark.parametrize("text, spans", [
+    ("2015年5月和7月", [(20150500, 20150599), (20150700, 20150799)]), ("2015年5、6月", [(20150500, 20150599), (20150600, 20150699)]),
+    ("去年5月和7月", [(20250500, 20250599), (20250700, 20250799)]), ("2015年5月 7月", [(20150500, 20150599), (20150700, 20150799)]),
+    ("2015年5月3日、5日", [(20150503, 20150503), (20150505, 20150505)]),
+    ("上週和這個月", [(20260223, 20260301), (20260300, 20260399)]),
+])
+def test_one_or_the_other_of_two_times_and_a_month_is_of_the_year_beside_it(text, spans):
+    assert split_time(text, TODAY) == ("", When(times=[spans]))
+
+
+def test_several_lines_mean_one_time_together_as_in_one_line():
+    either = [(20250000, 20259999), (20260000, 20269999)]
+    assert split_times(["2025", "海 2026"], TODAY) == (["", "海"], When(times=[either]))
+    assert split_times(["beach 2015", "5月", "sand"], TODAY) == (["beach", "", "sand"], When(times=[[(20150500, 20150599)]]))
+    assert split_times(["3", "天前的海"], TODAY) == (["3", "天前的海"], When())
 
 
 def test_months_in_a_row_are_those_of_every_year():
