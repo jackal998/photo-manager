@@ -78,10 +78,16 @@ class MadePictures(MadeFile):
                 db.executemany("INSERT OR REPLACE INTO without VALUES (?, ?)", [(one, _today()) for one in impossible])
 
     def with_moments(self) -> set[str]:
-        """The videos whose moments are here, and those of which there can be none and that are not due to be tried again."""
+        """The videos whose moments are here. Those that miss some are among them until they are due to be tried again."""
         with self._open() as db:
             return {one for one, in db.execute(
-                "SELECT sha256 FROM moment INDEXED BY moment_of WHERE number > 0 OR day > ?", (_today() - _TRY_AGAIN_DAYS,))}
+                "SELECT sha256 FROM moment INDEXED BY moment_of GROUP BY sha256 HAVING min(number) > 0 OR max(day) > ?",
+                (_today() - _TRY_AGAIN_DAYS,))}
+
+    def how_many_moments(self) -> dict[str, int]:
+        """Of each video that was read for them."""
+        with self._open() as db:
+            return dict(db.execute("SELECT sha256, sum(number > 0) FROM moment INDEXED BY moment_of GROUP BY sha256"))
 
     def moments(self, sha256: str) -> list[bytes]:
         """In their order. Empty when there can be none."""
@@ -89,8 +95,10 @@ class MadePictures(MadeFile):
             return [jpeg for jpeg, in db.execute("SELECT jpeg FROM moment WHERE sha256 = ? AND number > 0 ORDER BY number", (sha256,))]
 
     def keep_moments(self, sha256: str, jpegs: Sequence[bytes]) -> None:
-        """Raises :class:`DiskFull` before the disk is."""
-        rows = [(sha256, number, _today(), jpeg) for number, jpeg in enumerate(jpegs, 1)] or [(sha256, 0, _today(), b"")]
+        """Without any, or with an empty one, it is tried again after some days. Raises :class:`DiskFull` before the disk is."""
+        rows = [(sha256, number, _today(), jpeg) for number, jpeg in enumerate(jpegs, 1) if jpeg]
+        if len(rows) < max(1, len(jpegs)):
+            rows.append((sha256, 0, _today(), b""))
         with self._open() as db:
             self._leave_room()
             with db:

@@ -5,7 +5,7 @@ from what a picture looks like.
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 import re
@@ -24,6 +24,7 @@ class When:
 
 # Each time that was found stands in the text as one of these signs until all are found.
 _MARK = "[\ue000-\uf8ff]"
+_BETWEEN_LINES = "\1"  # nothing below reads across it
 _DIGITS = {"一": 1, "二": 2, "兩": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
 _COUNTS = r"(?:\d{1,3}|[二兩两三四五六七八九]?十[一二三四五六七八九]?|[一二兩两三四五六七八九])"
 # The whole number and not its end: 十二年前 is not two years ago, and 數十年前 is no number.
@@ -33,14 +34,16 @@ _UNITS = {"天": 1, "日": 1, "day": 1, "週": 7, "周": 7, "星期": 7, "禮拜
 _WEEK = r"(?:週|周|星期|禮拜|礼拜)"
 _UNIT = r"\s?(天|日|週|周|星期|禮拜|礼拜|個月|个月|月|年)"
 _UNIT_EN = r"\s?(day|week|month|year)s?"
-_YEAR = rf"((?:19|20)\d\d|民國\s?{_COUNTS})"
+_YEAR = rf"((?:19|20)\d\d|民國\s?(?:[一二]?百[零〇]?[一二三四五六七八九十]{{0,3}}|{_COUNTS}))"
 # No letter or digit of the same word beside it: neither 1080p nor IMG_2012 is a year.
 _ALONE, _END = r"(?<![0-9A-Za-z_.\-/])", r"(?![0-9A-Za-z_]|[\-/.]\d)"
 # Chinese puts no space between words. These short ones are also the end of one word and the beginning of the next (日本|周遊,
 # 晚上|月亮), so they count only where a word can begin, and not before a sign that makes another word of them.
 _FREE = r"(?:(?<![\u4e00-\u9fff])|(?<=[的在是和與与跟或我們们]))"
 _MONTH = r"月(?![亮光台臺球餅饼色子老曆历經经季圓圆夜])"
-_WEEKDAY = r"(?:([一二三四五六](?![個个起次樣样直人張张場场手度])|[天末]|日(?!本))|(?![遊游圍围邊边遭年歲岁]))"
+# 年 that begins a word of its own: 過去年輕時 is not last year.
+_OF_YEAR = r"年(?![輕轻紀纪級级齡龄]|代(?!表))"
+_WEEKDAY = r"(?:([一二三四五六](?![個个起次樣样直人張张場场手度])|天(?![氣气空])|末|日(?!本))|(?![遊游圍围邊边遭年歲岁]))"
 _MONTHS = "january february march april may june july august september october november december".split()
 _LAST = 99999999
 
@@ -52,7 +55,14 @@ class _Found:
 
 
 def split_time(text: str, today: date | None = None) -> tuple[str, When]:
-    """Of several times in one clue, those that can be true together all have to be (2015 and May), and of the others any."""
+    words, when = split_times([text], today)
+    return words[0], when
+
+
+def split_times(lines: Sequence[str], today: date | None = None) -> tuple[list[str], When]:
+    """The words of each line, and the time that all lines mean together.
+
+    Of several times, those that can be true together all have to be (2015 and May), and of the others any."""
     today, found = today or date.today(), []
 
     def mark(what: _Found) -> str:
@@ -62,11 +72,22 @@ def split_time(text: str, today: date | None = None) -> tuple[str, When]:
     def of(sign: str) -> _Found:
         return found[ord(sign) - 0xE000]
 
-    text = _SHORT_RANGE.sub(r"\1月\2", re.sub(_MARK, "", text))
+    def each(rule: re.Pattern, text: str, change: Callable[[re.Match], str]) -> str:
+        """Until nothing changes any more: 5月、6月、7月."""
+        while (changed := rule.sub(change, text)) != text:
+            text = changed
+        return text
+
+    text = _BETWEEN_LINES.join(re.sub(f"{_MARK}|[\0{_BETWEEN_LINES}]", "", line) for line in lines)
+    text = each(_SHORT_DAYS, _SHORT_MONTHS.sub(r"\1月\2", text), lambda match: match.expand(r"\1月\2日\3\1月\4日"))
     for pattern, read in _RULES:
         text = pattern.sub(lambda match, read=read: mark(read(match, today)) if read(match, today) else match[0], text)
-    text = _RANGE.sub(lambda match: mark(_through(of(match[1]), of(match[2]))), text)
-    text = _EITHER.sub(r"\1", text)
+    text = _MONTH_OF_YEAR.sub(lambda match: mark(both) if (both := _both(of(match[1]), of(match[2]))) else match[0], text)
+    for rule in _RANGES:
+        text = rule.sub(lambda match: mark(_through(of(match[1]), of(match[2]))), text)
+    for rule, which in _OPEN:
+        text = rule.sub(lambda match, which=which: mark(_open(of(match[1]), which)), text)
+    text = each(_EITHER, text, lambda match: mark(_either(of(match[1]), of(match[2]))))
 
     strict, loose = [], []
 
@@ -77,19 +98,42 @@ def split_time(text: str, today: date | None = None) -> tuple[str, When]:
     text = _TIMES.sub(take, text)
     kept = _RECENT.sub("\0", text)
     # What tied the time to the words: "last year's", "最近的".
-    words = re.sub(r"\s*\0(?:\s*(?:的|拍的|拍|'s)(?=\s|\0|$|[^\x00-\x7f]))?\s*", " ", kept)
-    return " ".join(words.split()), When(_together(strict), _together(loose), kept != text)
+    words = re.sub(r"\s*\0(?:\s*(?:拍?的|'s|拍(?![\u4e00-\u9fff]))(?=\s|\0|$|[^\x02-\x7f]))?\s*", " ", kept)
+    return [" ".join(line.split()) for line in words.split(_BETWEEN_LINES)], When(_together(strict), _together(loose), kept != text)
 
 
 def _together(found: list[_Found]) -> list[list[Span]]:
-    spans: list[Span] = []
-    for is_yearly in (False, True):
-        of_kind: list[Span] = []
-        for one in found:
-            if one.is_yearly == is_yearly:
-                of_kind = _common(of_kind, one.spans) or of_kind + one.spans
-        spans = _common(spans, of_kind) or spans + of_kind
-    return [spans] if spans else []
+    if not found:
+        return []
+    # A year first, and then the month in it.
+    now, *others = sorted(found, key=lambda one: one.is_yearly)
+    for one in others:
+        now = _both(now, one) or _either(now, one)
+    return [now.spans]
+
+
+def _both(one: _Found, other: _Found) -> _Found | None:
+    spans = _common(one.spans, other.spans)
+    return _Found(spans, one.is_yearly and other.is_yearly) if spans else None
+
+
+def _either(one: _Found, other: _Found) -> _Found:
+    """One of two times. A month without a year is of the year beside it: 2015年5月和7月."""
+    if one.is_yearly == other.is_yearly:
+        return _Found(one.spans + other.spans, one.is_yearly)
+    if both := _both(one, other):
+        return both
+    yearly, dated = (one, other) if one.is_yearly else (other, one)
+    return _Found(dated.spans + [(start, end) for start, end in yearly.spans if any(
+        first // 10000 <= start // 10000 <= last // 10000 for first, last in dated.spans)])
+
+
+def _open(found: _Found, which: str) -> _Found:
+    """From a time on, up to its end, or only before it. Of a time of every year it is the rest of that year."""
+    def span(first: int, last: int) -> Span:
+        start, end = (first // 10000 * 10000, first // 10000 * 10000 + 9999) if found.is_yearly else (1, _LAST)
+        return {"since": (first, end), "until": (start, last), "before": (start, first - 1)}[which]
+    return _Found([span(first, last) for first, last in found.spans], found.is_yearly)
 
 
 def _common(some: list[Span], others: list[Span]) -> list[Span]:
@@ -115,8 +159,9 @@ def _back(today: date, days: int) -> date:
 def _number(text: str) -> int:
     if text.isdigit():
         return int(text)
-    tens, ten, ones = text.rpartition("十")
-    return (_DIGITS.get(tens, 1) * 10 if ten else 0) + _DIGITS.get(ones, 0)
+    hundreds, hundred, rest = text.rpartition("百")
+    tens, ten, ones = rest.strip("零〇").rpartition("十")
+    return (_DIGITS.get(hundreds, 1) * 100 if hundred else 0) + (_DIGITS.get(tens, 1) * 10 if ten else 0) + _DIGITS.get(ones, 0)
 
 
 def _year(text: str) -> int:
@@ -179,45 +224,55 @@ def _since(found: re.Match, today: date) -> _Found:
 _RULES: list[tuple[re.Pattern, Callable[[re.Match, date], _Found | None]]] = [
     (re.compile(pattern, re.IGNORECASE), read) for pattern, read in (
         (rf"{_ALONE}{_YEAR}\s?年?\s?[-~～–到至]\s?{_YEAR}(?:\s?年|{_END})", _years),
-        (rf"{_ALONE}{_YEAR}\s?年?\s?(?:以前|之前|前(?![後后]))", lambda found, _: _Found([(1, _year(found[1]) * 10000 + 9999)])),
-        (rf"{_ALONE}{_YEAR}\s?年?\s?(?:[以之]?[後后]|以[來来]|起)", lambda found, _: _Found([(_year(found[1]) * 10000, _LAST)])),
-        (rf"\bbefore\s{_YEAR}{_END}", lambda found, _: _Found([(1, _year(found[1]) * 10000 - 1)])),
-        (rf"\b(?:since|after)\s{_YEAR}{_END}", lambda found, _: _Found([(_year(found[1]) * 10000, _LAST)])),
-        (rf"{_ALONE}{_YEAR}(?:\s?年\s?|[-/.](?=\d))(\d{{1,2}})(?:\s?月\s?|[-/.](?=\d))(\d{{1,2}})(?:\s?[日號号]|{_END})", _date),
+        (rf"{_ALONE}{_YEAR}(?:\s?年\s?|[-/.](?=\d))(\d{{1,2}})(?:\s?月\s?|[-/.](?=\d))(\d{{1,2}})(?:\s?[日號号]|{_END}(?!\s?月))", _date),
         (rf"{_ALONE}{_YEAR}(?:\s?年\s?|[-/.](?=\d))(\d{{1,2}})(?:\s?月|{_END})()", _date),
         (rf"{_ALONE}{_YEAR}(?!\s?年[級级])(?:\s?年|{_END})()()", _date),
         # 三天兩夜 is how long a journey takes, and no time.
         (rf"(?:最近|過去|过去|{_FREE}近)的?{_N}{_UNIT}[內内]?(?!\s?{_COUNTS}\s?[夜晚])", _since),
         (rf"\b(?:last|past)\s{_N}{_UNIT_EN}\b", _since),
-        (rf"{_N}{_UNIT}(?:以前|之前|前)", _ago),
+        # 5月前 is before May.
+        (rf"{_N}(?!\s?月){_UNIT}(?:以前|之前|前(?![後后](?:\s|$|的)))", _ago),
         (rf"\b{_N}{_UNIT_EN}\sago\b", _ago),
-        (r"大前年", lambda _, today: _whole_year(today.year - 3)),
-        (r"(?<![目以之從从先])前年(?![輕轻紀纪級级齡龄])", lambda _, today: _whole_year(today.year - 2)),
-        (r"去年|\blast\syear\b", lambda _, today: _whole_year(today.year - 1)),
-        (r"今年|\bthis\syear\b", lambda _, today: _whole_year(today.year)),
+        (rf"大前{_OF_YEAR}", lambda _, today: _whole_year(today.year - 3)),
+        (rf"(?<![目以之從从先])前{_OF_YEAR}", lambda _, today: _whole_year(today.year - 2)),
+        (rf"去{_OF_YEAR}|\blast\syear\b", lambda _, today: _whole_year(today.year - 1)),
+        (rf"今{_OF_YEAR}|\bthis\syear\b", lambda _, today: _whole_year(today.year)),
         (rf"(上+)[個个]{_MONTH}", lambda found, today: _whole_month(today, len(found[1]))),
         (rf"{_FREE}(上+){_MONTH}", lambda found, today: _whole_month(today, len(found[1]))),
         (r"\blast\smonth\b", lambda _, today: _whole_month(today, 1)),
-        (rf"[這这][個个]{_MONTH}|{_FREE}[這这本]{_MONTH}|\bthis\smonth\b", lambda _, today: _whole_month(today, 0)),
+        (rf"[這这][個个]{_MONTH}|[這这]{_MONTH}|{_FREE}本{_MONTH}|\bthis\smonth\b", lambda _, today: _whole_month(today, 0)),
         (rf"(上+)[個个]{_WEEK}{_WEEKDAY}", lambda found, today: _whole_week(today, len(found[1]), found[2])),
         (rf"{_FREE}(上+){_WEEK}{_WEEKDAY}", lambda found, today: _whole_week(today, len(found[1]), found[2])),
         (r"\blast\sweek\b", lambda _, today: _whole_week(today, 1)),
-        (rf"[這这][個个]{_WEEK}{_WEEKDAY}", lambda found, today: _whole_week(today, 0, found[1])),
-        (rf"{_FREE}[這这本]{_WEEK}{_WEEKDAY}|\bthis\sweek\b", lambda found, today: _whole_week(today, 0, found[1])),
+        (rf"[這这][個个]?{_WEEK}{_WEEKDAY}", lambda found, today: _whole_week(today, 0, found[1])),
+        (rf"{_FREE}本{_WEEK}{_WEEKDAY}|\bthis\sweek\b", lambda found, today: _whole_week(today, 0, found[1])),
         (r"大前天", lambda _, today: _one_day(today, 3)),
         (r"(?<![目以之從从先])前天(?![氣气空色])", lambda _, today: _one_day(today, 2)),
-        (r"昨[天日晚夜]|\byesterday\b", lambda _, today: _one_day(today, 1)),
-        (r"今(?:天(?!氣|气)|[日早晚])|\btoday\b", lambda _, today: _one_day(today, 0)),
+        (r"昨(?:[天晚夜]|日(?!本))|\byesterday\b", lambda _, today: _one_day(today, 1)),
+        (r"今(?:天(?!氣|气)|[早晚]|日(?!本))|\btoday\b", lambda _, today: _one_day(today, 0)),
         (r"(?<!\d)(\d{1,2})\s?月\s?(\d{1,2})\s?[日號号]", lambda found, today: _of_any_year(int(found[1]), int(found[2]), today)),
         (r"(?<!\d)(\d{1,2})\s?月(?:份|(?!\s?\d))", lambda found, today: _of_any_year(int(found[1]), 0, today)),
         (rf"\b(?:in\s)?({'|'.join(_MONTHS)})\s(?={_MARK})", lambda found, today: _of_any_year(_MONTHS.index(found[1].lower()) + 1, 0, today)),
         (rf"\bin\s({'|'.join(_MONTHS)})\b", lambda found, today: _of_any_year(_MONTHS.index(found[1].lower()) + 1, 0, today)),
     )]
-_SHORT_RANGE = re.compile(r"(?<![\d\-/.])(\d{1,2})\s?([-~～–到至])\s?(?=\d{1,2}\s?月)")  # 3-5月
-_RANGE = re.compile(rf"({_MARK})\s*(?:[-~～–到至]|\b(?:to|until)\b)\s*({_MARK})", re.IGNORECASE)
-_EITHER = re.compile(rf"({_MARK})\s*(?:和|跟|與|与|及|或者|或是|或|還是|还是|[、,，/&]|\b(?:and|or)\b)\s*(?={_MARK})", re.IGNORECASE)
+_AND = "和跟與与及、"
+# 3-5月, and 5月3日到5日: what the two have in common is said once.
+_SHORT_MONTHS = re.compile(rf"(?<![\d\-/.])(\d{{1,2}})\s?([-~～–到至{_AND}])\s?(?=\d{{1,2}}\s?月)")
+_SHORT_DAYS = re.compile(
+    rf"(?<!\d)(\d{{1,2}})\s?月\s?(\d{{1,2}})\s?[日號号]?\s?([-~～–到至{_AND}])\s?(\d{{1,2}})\s?[日號号]")
+_MONTH_OF_YEAR = re.compile(rf"({_MARK})\s*({_MARK})")
+_RANGES = [re.compile(pattern, re.IGNORECASE) for pattern in (
+    rf"(?:\bfrom\s)?({_MARK})\s*(?:[-~～–到至]|\b(?:to|until)\b)\s*({_MARK})", rf"\bbetween\s({_MARK})\s+and\s({_MARK})")]
+# One sign alone can also begin a word, as in 2015年前門, so it has to be the last one or to belong to the photo.
+_ALONE_BEHIND = r"(?=\s|$|[的拍]|[^\u4e00-\u9fff])"
+_OPEN = [(re.compile(pattern, re.IGNORECASE), which) for pattern, which in (
+    (rf"({_MARK})\s?(?:[以之]前|前{_ALONE_BEHIND})", "until"),
+    (rf"({_MARK})\s?(?:[以之][後后]|以[來来]|[至迄]今|到(?:現在|现在|目前)|[後后起]{_ALONE_BEHIND}|onwards?\b)", "since"),
+    (rf"\b(?:since|after)\s({_MARK})", "since"),
+    (rf"\bbefore\s({_MARK})", "before"))]
+_EITHER = re.compile(rf"({_MARK})\s*(?:[{_AND}，,/&]|或者|或是|或|還是|还是|\b(?:and|or)\b)\s*({_MARK})", re.IGNORECASE)
 _TIMES = re.compile(
-    r"((?:大概|大約|大约|約|约|差不多|可能|好像|應該|应该|\b(?:around|about|circa|maybe|probably|roughly))\s*(?:是|在|\bin\b)?\s*)?"
+    rf"((?:大概|大約|大约|{_FREE}[約约]|差不多|可能|好像|應該|应该|\b(?:around|about|circa|maybe|probably|roughly))\s*(?:是|在|\bin\b)?\s*)?"
     rf"({_MARK}(?:\s*{_MARK})*)"
     r"(\s*的?(?:左右|前後|前后|上下|\bor so\b))?", re.IGNORECASE)
 _RECENT = re.compile(r"最近[幾几][天週周年]|最近[幾几][個个]月|最近|近期|近來|近来|最新|\b(?:most\s)?recent(?:ly)?\b|\blatest\b|\bnewest\b",

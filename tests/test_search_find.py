@@ -9,6 +9,7 @@ import pytest
 
 from app.web.main import create_app
 from core.app_service import search_find
+from core.app_service.library_traces import COLOURS
 from infrastructure.app_data import app_data_root
 from infrastructure.library import Library
 from infrastructure.model_files import PICTURES, SENTENCES, WORDS
@@ -77,6 +78,26 @@ def test_a_time_is_kept_or_only_preferred(client: TestClient) -> None:
     assert taken[loose["groups"][0][0]][:4] == year
 
 
+def test_two_years_on_two_lines_bring_both_as_on_one(client: TestClient) -> None:
+    both = [_find(client, said=said) for said in (["2021", "2022"], ["2021 2022"])]
+    assert [found["left"] for found in both] == [2, 2]
+
+
+def test_each_part_of_a_question_is_heard(client: TestClient) -> None:
+    number = _numbers()
+
+    def order(**question) -> list[int]:
+        return [photo for group in _find(client, **question)["groups"] for photo in group]
+    assert len({tuple(order(colour=colour)) for colour in COLOURS}) > 1
+    # Of the photos that are left, the one least like the refused one comes first.
+    names = ("sea", "dinner", "sea again", "street")
+    ranking = client.app.state.search._finder._ranking
+    look = ranking._look[ranking._rows(number[name] for name in names)]
+    assert order(wrong=[[number["sea"]]])[0] == number[names[1 + int((look[1:] @ look[0]).argmin())]]
+    day = [20210505]
+    assert (order(days=day), order(days=day, said=["2021"]), order(days=day, said=["2022"])) == ([number["sea"]], [number["sea"]], [])
+
+
 def test_a_place_is_named_and_photos_from_elsewhere_are_left_out(client: TestClient) -> None:
     number = _numbers()
     found = _find(client, said=["日本的 red beach"])
@@ -109,13 +130,17 @@ def test_the_memory_is_given_back_when_nobody_searches(client: TestClient, monke
     finder._wake.clear()
 
     monkeypatch.setattr(search_find, "_KEPT_S", 60.0)
+    assert client.post("/api/search/prepare").status_code == 200  # somebody opens the search again
+    _until(lambda: finder._ranking is not None and finder._model._sentences is not None)
     assert _find(client, said=["red"])["all"] == 4
 
 
 def test_who_scrolls_sees_every_photo_once_although_new_ones_are_looked_at_meanwhile(client: TestClient, tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(search_find, "_SHOWN", 1)
-    first = _find(client, said=["2021"], is_loose=True)
+    first = _find(client, said=["最近"])
     _photo(tmp_path / "photos" / "newest.jpg", seed=9)
+    there = tmp_path / "photos" / "newest.jpg"
+    there.write_bytes(there.read_bytes().replace(b"2024:05:05", b"2025:05:05"))
     _scan(tmp_path / "photos")
     client.app.state.search.look_again()
     finder = client.app.state.search._finder
@@ -124,10 +149,15 @@ def test_who_scrolls_sees_every_photo_once_although_new_ones_are_looked_at_meanw
 
     shown, then = first["groups"], first["next"]
     while then < first["left"]:
-        page = _find(client, said=["2021"], is_loose=True, start=then)
+        page = _find(client, said=["最近"], start=then)
         shown, then = shown + page["groups"], page["next"]
     assert sorted(photo for group in shown for photo in group) == sorted(set(_numbers().values()) - {_numbers()["newest"]})
-    assert _find(client, said=["2021"], is_loose=True)["left"] == 5
+    # Asked anew, it is there, and the first. And nobody gets the next photos of another question.
+    assert _find(client, said=["最近"])["groups"] == [[_numbers()["newest"]]]
+    monkeypatch.setattr(search_find, "_SHOWN", 9)
+    dinner = _find(client, said=["dinner"])["groups"]
+    _find(client, said=["最近"])
+    assert _find(client, said=["dinner"], start=1)["groups"] == dinner[1:]
 
 
 def test_a_photo_from_taiwan_is_not_offered_beside_a_picked_one_when_japan_was_asked_for(client: TestClient, tmp_path, monkeypatch) -> None:

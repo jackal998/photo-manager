@@ -21,7 +21,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -1080,13 +1080,13 @@ def test_a_video_that_left_the_page_gives_its_place_in_the_queue_back(tmp_path, 
     drive_answers = threading.Event()
     started = []
 
-    def slow_ffmpeg(command, **_):
+    def slow_ffmpeg(_is_wanted, command):
         started.append(command)
         assert drive_answers.wait(10)
-        return MagicMock(stdout=b"")
+        return b""
 
     svc = _make_service(tmp_path)
-    monkeypatch.setattr(subprocess, "run", slow_ffmpeg)
+    monkeypatch.setattr(transcode_service, "_run_while", slow_ffmpeg)
     running = [threading.Thread(target=svc.first_frame, args=(f"{at}.mov", 512, lambda: True))
                for at in range(transcode_service._FRAMES_AT_ONCE)]
     for thread in running:
@@ -1106,12 +1106,12 @@ def test_the_pictures_of_a_page_of_videos_are_made_side_by_side(tmp_path, monkey
     at_once = min(4, max(2, os.cpu_count() or 2))
     together = threading.Barrier(at_once)
 
-    def ffmpeg(command, **_):
+    def ffmpeg(*_):
         together.wait(5)
-        return MagicMock(stdout=b"picture")
+        return b"picture"
 
     svc = _make_service(tmp_path)
-    monkeypatch.setattr(subprocess, "run", ffmpeg)
+    monkeypatch.setattr(transcode_service, "_run_while", ffmpeg)
     with ThreadPoolExecutor(at_once) as pool:
         pictures = list(pool.map(lambda at: svc.first_frame(f"{at}.mov", 512, lambda: True), range(at_once)))
     assert pictures == [b"picture"] * at_once
@@ -1123,15 +1123,15 @@ def test_moments_of_a_video_are_spread_over_its_length(tmp_path, monkeypatch, le
     """Catches: three times the same picture of a short video, or seconds for each one of a long video."""
     asked = []
 
-    def programs(command, **_):
+    def programs(_is_wanted, command, _flags):
         if "format=duration" in command:
-            return MagicMock(stdout=length)
+            return length
         asked.append(command)
-        return MagicMock(stdout=b"picture")
+        return b"picture"
 
     svc = _make_service(tmp_path)
     svc._ffprobe = "ffprobe"
-    monkeypatch.setattr(subprocess, "run", programs)
+    monkeypatch.setattr(transcode_service, "_run_while", programs)
     assert svc.moments("film.mp4", 512, lambda: True) == [b"picture"] * len(jumps)
     assert [command[command.index("-ss") + 1] for command in asked] == jumps
     assert all(command.index("-ss") < command.index("-i") for command in asked)  # else it decodes all that comes before
@@ -1143,6 +1143,41 @@ def test_no_more_moments_are_made_when_nobody_wants_them(tmp_path, monkeypatch):
     asked = []
     svc = _make_service(tmp_path)
     svc._ffprobe = "ffprobe"
-    monkeypatch.setattr(subprocess, "run", lambda command, **_: asked.append(command) or MagicMock(stdout=b"10"))
+    monkeypatch.setattr(transcode_service, "_run_while", lambda _is_wanted, command, _flags: asked.append(command) or b"10")
     assert svc.moments("film.mp4", 512, lambda: next(answers)) == []
     assert len(asked) == 2  # its length, and one picture
+
+
+@pytest.mark.parametrize(("answers", "moments"), [
+    ([b"10", b"a", None, b"c"], [b"a", b"", b"c"]),  # another try may bring the middle
+    ([None, b"a"], [b"a", b""]),  # nobody said how long it is
+    ([b"10", b"", b"", b""], []),
+])
+def test_it_is_told_when_a_moment_did_not_come(tmp_path, monkeypatch, answers, moments):
+    svc = _make_service(tmp_path)
+    svc._ffprobe, say = "ffprobe", iter(answers)
+    monkeypatch.setattr(transcode_service, "_run_while", lambda *_: next(say))
+    assert svc.moments("film.mp4", 512, lambda: True) == moments
+
+
+def _program(code: str) -> list[str]:
+    return [sys.executable, "-c", code]
+
+
+def test_a_program_that_reads_a_video_is_ended_when_nobody_wants_it_any_more_or_it_takes_too_long(tmp_path, monkeypatch):
+    """Catches: clearing waits ten seconds for a film, then Windows does not delete it, or the program outlives the app."""
+    hangs = _program(f"import pathlib, time; pathlib.Path({str(tmp_path / 'runs')!r}).touch(); time.sleep(60); print('late')")
+    started = []
+    monkeypatch.setattr(subprocess, "Popen", lambda *args, real=subprocess.Popen, **more: started.append(real(*args, **more)) or started[-1])
+    before = time.monotonic()
+    assert transcode_service._run_while(lambda: not (tmp_path / "runs").exists(), hangs) is None
+    monkeypatch.setattr(transcode_service, "_FRAME_TIMEOUT_S", 0.2)
+    assert transcode_service._run_while(lambda: True, hangs) is None
+    assert time.monotonic() - before < 30
+    assert all(program.poll() is not None for program in started) and len(started) == 2
+
+
+def test_what_a_program_prints_comes_back_whole(tmp_path):
+    size = 3_000_000  # more than a pipe holds
+    assert transcode_service._run_while(lambda: True, _program(f"import sys; sys.stdout.buffer.write(b'x' * {size})")) == b"x" * size
+    assert transcode_service._run_while(lambda: True, [str(tmp_path / "no program")]) is None

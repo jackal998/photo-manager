@@ -161,6 +161,13 @@ def test_a_loose_year_puts_the_near_years_first_and_loses_no_photo(world: Places
     assert ranking.rank(Clue(times=[[(20150000, 20159999)]])) == [4]
 
 
+def test_what_fits_very_well_is_not_lost_because_the_year_was_remembered_wrongly(world: Places) -> None:
+    ranking = _ranking(world, [(_look(0), {"taken": "1990-05-05T10:00:00"}),
+                               *[(_look(number), {"taken": f"{2000 + number}-05-05T10:00:00"}) for number in range(1, 20)]])
+    about = [[(20150000, 20159999)]]
+    assert ranking.rank(Clue(0.1 * _look(0), ["a"], about=about))[0] == 1
+
+
 def test_recent_brings_the_last_times_a_thing_happened_and_not_whatever_is_new(world: Places) -> None:
     dice, width = np.random.default_rng(3), WIDTH
     dinner, other, photos = dice.normal(size=width), dice.normal(size=(40, width)), []
@@ -200,6 +207,7 @@ def _anywhere(_place) -> bool:
 @pytest.mark.parametrize("clue, words, bound", [
     ("和歌山", "", ["和歌山"]), ("住日本", "住", ["日本"]), ("日本的風景", "風景", ["日本"]), ("在花蓮拍的海", "海", ["花蓮"]),
     ("東京 夜景", "夜景", ["東京"]), ("韓國首爾", "", ["韓國", "首爾"]), ("冲绳", "", ["冲绳"]), ("food in Osaka", "food", ["Osaka"]),
+    ("日本旅行", "旅行", ["日本"]), ("日本海邊", "海邊", ["日本"]), ("日本神社", "日本神社", []), ("日本遊戲", "日本遊戲", []),
     ("日本料理", "日本料理", []), ("大阪燒", "大阪燒", []), ("高山", "高山", []), ("a nice view", "a nice view", []), ("實驗", "實驗", []),
 ])
 def test_a_place_binds_only_when_it_is_large_and_spoken_of_as_a_place(world: Places, clue: str, words: str, bound: list[str]) -> None:

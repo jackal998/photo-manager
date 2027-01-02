@@ -48,6 +48,11 @@ class Traces(MadeFile):
                     db.execute("INSERT INTO about VALUES (?)", (self._model,))
             return dict(db.execute("SELECT sha256, look FROM trace INDEXED BY trace_look"))
 
+    def how_many_vectors(self, pictures: Iterable[str]) -> dict[str, int]:
+        with self._open() as db:
+            return {sha256: size // (2 * WIDTH) for one in pictures
+                    for sha256, size in db.execute("SELECT sha256, length(vectors) FROM trace WHERE sha256 = ?", (one,))}
+
     def looked(self) -> tuple[int, int, int]:
         """Something else whenever pictures were looked at, or looked at more closely."""
         with self._open() as db:

@@ -117,9 +117,9 @@ class TraceMaker:
         there, looks = self._pictures.sizes(), self._traces.looks()
         pictures = [sha256 for sha256 in wanted if sha256 in there]
         left = {look: [one for one in pictures if looks.get(one, 0) < look] for look in (WHOLE, PARTS)}
-        self._all, self._left = len(pictures), {look: len(some) for look, some in left.items()}
-        self._videos, with_moments = {one.sha256 for one in self._library.facts_of_all() if one.is_video}, self._pictures.with_moments()
-        left[PARTS] = [one for one in left[PARTS] if one not in self._videos or one in with_moments]
+        self._videos = {one.sha256 for one in self._library.facts_of_all() if one.is_video}
+        to_come = self._sort_out_videos(left, pictures)
+        self._all, self._left = len(pictures), {WHOLE: len(left[WHOLE]), PARTS: len(left[PARTS]) + to_come}
         for look, some in left.items():
             while some:
                 self._wait_for_my_turn()
@@ -137,6 +137,19 @@ class TraceMaker:
                     self._traces.keep(traces)
                 self._left[look] -= len(traces)
         return READY
+
+    def _sort_out_videos(self, left: dict[int, list[str]], pictures: list[str]) -> int:
+        """A video is looked at closely when it has moments, and again when there are more of them now. Without any, its first
+        picture was all there is. How many have not been read for moments yet."""
+        moments, seen = self._pictures.how_many_moments(), self._traces.how_many_vectors(self._videos)
+        not_close = set(left[PARTS])
+
+        def is_due(one: str) -> bool:
+            if one not in self._videos:
+                return one in not_close
+            return bool(moments.get(one)) and (one in not_close or seen.get(one) != moments[one])
+        left[PARTS] = list(filter(is_due, pictures))
+        return len((not_close & self._videos) - moments.keys())
 
     def _look_at(self, pictures: Sequence[str], look: int) -> tuple[list[Trace], list[str]]:
         """The traces, and the pictures whose turn did not come because something else went first."""

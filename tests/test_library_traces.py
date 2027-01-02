@@ -198,6 +198,22 @@ def test_a_video_is_known_by_its_moments_once_they_are_there(photos, start, tmp_
     np.testing.assert_allclose(found.colours, np.mean([colour_shares(one) for one in images], axis=0), atol=1e-3)
 
 
+def test_moments_that_come_on_another_day_reach_the_trace(photos, start):  # noqa: F811
+    (photos / "film.mp4").write_bytes(b"a film")
+    _scan(photos)
+    sha256, pictures = hashlib.sha256(b"a film").hexdigest(), MadePictures()
+    pictures.keep([Made(sha256, _picture(1))])
+    maker, seen = start(), []
+    for moments in ([], [_picture(2), b"", _picture(4)], [_picture(2), _picture(3), _picture(4)]):
+        pictures.keep_moments(sha256, moments)
+        rows = max(1, sum(map(bool, moments)))
+        maker.look_again()
+        _until(lambda rows=rows: Traces("tiny").how_many_vectors([sha256]) == {sha256: rows})
+        status = _ready(maker)
+        seen.append(status["parts"] == status["all"])
+    assert seen == [True, True, True]
+
+
 def test_the_traces_of_a_deleted_photo_go_and_the_others_stay(photos, start):  # noqa: F811
     library = _scan(photos)
     _ready(start())
@@ -383,6 +399,32 @@ def test_the_app_looks_at_new_photos_by_itself_but_not_during_a_scan(model, phot
         client.post("/api/search/start")
         _until(lambda: photos_now()["whole"] == before + 2)
     assert not [thread for thread in threading.enumerate() if thread.name in ("trace", "traces")]
+
+
+def test_no_video_is_read_unless_the_search_is_on_and_not_paused(model, photos, page, monkeypatch, tmp_path):  # noqa: F811
+    """Catches: who does not search has all videos read, or a pause does not stop that."""
+    asked = []
+    monkeypatch.setattr("infrastructure.transcode_service.TranscodeService.moments", lambda _self, path, *_: asked.append(path) or [_picture(3)])
+    monkeypatch.setattr(model_files.ModelFiles, "has", _Here.has)
+    (photos / "film.mp4").write_bytes(b"a film")
+    _scan(photos)
+    with page() as client:
+        maker = client.app.state.picture_maker
+
+        def is_done() -> bool:
+            maker.look_again()
+            time.sleep(0.05)
+            return maker.status()["state"] == READY
+        _until(is_done)
+        assert asked == []
+        there = app_data_root() / "search-model"
+        there.mkdir(parents=True)
+        (there / PICTURES.name).write_bytes((tmp_path / PICTURES.name).read_bytes())
+        client.post("/api/search/pause/true")
+        _until(is_done)
+        assert asked == []
+        client.post("/api/search/pause/false")
+        _until(lambda: asked == [str(photos / "film.mp4")])
 
 
 def test_a_page_from_elsewhere_cannot_start_it(page):

@@ -62,6 +62,10 @@ class SearchModel:
         """What the text says beyond what any text says. So its product with a picture is no number between -1 and 1."""
         return self._plain(text) - self._any_word[0 if text.isascii() else 1]
 
+    def be_ready_for_sentences(self) -> None:
+        with self._lock:
+            self._sentences = self._sentences or self._load_sentences()
+
     def let_go(self) -> None:
         """Gives back the memory of the half for pictures, when there is none left to read."""
         with self._lock:

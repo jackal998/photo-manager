@@ -58,8 +58,11 @@ picture, and none can be made from it.
 A video is known by three moments of it, at 10, 50 and 90 percent of its length, and until they are there by its first picture. They
 are made from the videos themselves, after all small pictures and only while the search is on (`core/app_service/library_pictures.py`),
 and are kept beside the small pictures: about 100 KB for a video. Six made-up films that begin in black were not found at all
-by what they show later, and with their moments all six were among the first five of 46. It takes 0.3 to 0.6 s for a
-4K video on a fast disk. A video is let go at once when files are deleted.
+by what they show later, and with their moments all six were among the first five of 46. It takes 0.3 s for a
+4K video on a fast disk: of one longer than a minute, each moment is the nearest whole picture before it, so that nothing between
+has to be decoded. When files are deleted and when the app closes, a video that is being read is let go
+within a tenth of a second, and read again later. When a moment cannot be had, the others are used, and the video is tried again
+after three days. What comes then is looked at too.
 
 - **It opens no photo.** It looks at the small pictures and moments that are there already. So it works with the NAS switched off, and
   no file can be kept from being deleted by it.
@@ -92,10 +95,13 @@ No photo is cut off: the best come first, and who scrolls comes to the last. The
   away that look nearly the same.
 - **Time** is read by rules (`search_when.py`) and not guessed from the picture: 2015, 去年, 3 days ago, in May. "Around 2015"
   only prefers it. "Recent" means the last times that this happened, not a number of days. Of two times that exclude each other
-  any will do (去年和今年), and two that can be true together both have to be (May, 2015). Chinese has no space between words, so short
-  words of time count only where a word can begin: 日本周遊 is not this week.
-- **Places** come from the coordinates of the photos. Who asks for scenery of Japan never gets a photo that is known to be from
-  Taiwan, also when there is none from Japan, and not in the row beside the picked ones either. Those of which nobody knows the place come after those that are surely from there, and are marked. A photo without a
+  any will do (去年和今年), and two that can be true together both have to be (May, 2015), also on two lines. Chinese has no space
+  between words, so short words of time count only where a word can begin: 日本周遊 is not this week, and the 約 in 紐約 is no
+  "about". The price is that 台北上週 without a space is not understood as a time, while 台北 上週 is.
+- **Places** come from the coordinates of the photos. A place that is spoken of as a place binds: who asks for
+  日本, 日本的風景, 日本旅行 or 日本海邊 gets no photo that is known to be from Taiwan, also when there is none from Japan, and not in
+  the row beside the picked ones either. In 日本料理 or 日本神社 it is a kind of thing: those from Japan come first, those from
+  elsewhere later, and the page offers to keep to Japan. Photos of which nobody knows the place come after those that are surely from there, and are marked. A photo without a
   coordinate gets the place from those before and after it. The list of places (`infrastructure/places.npz`, 4.6 MB, made from
   [GeoNames](https://www.geonames.org), CC BY 4.0, by `scripts/build_places.py`) works without a network. It has no sights such as 富士山.
 - **Around the same time:** up to 12 photos from two hours before or after the picked ones stand in a row of their own.
