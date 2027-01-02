@@ -1,0 +1,40 @@
+# The search by words
+
+State on 2027-01-02: being built, in small steps. In the code: the model and how it comes. Not yet: looking at the photos in
+the background, the ranking, the search field. Browsing works without all of this.
+
+## The model
+
+One model puts pictures and sentences into the same space, so a sentence finds the pictures that it fits. It is SigLIP 2 in
+its base size (Google, Apache 2.0), and it runs on the processor of the user's computer.
+
+| File | Size | For |
+|---|---|---|
+| `vision_model_q4.onnx` | 63 MB | looking at a photo |
+| `tokenizer.json` | 34 MB | cutting a sentence into pieces |
+| `text_model.onnx` | 1,129 MB | understanding a sentence |
+
+- **It does not come with the app.** The app fetches it from Hugging Face once, when the user wants to search, and tells the
+  size before. Nothing about the library is sent. `infrastructure/model_files.py` fixes the version and the SHA-256 of each
+  file. A cut line or a closed app goes on from where it was. It stops before less than 3 GB are left on the disk.
+- **It lies in** `search-model` in the folder of the app's own data. When it is deleted, it can be fetched again.
+- **Memory:** the largest table of the text half stays on the disk (`infrastructure/onnx_table.py`). Measured with the
+  trial: about 1 GB while somebody searches, which 1.1 GB on the disk would not suggest.
+- **Two packages** are new: `onnxruntime` (MIT) computes, `tokenizers` (Apache 2.0) cuts sentences. `tokenizers` asks for
+  `huggingface_hub`, which the app does not use and the release leaves out.
+
+### Why the large text half
+
+There is a form of the text half of 283 MB. Both looked for the same public photos (4,454, clues that people wrote). The
+number is how often a right photo is among the first 24:
+
+| Clue | 283 MB | 1,129 MB |
+|---|---|---|
+| A whole sentence in Chinese | 75.0% | 88.2% |
+| A whole sentence in English | 93.0% | 93.8% |
+| One word that a person wrote | 18.3% | 20.7% |
+| Two words | 38.7% | 44.3% |
+| Four words | 61.3% | 69.7% |
+
+A search takes about 125 ms with it in place of 70 ms, both on one core. The owner decided for the large one: what it
+finds counts more than the space (2027-01-02).

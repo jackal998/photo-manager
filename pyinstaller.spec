@@ -116,6 +116,8 @@ a = Analysis(
         # loaded by the app today (verified by grep) so only
         # translations/ is bundled.
         ("translations", "translations"),
+        # Numbers that infrastructure/search_model.py reads from beside itself.
+        ("infrastructure/any_word.npy", "infrastructure"),
         # Built SPA for the web shell. `app.web.main` resolves
         # Path(__file__).parents[2]/frontend/dist, which under a frozen
         # onedir build is <_internal>/frontend/dist — exactly this dest.
@@ -133,6 +135,10 @@ a = Analysis(
         # ffmpeg (#854) unreachable. Pulling in the factory module drags its
         # static imports (routes, services) with it.
         "app.web.main",
+        # The search loads these two only when somebody searches
+        # (infrastructure/search_model.py); the web smoke asks for both.
+        "onnxruntime",
+        "tokenizers",
         # pywebview's Windows backends are selected at runtime by string,
         # invisible to static analysis. winforms is the .NET host window,
         # edgechromium the WebView2 embedding; clr_loader/pythonnet are
@@ -183,6 +189,12 @@ a = Analysis(
         "jupyter",
         "IPython",
         "matplotlib",
+        # tokenizers asks for huggingface_hub only to fetch word lists from the
+        # network. This app reads its word list from a file that it fetched and
+        # checked itself (infrastructure/model_files.py), so none of it ships.
+        "huggingface_hub",
+        "hf_xet",
+        "fsspec",
         # NOTE: scipy is NOT excluded — imagehash uses scipy.fftpack
         # for phash() (verified: `import imagehash` source references
         # scipy). Excluding it silently breaks deduplication scanning.

@@ -1,0 +1,245 @@
+"""The search model: how its files come, and that it computes what the ONNX files say.
+
+A real server on this computer hands out the files. The models are tiny ones written here: the real ones are 1.2 GB.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import threading
+import time
+
+import numpy as np
+from PIL import Image
+import pytest
+from tokenizers import Tokenizer, models, pre_tokenizers
+
+from infrastructure import model_files
+from infrastructure.model_files import BROKEN, MISSING, NO_ROOM, OFFLINE, PICTURES, READY, SENTENCES, WORDS, ModelFile, ModelFiles
+from infrastructure.onnx_table import _field, _number, without_table
+from infrastructure.search_model import WIDTH, SearchModel
+
+
+class _Server:
+    """Hands out ``content``; what it was asked for is in ``asked``."""
+
+    def __init__(self, content: dict[str, bytes]) -> None:
+        self.content, self.asked = content, []
+        self.ends_after: list[int] = []  # so many bytes, then the line is cut; one number for each request
+        self.knows_ranges = True
+        self.holds: threading.Event | None = None  # waits for it after the first half
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802 - named by http.server
+                name, asked_range = self.path[1:], self.headers.get("Range")
+                outer.asked.append((name, asked_range))
+                whole = outer.content.get(name)
+                if whole is None:
+                    self.send_error(404)
+                    return
+                start = int(asked_range[6:-1]) if asked_range and outer.knows_ranges else 0
+                body = whole[start:]
+                self.send_response(206 if start else 200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                if outer.ends_after:
+                    self.wfile.write(body[: outer.ends_after.pop(0)])
+                    self.close_connection = True
+                    return
+                half = len(body) // 2
+                self.wfile.write(body[:half])
+                self.wfile.flush()
+                if outer.holds is not None:
+                    outer.holds.wait(10)
+                self.wfile.write(body[half:])
+
+            def log_message(self, *_args: object) -> None:
+                """Not into the output of the tests."""
+
+        self._http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.address = f"http://127.0.0.1:{self._http.server_port}/"
+        threading.Thread(target=self._http.serve_forever, daemon=True).start()
+
+    def file(self, name: str, sha256: str | None = None) -> ModelFile:
+        body = self.content[name]
+        return ModelFile(name, self.address + name, len(body), sha256 or hashlib.sha256(body).hexdigest())
+
+    def end(self) -> None:
+        self._http.shutdown()
+        self._http.server_close()
+
+
+@pytest.fixture(name="server")
+def _server(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Server]:
+    monkeypatch.setattr(model_files, "_TRY_AGAIN_S", (0.01, 0.01))
+    server = _Server({"one": bytes(range(256)) * 4000, "two": b"second" * 50_000})
+    yield server
+    server.end()
+
+
+def _until(is_so: Callable[[], bool]) -> None:
+    end = time.monotonic() + 10
+    while not is_so():
+        assert time.monotonic() < end, "it did not come to that"
+        time.sleep(0.01)
+
+
+def _ended(files: ModelFiles) -> dict[str, int | str]:
+    files.start()
+    _until(lambda: files.status()["state"] != "fetching")
+    return files.status()
+
+
+def test_the_files_come_whole_and_are_not_asked_for_again(server: _Server, tmp_path: Path) -> None:
+    files = ModelFiles(tmp_path / "model", [server.file("one"), server.file("two")])
+    assert files.status() == {"state": MISSING, "done": 0, "all": 1_324_000}
+
+    assert _ended(files) == {"state": READY, "done": 1_324_000, "all": 1_324_000}
+    assert {path.name: path.read_bytes() for path in files.folder.iterdir()} == server.content
+
+    _ended(files)
+    assert len(server.asked) == 2
+
+
+def test_a_cut_line_goes_on_from_where_it_was(server: _Server, tmp_path: Path) -> None:
+    server.ends_after = [700_000, 0, 200_000]
+    files = ModelFiles(tmp_path, [server.file("one")])
+
+    assert _ended(files)["state"] == READY
+    assert (tmp_path / "one").read_bytes() == server.content["one"]
+    starts = [int(asked[6:-1]) if asked else 0 for _, asked in server.asked]
+    assert starts[0] == 0 and starts == sorted(starts) and starts[-1] >= 800_000
+
+
+def test_a_server_that_only_gives_whole_files_is_understood(server: _Server, tmp_path: Path) -> None:
+    (tmp_path / "one.part").write_bytes(server.content["one"][:5000])
+    server.knows_ranges = False
+
+    assert _ended(ModelFiles(tmp_path, [server.file("one")]))["state"] == READY
+    assert (tmp_path / "one").read_bytes() == server.content["one"]
+
+
+def test_what_was_fetched_before_a_stop_is_kept_for_the_next_start(server: _Server, tmp_path: Path) -> None:
+    server.holds = threading.Event()
+    files = ModelFiles(tmp_path, [server.file("one")])
+    files.start()
+    _until(lambda: files.status()["done"] >= 500_000)
+    files.stop()
+    server.holds.set()
+    _until(lambda: files.status()["state"] != "fetching")
+    assert files.status()["state"] == MISSING
+    assert not files.has(server.file("one"))
+
+    after_restart = ModelFiles(tmp_path, [server.file("one")])
+    assert _ended(after_restart)["state"] == READY
+    assert int(server.asked[-1][1][6:-1]) >= 500_000
+    assert (tmp_path / "one").read_bytes() == server.content["one"]
+
+
+def test_another_file_than_expected_is_never_used(server: _Server, tmp_path: Path) -> None:
+    files = ModelFiles(tmp_path, [server.file("one", sha256="0" * 64)])
+
+    assert _ended(files)["state"] == BROKEN
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_without_the_file_or_the_network_it_says_so_and_can_be_tried_again(server: _Server, tmp_path: Path) -> None:
+    files = ModelFiles(tmp_path, [server.file("one")])
+    body = server.content.pop("one")
+    assert _ended(files)["state"] == OFFLINE
+
+    server.content["one"] = body
+    assert _ended(files)["state"] == READY
+
+
+def test_a_full_disk_is_not_filled_up(server: _Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(model_files, "_ROOM_LEFT", 1 << 60)
+
+    assert _ended(ModelFiles(tmp_path, [server.file("one")]))["state"] == NO_ROOM
+    assert server.asked == []
+
+
+# Tiny ONNX files, written by hand as onnx.proto says, so that no further package is needed.
+
+def _tensor(name: str, numbers: np.ndarray) -> bytes:
+    kind = {"float32": 1, "int64": 7}[numbers.dtype.name]
+    dims = b"".join(b"\x08" + _number(size) for size in numbers.shape)
+    return _field(5, dims + b"\x10" + _number(kind) + _field(8, name.encode()) + _field(9, numbers.tobytes()))
+
+
+def _node(kind: str, inputs: list[str], output: str) -> bytes:
+    named = b"".join(_field(1, name.encode()) for name in inputs)
+    return _field(1, named + _field(2, output.encode()) + _field(4, kind.encode()))
+
+
+def _place(number: int, name: str, kind: int, rank: int) -> bytes:
+    shape = b"".join(_field(1, _field(2, f"{name}{at}".encode())) for at in range(rank))
+    return _field(number, _field(1, name.encode()) + _field(2, _field(1, b"\x08" + _number(kind) + _field(2, shape))))
+
+
+def _onnx(graph: bytes) -> bytes:
+    return b"\x08\x0a" + _field(7, graph + _field(2, b"tiny")) + _field(8, b"\x10" + _number(18))
+
+
+_TABLE = np.random.default_rng(1).normal(size=(50, WIDTH)).astype(np.float32)
+_COLOURS = np.random.default_rng(2).normal(size=(3, WIDTH)).astype(np.float32)
+
+
+@pytest.fixture(name="model")
+def _model(tmp_path: Path) -> SearchModel:
+    """A sentence is the mean of the rows of its words; a picture is its mean colour."""
+    (tmp_path / SENTENCES.name).write_bytes(_onnx(
+        _node("Gather", ["table", "input_ids"], "rows") + _node("ReduceMean", ["rows", "second"], "flat")
+        + _node("Squeeze", ["flat", "second"], "pooler_output")
+        + _tensor("second", np.array([1])) + _tensor("table", _TABLE)
+        + _place(11, "input_ids", 7, 2) + _place(12, "pooler_output", 1, 2)))
+    (tmp_path / PICTURES.name).write_bytes(_onnx(
+        _node("ReduceMean", ["pixel_values", "sides"], "small") + _node("Squeeze", ["small", "sides"], "colour")
+        + _node("MatMul", ["colour", "weights"], "pooler_output")
+        + _tensor("sides", np.array([2, 3])) + _tensor("weights", _COLOURS)
+        + _place(11, "pixel_values", 1, 4) + _place(12, "pooler_output", 1, 2)))
+    words = Tokenizer(models.WordLevel({"[pad]": 0, "[end]": 1, "[start]": 2, "red": 7, "beach": 9, "海": 11}, "[pad]"))
+    words.pre_tokenizer = pre_tokenizers.Whitespace()
+    words.save(str(tmp_path / WORDS.name))
+    return SearchModel(ModelFiles(tmp_path))
+
+
+def _unit(vector: np.ndarray) -> np.ndarray:
+    return vector / np.linalg.norm(vector)
+
+
+def test_a_sentence_is_computed_as_by_the_whole_model(model: SearchModel) -> None:
+    english, other = np.load(Path(model_files.__file__).with_name("any_word.npy"))
+    red_beach = _unit((_TABLE[7] + _TABLE[9] + _TABLE[1] + 61 * _TABLE[0]) / 64)
+    np.testing.assert_allclose(model.sentence("Red BEACH"), red_beach - english, atol=1e-6)
+
+    sea = _unit((_TABLE[11] + _TABLE[1] + 62 * _TABLE[0]) / 64)
+    np.testing.assert_allclose(model.sentence("海"), sea - other, atol=1e-6)
+
+
+def test_a_very_long_sentence_keeps_its_beginning(model: SearchModel) -> None:
+    np.testing.assert_array_equal(model.sentence("red " * 500), model.sentence("red " * 63))
+
+
+def test_pictures_of_any_kind_become_vectors(model: SearchModel) -> None:
+    red, grey = Image.new("RGB", (900, 20), (255, 0, 0)), Image.new("L", (8, 8), 255)
+    found = model.pictures([red, grey])
+
+    np.testing.assert_allclose(found[0], _unit(np.array([1, -1, -1]) @ _COLOURS), atol=1e-5)
+    np.testing.assert_allclose(found[1], _unit(np.array([1, 1, 1]) @ _COLOURS), atol=1e-5)
+
+    model.let_go()
+    np.testing.assert_array_equal(model.pictures([red])[0], found[0])
+
+
+def test_the_largest_table_stays_on_the_disk(model: SearchModel, tmp_path: Path) -> None:
+    del model
+    path = tmp_path / SENTENCES.name
+    small, name, table = without_table(path)
+
+    assert name == "table"
+    np.testing.assert_array_equal(table, _TABLE)
+    assert len(small) < path.stat().st_size - _TABLE.nbytes + 200
