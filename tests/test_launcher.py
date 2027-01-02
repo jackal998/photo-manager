@@ -11,6 +11,9 @@ The actual native window is validated by a manual Windows smoke, not here.
 
 from __future__ import annotations
 
+import asyncio
+import socket
+import struct
 import sys
 
 import httpx
@@ -407,3 +410,54 @@ def test_the_smoke_start_fails_when_no_helper_can_be_started(monkeypatch):
     monkeypatch.setattr(launcher, "_wait_for_health", lambda port: True)
     monkeypatch.setattr(launcher, "_has_helpers", lambda: False)
     assert launcher.run_web_smoke(port=8765) == 1
+
+
+async def _endless(scope, receive, send) -> None:
+    """An app whose page goes on until the browser is gone, and that notes when it was closed."""
+    if scope["type"] == "lifespan":
+        while (await receive())["type"] != "lifespan.shutdown":
+            await send({"type": "lifespan.startup.complete"})
+        _endless.was_closed = True
+        await send({"type": "lifespan.shutdown.complete"})
+        return
+    await send({"type": "http.response.start", "status": 200, "headers": []})
+
+    async def until_gone() -> None:
+        while (await receive())["type"] != "http.disconnect":
+            pass
+
+    gone = asyncio.ensure_future(until_gone())
+    while scope["path"] != "/api/health" and not gone.done():
+        await send({"type": "http.response.body", "body": b"x" * 65536, "more_body": True})
+        await asyncio.sleep(0.001)
+    gone.cancel()
+    await send({"type": "http.response.body", "body": b"ok"})
+
+
+@pytest.mark.parametrize("is_reset", [False, True])
+def test_the_app_closes_although_a_page_was_left_in_the_middle_of_loading(monkeypatch, is_reset):
+    """Catches: the app never ends (Windows, connections reset by a browser), and a running scan is not told to stop."""
+    import app.web.main
+
+    _endless.was_closed = False
+    monkeypatch.setattr(app.web.main, "create_app", lambda: _endless)
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    server, thread = launcher._serve_uvicorn(port)
+    assert launcher._wait_for_health(port, timeout=15)
+    pages = []
+    for _ in range(8):
+        page = socket.create_connection(("127.0.0.1", port))
+        page.sendall(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+        assert page.recv(1000)
+        pages.append(page)
+    if is_reset:
+        for page in pages:
+            page.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("hh" if sys.platform == "win32" else "ii", 1, 0))
+            page.close()
+    server.should_exit = True
+    thread.join(timeout=5.0)  # as long as the packed app waits for it
+    assert (thread.is_alive(), _endless.was_closed) == (False, True)
+    for page in pages:
+        page.close()
