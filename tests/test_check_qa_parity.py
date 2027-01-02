@@ -52,14 +52,15 @@ def test_phase4_target_matches_todays_real_registry() -> None:
     88 -> 89 by the simple way, which added s91_simple_cleaning;
     89 -> 90 by the files that are not read again, which added s92_unchanged_files;
     90 -> 91 by the largest groups first, which added s93_largest_first;
-    91 -> 92 by the screen of all photos, which added s94_all_photos.
+    91 -> 92 by the screen of all photos, which added s94_all_photos;
+    92 -> 93 by finding photos by words, which added s95_find_photos.
 
     Not a tautology — this would fail if the formula stopped deriving from
     the live registry count.
     """
     all_scenarios = parity._load_all_scenarios()
-    assert len(all_scenarios) == 92
-    assert parity._phase4_target(len(all_scenarios)) == 92
+    assert len(all_scenarios) == 93
+    assert parity._phase4_target(len(all_scenarios)) == 93
 
 
 def test_new_todo_scenario_fails_phase4_gate(monkeypatch) -> None:

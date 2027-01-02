@@ -111,7 +111,7 @@ class Finder:
             "is_timed": is_timed, "is_newest": clue.is_newest,
             # A time that is meant exactly leaves them out. "Recent" only puts them behind the others.
             "undated_out": ranking.undated() if clue.times else 0,
-            "undated_last": ranking.undated(ranked) if clue.is_newest and not clue.times else 0,
+            "undated_last": ranking.undated(ranked) if clue.is_newest else 0,
             "days": days, "on_days": ranking.taken_on(days),
         }
 
