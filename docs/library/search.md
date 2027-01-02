@@ -118,6 +118,7 @@ No photo is cut off: the best come first, and who scrolls comes to the last. The
   in a page of text for little. When several of the typed words are in the same page, the page counts again, for half at
   most. Chinese words are compared by every two signs that stand together, so one misread sign does no harm, and 臺 and 台 are the same.
   Words in Latin letters of fewer than five signs have to stand alone. Texts that are read while somebody searches are taken in like new photos.
+  A name that is taken as a place (see below) is not looked for in the letters.
 - **Picked photos** say what is meant better than words do. What they share, and few other photos have, counts; together never
   more than twice as much as a sentence, so that a word which is added later is still heard. "Not this" counts half, and takes those
   away that look nearly the same.
@@ -175,4 +176,4 @@ the large one was not enough: 12 of 12 tries of 30 seconds failed, 15 of 15 went
 60 ms more for a new sentence. Everything is read 3 s after the photos are shown, or at once when somebody opens the search before that. This takes about 2 s, and 3 s when nothing of it is in the memory of the system yet: the photos and the model at the same time, and one sentence is computed, for only that brings the numbers from the disk. The app then has about 800 MB of memory of its
 own: 300 MB are what is compared, 270 MB the file that cuts sentences into pieces, and the rest is left over from reading and
 not returned by Linux. While it is read again because photos were added, it is up to 1.3 GB for a moment. 15 minutes after the last
-question all of it is given up. The letters of 14,000 photos (1.5 million signs, made up) add 0.2 s to the reading and 1 to 6 ms to an answer. Linux takes back only a part of that at once; Windows is not measured yet.
+question all of it is given up. The letters of 14,000 photos (1.5 million signs, made up) add 0.2 to 0.4 s to the reading, and 1 to 6 ms to an answer, 15 ms for a long sentence without spaces. Linux takes back only a part of that at once; Windows is not measured yet.

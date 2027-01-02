@@ -40,6 +40,9 @@ def test_a_rare_word_says_more_than_one_that_is_everywhere() -> None:
 @pytest.mark.parametrize(("text", "typed", "is_in_it"), [
     ("LEGOLAND", "legoland", True),
     ("the exit of the station", "exit", True),
+    ("exit", "exit", True),
+    ("exit here", "exit", True),
+    ("the exit", "exit", True),
     ("exited at last", "exit", False),  # a short word stands alone
     ("7-ELEVEN", "7-Eleven", True),
     ("臺北車站", "台北", True),  # one way of writing for both

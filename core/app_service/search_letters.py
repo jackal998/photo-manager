@@ -34,7 +34,9 @@ class Lettered:
         # All at once: one by one they take half a second, and the first answer waits for it.
         whole = plain(_END.join(text.replace(_END, " ") for text in texts.values()))
         self._signs = _Joined(_NO_SIGN.sub("", whole))
-        self._words = _Joined(_NO_SIGN.sub("", _NO_LATIN.sub("\n", whole)).replace("\n", "\n\n"))
+        # Each word stands between two line ends of its own, also the first and the last of a text.
+        words = _NO_SIGN.sub("", _NO_LATIN.sub("\n", whole)).replace("\n", "\n\n").replace(_END, f"\n{_END}\n")
+        self._words = _Joined(f"\n{words}\n")
         self._length = np.maximum(1, self._signs.lengths)
 
     def told(self, lines: Sequence[str]) -> np.ndarray:
