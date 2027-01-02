@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 import hashlib
+import os
 from pathlib import Path
 import urllib.request
 
@@ -76,6 +77,7 @@ class Model:
 
     @staticmethod
     def _session(model: str | bytes, small: bool = False):
+        os.environ["ORT_DISABLE_TELEMETRY"] = "1"  # as published it reports the computer, not the photos, to Microsoft
         import onnxruntime  # pylint: disable=import-outside-toplevel
 
         options = onnxruntime.SessionOptions()

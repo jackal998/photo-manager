@@ -8,7 +8,8 @@ The trial lives in `scripts/library_trial/`. It is no part of the app and change
 - Originals are opened for reading only. Nothing is written beside them.
 - Everything it makes is in one folder, `library-trial` in the data folder of the app: about 40 KB for each
   photo, and the model. Deleting that folder removes the trial.
-- Nothing leaves the computer. Only the download of the model uses the network.
+- No photo, name or sentence leaves the computer. Only the download of the model uses the network. Until 2027-01-02 the package
+  `onnxruntime` could report a number for the computer, its system and the name of the program to Microsoft; now that is turned off.
 - The page answers this computer only.
 - What was typed and marked is in `answers.jsonl` in that folder. It is private and stays there.
 

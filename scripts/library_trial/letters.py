@@ -7,6 +7,7 @@ publish, fixed to one revision and checked against the hashes below.
 from __future__ import annotations
 
 from collections.abc import Iterator
+import os
 from pathlib import Path
 
 import numpy as np
@@ -40,6 +41,7 @@ def fetch(folder: Path) -> None:
 
 class Letters:
     def __init__(self, folder: Path) -> None:
+        os.environ["ORT_DISABLE_TELEMETRY"] = "1"  # as published it reports the computer, not the photos, to Microsoft
         import onnxruntime  # pylint: disable=import-outside-toplevel
 
         options = onnxruntime.SessionOptions()
