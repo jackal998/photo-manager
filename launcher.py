@@ -204,13 +204,29 @@ def run_web(port: Optional[int] = None) -> int:
     return 0
 
 
+def _has_helpers() -> bool:
+    """Another process can be started, as a scan of many files does to compute faster.
+
+    In a packed app that needs ``multiprocessing.freeze_support()``: without it each
+    helper is a whole second app, and the scan waits for it for good.
+    """
+    from concurrent.futures import ProcessPoolExecutor
+    from concurrent.futures.process import BrokenProcessPool
+
+    with ProcessPoolExecutor(max_workers=1) as pool:
+        try:
+            return pool.submit(os.getpid).result(timeout=30.0) != os.getpid()
+        except (BrokenProcessPool, TimeoutError):
+            return False
+
+
 def run_web_smoke(port: Optional[int] = None) -> int:
     """Boot the embedded server, wait for ``/api/health``, shut down. No window.
 
     Packaging smoke for the frozen bundle (release.yml): proves the FastAPI
-    app, its bundled ``frontend/dist``, uvicorn and the packages of the search
-    all survive freezing —
-    without needing a display or the WebView2 runtime on the CI runner. The
+    app, its bundled ``frontend/dist``, uvicorn, the packages of the search and
+    the helper processes of a scan all survive freezing — without needing a
+    display or the WebView2 runtime on the CI runner. The
     exit code is the verdict; the windowed exe has no visible stdout.
     """
     from loguru import logger
@@ -233,6 +249,7 @@ def run_web_smoke(port: Optional[int] = None) -> int:
     # the probe would hit the OTHER process's healthy endpoint and false-pass.
     # uvicorn sets Server.started only after ITS startup (bind included).
     healthy = _wait_for_health(resolved_port) and getattr(server, "started", False)
+    has_helpers = healthy and _has_helpers()
     server.should_exit = True
     thread.join(timeout=5.0)
     if not healthy:
@@ -241,6 +258,9 @@ def run_web_smoke(port: Optional[int] = None) -> int:
             _WEB_HOST,
             resolved_port,
         )
+        return 1
+    if not has_helpers:
+        logger.error("web smoke: no helper process could be started")
         return 1
     logger.info("web smoke: healthy on {}:{} — OK", _WEB_HOST, resolved_port)
     return 0
@@ -261,8 +281,23 @@ def _surface_fatal(message: str) -> None:
         ctypes.windll.user32.MessageBoxW(None, message, "Photo Manager", 0x10)
 
 
+def _give_output_a_place() -> None:
+    """A windowed exe that is opened by a double click has no output at all.
+
+    ``sys.stdout`` and ``sys.stderr`` are None then, and uvicorn asks them what they
+    are before it starts. What the app has to say goes to its log file anyway.
+    """
+    for name in ("stdout", "stderr"):
+        if getattr(sys, name) is None:
+            setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
+
+
 def main() -> int:
     """Open the web shell, or run the headless smoke when CI asks for it."""
+    import multiprocessing
+
+    _give_output_a_place()
+    multiprocessing.freeze_support()  # a helper process of a scan does its work here and ends
     if _web_smoke_enabled():
         return run_web_smoke()
     try:
