@@ -1727,3 +1727,22 @@ def test_probe_page_has_words_for_every_reason_execute_leaves_a_file():
     page = (REPO / "frontend/src/components/execute/ExecuteResultSummary.tsx").read_text("utf-8")
     without_words = sorted(code for code in codes if f'case "{code}":' not in page)
     assert not without_words, f"ExecuteResultSummary.tsx has no words for {without_words}"
+
+
+# ---------------------------------------------------------------------------
+# One way to load onnxruntime
+# ---------------------------------------------------------------------------
+# As it is published it reports to Microsoft from the moment it is loaded. Only
+# infrastructure/quiet_onnxruntime.py turns that off first.
+
+
+def test_probe_onnxruntime_is_loaded_in_one_place():
+    loads = re.compile(r"^\s*(?:import|from)\s+onnxruntime\b|import_module\(\s*[\"']onnxruntime", re.MULTILINE)
+    found = {
+        path.relative_to(REPO).as_posix()
+        for folder in ("app", "core", "infrastructure", "scanner", "scripts", "qa", "tests")
+        for path in (REPO / folder).rglob("*.py")
+        if loads.search(path.read_text(encoding="utf-8"))
+    } | {"launcher.py" for _ in loads.findall((REPO / "launcher.py").read_text(encoding="utf-8"))}
+
+    assert found == {"infrastructure/quiet_onnxruntime.py"}

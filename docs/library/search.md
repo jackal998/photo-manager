@@ -20,6 +20,9 @@ its base size (Google, Apache 2.0), and it runs on the processor of the user's c
 - **It lies in** `search-model` in the folder of the app's own data. When it is deleted, it can be fetched again.
 - **Memory:** the largest table of the text half stays on the disk (`infrastructure/onnx_table.py`). Measured with the
   trial: about 1 GB while somebody searches, which 1.1 GB on the disk would not suggest.
+- **Nothing is reported.** As it is published, `onnxruntime` tells Microsoft a number for the computer, its system, processor and
+  memory, and the name of the program, as soon as it is loaded. `infrastructure/quiet_onnxruntime.py` turns that off before,
+  with the switch that the package offers for it, and is the only place that loads it. Two tests watch over both.
 - **Two packages** are new: `onnxruntime` (MIT) computes, `tokenizers` (Apache 2.0) cuts sentences. `tokenizers` asks for
   `huggingface_hub`, which the app does not use and the release leaves out.
 

@@ -10,6 +10,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 import errno
 import hashlib
+import os
 from pathlib import Path
 import shutil
 import threading
@@ -20,7 +21,9 @@ from loguru import logger
 
 from infrastructure.app_data import app_data_root
 
-MISSING, FETCHING, READY, OFFLINE, NO_ROOM, BROKEN = "missing", "fetching", "ready", "offline", "no_room", "broken"
+MISSING, FETCHING, READY = "missing", "fetching", "ready"
+# Why it ended: no network; the disk is full; the folder cannot be written; what came is not the file.
+OFFLINE, NO_ROOM, NO_PLACE, BROKEN = "offline", "no_room", "no_place", "broken"
 
 # SigLIP 2, base, 224 px, made by Google, Apache 2.0, in the ONNX form of onnx-community on Hugging Face.
 REVISION = "dedd1e35000301332db9d8d769b3c0f9d5af72ad"
@@ -60,14 +63,18 @@ class _NoRoom(Exception):
 
 
 @contextmanager
-def _answer(source: str, start: int) -> Iterator[tuple[Iterator[bytes], bool]]:
-    """The file from ``start`` on, and whether it does begin there."""
+def _answer(source: str, start: int, size: int) -> Iterator[tuple[Iterator[bytes], bool]]:
+    """The file from ``start`` on, and whether it does begin there. ``size`` is that of the whole file."""
     headers = {"User-Agent": "photo-manager", "Accept-Encoding": "identity"}
     if start:
         headers["Range"] = f"bytes={start}-"
     with httpx.stream("GET", source, headers=headers, timeout=_TIMEOUT_S, follow_redirects=True) as answer:
         answer.raise_for_status()
-        yield answer.iter_raw(), answer.status_code == httpx.codes.PARTIAL_CONTENT
+        goes_on = answer.status_code == httpx.codes.PARTIAL_CONTENT
+        # A network that wants a login first answers with a page of its own, and says that all is well.
+        if answer.headers.get("Content-Length") != str(size - start if goes_on else size):
+            raise httpx.RemoteProtocolError("another file was sent")
+        yield answer.iter_raw(), goes_on
 
 
 class ModelFiles:
@@ -127,9 +134,12 @@ class ModelFiles:
             self._failed = BROKEN
         except _NoRoom:
             self._failed = NO_ROOM
-        except (OSError, httpx.HTTPError) as error:
-            logger.warning("The search model could not be fetched: {}", error)
-            self._failed = NO_ROOM if getattr(error, "errno", None) == errno.ENOSPC else OFFLINE
+        except OSError as error:
+            logger.warning("The search model cannot be kept: {}", error)
+            self._failed = NO_ROOM if error.errno == errno.ENOSPC else NO_PLACE
+        except Exception as error:  # noqa: BLE001 - besides its own, httpx raises several others for a proxy it cannot use
+            logger.warning("The search model could not be fetched: {!r}", error)
+            self._failed = OFFLINE
 
     def _fetch(self, file: ModelFile, stop: threading.Event) -> bool:
         """False when it was stopped."""
@@ -161,7 +171,7 @@ class ModelFiles:
                 while block := known.read(_BLOCK):
                     found.update(block)
         if start < file.size:
-            with _answer(file.source, start) as (blocks, goes_on), part.open("ab" if goes_on else "wb") as out:
+            with _answer(file.source, start, file.size) as (blocks, goes_on), part.open("ab" if goes_on else "wb") as out:
                 if not goes_on:
                     start, found = 0, hashlib.sha256()
                 for block in blocks:
@@ -172,6 +182,8 @@ class ModelFiles:
                         break
                     out.write(block)
                     found.update(block)
+                out.flush()
+                os.fsync(out.fileno())  # or a power cut could leave a file of this size with nothing in it
             if start < file.size:
                 raise httpx.RemoteProtocolError("it ended too early")
         if start > file.size or found.hexdigest() != file.sha256:

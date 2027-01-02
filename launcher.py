@@ -216,15 +216,16 @@ def run_web_smoke(port: Optional[int] = None) -> int:
     from loguru import logger
 
     from infrastructure.logging import init_logging
+    from infrastructure.quiet_onnxruntime import onnxruntime
 
     init_logging()
     # Loaded only when somebody searches, so the server would be healthy without them.
-    for name in ("onnxruntime", "tokenizers"):
-        try:
-            importlib.import_module(name)
-        except ImportError as error:
-            logger.error("web smoke: the search cannot run here: {}", error)
-            return 1
+    try:
+        onnxruntime()
+        importlib.import_module("tokenizers")
+    except ImportError as error:
+        logger.error("web smoke: the search cannot run here: {}", error)
+        return 1
     resolved_port = port if port is not None else _web_port()
     server, thread = _serve_uvicorn(resolved_port)
     # BOTH conditions: /api/health answering 200 is not enough on its own —

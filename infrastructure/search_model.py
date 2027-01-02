@@ -1,7 +1,7 @@
 """Puts pictures and sentences into one space, so that a sentence finds the pictures it fits.
 
 The model is SigLIP 2 (``infrastructure/model_files.py``). It runs on the processor of this computer, and nothing leaves it.
-Each half is loaded when it is needed first, and can be let go.
+Each half is loaded when it is needed first, and the one for pictures can be let go.
 """
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from PIL import Image
 
 from infrastructure.model_files import PICTURES, REVISION, SENTENCES, WORDS, ModelFiles
 from infrastructure.onnx_table import without_table
+from infrastructure.quiet_onnxruntime import onnxruntime
 
 # Names the traces: those of another model cannot be compared with these.
 NAME = f"siglip2-base-patch16-224 q4 {REVISION[:12]}"
@@ -85,14 +86,13 @@ class SearchModel:
 
 
 def _session(model: str | bytes, threads: int, is_small: bool = False) -> Any:
-    import onnxruntime  # pylint: disable=import-outside-toplevel
-
-    options = onnxruntime.SessionOptions()
+    runtime = onnxruntime()
+    options = runtime.SessionOptions()
     options.intra_op_num_threads = threads
     if is_small:
         # No second, rearranged copy of the numbers: 190 MB less, and 15 ms more for a sentence.
         options.add_session_config_entry("session.disable_prepacking", "1")
-    return onnxruntime.InferenceSession(model, options, providers=["CPUExecutionProvider"])
+    return runtime.InferenceSession(model, options, providers=["CPUExecutionProvider"])
 
 
 def _unit(vectors: np.ndarray) -> np.ndarray:
