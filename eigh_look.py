@@ -14,5 +14,8 @@ def eigh():
 def products():
     d = np.random.default_rng(); a = d.normal(size=(4000, 768)).astype(np.float32)
     while time.monotonic() < until: a @ a[0]; a.T @ a
-ts = [threading.Thread(target=eigh) for _ in range(3)] + [threading.Thread(target=products) for _ in range(2 if mode == "in turn" else 0)]
+def small():
+    d = np.random.default_rng(); k = d.normal(size=(300, 6)); w = d.normal(size=(300, 2)); q = np.eye(4, dtype=np.float32) * 2
+    while time.monotonic() < until: np.linalg.lstsq(k, w, rcond=None); np.linalg.solve(q, q[0])
+ts = [threading.Thread(target=small) for _ in range(4 if mode == "with a scan" else 0)] + [threading.Thread(target=eigh) for _ in range(3)] + [threading.Thread(target=products) for _ in range(2 if mode != "together" else 0)]
 [t.start() for t in ts]; [t.join() for t in ts]; print(mode, "ended well,", n[0])

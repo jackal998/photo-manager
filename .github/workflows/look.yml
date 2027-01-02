@@ -19,4 +19,5 @@ jobs:
           pip install -q numpy
           python -c "import numpy; print(numpy.__version__); numpy.show_config()" | grep -i "^[0-9]\|openblas\|version" | head
           set +e
-          for i in 1 2 3; do python eigh_look.py together 2>&1 | head -3; echo "exit ${PIPESTATUS[0]}"; python eigh_look.py "in turn" 2>&1 | head -3; echo "exit ${PIPESTATUS[0]}"; done
+          for i in 1 2 3; do for how in together "in turn" "with a scan"; do python eigh_look.py "$how" 2>&1 | head -2; echo "$how exit ${PIPESTATUS[0]}"; done; done
+          exit 0
