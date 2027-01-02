@@ -104,11 +104,64 @@ def test_the_memory_is_given_back_when_nobody_searches(client: TestClient, monke
     monkeypatch.setattr(search_find, "_LOOK_AGAIN_S", 0.01)
     monkeypatch.setattr(search_find, "_KEPT_S", -1.0)
     finder._wake.set()
-    _until(lambda: finder._ranking is None)
+    _until(lambda: finder._ranking is None and finder._model._sentences is None)
     finder._wake.clear()
 
     monkeypatch.setattr(search_find, "_KEPT_S", 60.0)
     assert _find(client, said=["red"])["all"] == 4
+
+
+def test_who_scrolls_sees_every_photo_once_although_new_ones_are_looked_at_meanwhile(client: TestClient, tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(search_find, "_SHOWN", 1)
+    first = _find(client, said=["2021"], is_loose=True)
+    _photo(tmp_path / "photos" / "newest.jpg", seed=9)
+    _scan(tmp_path / "photos")
+    client.app.state.search.look_again()
+    finder = client.app.state.search._finder
+    _until(lambda: client.get("/api/search/state").json()["photos"]["parts"] == 5)
+    finder._make(is_again=True)
+
+    shown, then = first["groups"], first["next"]
+    while then < first["left"]:
+        page = _find(client, said=["2021"], is_loose=True, start=then)
+        shown, then = shown + page["groups"], page["next"]
+    assert sorted(photo for group in shown for photo in group) == sorted(set(_numbers().values()) - {_numbers()["newest"]})
+    assert _find(client, said=["2021"], is_loose=True)["left"] == 5
+
+
+def test_a_photo_from_taiwan_is_not_offered_beside_a_picked_one_when_japan_was_asked_for(client: TestClient, tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(search_find, "_LOOK_AGAIN_S", 0.05)
+    for seed, name in ((11, "a"), (12, "b")):  # a minute apart, both in Taiwan
+        _photo(tmp_path / "photos" / f"{name}.jpg", seed=seed, place=(25, 121), second=seed)
+    _scan(tmp_path / "photos")
+    client.app.state.search.look_again()
+    _until(lambda: client.get("/api/search/state").json()["photos"]["parts"] == 6)
+    client.app.state.search._finder._make(is_again=True)
+    number = _numbers()
+
+    def around(said: str) -> list[int]:
+        return [photo for group in _find(client, said=[said], right=[[number["a"]]])["around"] for photo in group]
+
+    assert number["b"] in around("red")
+    assert number["b"] not in around("日本的 red beach")
+
+
+def test_when_the_traces_are_gone_they_are_made_again_and_then_found(client: TestClient) -> None:
+    for damage in (lambda file: file.unlink(), lambda file: file.write_bytes(b"no file of SQLite" * 500)):
+        damage(app_data_root() / "library" / "traces.sqlite")
+        client.app.state.search._finder._ranking = None
+
+        def is_found() -> bool:
+            answer = client.post("/api/search/find", json={"said": ["red"]})
+            assert answer.status_code in (200, 409)
+            client.app.state.search._finder._ranking = None
+            return answer.status_code == 200 and answer.json()["all"] == 4
+        _until(is_found)
+
+
+def test_half_a_sign_is_no_reason_to_fail(client: TestClient) -> None:
+    answer = client.post("/api/search/find", content=b'{"said": ["red \\ud83d"]}', headers={"Content-Type": "application/json"})
+    assert (answer.status_code, answer.json()["left"]) == (200, 4)
 
 
 def test_nobody_can_search_before_the_model_is_here(client: TestClient) -> None:

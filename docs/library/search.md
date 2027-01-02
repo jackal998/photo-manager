@@ -17,9 +17,10 @@ its base size (Google, Apache 2.0), and it runs on the processor of the user's c
 - **It does not come with the app.** The app fetches it from Hugging Face once, when the user wants to search, and tells the
   size before. Nothing about the library is sent. `infrastructure/model_files.py` fixes the version and the SHA-256 of each
   file. A cut line or a closed app goes on from where it was. It stops before less than 3 GB are left on the disk.
-- **It lies in** `search-model` in the folder of the app's own data. When it is deleted, it can be fetched again.
+- **It lies in** `search-model` in the folder of the app's own data. When it is deleted, it can be fetched again. Windows deletes no file
+  that is in use, and the sentence half is in use from the first search until 15 minutes after the last.
 - **Memory:** the numbers of the text half stay in its file, and the system reads them from there (`infrastructure/onnx_numbers.py`).
-  It needs 40 MB of its own in place of 690, and is loaded in 0.1 s in place of 0.7. What it computes is the same to the last digit.
+  It needs 40 MB of its own in place of 690, and is loaded in 0.1 s in place of 0.7. What it computes differs by less than a millionth.
   Measured on Linux. Whether Windows leaves them in the file as well is not checked yet; if it does not, it is about 350 MB.
 - **Nothing is reported.** As it is published, `onnxruntime` tells Microsoft a number for the computer, its system, processor and
   memory, and the name of the program, as soon as it is loaded. `infrastructure/quiet_onnxruntime.py` turns that off before,
@@ -55,8 +56,12 @@ picture, and none can be made from it.
   take five times as long and find what is small in a picture.
 - **It stands back:** at the lowest priority of Windows, one picture on each core but one, and not while a scan runs or small
   pictures are made. It can be paused, and after a restart it goes on where it was.
+  While it waits, it gives back the memory of the model.
 - **The traces lie in** `traces.sqlite` beside the library: about 9 KB for a photo, 290 MB for 31,000. They are known by the
   SHA-256 of the file, like the small pictures. Those of photos that are gone are removed, and those of another model are not used.
+  When the file is deleted or damaged, all of it is made again.
+- **A small picture that cannot be opened** is left out, and each round tries it again. A model that cannot be loaded is no fault
+  of the pictures: everything waits and is tried again after five minutes.
 
 Measured on 2027-01-02 in the cloud with 31,000 made-up photos on four cores, without the priority of Windows: a jump to another
 year takes 80 to 110 ms without it, and 95 to 155 ms while it looks.
@@ -75,9 +80,11 @@ No photo is cut off: the best come first, and who scrolls comes to the last. The
   more than twice as much as a sentence, so that a word which is added later is still heard. "Not this" counts half, and takes those
   away that look nearly the same.
 - **Time** is read by rules (`search_when.py`) and not guessed from the picture: 2015, 去年, 3 days ago, in May. "Around 2015"
-  only prefers it. "Recent" means the last times that this happened, not a number of days.
+  only prefers it. "Recent" means the last times that this happened, not a number of days. Of two times that exclude each other
+  any will do (去年和今年), and two that can be true together both have to be (May, 2015). Chinese has no space between words, so short
+  words of time count only where a word can begin: 日本周遊 is not this week.
 - **Places** come from the coordinates of the photos. Who asks for scenery of Japan never gets a photo that is known to be from
-  Taiwan. Those of which nobody knows the place come after those that are surely from there, and are marked. A photo without a
+  Taiwan, also when there is none from Japan, and not in the row beside the picked ones either. Those of which nobody knows the place come after those that are surely from there, and are marked. A photo without a
   coordinate gets the place from those before and after it. The list of places (`infrastructure/places.npz`, 4.6 MB, made from
   [GeoNames](https://www.geonames.org), CC BY 4.0, by `scripts/build_places.py`) works without a network. It has no sights such as 富士山.
 - **Around the same time:** up to 12 photos from two hours before or after the picked ones stand in a row of their own.
@@ -97,5 +104,10 @@ also has and the app does not: it reads the letters in the pictures, and knows s
 
 Little, but more than chance. It costs nobody time, for it is done in the background once everything can be found.
 
-**Time and memory,** 31,000 made-up photos on four cores: 50 to 60 ms for an answer, and about 60 ms more for a new sentence. All
-that is compared is about 400 MB. It is read in 2 s when somebody opens the search, and given back after 15 minutes without a question.
+**Photos that are added** while somebody scrolls come with the next question: those for the same one are taken from the same order.
+
+**Time and memory,** 31,000 made-up photos with all their parts, on four cores with Linux: 50 to 60 ms for an answer, and about
+60 ms more for a new sentence. It is read in 2 to 4 s when somebody opens the search. The app then has about 800 MB of memory of its
+own: 300 MB are what is compared, 270 MB the file that cuts sentences into pieces, and the rest is left over from reading and
+not returned by Linux. While it is read again because photos were added, it is up to 1.3 GB for a moment. 15 minutes after the last
+question all of it is given up. Linux takes back only a part of that at once; Windows is not measured yet.
