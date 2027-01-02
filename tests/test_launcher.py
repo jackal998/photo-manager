@@ -11,7 +11,12 @@ The actual native window is validated by a manual Windows smoke, not here.
 
 from __future__ import annotations
 
+import asyncio
+import socket
+import struct
 import sys
+import threading
+import time
 
 import httpx
 import pytest
@@ -133,23 +138,7 @@ def test_query_webview2_version_rejects_placeholder(monkeypatch):
 
 
 def test_serve_uvicorn_is_single_worker_daemon_factory(monkeypatch):
-    import threading
-
-    import uvicorn
-
     captured = {}
-
-    def _fake_config(app, **kwargs):
-        captured["app"] = app
-        captured.update(kwargs)
-        return "CONFIG"
-
-    class _FakeServer:
-        def __init__(self, config):
-            captured["server_config"] = config
-
-        def run(self):  # target of the (faked) thread
-            pass
 
     class _FakeThread:
         def __init__(self, target, name=None, daemon=None):
@@ -159,18 +148,18 @@ def test_serve_uvicorn_is_single_worker_daemon_factory(monkeypatch):
         def start(self):
             self.started = True
 
-    monkeypatch.setattr(uvicorn, "Config", _fake_config)
-    monkeypatch.setattr(uvicorn, "Server", _FakeServer)
     monkeypatch.setattr(threading, "Thread", _FakeThread)
 
     server, thread = launcher._serve_uvicorn(8765)
 
-    assert captured["app"] == "app.web.main:create_app"
-    assert captured["factory"] is True
-    assert captured["host"] == "127.0.0.1"
-    assert captured["port"] == 8765
-    assert captured["workers"] == 1  # single-worker: execute-lock is per-process
-    assert captured["reload"] is False
+    config = server.config
+    assert config.app == "app.web.main:create_app"
+    assert config.factory is True
+    assert config.host == "127.0.0.1"
+    assert config.port == 8765
+    assert config.workers == 1  # single-worker: execute-lock is per-process
+    assert config.reload is False
+    assert captured["thread"]["target"] == server.run
     assert captured["thread"]["daemon"] is True
     assert thread.started is True
 
@@ -407,3 +396,118 @@ def test_the_smoke_start_fails_when_no_helper_can_be_started(monkeypatch):
     monkeypatch.setattr(launcher, "_wait_for_health", lambda port: True)
     monkeypatch.setattr(launcher, "_has_helpers", lambda: False)
     assert launcher.run_web_smoke(port=8765) == 1
+
+
+# A close that the other side hears as a reset. Windows takes two shorts, the others two ints.
+_RESET = struct.pack("hh" if sys.platform == "win32" else "ii", 1, 0)
+
+
+class _Served:
+    """An app on a real server. ``/`` goes on until the browser is gone, a POST works for three seconds."""
+
+    def __init__(self, monkeypatch) -> None:
+        import app.web.main
+
+        self.was_closed, self.is_at_work = False, threading.Event()
+        monkeypatch.setattr(app.web.main, "create_app", lambda: self)
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            self.port = free.getsockname()[1]
+        self.server, self.thread = launcher._serve_uvicorn(self.port)
+        assert launcher._wait_for_health(self.port, timeout=15)
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] == "lifespan":
+            while (await receive())["type"] != "lifespan.shutdown":
+                await send({"type": "lifespan.startup.complete"})
+            self.was_closed = True
+            await send({"type": "lifespan.shutdown.complete"})
+            return
+        if scope["path"] == "/busy":
+            time.sleep(1)  # the whole server: nobody who knocks meanwhile is let in
+        if scope["method"] == "POST":
+            while (await receive()).get("more_body"):
+                pass
+            self.is_at_work.set()
+            await asyncio.sleep(3)
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+
+        async def until_gone() -> None:
+            while (await receive())["type"] != "http.disconnect":
+                pass
+
+        gone = asyncio.ensure_future(until_gone())
+        while scope["path"] != "/api/health" and not gone.done():
+            await send({"type": "http.response.body", "body": b"x" * 65536, "more_body": True})
+            await asyncio.sleep(0.001)
+        gone.cancel()
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    def leave_a_page(self, method: str = "GET", more: str = "") -> socket.socket:
+        page = socket.create_connection(("127.0.0.1", self.port))
+        page.sendall(f"{method} / HTTP/1.1\r\nHost: 127.0.0.1\r\n{more}\r\n".encode())
+        return page
+
+    def close(self, within: float) -> bool:
+        self.server.should_exit = True
+        self.thread.join(timeout=within)
+        return self.was_closed and not self.thread.is_alive()
+
+
+def test_the_app_closes_in_order_although_a_page_was_left_in_the_middle_of_loading(monkeypatch):
+    """Catches: the app never ends, and a running scan is not told to stop."""
+    served = _Served(monkeypatch)
+    pages = [served.leave_a_page() for _ in range(8)]
+    assert all(page.recv(1000) for page in pages)
+    assert served.close(within=5.0)  # as long as the packed app waits for it
+    for page in pages:
+        page.close()
+
+
+def test_what_changes_files_is_finished_and_answered_before_the_app_closes(monkeypatch):
+    """Catches: closing the app breaks off an Execute after two seconds, and tells the page that it failed."""
+    served = _Served(monkeypatch)
+    page = served.leave_a_page("POST")
+    assert served.is_at_work.wait(5)
+    # Its answer is never read to the end either.
+    assert served.close(within=10.0)
+    assert page.recv(1000).startswith(b"HTTP/1.1 200")
+    page.close()
+
+
+def test_pages_that_are_gone_before_they_are_let_in_do_not_shut_the_door_for_the_next(monkeypatch):
+    """Catches: on Windows the app runs on, and refuses every page until it is started again."""
+    served = _Served(monkeypatch)
+    busy = socket.create_connection(("127.0.0.1", served.port))
+    busy.sendall(b"GET /busy HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+    time.sleep(0.3)
+    for _ in range(20):
+        page = socket.create_connection(("127.0.0.1", served.port))
+        page.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, _RESET)
+        page.close()
+    busy.close()
+    time.sleep(1.5)
+    assert launcher._wait_for_health(served.port, timeout=5)
+    assert served.close(within=5.0)
+
+
+def test_an_app_that_is_opened_while_the_old_one_ends_does_not_take_the_old_one_for_its_own(monkeypatch):
+    """Catches: its window shows the app that is closing, and is dead as soon as that one ends."""
+    served = _Served(monkeypatch)
+    page = served.leave_a_page("POST")
+    assert served.is_at_work.wait(5)
+    served.server.should_exit = True
+    time.sleep(1)
+    assert served.thread.is_alive()
+    with pytest.raises(OSError):
+        socket.create_connection(("127.0.0.1", served.port), timeout=5)
+    assert served.close(within=10.0)
+    page.close()
+
+
+def test_a_page_that_never_sent_the_rest_of_its_request_does_not_keep_the_app_open(monkeypatch):
+    served = _Served(monkeypatch)
+    page = served.leave_a_page("POST", more="Content-Length: 10\r\n")
+    time.sleep(0.5)
+    assert served.close(within=5.0)
+    page.close()

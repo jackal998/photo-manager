@@ -133,18 +133,9 @@ def _serve_uvicorn(port: int):
     """
     import threading
 
-    import uvicorn
+    from app.web import server as web
 
-    config = uvicorn.Config(
-        "app.web.main:create_app",
-        factory=True,
-        host=_WEB_HOST,
-        port=port,
-        reload=False,
-        workers=1,
-        log_level="info",
-    )
-    server = uvicorn.Server(config)
+    server = web.server(port)
     thread = threading.Thread(target=server.run, name="uvicorn", daemon=True)
     thread.start()
     return server, thread

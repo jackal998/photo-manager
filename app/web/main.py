@@ -98,7 +98,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # process would have its own independent lock and concurrent executes
     # across processes would NOT be serialised.  This app MUST run with a
     # single worker (uvicorn default; no --workers flag).  Do not add a
-    # workers= argument to uvicorn.run() below unless it is kept at 1.
+    # workers= argument to app/web/server.py unless it is kept at 1.
     app.state.execute_lock = asyncio.Lock()
     library, small_pictures = Library(), MadePictures()
     app.state.library = library
@@ -261,12 +261,6 @@ def create_app(frontend_dist: Optional[Path] = None) -> FastAPI:
 
 
 if __name__ == "__main__":  # pragma: no cover - script entry; uvicorn.run needs a live server
-    import uvicorn
+    from app.web.server import run
 
-    uvicorn.run(
-        "app.web.main:create_app",
-        factory=True,
-        host="127.0.0.1",
-        port=8765,
-        reload=False,
-    )
+    run(8765)

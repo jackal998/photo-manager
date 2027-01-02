@@ -37,7 +37,7 @@ from urllib.parse import urlsplit
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 
-_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # "testserver" is starlette TestClient's default Host (same precedent as
 # Django's ALLOWED_HOSTS testserver carve-out). A bare single-label name is
 # not publicly resolvable, so it cannot be used for DNS rebinding from the
@@ -109,7 +109,7 @@ class OriginHostGuard:
         )
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or scope["method"] in _SAFE_METHODS:
+        if scope["type"] != "http" or scope["method"] in SAFE_METHODS:
             return await self.app(scope, receive, send)
         headers = Headers(scope=scope)
         reason = rejection_reason(
