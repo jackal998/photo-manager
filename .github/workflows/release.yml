@@ -260,13 +260,17 @@ jobs:
       # and exit — its exit code is the verdict. No display, no WebView2
       # runtime needed on the runner (the windowed exe prints nothing, so
       # the exit code is all there is).
+      # Without -NoNewWindow: with it the exe gets the handles of this shell
+      # for its output. Opened by a double click it has none, and an exe that
+      # cannot live with that would pass here and fail for everybody.
       - name: Web-shell smoke test (server-only)
         shell: pwsh
         env:
           PHOTO_MANAGER_WEB_SMOKE: '1'
         run: |
           $exe = "dist\photo-manager\photo-manager.exe"
-          $p = Start-Process -FilePath $exe -PassThru -NoNewWindow
+          $p = Start-Process -FilePath $exe -PassThru
+          $null = $p.Handle  # else the exit code is not known afterwards
           if (-not $p.WaitForExit(90000)) {
             Stop-Process -Id $p.Id -Force
             Write-Error "web smoke timed out after 90s"

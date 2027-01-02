@@ -24,7 +24,7 @@ export interface Question {
   colour: string;
   kind: "" | "photo" | "video";
   places: Record<string, boolean>;
-  /** Only photos of this year, whatever times were typed; with is_loose they only come first. 0: of any. */
+  /** Only photos of this year, whatever times were typed; with is_loose they are only preferred. 0: of any. */
   year: number;
   days: number[];
   is_loose: boolean;
