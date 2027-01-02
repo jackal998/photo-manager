@@ -131,7 +131,7 @@ class TraceMaker:
         self._all, self._left = len(pictures), {WHOLE: len(left[WHOLE]), PARTS: len(left[PARTS]) + to_come}
         if not self._bad.issuperset(left[WHOLE]):
             self._has_seen_all = False
-        self._bad.clear()
+        self._bad.intersection_update(left[WHOLE])  # not emptied: this round can end before it comes to them
         for look, some in left.items():
             if look == PARTS and not self._has_seen_all:
                 self._has_seen_all = True

@@ -131,7 +131,7 @@ def test_new_photos_get_their_small_pictures_before_the_letters_of_the_old_ones(
         return "read"
 
     maker = start(_Model(say))
-    until(lambda: len(Letters().how_many_pictures()) >= 0 and held.is_set() and maker.is_reading_letters())
+    until(lambda: held.is_set() and maker.is_at_extras())
     _photo(library / "new.jpg", 77, second=7)
     _scan(library)
     MadePictures().forget_others(MadePictures().sizes().keys() - {_sha(library / "new.jpg")})
@@ -144,16 +144,38 @@ def test_new_photos_get_their_small_pictures_before_the_letters_of_the_old_ones(
     assert len(Letters().how_many_pictures()) == len(Library().pictures_wanted())
 
 
-def test_a_photo_that_cannot_be_read_does_not_come_again_and_holds_up_no_other(library, start):
+def test_the_letters_of_the_photos_do_not_wait_for_a_slow_video(library):
+    """Catches: with a thousand videos no photo is read for hours."""
+    film, go_on = _sha(library / "film.mp4"), threading.Event()
+    pictures = MadePictures()
+    maker = PictureMaker(Library(), pictures, ImageService().make, wants_moments=lambda: True,
+                         make_moments=lambda *_: [_jpeg(300)] if go_on.wait(30) else [])
+    maker.letters = LetterReading(pictures, Letters(), _Model(), lambda: True)
+    maker.look_again()
+    try:
+        until(lambda: len(Letters().how_many_pictures()) == len(Library().pictures_wanted()) - 1)
+        assert film not in Letters().how_many_pictures()
+        go_on.set()
+        _done(maker)
+        assert Letters().all()[film] == "300 wide"
+    finally:
+        go_on.set()
+        maker.end()
+
+
+def test_a_photo_that_cannot_be_read_now_holds_up_no_other_and_is_tried_again_next_time(library, start):
+    """Catches: for want of memory on one day a photo counts as one without letters for ever."""
     def say(image):
         if max(image.size) == 960:
             raise ValueError("no such picture")
         return "read"
 
     _done(start(_Model(say)))
-    assert Letters().how_many_pictures()[_sha(library / "sign.jpg")] == 1
-    assert _sha(library / "sign.jpg") not in Letters().all()
+    assert _sha(library / "sign.jpg") not in Letters().how_many_pictures()
     assert len(Letters().all()) == len(Library().pictures_wanted()) - 1
+
+    _done(start(_Model()))
+    assert Letters().all()[_sha(library / "sign.jpg")] == "960 wide"
 
 
 def test_the_letters_of_a_deleted_photo_go_and_the_others_stay(library, start):

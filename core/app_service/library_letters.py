@@ -40,11 +40,12 @@ class LetterReading:
     def let_go(self) -> None:
         self._model.let_go()
 
-    def of_video(self, sha256: str, may_go_on: Callable[[], bool]) -> Written:
+    def of_video(self, sha256: str, may_go_on: Callable[[], bool]) -> Written | None:
         return self.of(sha256, self._pictures.moments(sha256), may_go_on)
 
-    def of(self, sha256: str, jpegs: Sequence[bytes], may_go_on: Callable[[], bool]) -> Written:
-        """Raises :class:`NoLongerWanted`. A picture that is empty or cannot be read has nothing written in it, and does not come again."""
+    def of(self, sha256: str, jpegs: Sequence[bytes], may_go_on: Callable[[], bool]) -> Written | None:
+        """Raises :class:`NoLongerWanted`. In an empty picture nothing is written. None when something else went wrong, such as
+        too little memory: the next round tries it again."""
         lines: list[str] = []
         for jpeg in filter(None, jpegs):
             try:
@@ -53,7 +54,8 @@ class LetterReading:
             except NoLongerWanted:
                 raise
             except Exception as error:  # noqa: BLE001 - one picture must not hold up the others
-                logger.warning("A picture cannot be read for letters: {}", error)
+                logger.warning("A picture cannot be read for letters now: {}", error)
+                return None
         return Written(sha256, len(jpegs), "\n".join(dict.fromkeys(lines)))
 
     def keep(self, some: Iterable[Written]) -> None:

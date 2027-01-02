@@ -115,7 +115,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.search = Search(
         library, small_pictures, ModelFiles(),
         is_busy=lambda: registry.running_count() > 0 or app.state.picture_maker.is_behind(),
-        ask_for_more=app.state.picture_maker.look_again, letters_first=app.state.picture_maker.is_reading_letters,
+        ask_for_more=app.state.picture_maker.look_again, others_first=app.state.picture_maker.is_at_extras,
     )
     app.state.picture_maker.letters = app.state.search.letters
     app.state.search.resume()
