@@ -651,7 +651,7 @@ def test_a_clearing_breaks_off_the_picture_of_a_video_that_the_page_waits_for(fi
         _until(lambda: not is_wanted())
         raise NoLongerWanted(path)
     maker = PictureMaker(Library(), MadePictures(), make, is_deleting=is_deleting.is_set)
-    page = threading.Thread(target=lambda: answers.append(maker.picture_of(1)))
+    page = threading.Thread(target=lambda: answers.append(maker.picture_of(_numbers(Library())["film.mp4"])))
     page.start()
     assert is_reading.wait(15)
     is_deleting.set()
