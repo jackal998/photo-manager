@@ -111,14 +111,15 @@ class PictureMaker:
         self._wake = threading.Event()
         self._lock = threading.Lock()
         self._is_ending = self._is_paused = self._has_more = False
-        self._state, self._done, self._all = WAITING, 0, 0
+        self._state, self._all = WAITING, 0
+        self._missing: set[str] = set()  # by their content; the page makes some of them before their turn
         self._thread: threading.Thread | None = None
 
     # --- For the page --------------------------------------------------------------------
 
     def status(self) -> dict[str, int | str]:
         return {"state": PAUSED if self._is_paused and self._state != READY else self._state,
-                "done": self._done, "all": self._all}
+                "done": self._all - len(self._missing), "all": self._all}
 
     def picture_of(self, photo: int, is_wanted: Callable[[], bool] = lambda: True) -> bytes | None:
         """The small picture of a photo, made now when it is not there yet. Empty when there can be
@@ -138,6 +139,7 @@ class PictureMaker:
             return now.args[0] or b""
         try:
             self._pictures.keep([Made(sha256, jpeg)] if jpeg else [], [] if jpeg else [sha256])
+            self._missing.discard(sha256)
         except (DiskFull, OSError, sqlite3.Error) as error:
             logger.debug("A small picture is not kept: {}", error)
         return jpeg or b""
@@ -215,7 +217,7 @@ class PictureMaker:
         wanted = self._library.pictures_wanted()
         there, impossible = self._pictures.sizes(), self._pictures.without()
         left = [(photo, sha256) for photo, sha256 in wanted if sha256 not in there and sha256 not in impossible]
-        self._all, self._done = len(wanted), len(wanted) - len(left)
+        self._all, self._missing = len(wanted), {sha256 for _, sha256 in left}
         self._pictures.forget_others({sha256 for _, sha256 in wanted})
         paths = self._library.paths_of_all()
         jobs = [job for job in left if any(map(self._drives.answers, paths.get(job[0], ())))]
@@ -232,7 +234,7 @@ class PictureMaker:
             without = [sha256 for (_, sha256), jpeg in zip(some, results, strict=True) if jpeg is None]
             if made or without:
                 self._pictures.keep(made, without)
-            self._done += len(made) + len(without)
+            self._missing.difference_update([one.sha256 for one in made], without)
             is_all_read = is_all_read and _NotThere not in results
         return READY if is_all_read else AWAY
 

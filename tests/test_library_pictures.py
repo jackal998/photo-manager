@@ -249,8 +249,7 @@ def test_the_page_gets_a_picture_before_its_turn(photos, start):
     assert maker.picture_of(12345) is None
 
 
-def test_the_others_wait_while_the_page_waits_for_a_picture(photos, start, monkeypatch):
-    monkeypatch.setattr(library_pictures, "_PAGE_IS_QUIET_S", 0.05)
+def test_the_others_wait_while_the_page_waits_for_a_picture(photos):
     library = _scan(photos)
     _forget_all()
     number = _numbers(library)["two.jpg"]
@@ -271,7 +270,10 @@ def test_the_others_wait_while_the_page_waits_for_a_picture(photos, start, monke
         maker.look_again()
         time.sleep(0.5)
         assert read == ["two.jpg"]
+        before = maker.status()["done"]
         go_on.set()
+        page.join()
+        assert maker.status()["done"] == before + 1  # before the others go on
         _wait(maker, READY)
         assert sorted(read) == ["one.jpg", "two.jpg"]
     finally:
