@@ -17,6 +17,9 @@ imagehash>=4.3
 # Imported directly by scanner/similarity.py; already installed as a
 # dependency of imagehash, declared here because the code now names it.
 numpy>=2.0
+# The same: scanner/two_shots.py, infrastructure/places.py and
+# infrastructure/letter_model.py use it.
+scipy>=1.14
 tqdm>=4.66
 # i18n catalog format
 pyyaml>=6.0

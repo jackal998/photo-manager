@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+import app  # noqa: F401 - before any test loads numpy, see there
+
 if TYPE_CHECKING:
     # Playwright types are only available when playwright is installed.
     # Never import at runtime here — the module must load cleanly in CI

@@ -390,6 +390,8 @@ ALL_SCENARIOS = [
     # mark, and Undo opens them again after a visit to the list.
     "s93_largest_first",
     "s94_all_photos",
+    # WEB-ONLY — finding photos by words, with the answers made up: the model is 1.2 GB and is not fetched.
+    "s95_find_photos",
 ]
 
 # Scenario ids that exist ONLY as qa/web/ Playwright drivers — the removed
@@ -424,4 +426,5 @@ WEB_ONLY_SCENARIOS: frozenset[str] = frozenset({
     "s92_unchanged_files",
     "s93_largest_first",
     "s94_all_photos",
+    "s95_find_photos",
 })

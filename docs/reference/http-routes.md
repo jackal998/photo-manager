@@ -50,5 +50,10 @@ Every operation in the OpenAPI document, sorted by path then method. Generated a
 | POST | /api/scan | Start Scan |
 | POST | /api/scan/{task_id}/cancel | Cancel Scan |
 | GET | /api/scan/{task_id}/events | Scan Events |
+| POST | /api/search/find | Post Find |
+| POST | /api/search/pause/{is_paused} | Post Pause |
+| POST | /api/search/prepare | Post Prepare |
+| POST | /api/search/start | Post Start |
+| GET | /api/search/state | Get State |
 | GET | /api/settings | Get Settings |
 | PATCH | /api/settings | Patch Settings |

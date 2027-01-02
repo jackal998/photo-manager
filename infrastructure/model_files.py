@@ -6,7 +6,7 @@ that has its name is whole. What was fetched before a stop is kept, and the next
 """
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 import errno
 import hashlib
@@ -46,6 +46,18 @@ SENTENCES = ModelFile("text_model.onnx", _SOURCE + "onnx/text_model.onnx", 1_129
 # The first is enough to begin with the photos.
 FILES = (PICTURES, WORDS, SENTENCES)
 
+# PP-OCRv5 in its small form, made by PaddlePaddle, Apache 2.0, in the ONNX form of its makers. It reads the letters in the
+# photos. The search works without it.
+_LETTERS = "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_"
+_LETTERS_REC = _LETTERS + "rec_onnx/resolve/ed152b8b495f84de93cda5709d768548a9127622/"
+LETTERS_FIND = ModelFile("letters_find.onnx", _LETTERS + "det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d/inference.onnx",
+                         4_826_518, "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d")
+LETTERS_READ = ModelFile("letters_read.onnx", _LETTERS_REC + "inference.onnx", 16_534_782,
+                         "da72dc72ca4dc220df0dfde68c1dedc31c58d3e76a25871122e5056227d50092")
+LETTERS_SIGNS = ModelFile("letters.yml", _LETTERS_REC + "inference.yml", 148_345,
+                          "5dfeb2777f6d0db8177d8128a8acfcf6e6276dc4ac73ea3bf0dc06d6a5e85d8e")
+LETTERS = (LETTERS_FIND, LETTERS_READ, LETTERS_SIGNS)
+
 _BLOCK = 1 << 20
 _TIMEOUT_S = 30.0
 # After so many seconds it is tried again. Whatever arrives in between starts this list anew.
@@ -78,7 +90,11 @@ def _answer(source: str, start: int, size: int) -> Iterator[tuple[Iterator[bytes
 
 
 class ModelFiles:
-    def __init__(self, folder: Path | None = None, files: Sequence[ModelFile] = FILES) -> None:
+    def __init__(
+        self, folder: Path | None = None, files: Sequence[ModelFile] = FILES, tell: Callable[[], None] = lambda: None,
+    ) -> None:
+        """``tell`` is called when all are here."""
+        self._tell = tell
         self.folder = folder or app_data_root() / "search-model"
         self._files = files
         self._lock = threading.Lock()
@@ -129,6 +145,7 @@ class ModelFiles:
             for file in self._files:
                 if not self.has(file) and not self._fetch(file, stop):
                     return
+            self._tell()
         except _Broken as error:
             logger.warning("The search model is not as expected: {}", error)
             self._failed = BROKEN
