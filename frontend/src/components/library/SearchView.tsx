@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Glyph } from "@/components/simple/parts";
 import type { Photo } from "@/lib/library/layout";
-import { choiceOf, countOf, frontOf, newInFront, type Choice, type Clue } from "@/lib/library/rounds";
+import { choiceOf, countOf, newInFront, type Choice, type Clue } from "@/lib/library/rounds";
 import { useLibrary } from "@/store/library";
 import { useSearch } from "@/store/search";
 import {
@@ -15,7 +15,6 @@ import {
   SEARCH_CHIP,
   SEARCH_CLOSE,
   SEARCH_COLOUR,
-  SEARCH_FOUND,
   SEARCH_KEPT,
   SEARCH_KIND,
   SEARCH_NONE,
@@ -27,6 +26,7 @@ import {
 import { PhotoView } from "./PhotoView";
 import { SearchCard } from "./SearchCard";
 import { SearchField } from "./SearchField";
+import { SearchGrid, type GridHandle } from "./SearchGrid";
 import { SmallPicture } from "./SmallPicture";
 import { useLibraryText } from "./useLibraryText";
 
@@ -211,10 +211,10 @@ function Clues({ clue }: { clue: Clue }) {
 /** What the last step brought. */
 function useTold(): string {
   const { t, count } = useLibraryText();
-  const { clue, found, before, hasFailed } = useSearch();
+  const { found, before, hasFailed } = useSearch();
   if (hasFailed) return t("web.search.failed", "That did not work just now. Try it once more.");
   if (found === null) return t("web.search.wait", "Looking…");
-  const news = before === null || clue === null ? null : newInFront(found.groups, before, clue);
+  const news = before === null ? null : newInFront(found.groups, before).size;
   return [
     ...(news === null
       ? []
@@ -246,6 +246,7 @@ export function SearchView() {
   const [large, setLarge] = useState<{ among: readonly Photo[]; number: number } | null>(null);
   const page = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
+  const grid = useRef<GridHandle>(null);
 
   // A new round begins at the top, and nobody has to look for it.
   const rounds = past.length;
@@ -275,7 +276,7 @@ export function SearchView() {
   const told = useTold();
   if (clue === null) return null;
 
-  const isNew = new Set(before === null || found === null ? [] : frontOf(found.groups).filter((one) => !before.has(one)));
+  const fresh = before === null || found === null ? null : newInFront(found.groups, before);
   const isPlaceUnknown = new Set(found?.unknown_place);
   const say = (photo: number): Choice => choiceOf(photo, clue, changes, groups);
   const card = ([lead, ...alike]: number[], minutes?: number) => {
@@ -287,7 +288,7 @@ export function SearchView() {
         photo={photo}
         choice={say(lead)}
         alike={alike.length}
-        isNew={isNew.has(lead)}
+        isNew={fresh?.has(lead)}
         isPlaceUnknown={isPlaceUnknown.has(lead)}
         minutes={minutes}
         onLarger={openFound}
@@ -305,89 +306,89 @@ export function SearchView() {
   return (
     <div className="search" data-testid={SEARCH_VIEW} aria-busy={isFinding}>
       <div ref={page} className="page">
-        <div className="fields">
-          <SearchField key={clue.text} text={clue.text} />
-          <AddLine />
-        </div>
-        <Filters clue={clue} photos={photos} />
-        <section className="clues" aria-label={t("web.search.clues", "You look for")}>
-          <Clues clue={clue} />
-          <span className="told" role="status" data-testid={SEARCH_TOLD}>
-            {told}
-          </span>
-          {past.length > 0 && (
-            <button type="button" className="bt" data-testid={SEARCH_BACK} onClick={back}>
-              <Glyph name="left" />
-              {t("web.search.back", "One step back")}
-            </button>
-          )}
-          <button type="button" className="bt" data-testid={SEARCH_CLOSE} onClick={close}>
-            {t("web.library.back", "Back to all photos")}
-          </button>
-        </section>
-        {kept.length > 0 && (
-          <section className="kept-ones" data-testid={SEARCH_KEPT}>
-            <div className="line-of">
-              <b>
-                {clue.wrong.length > 0
-                  ? t("web.search.kept_both", "You picked {n}, and {m} you do not want", {
-                      n: count(clue.right.flat().length),
-                      m: count(clue.wrong.flat().length),
-                    })
-                  : t("web.search.kept", "You picked {n}", { n: count(clue.right.flat().length) })}
-              </b>
-              <span>
-                {isSpread
-                  ? t("web.search.spread_how", "Each can be changed. When you are done, find again at the bottom.")
-                  : t("web.search.kept_how", "Click one to take it out")}
-              </span>
-              <button type="button" className="bt sm" data-testid={SEARCH_SPREAD} onClick={() => setSpread(!isSpread)}>
-                {isSpread ? t("web.search.fold", "Fold up") : t("web.search.spread", "Spread out")}
+        <div className="above">
+          <div className="fields">
+            <SearchField key={clue.text} text={clue.text} />
+            <AddLine />
+          </div>
+          <Filters clue={clue} photos={photos} />
+          <section className="clues" aria-label={t("web.search.clues", "You look for")}>
+            <Clues clue={clue} />
+            <span className="told" role="status" data-testid={SEARCH_TOLD}>
+              {told}
+            </span>
+            {past.length > 0 && (
+              <button type="button" className="bt" data-testid={SEARCH_BACK} onClick={back}>
+                <Glyph name="left" />
+                {t("web.search.back", "One step back")}
               </button>
-            </div>
-            {isSpread ? (
-              <div className="hits">
-                {all.map((number) => {
-                  const photo = byNumber.get(number);
-                  return photo && <SearchCard key={number} photo={photo} choice={say(number)} onLarger={(one) => openLarge(all, one)} />;
-                })}
-              </div>
-            ) : (
-              <div className="strip-of">
-                {kept.map(({ group, isRight }) => {
-                  const photo = byNumber.get(group[0]);
-                  return (
-                    photo && (
-                      <button
-                        key={group[0]}
-                        type="button"
-                        className={isRight ? "right" : "wrong"}
-                        title={t("web.search.drop", "Take this out")}
-                        aria-label={t("web.search.drop", "Take this out")}
-                        onClick={() => {
-                          for (const one of group) choose(one, "out");
-                          step();
-                        }}
-                      >
-                        <SmallPicture photo={photo} isQuiet />
-                        {group.length > 1 && <span className="sign">+{count(group.length - 1)}</span>}
-                      </button>
-                    )
-                  );
-                })}
-              </div>
             )}
+            <button type="button" className="bt" data-testid={SEARCH_CLOSE} onClick={close}>
+              {t("web.library.back", "Back to all photos")}
+            </button>
           </section>
-        )}
-        {found !== null && found.around.length > 0 && (
-          <section className="around" data-testid={SEARCH_AROUND}>
-            <h2>{t("web.search.around", "Taken around the same time. Perhaps you want these too.")}</h2>
-            <div className="lane">{found.around.map((group, at) => card(group, found.minutes[at]))}</div>
-          </section>
-        )}
-        <div className="hits" data-testid={SEARCH_FOUND}>
-          {found?.groups.map((group) => card(group))}
+          {kept.length > 0 && (
+            <section className="kept-ones" data-testid={SEARCH_KEPT}>
+              <div className="line-of">
+                <b>
+                  {clue.wrong.length > 0
+                    ? t("web.search.kept_both", "You picked {n}, and {m} you do not want", {
+                        n: count(clue.right.flat().length),
+                        m: count(clue.wrong.flat().length),
+                      })
+                    : t("web.search.kept", "You picked {n}", { n: count(clue.right.flat().length) })}
+                </b>
+                <span>
+                  {isSpread
+                    ? t("web.search.spread_how", "Each can be changed. When you are done, find again at the bottom.")
+                    : t("web.search.kept_how", "Click one to take it out")}
+                </span>
+                <button type="button" className="bt sm" data-testid={SEARCH_SPREAD} onClick={() => setSpread(!isSpread)}>
+                  {isSpread ? t("web.search.fold", "Fold up") : t("web.search.spread", "Spread out")}
+                </button>
+              </div>
+              {isSpread ? (
+                <div className="hits">
+                  {all.map((number) => {
+                    const photo = byNumber.get(number);
+                    return photo && <SearchCard key={number} photo={photo} choice={say(number)} onLarger={(one) => openLarge(all, one)} />;
+                  })}
+                </div>
+              ) : (
+                <div className="strip-of">
+                  {kept.map(({ group, isRight }) => {
+                    const photo = byNumber.get(group[0]);
+                    return (
+                      photo && (
+                        <button
+                          key={group[0]}
+                          type="button"
+                          className={isRight ? "right" : "wrong"}
+                          title={t("web.search.drop", "Take this out")}
+                          aria-label={t("web.search.drop", "Take this out")}
+                          onClick={() => {
+                            for (const one of group) choose(one, "out");
+                            step();
+                          }}
+                        >
+                          <SmallPicture photo={photo} isQuiet />
+                          {group.length > 1 && <span className="sign">+{count(group.length - 1)}</span>}
+                        </button>
+                      )
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+          {found !== null && found.around.length > 0 && (
+            <section className="around" data-testid={SEARCH_AROUND}>
+              <h2>{t("web.search.around", "Taken around the same time. Perhaps you want these too.")}</h2>
+              <div className="lane">{found.around.map((group, at) => card(group, found.minutes[at]))}</div>
+            </section>
+          )}
         </div>
+        {found !== null && <SearchGrid ref={grid} groups={found.groups} card={(group) => card(group)} page={page} />}
         {found !== null && found.groups.length === 0 && (
           <p className="empty">{t("web.search.nothing", "Nothing fits all of that. Take one part out and try again.")}</p>
         )}
@@ -431,7 +432,9 @@ export function SearchView() {
           onMove={(to) => setLarge({ ...large, number: large.among[to].number })}
           onClose={() => {
             setLarge(null);
-            page.current?.querySelector<HTMLElement>(`[data-number="${large.number}"] .shot`)?.focus();
+            const shot = page.current?.querySelector<HTMLElement>(`[data-number="${large.number}"] .shot`);
+            if (shot) shot.focus();
+            else grid.current?.goTo(large.number);
           }}
           onSameDay={(day) => {
             setLarge(null);

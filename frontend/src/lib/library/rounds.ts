@@ -94,15 +94,18 @@ export function settle(clue: Clue, changes: Changes, groups: readonly number[][]
 }
 
 /** So many in front are compared with those before, and have the mark when they are new. */
-export const IN_FRONT = 24;
+const IN_FRONT = 24;
 
-export const frontOf = (groups: readonly number[][]): number[] => groups.slice(0, IN_FRONT).map(([lead]) => lead);
-
-/** How many new photos a step brought, beside those that only fill the places of the ones that were picked. */
-export function newInFront(groups: readonly number[][], before: ReadonlySet<number>, clue: Clue): number {
-  const filled = [...clue.right, ...clue.wrong].filter(([lead]) => before.has(lead)).length;
-  return Math.max(0, frontOf(groups).filter((one) => !before.has(one)).length - filled);
+/** What counts as seen before this round: those in front, and as many more as left for the strip, whose places are only filled. */
+export function seenBefore(groups: readonly number[][], now: Clue): Set<number> {
+  const left = new Set([...now.right, ...now.wrong].flat());
+  const stay = groups.filter(([lead]) => !left.has(lead));
+  return new Set(stay.slice(0, IN_FRONT).map(([lead]) => lead));
 }
+
+/** The photos that the round brought to the front. */
+export const newInFront = (groups: readonly number[][], seen: ReadonlySet<number>): Set<number> =>
+  new Set(groups.slice(0, IN_FRONT).flatMap(([lead]) => (seen.has(lead) ? [] : [lead])));
 
 /** The photo stands alone from now on, and so does each that was folded behind it. */
 export const unfold = (groups: readonly number[][], lead: number): number[][] =>

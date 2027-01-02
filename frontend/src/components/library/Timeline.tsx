@@ -1,13 +1,14 @@
 // All photos by day. Only the rows in view are built, so a library of any size scrolls alike.
 
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, type Ref } from "react";
 
 import { rowsOf, yearsOf, type Photo, type Row } from "@/lib/library/layout";
 import { IN_VIEW, NEAR, VIDEO_IN_VIEW, VIDEO_NEAR } from "@/lib/library/turns";
 import { LIBRARY_DAY, LIBRARY_ROWS, LIBRARY_TILE, LIBRARY_YEAR } from "@/testids";
 import { SmallPicture } from "./SmallPicture";
 import { useLibraryText } from "./useLibraryText";
+import { useWidth } from "./useWidth";
 
 const EMPTY_BELOW = 40;
 
@@ -33,16 +34,7 @@ export function Timeline({ photos, onOpen, ref }: TimelineProps) {
   const { t, day, items: itemsOf } = useLibraryText();
   const scroller = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(0);
-  useLayoutEffect(() => {
-    const element = list.current;
-    if (element === null) return;
-    const measure = () => setWidth(element.clientWidth);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
+  const width = useWidth(list);
 
   const rows = useMemo(() => (width === 0 ? [] : rowsOf(photos, width)), [photos, width]);
   const years = useMemo(() => yearsOf(rows), [rows]);

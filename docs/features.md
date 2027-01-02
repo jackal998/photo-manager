@@ -125,6 +125,7 @@ Each entry lives in its Area file under [`features/`](features/). The table belo
 | [Web — desktop shell (pywebview launcher)](features/web-ui.md#web--desktop-shell-pywebview-launcher) | Web UI |
 | [Web — Execute (only selected)](features/web-ui.md#web--execute-only-selected) | Web UI |
 | [Web — filesystem browse dialog](features/web-ui.md#web--filesystem-browse-dialog) | Web UI |
+| [Web — find photos by words](features/web-ui.md#web--find-photos-by-words) | Web UI |
 | [Web — Handled groups](features/web-ui.md#web--handled-groups) | Web UI |
 | [Web — main result tree multi-selection](features/web-ui.md#web--main-result-tree-multi-selection) | Web UI |
 | [Web — manifest decision persistence](features/web-ui.md#web--manifest-decision-persistence) | Web UI |

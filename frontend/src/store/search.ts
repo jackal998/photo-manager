@@ -4,7 +4,7 @@ import { create } from "zustand";
 
 import * as api from "@/api/search";
 import type { Answer, SearchStatus } from "@/api/search";
-import { choose, clueOf, frontOf, isAsking, questionOf, settle, unfold, type Changes, type Choice, type Clue } from "@/lib/library/rounds";
+import { choose, clueOf, isAsking, questionOf, seenBefore, settle, unfold, type Changes, type Choice, type Clue } from "@/lib/library/rounds";
 
 interface SearchState {
   /** Null until it is known. */
@@ -57,7 +57,7 @@ export const useSearch = create<SearchState>()((set, get) => {
   async function find(clue: Clue, past: readonly Clue[]): Promise<void> {
     const mine = ++turn;
     const last = get().found;
-    const before = past.length > 0 && last !== null ? new Set(frontOf(last.groups)) : null;
+    const before = past.length > 0 && last !== null ? seenBefore(last.groups, clue) : null;
     set({ clue, past, changes: new Map(), hasFailed: false, isFinding: isAsking(clue) });
     if (!isAsking(clue)) return set({ found: null, before: null });
     try {
@@ -68,9 +68,12 @@ export const useSearch = create<SearchState>()((set, get) => {
     }
   }
 
+  /** And of the last question about the state: what was true before a click does not come back after it. */
+  let stateTurn = 0;
   const told = async (ask: () => Promise<SearchStatus>) => {
+    const mine = ++stateTurn;
     const status = await ask().catch(() => null);
-    if (status !== null) set({ status });
+    if (status !== null && mine === stateTurn) set({ status });
   };
   const shown = () => [...(get().found?.around ?? []), ...(get().found?.groups ?? [])];
 

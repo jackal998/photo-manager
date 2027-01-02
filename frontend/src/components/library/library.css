@@ -370,6 +370,9 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
+    & > .find {
+      flex: none;
+    }
   }
   .examples {
     display: flex;
@@ -446,12 +449,13 @@
     & .page {
       flex: 1 1 0;
       min-height: 0;
+      position: relative;
       overflow-y: auto;
       display: flex;
       flex-direction: column;
       gap: 16px;
       padding: 20px max(32px, calc((100% - 1312px) / 2)) 32px;
-      /* What was found may be thousands of cards: none of these gives way for them. */
+      /* What was found is very high: none of these gives way for it. */
       & > * {
         flex: none;
       }
@@ -459,6 +463,11 @@
     &[aria-busy="true"] .hits {
       opacity: 0.6;
     }
+  }
+  .above {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
   }
   .fields,
   .filters,
@@ -555,6 +564,15 @@
       width: 228px;
     }
   }
+  .found {
+    position: relative;
+    & > .hits {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+    }
+  }
   .hits {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(228px, 1fr));
@@ -568,8 +586,6 @@
     border-radius: 10px;
     overflow: hidden;
     background: var(--color-panel);
-    content-visibility: auto;
-    contain-intrinsic-size: auto 228px auto 260px;
     & > .shot {
       position: relative;
       width: 100%;

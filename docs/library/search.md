@@ -1,7 +1,12 @@
 # The search by words
 
-State on 2027-01-02: being built, in small steps. In the code: the model and how it comes, looking at the photos in the
-background, moments of videos, and finding. Not yet: the search field. So nobody can switch it on from the screen. Browsing works without all of this.
+State on 2027-01-02: in the code are the model and how it comes, looking at the photos in the background, moments of videos,
+finding, and the screen. What the screen does is described in [the feature list](../features/web-ui.md#web--find-photos-by-words).
+Browsing works without all of this.
+
+![What was found for "a sailing boat by the sea" (drawn pictures)](search-found.png)
+
+![The round after two were picked and one was refused (drawn pictures)](search-again.png)
 
 ## The model
 
