@@ -127,7 +127,7 @@ class PictureMaker:
         if known is not None:
             return known
         try:
-            jpeg = self._made_from(sha256, files, is_wanted)
+            jpeg = self._made_from(sha256, files, is_wanted, is_for_page=True)
         except (_NotThere, _NotNow):
             return None
         except _Changed as now:
@@ -253,12 +253,14 @@ class PictureMaker:
 
     def _attempt(self, job: tuple[int, str]) -> bytes | None | type[Exception]:
         try:
-            files = self._library.files_of(job[0])[1]
+            sha256, files = self._library.files_of(job[0])
         except (sqlite3.Error, OSError, NewerLibrary) as error:
             logger.debug("The library cannot be read now: {}", error)
             return _NotThere
+        if sha256 != job[1]:  # a scan took in an edit since this round began; the next round makes it
+            return _Changed
         try:
-            return self._made_from(job[1], files, lambda: not self._is_ending)
+            return self._made_from(sha256, files, lambda: not self._is_ending)
         except (_Changed, _NotNow) as why:
             return type(why)
         except (_NotThere, NoLongerWanted):
@@ -267,21 +269,31 @@ class PictureMaker:
             logger.debug("No small picture of photo {}: {}", job[0], error)
             return None
 
-    def _made_from(self, sha256: str, files: list[SeenFile], is_wanted: Callable[[], bool]) -> bytes | None:
-        """From any file of the photo that is there: they all show the same picture."""
+    def _made_from(
+        self, sha256: str, files: list[SeenFile], is_wanted: Callable[[], bool], *, is_for_page: bool = False
+    ) -> bytes | None:
+        """From any file of the photo that is as it was scanned: they all show the same picture. When there is none, the
+        page gets the picture of one that was changed, in :class:`_Changed`."""
+        changed = None
         for file in sorted(files, key=lambda one: one.sha256 != sha256):
             if not self._drives.answers(file.path):
                 continue
             with self._one_in_hand():
-                if not os.path.exists(file.path):
-                    continue
-                jpeg = self._make(file.path, THUMBNAIL_SIDE, is_wanted)
-                if not is_as_scanned(file):  # asked afterwards: it may have been exchanged while it was read
-                    raise _Changed(jpeg)
-                if jpeg is None and not _can_be_read(file.path):
-                    continue
-                return jpeg
-        raise _NotThere
+                if is_as_scanned(file):
+                    jpeg = self._make(file.path, THUMBNAIL_SIDE, is_wanted)
+                    # Asked again: it may have been exchanged or deleted while it was read.
+                    if is_as_scanned(file):
+                        if jpeg is not None or _can_be_read(file.path):
+                            return jpeg
+                        continue
+                if os.path.exists(file.path):
+                    changed = changed or file
+        if changed is None:
+            raise _NotThere
+        if not is_for_page:
+            raise _Changed
+        with self._one_in_hand():
+            raise _Changed(self._make(changed.path, THUMBNAIL_SIDE, is_wanted))
 
     @contextmanager
     def _one_in_hand(self) -> Iterator[None]:

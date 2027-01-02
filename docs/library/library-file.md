@@ -64,7 +64,8 @@ When a file was changed since the scan, its photo shows what the file holds now,
 
 Known and left: while very many pictures are removed at once (15,000 take about 20 s), none can be read. And after a
 drive has woken up late, those in view can take up to 30 s to appear.
-A file that was changed since the scan is read again each time it comes into view, until the next scan. And a photo
+A file that was changed since the scan is read again each time it comes into view, until the next scan
+(in the background it is not read at all). And a photo
 that somebody looks at in large, or a video that plays, can still keep its file from being deleted: it stays, and the
 clearing says that it is in use.
 

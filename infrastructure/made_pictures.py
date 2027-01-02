@@ -106,7 +106,7 @@ class MadePictures:
                 logger.warning("The small pictures are damaged and are made again: {}", error)
                 for end in ("-wal", "-shm", ""):
                     self._path.with_name(self._path.name + end).unlink(missing_ok=True)
-                self._is_ready = False
+            self._is_ready = False  # whatever it was, the next one looks whether all is there
             raise
 
     def _connected(self) -> sqlite3.Connection:

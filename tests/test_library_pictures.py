@@ -218,7 +218,8 @@ def test_a_photo_that_is_exchanged_while_it_is_read_is_not_kept_as_the_old_one(p
     other = _photo(photos / "other.jpg", 8, second=8)
 
     def make(path: str, side: int, is_wanted) -> bytes | None:
-        os.replace(other, one)
+        if other.exists():
+            os.replace(other, one)
         return ImageService().make(path, side, is_wanted)
 
     assert PictureMaker(library, MadePictures(), make, lambda: False).picture_of(number)
@@ -335,6 +336,85 @@ def test_a_file_of_pictures_that_was_deleted_while_the_app_runs_is_made_again(tm
     assert pictures.get("a") is None and pictures.sizes() == {}
     pictures.keep([Made("a", _jpeg())])
     assert pictures.get("a") == _jpeg()
+
+
+def test_an_empty_file_of_pictures_is_made_ready_while_the_app_runs(tmp_path):
+    """Another window of the app was ended just after it had begun the file."""
+    pictures = MadePictures(tmp_path)
+    pictures.keep([Made("a", _jpeg())])
+    (tmp_path / "pictures.sqlite").write_bytes(b"")
+
+    with pytest.raises(sqlite3.OperationalError):
+        pictures.get("a")
+
+    pictures.keep([Made("a", _jpeg())])
+    assert pictures.get("a") == _jpeg()
+
+
+def test_an_edit_that_a_scan_takes_in_meanwhile_is_not_kept_as_the_photo_before(photos, start, monkeypatch):
+    for number in range(4):
+        _photo(photos / f"new {number}.jpg", 30 + number, second=30 + number)
+    library, one = _scan(photos), photos / "one.jpg"  # the oldest comes last
+    _forget_all()
+    before = hashlib.sha256(one.read_bytes()).hexdigest()
+    begun, is_scanned = threading.Event(), threading.Event()
+
+    def make(path: str, side: int, is_wanted) -> bytes | None:
+        begun.set()
+        is_scanned.wait(10)
+        return ImageService().make(path, side, is_wanted)
+
+    kept, keep = set(), MadePictures.keep
+    maker = start(make)
+    assert begun.wait(10)
+    _photo(one, 9, second=1)
+    _scan(photos)
+    _forget_all()
+    monkeypatch.setattr(MadePictures, "keep", lambda self, made, *more: (kept.update(one.sha256 for one in made), keep(self, made, *more)))
+    is_scanned.set()
+    maker.look_again()  # as the end of a scan does
+    _wait(maker, READY)
+
+    assert before not in kept and library.files_of(_numbers(library)["one.jpg"])[0] in kept
+
+
+def test_another_copy_is_read_when_one_goes_while_it_is_read(photos, start):
+    shutil.copy2(photos / "one.jpg", photos / "trip" / "again.jpg")
+    library = _scan(photos)
+    _forget_all()
+    asked = []
+
+    def make(path: str, side: int, is_wanted) -> bytes | None:
+        asked.append(path)
+        if len(asked) == 1:
+            os.unlink(path)
+            return None
+        return ImageService().make(path, side, is_wanted)
+
+    maker = PictureMaker(library, MadePictures(), make)
+
+    assert maker.picture_of(_numbers(library)["one.jpg"])
+    assert len(set(asked)) == 2
+
+
+def test_a_changed_file_is_not_read_in_the_background(photos, start):
+    _scan(photos)
+    _forget_all()
+    _photo(photos / "one.jpg", 9, second=1)
+    asked = []
+    maker = start(lambda path, side, wanted: asked.append(Path(path).name) or _jpeg())
+    _until_done(maker, 1)
+    maker.look_again()
+    time.sleep(0.3)
+
+    assert asked == ["two.jpg"]
+
+
+def _until_done(maker: PictureMaker, number: int) -> None:
+    until = time.monotonic() + 10
+    while maker.status()["done"] < number:
+        assert time.monotonic() < until, maker.status()
+        time.sleep(0.01)
 
 
 def test_the_room_of_pictures_that_go_is_given_back(tmp_path):
