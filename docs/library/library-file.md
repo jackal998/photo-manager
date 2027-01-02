@@ -53,13 +53,17 @@ disappear, until that one is scanned again.
 outlives a moved file and a library that was made again. A scan puts in those it had to make anyway.
 `core/app_service/library_pictures.py` makes the others in the background: the newest first, two at a time, at the
 lowest priority of Windows, not while a scan runs or files are deleted (Windows refuses to delete a file that is being
-read). It can be paused, and after a restart it goes on where it was. A drive is asked once whether it is there, and its
+read), and not while the page waits for a picture, nor in the second after that. It can be paused, and after a restart it goes on where it was. A drive is asked once whether it is there, and its
 photos wait when it is not. What could not be read is tried again after five minutes, then less and less often, and at
 once when a drive is back. It stops while less than
 3 GB are free on the disk. What nobody here can make a picture of is tried again after three days. The
 pictures of photos that are gone are removed at the next start or scan.
 
-When a file was changed since the scan, its photo shows what the file holds now, and the browser is told not to keep that
+The page asks for the photos in view first, then for the videos in view, and only then for the rows above and below
+(`frontend/src/lib/library/turns.ts`). A browser asks for six at a time, and one large video or a file on a slow drive can
+take seconds, so those nobody sees would hold up the others.
+
+When a file was changed since the scan and no other copy is as it was, its photo shows what the file holds now, and the browser is told not to keep that
 (`Cache-Control: no-store`): it keeps only a picture that is the one of the version in its address.
 
 Known and left: while very many pictures are removed at once (15,000 take about 20 s), none can be read. And after a

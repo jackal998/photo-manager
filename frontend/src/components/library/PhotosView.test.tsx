@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Photo } from "@/lib/library/layout";
 import { useLibrary } from "@/store/library";
 import { LIBRARY_AWAY, LIBRARY_ELSEWHERE, LIBRARY_FOLDER, LIBRARY_LARGE, LIBRARY_PAUSE, LIBRARY_PHOTO, LIBRARY_READING } from "@/testids";
+import { IN_VIEW, NEAR } from "@/lib/library/turns";
 import { PhotosView } from "./PhotosView";
 import { PhotoView } from "./PhotoView";
 import { SmallPicture } from "./SmallPicture";
@@ -85,6 +86,20 @@ describe("a clearing that was cut off", () => {
 
 describe("a small picture", () => {
   const image = () => document.querySelector("img")!;
+
+  it("out of view is asked for when there is room, and stays when it comes into view and goes again", async () => {
+    const page = (ranks: number[]) => ranks.map((rank, at) => <SmallPicture key={at} photo={photo(at + 1)} rank={rank} />);
+    const inView = [IN_VIEW, IN_VIEW, IN_VIEW];
+    const { rerender } = render(page([NEAR, NEAR, NEAR, NEAR, NEAR, ...inView]));
+    const isAskedFor = () => [...document.querySelectorAll("img")].map((one) => one.hasAttribute("src"));
+    await act(async () => undefined);
+    expect(isAskedFor()).toEqual([true, true, true, false, false, true, true, true]);
+    await act(async () => fireEvent.load(image()));
+    expect(isAskedFor()).toEqual([true, true, true, true, false, true, true, true]);
+    rerender(page([NEAR, NEAR, NEAR, NEAR, IN_VIEW, ...inView]));
+    rerender(page([NEAR, NEAR, NEAR, NEAR, NEAR, ...inView]));
+    expect(isAskedFor()).not.toContain(false);
+  });
 
   it("that did not come is asked for again only when there is hope", () => {
     render(<SmallPicture photo={photo(1)} />);
