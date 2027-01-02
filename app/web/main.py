@@ -261,13 +261,6 @@ def create_app(frontend_dist: Optional[Path] = None) -> FastAPI:
 
 
 if __name__ == "__main__":  # pragma: no cover - script entry; uvicorn.run needs a live server
-    import uvicorn
+    from app.web.server import run
 
-    uvicorn.run(
-        "app.web.main:create_app",
-        factory=True,
-        host="127.0.0.1",
-        port=8765,
-        reload=False,
-        timeout_graceful_shutdown=2,  # see launcher.py
-    )
+    run(8765)

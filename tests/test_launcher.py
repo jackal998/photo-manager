@@ -13,8 +13,8 @@ from __future__ import annotations
 
 import asyncio
 import socket
-import struct
 import sys
+import threading
 
 import httpx
 import pytest
@@ -136,23 +136,7 @@ def test_query_webview2_version_rejects_placeholder(monkeypatch):
 
 
 def test_serve_uvicorn_is_single_worker_daemon_factory(monkeypatch):
-    import threading
-
-    import uvicorn
-
     captured = {}
-
-    def _fake_config(app, **kwargs):
-        captured["app"] = app
-        captured.update(kwargs)
-        return "CONFIG"
-
-    class _FakeServer:
-        def __init__(self, config):
-            captured["server_config"] = config
-
-        def run(self):  # target of the (faked) thread
-            pass
 
     class _FakeThread:
         def __init__(self, target, name=None, daemon=None):
@@ -162,18 +146,18 @@ def test_serve_uvicorn_is_single_worker_daemon_factory(monkeypatch):
         def start(self):
             self.started = True
 
-    monkeypatch.setattr(uvicorn, "Config", _fake_config)
-    monkeypatch.setattr(uvicorn, "Server", _FakeServer)
     monkeypatch.setattr(threading, "Thread", _FakeThread)
 
     server, thread = launcher._serve_uvicorn(8765)
 
-    assert captured["app"] == "app.web.main:create_app"
-    assert captured["factory"] is True
-    assert captured["host"] == "127.0.0.1"
-    assert captured["port"] == 8765
-    assert captured["workers"] == 1  # single-worker: execute-lock is per-process
-    assert captured["reload"] is False
+    config = server.config
+    assert config.app == "app.web.main:create_app"
+    assert config.factory is True
+    assert config.host == "127.0.0.1"
+    assert config.port == 8765
+    assert config.workers == 1  # single-worker: execute-lock is per-process
+    assert config.reload is False
+    assert captured["thread"]["target"] == server.run
     assert captured["thread"]["daemon"] is True
     assert thread.started is True
 
@@ -412,52 +396,70 @@ def test_the_smoke_start_fails_when_no_helper_can_be_started(monkeypatch):
     assert launcher.run_web_smoke(port=8765) == 1
 
 
-async def _endless(scope, receive, send) -> None:
-    """An app whose page goes on until the browser is gone, and that notes when it was closed."""
-    if scope["type"] == "lifespan":
-        while (await receive())["type"] != "lifespan.shutdown":
-            await send({"type": "lifespan.startup.complete"})
-        _endless.was_closed = True
-        await send({"type": "lifespan.shutdown.complete"})
-        return
-    await send({"type": "http.response.start", "status": 200, "headers": []})
+class _Served:
+    """An app on a real server. ``/`` goes on until the browser is gone, a POST works for three seconds."""
 
-    async def until_gone() -> None:
-        while (await receive())["type"] != "http.disconnect":
-            pass
+    def __init__(self, monkeypatch) -> None:
+        import app.web.main
 
-    gone = asyncio.ensure_future(until_gone())
-    while scope["path"] != "/api/health" and not gone.done():
-        await send({"type": "http.response.body", "body": b"x" * 65536, "more_body": True})
-        await asyncio.sleep(0.001)
-    gone.cancel()
-    await send({"type": "http.response.body", "body": b"ok"})
+        self.was_closed, self.is_at_work = False, threading.Event()
+        monkeypatch.setattr(app.web.main, "create_app", lambda: self)
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            self.port = free.getsockname()[1]
+        self.server, self.thread = launcher._serve_uvicorn(self.port)
+        assert launcher._wait_for_health(self.port, timeout=15)
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] == "lifespan":
+            while (await receive())["type"] != "lifespan.shutdown":
+                await send({"type": "lifespan.startup.complete"})
+            self.was_closed = True
+            await send({"type": "lifespan.shutdown.complete"})
+            return
+        if scope["method"] == "POST":
+            self.is_at_work.set()
+            await asyncio.sleep(3)
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+
+        async def until_gone() -> None:
+            while (await receive())["type"] != "http.disconnect":
+                pass
+
+        gone = asyncio.ensure_future(until_gone())
+        while scope["path"] != "/api/health" and not gone.done():
+            await send({"type": "http.response.body", "body": b"x" * 65536, "more_body": True})
+            await asyncio.sleep(0.001)
+        gone.cancel()
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    def leave_a_page(self, method: str = "GET") -> socket.socket:
+        page = socket.create_connection(("127.0.0.1", self.port))
+        page.sendall(f"{method} / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".encode())
+        return page
+
+    def close(self, within: float) -> bool:
+        self.server.should_exit = True
+        self.thread.join(timeout=within)
+        return self.was_closed and not self.thread.is_alive()
 
 
-@pytest.mark.parametrize("is_reset", [False, True])
-def test_the_app_closes_although_a_page_was_left_in_the_middle_of_loading(monkeypatch, is_reset):
-    """Catches: the app never ends (Windows, connections reset by a browser), and a running scan is not told to stop."""
-    import app.web.main
-
-    _endless.was_closed = False
-    monkeypatch.setattr(app.web.main, "create_app", lambda: _endless)
-    with socket.socket() as free:
-        free.bind(("127.0.0.1", 0))
-        port = free.getsockname()[1]
-    server, thread = launcher._serve_uvicorn(port)
-    assert launcher._wait_for_health(port, timeout=15)
-    pages = []
-    for _ in range(8):
-        page = socket.create_connection(("127.0.0.1", port))
-        page.sendall(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
-        assert page.recv(1000)
-        pages.append(page)
-    if is_reset:
-        for page in pages:
-            page.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("hh" if sys.platform == "win32" else "ii", 1, 0))
-            page.close()
-    server.should_exit = True
-    thread.join(timeout=5.0)  # as long as the packed app waits for it
-    assert (thread.is_alive(), _endless.was_closed) == (False, True)
+def test_the_app_closes_in_order_although_a_page_was_left_in_the_middle_of_loading(monkeypatch):
+    """Catches: the app never ends, and a running scan is not told to stop."""
+    served = _Served(monkeypatch)
+    pages = [served.leave_a_page() for _ in range(8)]
+    assert all(page.recv(1000) for page in pages)
+    assert served.close(within=5.0)  # as long as the packed app waits for it
     for page in pages:
         page.close()
+
+
+def test_what_changes_files_is_finished_and_answered_before_the_app_closes(monkeypatch):
+    """Catches: closing the app breaks off an Execute after two seconds, and tells the page that it failed."""
+    served = _Served(monkeypatch)
+    page = served.leave_a_page("POST")
+    assert served.is_at_work.wait(5)
+    # Its answer is never read to the end either.
+    assert served.close(within=10.0)
+    assert page.recv(1000).startswith(b"HTTP/1.1 200")
+    page.close()

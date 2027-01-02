@@ -1,1 +1,1 @@
-The app always ends when it is closed, also when a page was left in the middle of loading (#1206).
+The app ends when it is closed, also when a page was left in the middle of loading. A deletion that is under way is finished first (#1206).
