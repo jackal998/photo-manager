@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import ctypes
 import os
 from pathlib import Path
 import subprocess
 import sys
+from threading import Thread
 
 import pytest
 
 from infrastructure.delete_service import GONE_FOR_GOOD, NO_BIN_HERE, DeleteService
+from infrastructure import to_bin as module
 from infrastructure.to_bin import GoneForGood, NoBinForIt, to_bin
 
 on_windows = pytest.mark.skipif(
@@ -104,6 +107,28 @@ def test_an_open_file_keeps_the_reason_that_the_app_can_explain(photo):
 
     assert result.failed == [(str(photo), "file is in use by another process")]
     assert photo.exists()
+
+
+@on_windows
+def test_a_question_of_windows_in_the_middle_of_a_delete_gets_a_no():
+    """Catches: a disk is pulled out, Windows asks whether to empty its bin, and Execute waits
+    for an answer without end."""
+    answers = []
+
+    def ask() -> None:
+        button = ctypes.c_int()
+        yes_and_no = 0x2 | 0x4
+        with module._no_to_every_question("photo.jpg"):
+            error = ctypes.WinDLL("comctl32").TaskDialog(
+                None, None, "Recycle Bin", "A question of a test", None, yes_and_no, None, ctypes.byref(button)
+            )
+        answers.append((error, button.value))
+
+    asker = Thread(target=ask, daemon=True)
+    asker.start()
+    asker.join(20)
+
+    assert answers == [(0, 7)]  # IDNO
 
 
 @pytest.mark.parametrize(
