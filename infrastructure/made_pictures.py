@@ -108,7 +108,7 @@ class MadePictures:
         db = sqlite3.connect(self._path, timeout=10)
         try:
             db.execute("PRAGMA auto_vacuum = INCREMENTAL")  # counts for a new file only
-            db.execute("PRAGMA journal_mode = WAL")
+            # No WAL: a picture is read by itself, and each time the two files beside it would be made and deleted.
             with db:
                 for sql in _CREATE:
                     db.execute(sql)

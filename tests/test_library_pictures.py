@@ -169,7 +169,7 @@ class _Sleeping:
             return self.is_on.wait(20)
 
         monkeypatch.setattr(library_pictures.os.path, "exists", ask)
-        monkeypatch.setattr(library_pictures, "_PATIENCE_S", 0.1)
+        monkeypatch.setattr(library_pictures, "_PATIENCE_S", 0.5)
 
 
 def test_a_drive_that_does_not_answer_is_asked_once_and_counts_when_it_wakes_up(photos, start, monkeypatch):
@@ -183,14 +183,29 @@ def test_a_drive_that_does_not_answer_is_asked_once_and_counts_when_it_wakes_up(
         _wait(maker, AWAY)
         before = time.monotonic()
         assert {maker.picture_of(number) for number in numbers.values()} == {None}
-        assert time.monotonic() - before < 1
+        assert time.monotonic() - before < len(numbers) * library_pictures._PATIENCE_S / 2  # not each for itself
         assert drive.asked == 1
     finally:
         drive.is_on.set()
 
+    assert _wait(maker, READY)["done"] == len(numbers)  # by itself, although the next look was minutes away
+
+
+def test_a_drive_that_is_back_is_taken_up_although_another_one_stays_away(photos, start):
+    _scan(photos)
+    _forget_all()
+    (photos / "trip").rename(photos.with_name("card"))
+    (photos / "one.jpg").rename(photos.with_name("one.jpg"))
+    maker = start()
+    maker.drives_are_away({"N:", "E:"})
+    _wait(maker, AWAY)
+
+    photos.with_name("one.jpg").rename(photos / "one.jpg")
+    maker.drives_are_away({"E:"})
+
     until = time.monotonic() + 10
-    while maker.picture_of(numbers["one.jpg"]) is None:
-        assert time.monotonic() < until
+    while maker.status()["done"] < 1:
+        assert time.monotonic() < until, maker.status()
         time.sleep(0.01)
 
 
