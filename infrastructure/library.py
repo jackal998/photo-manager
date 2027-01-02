@@ -115,7 +115,7 @@ class NewerLibrary(Exception):
 
 # A photo or video that is there. The clip of a Live Photo is not one of its own: its photo is.
 _SHOWN = (
-    "is_here = 1 AND NOT (kind = 'video' AND live IN"
+    "is_here = 1 AND NOT (kind = 'video' AND live IS NOT NULL AND live IN"
     " (SELECT live FROM photo WHERE is_here = 1 AND kind = 'photo' AND live IS NOT NULL))"
 )
 

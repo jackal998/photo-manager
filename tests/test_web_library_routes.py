@@ -65,6 +65,17 @@ def test_the_clip_of_a_live_photo_is_not_a_photo_of_its_own(client):
     assert len(rows) == 2
 
 
+def test_an_ordinary_video_is_shown_beside_live_photos():
+    library = Library()
+    library.keep([SeenFile("/a.heic", 1, 1, "a", None, "photo", "2024-01-01T00:00:00", live="x"),
+                  SeenFile("/a.mov", 1, 1, "b", None, "video", "2024-01-01T00:00:00", live="x"),
+                  SeenFile("/film.mp4", 1, 1, "c", None, "video", "2024-01-02T00:00:00")])
+
+    assert [row[1] for row in library.timeline()[1]] == ["c", "a"]
+    assert [sha256 for _, sha256 in library.pictures_wanted()] == ["c", "a"]
+    assert library.count() == 2
+
+
 def test_one_photo_small_large_and_where_it_is(client, photos):  # noqa: F811
     shutil.copy(photos / "one.jpg", photos / "trip" / "again.jpg")
     number = _numbers(_scan(photos))["one.jpg"]
