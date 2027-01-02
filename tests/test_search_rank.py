@@ -213,12 +213,17 @@ def _anywhere(_place) -> bool:
     ("from Tokyo to Kyoto", "", ["Tokyo", "Kyoto"]), ("日本、韓國料理", "日本、韓國料理", []), ("日本和高山", "高山", ["日本", "高山"]),
     ("日本和台灣", "", ["日本", "台灣"]), ("日本與台灣的夜景", "夜景", ["日本", "台灣"]), ("京都或大阪的寺廟", "寺廟", ["京都", "大阪"]),
     ("日本、韓國和台灣", "", ["日本", "韓國", "台灣"]), ("temples in Kyoto and Osaka", "temples", ["Kyoto", "Osaka"]),
-    ("日本和歌山", "", ["日本", "和歌山"]), ("日本和服", "日本和服", []), ("日本和牛", "日本和牛", []), ("東京與海", "東京與海", []),
+    ("Japan and Korea", "", ["Japan", "Korea"]), ("日本和歌山", "", ["日本", "和歌山"]), ("日本和服", "日本和服", []), ("日本和牛", "日本和牛", []), ("東京與海", "東京與海", []),
     ("韓國或日本料理", "韓國或日本料理", []), ("日本料理", "日本料理", []), ("大阪燒", "大阪燒", []), ("高山", "高山", []), ("a nice view", "a nice view", []), ("實驗", "實驗", []),
 ])
 def test_a_place_binds_only_when_it_is_large_and_spoken_of_as_a_place(world: Places, clue: str, words: str, bound: list[str]) -> None:
     left, found = world.named(clue, _anywhere)
     assert (left, [place.name for place in found if place.is_strict]) == (words, bound)
+
+
+def test_korea_is_the_country_and_not_only_a_small_place_of_that_name(world: Places) -> None:
+    korea, = world.named("in Korea", _anywhere)[1]
+    assert korea.areas > world.named("in South Korea", _anywhere)[1][0].areas
 
 
 def test_the_user_decides_whether_a_place_binds(world: Places) -> None:
