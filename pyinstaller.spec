@@ -173,8 +173,6 @@ a = Analysis(
         # Stdlib modules pulled in by transitive deps but never used
         # by the app's runtime path.
         "tkinter",
-        "unittest",
-        "pydoc",
         "doctest",
         "pdb",
         "bdb",
@@ -205,6 +203,8 @@ a = Analysis(
         # for phash() (verified: `import imagehash` source references
         # scipy). Excluding it silently breaks deduplication scanning.
         # rawpy itself doesn't need scipy, but imagehash does.
+        # unittest and pydoc stay in as well: scipy.ndimage, which
+        # scanner/two_shots.py uses, imports both when it is loaded.
     ],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
