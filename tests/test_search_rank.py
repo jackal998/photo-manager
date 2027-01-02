@@ -81,6 +81,13 @@ def test_a_colour_brings_the_pictures_that_have_most_of_it(world: Places) -> Non
     assert ranking.rank(Clue(colour="blue")) == [2, 3, 1]
 
 
+def test_only_videos_or_only_photos(world: Places) -> None:
+    ranking = _ranking(world, [(_look(0), {}), (_look(0), {"is_video": True}), (_look(1), {"is_video": True})])
+    assert ranking.rank(Clue(0.1 * _look(0), ["a"], kind="video")) == [2, 3]
+    assert ranking.rank(Clue(0.1 * _look(0), ["a"], kind="photo")) == [1]
+    assert ranking.rank(Clue(kind="video")) == [3, 2]
+
+
 # --- Picked photos ----------------------------------------------------------------------------
 
 

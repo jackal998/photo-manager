@@ -37,6 +37,7 @@ class Asked:
     wrong: Sequence[Sequence[int]] = ()
     let_go: Sequence[int] = ()  # photos that were picked, and that the user took out again
     colour: str = ""
+    kind: str = ""  # only photos or only videos, see search_rank.py
     # What the user decided about a place: only from there, or not only.
     places: dict[str, bool] = field(default_factory=dict)
     days: Sequence[int] = ()  # only photos of these days, such as 20120503
@@ -114,7 +115,7 @@ class Finder:
         return Clue(
             sentence=self._model.sentence(" ".join(names)) if names else None, names=names, times=times, about=about,
             is_newest=is_newest, right=[group[0] for group in asked.right], wrong=[group[0] for group in asked.wrong],
-            colour=asked.colour, places=[(place, self._model.sentence(place.name)) for place in found]), found, is_timed
+            colour=asked.colour, kind=asked.kind, places=[(place, self._model.sentence(place.name)) for place in found]), found, is_timed
 
     # --- In the background -----------------------------------------------------------------
 

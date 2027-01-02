@@ -2,18 +2,27 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import type { SearchStatus } from "@/api/search";
 import { Bar } from "@/components/simple/parts";
 import "@/components/simple/simple.css";
 import { useLibrary } from "@/store/library";
+import { useSearch } from "@/store/search";
 import { useAppStore } from "@/store/useAppStore";
 import { LIBRARY_AWAY, LIBRARY_CLEAN, LIBRARY_ELSEWHERE, LIBRARY_PAUSE, LIBRARY_READING, LIBRARY_VIEW } from "@/testids";
 import "./library.css";
 import { PhotoView } from "./PhotoView";
 import { Timeline, type TimelineHandle } from "./Timeline";
+import { Examples, SearchField } from "./SearchField";
+import { SearchReady } from "./SearchReady";
+import { SearchView } from "./SearchView";
 import { useLibraryText } from "./useLibraryText";
 
 const WORKING_MS = 3000;
 const QUIET_MS = 30_000;
+
+/** The model is here, and every photo with a small picture was looked at. */
+const isSearchDone = ({ model, photos }: SearchStatus) =>
+  model.state === "ready" && photos.all > 0 && photos.whole >= photos.all;
 
 function Lock() {
   return (
@@ -125,7 +134,12 @@ export function PhotosView() {
   const photos = useLibrary((s) => s.photos);
   const isAway = useLibrary((s) => s.away.length > 0);
   const show = useLibrary((s) => s.show);
-  const isWorking = useLibrary((s) => s.small !== null && (s.small.state === "working" || s.small.state === "waiting"));
+  const isMaking = useLibrary((s) => s.small !== null && (s.small.state === "working" || s.small.state === "waiting"));
+  const isPreparing = useSearch((s) => s.status !== null && s.status.on && !isSearchDone(s.status));
+  const isWorking = isMaking || isPreparing;
+  const canFind = useSearch((s) => s.status !== null && s.status.on && s.status.model.state === "ready");
+  const isSearchOpen = useSearch((s) => s.clue !== null);
+  const allLookedAt = useSearch((s) => (s.status !== null && s.status.on && isSearchDone(s.status) ? s.status.photos.all : 0));
   const timeline = useRef<TimelineHandle>(null);
   const [open, setOpen] = useState<number | null>(null);
 
@@ -138,6 +152,7 @@ export function PhotosView() {
       if (document.hidden) return;
       const { look: lookAgain, askDrives, askClearing, away, clearing } = useLibrary.getState();
       void lookAgain();
+      void useSearch.getState().look();
       if (away.length > 0) void askDrives();
       if (clearing === "running") void askClearing();
     };
@@ -159,7 +174,7 @@ export function PhotosView() {
       <header className="top">
         <b>Photo Manager</b>
         <nav className="nav">
-          <button type="button" aria-current="page">
+          <button type="button" aria-current="page" onClick={() => useSearch.getState().close()}>
             {t("web.library.photos", "Photos")}
           </button>
           <button type="button" data-testid={LIBRARY_CLEAN} onClick={() => show(false)}>
@@ -170,19 +185,33 @@ export function PhotosView() {
         {photos !== null && (
           <span className="kept">
             <Lock />
-            {t("web.library.kept", "Photos and videos: {n}. They all stay on your own devices.", { n: count(photos.length) })}
+            {allLookedAt > 0
+              ? t("web.search.all_looked", "All {n} can be searched. They stay on this computer.", { n: count(allLookedAt) })
+              : t("web.library.kept", "Photos and videos: {n}. They all stay on your own devices.", { n: count(photos.length) })}
           </span>
         )}
       </header>
       <div className="notices">
         <Elsewhere />
         {isAway && <Away />}
-        <Reading />
+        {!isSearchOpen && (
+          <>
+            <Reading />
+            {photos !== null && photos.length > 0 && <SearchReady />}
+            {canFind && (
+              <div className="ask">
+                <SearchField />
+                <Examples />
+              </div>
+            )}
+          </>
+        )}
       </div>
+      {isSearchOpen && <SearchView />}
       {photos?.length === 0 && (
         <p className="empty">{t("web.library.empty", "There are no photos here yet. Look for copies once, and they all show up here.")}</p>
       )}
-      {photos !== null && photos.length > 0 && <Timeline ref={timeline} photos={photos} onOpen={move} />}
+      {photos !== null && photos.length > 0 && !isSearchOpen && <Timeline ref={timeline} photos={photos} onOpen={move} />}
       {photos !== null && at >= 0 && (
         <PhotoView
           photos={photos}

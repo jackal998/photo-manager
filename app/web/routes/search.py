@@ -10,6 +10,7 @@ from app.web.routes.library import only_this_computer
 from core.app_service.library_traces import COLOURS
 from core.app_service.search import NotReady, Search
 from core.app_service.search_find import Asked
+from core.app_service.search_rank import KINDS
 
 router = APIRouter(dependencies=[Depends(only_this_computer)])
 
@@ -26,6 +27,7 @@ class Question(BaseModel):
     wrong: list[Group] = Field([], max_length=1000)
     let_go: list[int] = Field([], max_length=5000)
     colour: str = Field("", pattern=f"^({'|'.join(COLOURS)})?$")
+    kind: str = Field("", pattern=f"^({'|'.join(KINDS)})?$")
     places: dict[str, bool] = Field({}, max_length=20)
     days: list[int] = Field([], max_length=1000)
     is_loose: bool = False

@@ -24,6 +24,8 @@ from infrastructure.places import Place, Places, between, on_ball
 from infrastructure.search_model import WIDTH
 from infrastructure.traces import Trace
 
+PHOTO, VIDEO = KINDS = ("photo", "video")
+
 # How sharply the words tell photos apart.
 _WORDS = 0.02
 # How much the best part of a picture counts beside the whole of it.
@@ -67,6 +69,7 @@ class Clue:
     right: Sequence[int] = ()  # the photos that were picked
     wrong: Sequence[int] = ()
     colour: str = ""
+    kind: str = ""  # only photos or only videos: one of KINDS
     # Each with the vector of its name, for photos of an unknown place.
     places: Sequence[tuple[Place, np.ndarray]] = ()
 
@@ -105,6 +108,7 @@ class Ranking:
 
         self.numbers = np.array([photo.number for photo in known], np.int64)
         self._row_of = {photo.number: row for row, photo in enumerate(known)}
+        self._is_video = np.array([photo.is_video for photo in known], bool)
         self._paths = ["\n".join(photo.paths).casefold() for photo in known]
         self._days = np.array([_day(photo.taken) for photo in known], np.int64)
         self._time = np.array([_time(photo.taken) for photo in known], np.float64)
@@ -132,13 +136,13 @@ class Ranking:
         score += self._alike(clue.right, clue.wrong)
         for spans in clue.about:
             score -= _OFF * np.minimum(self._years_off(spans), _MOST_OFF)
-        left = np.ones(len(self), bool)
+        left = self._is_video == (clue.kind == VIDEO) if clue.kind else np.ones(len(self), bool)
         for place, _ in clue.places:
             if not place.is_strict:
                 score += _MAYBE_PLACE * self.taken_in(place)[0]
         if bound := [(place, vector) for place, vector in clue.places if place.is_strict]:
             inside, elsewhere = self._bound_to([place for place, _ in bound])
-            left = ~elsewhere
+            left &= ~elsewhere
             looks = np.max([self._fit(vector, is_close=False) for _, vector in bound], axis=0) / _WORDS
             if len(looks):
                 score += np.where(inside, 0, _UNKNOWN_PLACE + np.minimum(0, looks - np.quantile(looks, 0.99)))
