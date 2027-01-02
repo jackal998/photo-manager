@@ -26,6 +26,7 @@ from infrastructure.search_model import SearchModel
 from infrastructure.traces import PARTS, WHOLE, Trace, Traces
 from tests.test_library import _app_data, _numbers, _photo, _scan, photos  # noqa: F401 - fixtures
 from tests.test_search_model import _model  # noqa: F401 - fixture
+from tests.waits import until as _until
 
 
 class _Here(ModelFiles):
@@ -63,13 +64,6 @@ def start(model, tmp_path):
     yield _start
     for one in made:
         one.end()
-
-
-def _until(is_so) -> None:
-    end = time.monotonic() + 15
-    while not is_so():
-        assert time.monotonic() < end, "it did not come to that"
-        time.sleep(0.01)
 
 
 def _ready(maker: TraceMaker) -> dict:
