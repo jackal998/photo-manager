@@ -1,0 +1,1 @@
+Execute and the simple cleanup no longer wait without end when a disk is pulled out while its files are deleted: Windows then asks whether to empty the Recycle Bin of that disk, and the app answers no (#1209).

@@ -12,13 +12,21 @@ Without Windows, ``send2trash`` does the work.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 import os
 import sys
+from threading import Event, Thread
+
+from loguru import logger
 
 if sys.platform == "win32":
     # At the top, so that a package without them fails at once and not at the first delete.
     import pythoncom
     import pywintypes
+    import win32api
+    import win32con
+    import win32gui
     from win32com.server.exception import COMException
     from win32com.server.policy import DesignatedWrapPolicy
     from win32com.shell import shell, shellcon
@@ -35,6 +43,37 @@ if sys.platform == "win32":
         | _FOFX_ADDUNDORECORD
         | _FOFX_RECYCLEONDELETE
     )
+
+    # TDM_CLICK_BUTTON of commctrl.h, not in win32con: presses a button of a question of Windows.
+    _PRESS = win32con.WM_USER + 102
+    _LOOK_FOR_A_QUESTION_S = 0.2
+
+    @contextmanager
+    def _no_to_every_question(path: str) -> Iterator[None]:
+        """Windows can ask something in a window of its own, although ``_HOW`` says not to, and
+        then waits for an answer without end. So it does when a disk is pulled out in this moment."""
+        thread, is_over = win32api.GetCurrentThreadId(), Event()
+
+        def answer(window: int, _: object) -> bool:
+            if win32gui.GetClassName(window) == "#32770" and win32gui.IsWindowVisible(window):
+                logger.warning("Windows asks about {}: {!r}. The answer is no", path, win32gui.GetWindowText(window))
+                win32gui.PostMessage(window, _PRESS, win32con.IDNO, 0)
+            return True
+
+        def look() -> None:
+            while not is_over.wait(_LOOK_FOR_A_QUESTION_S):
+                try:
+                    win32gui.EnumThreadWindows(thread, answer, None)
+                except pywintypes.error:  # the window went meanwhile
+                    continue
+
+        looker = Thread(target=look, daemon=True)
+        looker.start()
+        try:
+            yield
+        finally:
+            is_over.set()
+            looker.join()
 
     class _Watcher(DesignatedWrapPolicy):
         """What Windows tells while it deletes. ``place``: the file in the bin, None when it is
@@ -116,7 +155,8 @@ def to_bin(path: str, may_be_for_good: bool = False) -> str | None:
             work.SetOperationFlags(_HOW)
             item = shell.SHCreateItemFromParsingName(path, None, shell.IID_IShellItem)
             work.DeleteItem(item, pythoncom.WrapObject(watcher, shell.IID_IFileOperationProgressSink))
-            work.PerformOperations()
+            with _no_to_every_question(path):
+                work.PerformOperations()
             is_stopped = work.GetAnyOperationsAborted()
         except pywintypes.com_error as error:
             if watcher.is_refused:
