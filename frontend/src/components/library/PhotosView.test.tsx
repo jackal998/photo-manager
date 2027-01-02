@@ -1,6 +1,7 @@
 // What the screen says while something is missing, and one photo with the keyboard.
 
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { StrictMode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Photo } from "@/lib/library/layout";
@@ -99,6 +100,14 @@ describe("a small picture", () => {
     rerender(page([NEAR, NEAR, NEAR, NEAR, IN_VIEW, ...inView]));
     rerender(page([NEAR, NEAR, NEAR, NEAR, NEAR, ...inView]));
     expect(isAskedFor()).not.toContain(false);
+  });
+
+  it("that waits has no address at all, also when React takes its ref away and gives it back", async () => {
+    const page = (rank: number) => <StrictMode>{[1, 2, 3, 4].map((one) => <SmallPicture key={one} photo={photo(one)} rank={rank} />)}</StrictMode>;
+    render(page(NEAR));
+    const waiting = [...document.querySelectorAll("img")].filter((one) => one.getAttribute("src") === "");
+    await act(async () => undefined);
+    expect(waiting).toEqual([]);
   });
 
   it("that did not come is asked for again only when there is hope", () => {

@@ -8,7 +8,7 @@ export function endLoadOnLeave(image: HTMLImageElement | null): (() => void) | u
   if (image === null) return undefined;
   // In development React takes every ref away once and gives it back.
   const before = ended.get(image);
-  if (before !== undefined) image.src = before;
+  if (before) image.src = before; // none: it is not asked for yet
   return () => {
     ended.set(image, image.src);
     image.removeAttribute("src");

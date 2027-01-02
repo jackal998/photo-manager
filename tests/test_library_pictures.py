@@ -282,6 +282,32 @@ def test_the_others_wait_while_the_page_waits_for_a_picture(photos):
         maker.end()
 
 
+def test_a_request_of_the_page_that_hangs_does_not_hold_up_the_others_for_good(photos, monkeypatch):
+    monkeypatch.setattr(library_pictures, "_PAGE_HANGS_S", 0.2)
+    library = _scan(photos)
+    _forget_all()
+    page_reads, go_on = threading.Event(), threading.Event()
+
+    def make(path: str, side: int, is_wanted) -> bytes:
+        if not page_reads.is_set():
+            page_reads.set()
+            go_on.wait(20)
+        return _jpeg()
+
+    maker = PictureMaker(library, MadePictures(), make)
+    page = threading.Thread(target=maker.picture_of, args=(_numbers(library)["two.jpg"],))
+    page.start()
+    try:
+        assert page_reads.wait(10)
+        maker.look_again()
+        _wait(maker, READY)
+        assert page.is_alive()
+    finally:
+        go_on.set()
+        page.join()
+        maker.end()
+
+
 def test_a_copy_that_is_held_is_tried_again_although_the_other_one_was_changed(photos, start, monkeypatch):
     other = photos / "trip" / "again.jpg"
     shutil.copy2(photos / "one.jpg", other)

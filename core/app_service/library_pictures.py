@@ -39,6 +39,8 @@ _ASK_AGAIN_S = 30.0
 _STAND_BACK_S = 2.0
 # The page asks for one picture after the other; only when it is quiet for so long it has what it wants.
 _PAGE_IS_QUIET_S = 1.0
+# One that hangs, on a drive that went away, must not hold up the photos on the others.
+_PAGE_HANGS_S = 30.0
 # A large photo on a slow drive takes about a second. One that hangs must not hold up a clearing for good.
 _LET_GO_S = 10.0
 
@@ -328,6 +330,7 @@ class PictureMaker:
     def _page_waits(self) -> Iterator[None]:
         with self._files:
             self._for_page += 1
+            self._page_was_here = time.monotonic()
         try:
             yield
         finally:
@@ -340,10 +343,10 @@ class PictureMaker:
         """Somebody looks at an empty place now; the rest has time."""
         with self._files:
             while not self._is_ending:
-                quiet = time.monotonic() - self._page_was_here
-                if self._for_page == 0 and quiet >= _PAGE_IS_QUIET_S:
+                left = self._page_was_here + (_PAGE_HANGS_S if self._for_page else _PAGE_IS_QUIET_S) - time.monotonic()
+                if left <= 0:
                     return
-                self._files.wait(None if self._for_page else _PAGE_IS_QUIET_S - quiet)
+                self._files.wait(left)
 
     def _must_wait(self) -> bool:
         return self._is_paused or self._is_busy() or self._is_deleting()
