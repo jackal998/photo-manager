@@ -181,6 +181,24 @@ class TestJpeg:
         found = scanned(self._with(_segment(0xE1, b"Exif\0\0" + block)), "jpeg")
         assert found is None or any(kind == "date" for kind, _ in found.facts)
 
+    @pytest.mark.parametrize("damaged", [
+        struct.pack(">HHII", 1, 2, 9, 9_999), struct.pack(">HHII", 3, 14, 1, 0), struct.pack(">HHII", 7, 17, 1, 0),
+    ], ids=["the side of the latitude", "the side of the longitude, of an unknown kind", "the time of the satellites"])
+    def test_a_part_of_the_place_that_cannot_be_read_leaves_no_fingerprint(self, scanned, damaged):
+        """Catches: a photo from the south goes for one from the north, or the time is lost."""
+        block = struct.pack(">2sHIH", b"MM", 42, 8, 1) + struct.pack(">HHII", 0x8825, 4, 1, 26) + bytes(4)
+        block += struct.pack(">H", 4) + b"".join(struct.pack(">HHII", tag, 5, 3, 80) for tag in (2, 4))
+        block += struct.pack(">HHII", 29, 2, 11, 104) + damaged + bytes(4)
+        block += struct.pack(">6I", 33, 1, 10, 1, 1, 1).ljust(104 - len(block), b"\0") + b"2020:05:01\0"
+        assert len(block) == 115
+        assert scanned(self._with(_segment(0xE1, b"Exif\0\0" + block)), "jpeg") is None
+
+    def test_a_colour_space_of_an_unknown_kind_leaves_no_fingerprint(self, scanned):
+        """Pillow leaves it out, and the file looked like one in sRGB."""
+        block = struct.pack(">2sHIH", b"MM", 42, 8, 1) + struct.pack(">HHII", 0x8769, 4, 1, 26) + bytes(4)
+        block += struct.pack(">HHHII", 1, 0xA001, 14, 1, 65535 << 16) + bytes(4)
+        assert scanned(self._with(_segment(0xE1, b"Exif\0\0" + block)), "jpeg") is None
+
     def test_an_empty_text_is_no_damage(self, scanned):
         """A camera writes an emptied field as a single zero. Catches: its copies all stay."""
         block = struct.pack(">2sHIH", b"MM", 42, 8, 1) + struct.pack(">HHII", 0x8769, 4, 1, 26) + bytes(4)
