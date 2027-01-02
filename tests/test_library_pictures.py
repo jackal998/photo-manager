@@ -521,15 +521,8 @@ def _moments_maker(make_moments, is_deleting=lambda: False, wants=lambda: True) 
 
 def _run_once(maker: PictureMaker) -> None:
     maker.look_again()
-    _until(lambda: maker.status()["state"] == READY)
+    until(lambda: maker.status()["state"] == READY)
     maker.end()
-
-
-def _until(is_so) -> None:
-    end = time.monotonic() + 15
-    while not is_so():
-        assert time.monotonic() < end, "it did not come to that"
-        time.sleep(0.01)
 
 
 def _sha(path: Path) -> str:
@@ -562,7 +555,7 @@ def test_a_video_is_let_go_for_a_clearing_and_its_moments_are_made_afterwards(fi
         rounds.append(1)
         is_reading.set()
         if len(rounds) == 1:
-            _until(lambda: not is_wanted())
+            until(lambda: not is_wanted())
             return [b"only the start"]
         return [b"start", b"end"]
 
@@ -575,7 +568,7 @@ def test_a_video_is_let_go_for_a_clearing_and_its_moments_are_made_afterwards(fi
     assert time.monotonic() - before < 5
     assert MadePictures().moments(_sha(film)) == []
     is_deleting.clear()
-    _until(lambda: maker.status()["state"] == READY)
+    until(lambda: maker.status()["state"] == READY)
     maker.end()
     assert MadePictures().moments(_sha(film)) == [b"start", b"end"]
 
@@ -654,7 +647,7 @@ def test_new_photos_come_before_the_moments_and_the_search_does_not_wait_for_the
     maker = PictureMaker(Library(), MadePictures(), lambda *_: order.append("small") or _jpeg(), tell=lambda: told.append(len(order)),
                          make_moments=make_moments, wants_moments=lambda: True)
     maker.look_again()
-    _until(lambda: order.count("moments") == 2)
+    until(lambda: order.count("moments") == 2)
     assert told and "moments" not in order[:told[0]]  # the small ones can be looked at already
     maker._missing.add("on a drive that is away")
     assert not maker.is_behind()
@@ -663,7 +656,7 @@ def test_new_photos_come_before_the_moments_and_the_search_does_not_wait_for_the
     before = len(order)
     maker.look_again()
     may_go_on.release(9)
-    _until(lambda: "moments" in order[before:])
+    until(lambda: "moments" in order[before:])
     maker.end()
     assert order[before:][0] == "small"
 
@@ -674,7 +667,7 @@ def test_a_clearing_breaks_off_the_picture_of_a_video_that_the_page_waits_for(fi
 
     def make(path, _side, is_wanted):
         is_reading.set()
-        _until(lambda: not is_wanted())
+        until(lambda: not is_wanted())
         raise NoLongerWanted(path)
     maker = PictureMaker(Library(), MadePictures(), make, is_deleting=is_deleting.is_set)
     page = threading.Thread(target=lambda: answers.append(maker.picture_of(_numbers(Library())["film.mp4"])))
@@ -693,7 +686,7 @@ def test_closing_the_app_breaks_off_a_video(film):
 
     def make(_path, _side, is_wanted):
         is_reading.set()
-        _until(lambda: not is_wanted())
+        until(lambda: not is_wanted())
         ended.append(1)
         return []
     maker = _moments_maker(make)
