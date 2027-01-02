@@ -14,6 +14,7 @@ from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
 import re
+import threading
 
 import numpy as np
 
@@ -104,7 +105,7 @@ class Ranking:
         _make_unit(self._look)
         self._look += self._mean
         _make_unit(self._look)
-        self._look = _telling_apart(self._look)
+        self._is_told_apart, self._telling = False, threading.Lock()
 
         self.numbers = np.array([photo.number for photo in known], np.int64)
         self._row_of = {photo.number: row for row, photo in enumerate(known)}
@@ -123,6 +124,13 @@ class Ranking:
 
     def __len__(self) -> int:
         return len(self.numbers)
+
+    def be_ready_for_picks(self) -> np.ndarray:
+        """Not needed before something was picked, and the first answer does not wait for it."""
+        with self._telling:
+            if not self._is_told_apart:
+                self._look, self._is_told_apart = _telling_apart(self._look), True
+            return self._look
 
     def rank(self, clue: Clue) -> list[int]:
         """All photos of the wanted time and place, best first."""
@@ -284,12 +292,12 @@ class Ranking:
         liked, unliked = self._rows(right), self._rows(wrong)
         if not liked and not unliked:
             return 0.0
-        wanted = np.zeros(WIDTH, np.float32)
+        wanted, look = np.zeros(WIDTH, np.float32), self.be_ready_for_picks()
         if liked:
-            wanted += self._look[liked].mean(axis=0)
+            wanted += look[liked].mean(axis=0)
         if unliked:
-            wanted -= _UNLIKE * self._look[unliked].mean(axis=0)
-        alike = self._look @ wanted
+            wanted -= _UNLIKE * look[unliked].mean(axis=0)
+        alike = look @ wanted
         said = len(liked) + _UNLIKE * len(unliked)
         return _PICKED * said / (said + _HALF) * (alike - alike.mean()) / (alike.std() + 1e-6)
 
@@ -302,14 +310,19 @@ class _Rows:
 
     def __init__(self) -> None:
         self._waiting: list[np.ndarray] = []
+        self._n_waiting = 0
         self._blocks: list[tuple[np.ndarray, np.ndarray]] = []  # the numbers, and what each row was divided by
         self._photos: list[int] = []
         self._photo_of = np.empty(0, np.int64)
 
     def add(self, photo: int, vectors: np.ndarray) -> None:
+        n = len(vectors)
+        if not n:  # as long as only the whole of each photo was looked at, none has any
+            return
         self._waiting.append(vectors)
-        self._photos += [photo] * len(vectors)
-        if sum(map(len, self._waiting)) >= _ROWS:
+        self._photos += [photo] * n
+        self._n_waiting += n
+        if self._n_waiting >= _ROWS:
             self._pack()
 
     def _pack(self) -> None:
@@ -317,10 +330,10 @@ class _Rows:
         rows = np.concatenate(self._waiting)
         scale = np.maximum(np.abs(rows).max(axis=1), 1e-6) / 127
         self._blocks.append((np.rint(rows / scale[:, None]).astype(np.int8), scale))
-        self._waiting = []
+        self._waiting, self._n_waiting = [], 0
 
     def done(self) -> _Rows:
-        if any(map(len, self._waiting)):
+        if self._waiting:
             self._pack()
         self._photo_of = np.array(self._photos, np.int64)
         self._photos = []

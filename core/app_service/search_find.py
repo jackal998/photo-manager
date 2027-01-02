@@ -26,6 +26,8 @@ _SHOWN = 120
 _AROUND = 12
 # While the photos are still being looked at, those that were added are taken in so often.
 _LOOK_AGAIN_S = 30.0
+# And on a slow or busy computer less often: that many times as long as it took.
+_REST = 20
 _KEPT_S = 15 * 60.0
 
 
@@ -140,8 +142,9 @@ class Finder:
         # At the same time as the photos: the first question needs both.
         threading.Thread(target=self._try, args=(self._model.be_ready_for_sentences,), name="search words", daemon=True).start()
         while not self._is_ending:
+            began = time.monotonic()
             self._try(self._take_in_what_is_new)
-            self._wake.wait(_LOOK_AGAIN_S)
+            self._wake.wait(max(_LOOK_AGAIN_S, _REST * (time.monotonic() - began)))
             with self._starting:
                 if time.monotonic() - self._asked_at > _KEPT_S:
                     self._ranking = self._last = None
@@ -157,7 +160,7 @@ class Finder:
 
     def _take_in_what_is_new(self) -> None:
         if self._ranking is None or self._made_of != self._now():
-            self._make(is_again=True)
+            self._make(is_again=True).be_ready_for_picks()
 
     def _now(self) -> tuple[int, tuple[int, int, int]]:
         """Another one when there is something new to compare."""

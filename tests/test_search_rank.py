@@ -50,6 +50,26 @@ def _kinds(world: Places) -> Ranking:
     return _ranking(world, [(vector, {}) for vector in _unit(vectors)])
 
 
+class _Counted(np.ndarray):
+    """Counts how often somebody asks how many vectors these are."""
+
+    asked = 0
+
+    def __len__(self) -> int:
+        _Counted.asked += 1
+        return self.shape[0]
+
+
+@pytest.mark.parametrize("parts", [0, 5])
+def test_the_work_for_each_photo_does_not_grow_with_the_library(world: Places, parts: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Catches: while the photos are looked at for the first time, the first answer took 17 seconds."""
+    monkeypatch.setattr(_Counted, "asked", 0)
+    vectors = np.repeat(_look(0)[None], 1 + parts, axis=0).view(_Counted)
+    facts = [PhotoFacts(number, str(number), None, None, None, False, [f"/x/{number}.jpg"]) for number in range(700)]
+    Ranking(facts, [Trace(str(number), PARTS if parts else WHOLE, np.ones(12), vectors) for number in range(700)], world)
+    assert _Counted.asked < 10 * 700
+
+
 # --- Words ------------------------------------------------------------------------------------
 
 
