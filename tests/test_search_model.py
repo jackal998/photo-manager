@@ -19,7 +19,7 @@ from PIL import Image
 import pytest
 from tokenizers import Tokenizer, models, pre_tokenizers
 
-from infrastructure import model_files
+from infrastructure import model_files, search_model
 from infrastructure.model_files import BROKEN, MISSING, NO_PLACE, NO_ROOM, OFFLINE, PICTURES, READY, SENTENCES, WORDS, ModelFile, ModelFiles
 from infrastructure.onnx_numbers import _field, _number, numbers_in_file
 from infrastructure.search_model import WIDTH, SearchModel
@@ -277,6 +277,24 @@ def test_a_sentence_is_computed_as_by_the_whole_model(model: SearchModel) -> Non
 
     sea = _unit((_TABLE[11] + _TABLE[1] + 62 * _TABLE[0]) / 64 + _MORE)
     np.testing.assert_allclose(model.sentence("海"), sea - other, atol=1e-6)
+
+
+def test_when_it_is_ready_a_first_sentence_was_computed(model: SearchModel, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Catches: the numbers come from the disk only with the first question, which then takes seconds."""
+    computed = []
+    begin = search_model._session
+
+    class Counted:
+        def __init__(self, *given) -> None:
+            self._session = begin(*given)
+
+        def run(self, *given):
+            computed.append(given)
+            return self._session.run(*given)
+
+    monkeypatch.setattr(search_model, "_session", Counted)
+    model.be_ready_for_sentences()
+    assert len(computed) == 1
 
 
 def test_what_marks_the_ends_of_a_sentence_is_no_word(model: SearchModel) -> None:

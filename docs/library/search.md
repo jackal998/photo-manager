@@ -114,7 +114,7 @@ Little, but more than chance. It costs nobody time, for it is done in the backgr
 **Photos that are added** while somebody scrolls come with the next question: those for the same one are taken from the same order.
 
 **Time and memory,** 31,000 made-up photos with all their parts, on four cores with Linux: 50 to 60 ms for an answer, and about
-60 ms more for a new sentence. It is read in 2 to 4 s when somebody opens the search. The app then has about 800 MB of memory of its
+60 ms more for a new sentence. It is read in about 2 s when somebody opens the search, 3 s when nothing of it is in the memory of the system yet: the photos and the model at the same time, and one sentence is computed, for only that brings the numbers from the disk. The app then has about 800 MB of memory of its
 own: 300 MB are what is compared, 270 MB the file that cuts sentences into pieces, and the rest is left over from reading and
 not returned by Linux. While it is read again because photos were added, it is up to 1.3 GB for a moment. 15 minutes after the last
 question all of it is given up. Linux takes back only a part of that at once; Windows is not measured yet.

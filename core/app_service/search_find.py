@@ -5,7 +5,7 @@ nobody has searched for a while.
 """
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 import threading
 import time
@@ -131,13 +131,10 @@ class Finder:
     # --- In the background -----------------------------------------------------------------
 
     def _keep_ready(self) -> None:
+        # At the same time as the photos: the first question needs both.
+        threading.Thread(target=self._try, args=(self._model.be_ready_for_sentences,), name="search words", daemon=True).start()
         while not self._is_ending:
-            try:
-                if self._ranking is None or self._made_of != self._now():
-                    self._make(is_again=True)
-                    self._model.be_ready_for_sentences()
-            except Exception as error:  # noqa: BLE001 - the next question tries again, and tells the page
-                logger.warning("The search is not ready: {!r}", error)
+            self._try(self._take_in_what_is_new)
             self._wake.wait(_LOOK_AGAIN_S)
             with self._starting:
                 if time.monotonic() - self._asked_at > _KEPT_S:
@@ -145,6 +142,16 @@ class Finder:
                     self._model.let_go_of_sentences()
                     self._thread = None
                     return
+
+    def _try(self, work: Callable[[], None]) -> None:
+        try:
+            work()
+        except Exception as error:  # noqa: BLE001 - the next question tries again, and tells the page
+            logger.warning("The search is not ready: {!r}", error)
+
+    def _take_in_what_is_new(self) -> None:
+        if self._ranking is None or self._made_of != self._now():
+            self._make(is_again=True)
 
     def _now(self) -> tuple[int, tuple[int, int, int]]:
         """Another one when there is something new to compare."""
