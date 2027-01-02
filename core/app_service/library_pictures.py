@@ -4,8 +4,8 @@ It reads the originals and writes only into ``infrastructure/made_pictures.py``.
 stands back while a scan runs or files are deleted, and goes on after a restart where it was, because what is there is not
 made again. A picture that the page asks for before its turn is made at once, and the others wait meanwhile.
 
-When all are made and the user wants to search by words, it takes some moments from the course of each video as well, and then
-opens each photo once more for what is written in it: in a small picture most letters cannot be read.
+When all are made and the user wants to search by words, it opens each photo once more for what is written in it, for in a small
+picture most letters cannot be read, and then takes some moments from the course of each video.
 """
 from __future__ import annotations
 
@@ -130,7 +130,7 @@ class PictureMaker:
         self._away: set[str] = set()
         self._wake = threading.Event()
         self._lock = threading.Lock()
-        self._is_ending = self._is_paused = self._has_more = self._is_at_extras = self._is_reading = False
+        self._is_ending = self._is_paused = self._has_more = self._is_at_extras = False
         self._state, self._all = WAITING, 0
         self._missing: set[str] = set()  # by their content; the page makes some of them before their turn
         self._thread: threading.Thread | None = None
@@ -145,8 +145,9 @@ class PictureMaker:
         """It is making small pictures that the page needs."""
         return self._state == WORKING and len(self._missing) > 0 and not self._is_at_extras
 
-    def is_reading_letters(self) -> bool:
-        return self._is_reading and self._state == WORKING
+    def is_at_extras(self) -> bool:
+        """It opens originals for more than their small pictures."""
+        return self._is_at_extras and self._state == WORKING
 
     def picture_of(self, photo: int, is_wanted: Callable[[], bool] = lambda: True) -> bytes | None:
         """The small picture of a photo, made now when it is not there yet. Empty when there can be
@@ -272,8 +273,10 @@ class PictureMaker:
         self._tell()
         self._is_at_extras = True
         try:
-            is_all_read = self._moments_round(paths) and is_all_read
-            return READY if self._letters_round(paths) and is_all_read else AWAY
+            # The letters of the photos do not wait for the videos, which can take hours. Then those of the new moments.
+            for more in (self._letters_round, self._moments_round, self._letters_round):
+                is_all_read = more(paths) and is_all_read
+            return READY if is_all_read else AWAY
         finally:
             self._is_at_extras = False
 
@@ -314,7 +317,7 @@ class PictureMaker:
         def may_go_on() -> bool:  # the small pictures of new photos come first
             return self._may_go_on() and not self._has_more and not self._must_wait() and letters.wants()
 
-        def attempt(job: tuple[int, str]) -> Written | type[Exception]:
+        def attempt(job: tuple[int, str]) -> Written | type[Exception] | None:
             try:
                 if job[0] in videos:
                     return letters.of_video(job[1], may_go_on)
@@ -331,7 +334,7 @@ class PictureMaker:
                 self._wait_for_my_turn()
                 if self._is_ending or not letters.wants():
                     break
-                self._state, self._is_reading = WORKING, True
+                self._state = WORKING
                 letters.be_ready()  # when it cannot be, that is not the fault of a photo
                 some, jobs = jobs[:library_letters.TOGETHER], jobs[library_letters.TOGETHER:]
                 results = self._attempt_all(some, attempt, library_letters.AT_ONCE, may_go_on)
@@ -340,7 +343,6 @@ class PictureMaker:
                     letters.keep(found)
                 is_all_read = is_all_read and _NotThere not in results
         finally:
-            self._is_reading = False
             letters.let_go()
         return is_all_read
 

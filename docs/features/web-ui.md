@@ -31,10 +31,10 @@ Entries for the **Web UI** area of the feature inventory. The index and the sect
 - **Conditions / variants:**
   - Times and places are read from the words. A country, or a large place that is spoken of as a place, shows only photos that are not known to be from elsewhere; a button says so and can be switched off. Photos of which nobody knows the place come later and are marked. With a time, photos without a date are left out; with "recent" they come last. The line says how many. **Not sure of the time** / 「時間記不準，前後也一起找」 takes in what was before and after it.
   - Photos that look nearly the same stand together as one, with **{n} more nearly the same** / 「幾乎一樣的還有 N 張」, which opens them.
-  - After the photos can be found, a small second model (21.5 MB) is fetched as well, and reads what is written in them, in the background. Each original is opened once more for it, and only read. It has no card of its own. From then on a photo also comes first when the typed words are written in it: a sign, a menu, a document.
+  - A small second model (21.5 MB) is fetched as well. Once all photos can be found, it reads in the background what is written in them. Each original is opened once more for it, and only read. It has no card of its own. From then on the search also counts when the typed words are written in a photo: on a sign, a menu, a document.
   - While the model is fetched, and while the photos are looked at, the card shows how far it is, with **Pause** / 「先暫停」. Both go on after a restart. Photos can be found as soon as the model is there; the card says that the others follow, and how long it takes once that can be told. Without a network, with a full disk, or when the files cannot be kept or are wrong, it says so, with **Try again** / 「再試一次」.
   - Photos are looked at on this computer only and never sent anywhere. Nothing here deletes, moves, renames or changes a file.
-  - Words in a picture are not read, and there is no list of searches from before.
+  - There is no list of searches from before.
 - **Related:** [docs/library/search.md](../library/search.md); `app/web/routes/search.py`; `core/app_service/search_find.py`; `frontend/src/store/search.ts`; `frontend/src/lib/library/rounds.ts`. Names of places from [GeoNames](https://www.geonames.org), CC BY 4.0, named at the end of the page. QA scenario `qa/web/scenarios/s95_find_photos.py`.
 
 ---

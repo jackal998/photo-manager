@@ -202,6 +202,14 @@ def test_it_is_told_once_that_all_can_be_found_and_again_after_new_photos(photos
     time.sleep(0.2)
     assert told == [True]
 
+    interrupt = [True, True]
+    maker._is_busy = lambda: bool(interrupt and interrupt.pop() and maker.look_again())  # at the start of a round, which then ends at once
+    maker.look_again()
+    _until(lambda: not interrupt and maker.status()["state"] == READY)
+    time.sleep(0.2)
+    assert told == [True]
+    maker._is_busy = lambda: False
+
     _photo(photos / "new.jpg", 8, second=8)
     _scan(photos)
     maker.look_again()
@@ -477,6 +485,33 @@ def test_no_video_is_read_unless_the_search_is_on_and_not_paused(model, photos, 
         assert asked == []
         client.post("/api/search/pause/false")
         _until(lambda: asked == [str(photos / "film.mp4")])
+
+
+def test_in_the_app_the_parts_wait_for_the_moments_of_videos(model, photos, page, monkeypatch, tmp_path):  # noqa: F811
+    """Catches: the parts take every core, and ffmpeg, which stands back behind everything, gets none for hours."""
+    go_on = threading.Event()
+    monkeypatch.setattr("infrastructure.transcode_service.TranscodeService.moments", lambda *_: go_on.wait(30) and [_picture(3)])
+    monkeypatch.setattr(model_files.ModelFiles, "has", _Here.has)
+    monkeypatch.setattr(library_traces, "_TOGETHER", 1)
+    monkeypatch.setattr(library_traces, "_STAND_BACK_S", 0.01)
+    (photos / "film.mp4").write_bytes(b"a film")
+    _scan(photos)
+    there = app_data_root() / "search-model"
+    with page() as client:
+        maker = client.app.state.picture_maker
+        _until(lambda: maker.status()["state"] == READY)
+        there.mkdir(parents=True)
+        (there / PICTURES.name).write_bytes((tmp_path / PICTURES.name).read_bytes())
+        maker.look_again()
+        _until(maker.is_at_extras)
+        client.post("/api/search/start")
+        photos_now = lambda: client.get("/api/search/state").json()["photos"]  # noqa: E731
+        _until(lambda: photos_now()["whole"] == photos_now()["all"] > 0)
+        time.sleep(0.3)
+        assert photos_now()["parts"] == 0
+        go_on.set()
+        _until(lambda: photos_now()["state"] == READY)
+        assert photos_now()["parts"] == photos_now()["all"]
 
 
 def test_the_app_reads_letters_once_all_photos_can_be_found_and_not_in_a_pause(model, photos, page, monkeypatch, tmp_path):  # noqa: F811

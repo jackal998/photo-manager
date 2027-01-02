@@ -31,17 +31,17 @@ class NotReady(Exception):
 class Search:
     def __init__(
         self, library: Library, pictures: MadePictures, files: ModelFiles, is_busy: Callable[[], bool] = lambda: False,
-        ask_for_more: Callable[[], None] = lambda: None, letters_first: Callable[[], bool] = lambda: False,
+        ask_for_more: Callable[[], None] = lambda: None, others_first: Callable[[], bool] = lambda: False,
     ) -> None:
         """``ask_for_more`` is called when :attr:`wants_moments` or the wish for :attr:`letters` may have become true.
-        ``letters_first``: they are being read now."""
+        ``others_first``: one of them is being made now."""
         self.files, self._ask_for_more = files, ask_for_more
         # By themselves: the search works without them, and must not seem to miss something while they come.
         self._letter_files = ModelFiles(files.folder, LETTERS, tell=ask_for_more)
         letters = Letters()
         self.letters = LetterReading(pictures, letters, LetterModel(self._letter_files), self._wants_letters)
         traces, model = Traces(NAME), SearchModel(self.files, threads=1)
-        self._maker = TraceMaker(library, pictures, traces, self.files, model, is_busy, letters_first, ask_for_more)
+        self._maker = TraceMaker(library, pictures, traces, self.files, model, is_busy, others_first, ask_for_more)
         self._finder = Finder(library, traces, letters, model)
         self._is_paused = False
 
@@ -117,6 +117,8 @@ class Search:
     def look_again(self) -> None:
         """There may be new photos."""
         if self.is_on:
+            if not self._is_paused and not self._letter_files.is_ready:  # nobody is told when these did not come
+                self._letter_files.start()
             self._maker.look_again()
 
     def end(self) -> None:

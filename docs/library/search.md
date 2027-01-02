@@ -90,11 +90,12 @@ read, `core/app_service/library_pictures.py` opens them, `infrastructure/letter_
 
 - **The model** is PP-OCRv5 in its small form (PaddlePaddle, Apache 2.0), for Traditional and Simplified Chinese, English and Japanese.
   It is three files, 21.5 MB together, fetched from Hugging Face after the user switched the search on, with a fixed version and SHA-256.
-  They are fetched apart from the search model: when they cannot be had, everything else of the search works.
+  They are fetched apart from the search model: when they cannot be had, everything else of the search works, and they are
+  asked for again after the next scan or start.
 - **The originals are opened once more,** and only read. In the small pictures of 512 px only a third of the letters is found, so
   each photo is read with a longest side of 960 px. A video is read from its moments, so its file is not opened for this.
-- **The order** is: small pictures, every photo as a whole, the moments of videos, letters, then the parts of the photos. Letters bring more than
-  parts do. New photos come before the letters of old ones.
+- **The order** is: small pictures, every photo as a whole, the letters of the photos, the moments of videos and the letters in them, then the parts of the photos. Letters and
+  moments bring more than parts do, and a slow video holds up no photo. New photos come before the letters of old ones.
 - **It stands back** as all work here does, and waits during a scan, a deletion, a pause, and while the page needs a picture. An original
   is held only while it is opened, not while it is read for letters.
 - **How long:** 1.2 to 1.3 photos a second on the owner's computer in the trial, so 5 to 6 hours for 25,000. It goes on after a restart; at most 64
