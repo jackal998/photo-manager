@@ -42,7 +42,9 @@ export interface Answer {
   unknown_place: number[];
   is_timed: boolean;
   is_newest: boolean;
-  undated: number;
+  /** So many have no date: because of a time that was typed they are not among them, or come last. */
+  undated_out: number;
+  undated_last: number;
   days: number[];
   on_days: number;
 }

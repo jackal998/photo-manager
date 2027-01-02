@@ -64,7 +64,7 @@ function Invitation({ bytes }: { bytes: number }) {
       title={t("web.search.invite", "Find photos by typing what you remember, however vague")}
       says={t(
         "web.search.invite_why",
-        "The first time, {size} have to be fetched from the internet, once. Your photos stay on this computer: they are only looked at here, and never sent anywhere.",
+        "The first time, {size} have to be fetched from the internet, once. Your photos are only looked at on this computer, and never sent anywhere.",
         { size: size(bytes) }
       )}
     >
@@ -152,7 +152,7 @@ export function SearchReady() {
     return (
       <Card
         title={t("web.search.stopped_looking", "Not all photos can be searched")}
-        says={t("web.search.no_room", "The disk of this computer is too full. Make some room, then try again.")}
+        says={t("web.search.no_room_looking", "The disk of this computer is too full. Make some room, and it goes on by itself.")}
         isWarning
       />
     );

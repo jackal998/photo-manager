@@ -23,6 +23,7 @@ import {
   SEARCH_KEEP,
   SEARCH_KEPT,
   SEARCH_LARGER,
+  SEARCH_MORE,
   SEARCH_NOT,
   SEARCH_PAUSE,
   SEARCH_PROGRESS,
@@ -79,7 +80,8 @@ const answer = (groups: number[][], over: Partial<Answer> = {}): Answer => ({
   unknown_place: [],
   is_timed: false,
   is_newest: false,
-  undated: 0,
+  undated_out: 0,
+  undated_last: 0,
   days: [],
   on_days: 0,
   ...over,
@@ -105,8 +107,8 @@ const card = (number: number) => screen.getAllByTestId(SEARCH_CARD).find((one) =
 const pick = (number: number) => click(within(card(number)).getByRole("button", { name: /This kind/ }));
 const asked = () => api.findPhotos.mock.lastCall![0];
 
-async function find(text = "beach") {
-  render(<PhotosView />);
+async function find(text = "beach", isOpen = false) {
+  if (!isOpen) render(<PhotosView />);
   fireEvent.change(await screen.findByTestId(SEARCH_FIELD), { target: { value: text } });
   await click(screen.getByTestId(SEARCH_GO));
 }
@@ -173,12 +175,15 @@ describe("a search", () => {
     api.findPhotos.mockResolvedValue(answer([[2], [4], [5], [6]]));
     await click(screen.getByTestId(SEARCH_AGAIN));
     expect(asked()).toMatchObject({ said: ["beach"], right: [[1, 7]], wrong: [[3]] });
-    expect(screen.getByTestId(SEARCH_TOLD)).toHaveTextContent("brought 3 new");
+    expect(screen.getByTestId(SEARCH_TOLD)).toHaveTextContent("New in front after this step: 3");
     expect([2, 4, 5, 6].filter((one) => within(card(one)).queryByText("New here"))).toEqual([4, 5, 6]);
     expect(screen.getByTestId(SEARCH_KEPT)).toHaveTextContent("You picked 2, and 1 you do not want");
 
+    // As it was before the step, at once: what was picked waits to be used again.
+    const questions = api.findPhotos.mock.calls.length;
     await click(screen.getByTestId(SEARCH_BACK));
-    expect(asked()).toMatchObject({ right: [], wrong: [] });
+    expect(api.findPhotos.mock.calls.length).toBe(questions);
+    expect([1, 2, 3].map((one) => card(one).dataset.choice)).toEqual(["right", "out", "wrong"]);
     expect(screen.queryByTestId(SEARCH_KEPT)).toBeNull();
     expect(screen.queryByTestId(SEARCH_BACK)).toBeNull();
   });
@@ -207,6 +212,72 @@ describe("a search", () => {
     expect(asked()).toMatchObject({ said: ["dinner"], right: [] });
   });
 
+  it("keeps the year, the colour and the added lines when the same is looked for again", async () => {
+    await find();
+    await click(screen.getAllByTestId(SEARCH_COLOUR)[0]);
+    api.findPhotos.mockRejectedValueOnce(new Error("500"));
+    await act(async () => fireEvent.change(screen.getByTestId(SEARCH_YEAR), { target: { value: "2013" } }));
+    expect(screen.getByTestId(SEARCH_TOLD)).toHaveTextContent("did not work");
+    fireEvent.change(screen.getByTestId(SEARCH_ADD), { target: { value: "sunset" } });
+    await click(screen.getByTestId(SEARCH_GO));
+    expect(asked()).toMatchObject({ said: ["beach", "sunset", "2013"], colour: "red" });
+    expect(screen.getByTestId(SEARCH_ADD)).toHaveValue("");
+    await click(screen.getByTestId(SEARCH_BACK)); // the step that failed is none to go back to
+    expect(screen.getByTestId(SEARCH_YEAR)).toHaveValue("");
+    expect(screen.getAllByTestId(SEARCH_COLOUR)[0]).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("goes back to the picked photos after another topic, and after a filter that was a mistake", async () => {
+    await find();
+    await pick(2);
+    await click(screen.getAllByTestId(SEARCH_COLOUR)[0]);
+    await click(screen.getByTestId(SEARCH_BACK));
+    expect(card(2).dataset.choice).toBe("right");
+    fireEvent.change(screen.getByTestId(SEARCH_FIELD), { target: { value: "beaches" } });
+    await click(screen.getByTestId(SEARCH_GO));
+    expect(asked()).toMatchObject({ said: ["beaches"], right: [] });
+    await click(screen.getByTestId(SEARCH_BACK));
+    expect(card(2).dataset.choice).toBe("right");
+    expect(screen.getByTestId(SEARCH_FIELD)).toHaveValue("beach");
+  });
+
+  it("does not wait for an answer when nothing is looked for any more", async () => {
+    await find();
+    fireEvent.change(screen.getByTestId(SEARCH_ADD), { target: { value: "sunset" } });
+    await act(async () => fireEvent.submit(screen.getByTestId(SEARCH_ADD)));
+    for (const words of ["beach", "sunset"]) {
+      await click(screen.getAllByTestId(SEARCH_CHIP).find((one) => one.textContent === words)!);
+    }
+    expect(screen.getByTestId(SEARCH_TOLD)).toHaveTextContent("Nothing yet");
+  });
+
+  it("says how many cannot be found, and why", async () => {
+    api.findPhotos.mockResolvedValue(answer([[1]], { all: PHOTOS.length - 2, undated_out: 5 }));
+    await find("dinner in 2024");
+    expect(screen.getByTestId(SEARCH_TOLD)).toHaveTextContent("so left out: 5");
+    expect(screen.getByTestId(SEARCH_TOLD)).toHaveTextContent("cannot be searched yet: 2");
+  });
+
+  it("offers to try again when the next photos do not come", async () => {
+    let isNear: (seen: { isIntersecting: boolean }[]) => void = () => {};
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(tell: typeof isNear) {
+        isNear = tell;
+      }
+      observe() {}
+      disconnect() {}
+    });
+    api.findPhotos.mockResolvedValue(answer([[1]], { next: 1, left: 2 }));
+    await find();
+    api.findPhotos.mockRejectedValueOnce(new Error("500"));
+    await act(async () => isNear([{ isIntersecting: true }]));
+    api.findPhotos.mockResolvedValue(answer([[2]], { next: 2, left: 2 }));
+    await click(screen.getByTestId(SEARCH_MORE));
+    expect(asked().start).toBe(1);
+    expect(card(2)).toBeInTheDocument();
+    expect(screen.queryByTestId(SEARCH_MORE)).toBeNull();
+  });
+
   it("names the place it kept to, and looks elsewhere too when told to", async () => {
     api.findPhotos.mockResolvedValue(answer([[1], [2]], { places: [{ name: "Japan", only: true, photos: 1 }], unknown_place: [2] }));
     await find("scenery in Japan");
@@ -229,6 +300,21 @@ describe("a search", () => {
     fireEvent.keyDown(large, { key: "Escape" });
     expect(card(7).dataset.choice).toBe("right");
     expect(card(1).dataset.choice).toBe("out");
+  });
+
+  it("loses no pick when a picked group is opened, and shows what is said of a folded one", async () => {
+    await find();
+    await pick(1);
+    await click(within(card(1)).getByTestId(SEARCH_ALIKE));
+    expect([1, 7].map((one) => card(one).dataset.choice)).toEqual(["right", "right"]);
+    await click(screen.getByTestId(SEARCH_CLOSE));
+    await find("beach", true);
+    await click(within(card(1)).getByTestId(SEARCH_LARGER));
+    const large = screen.getByRole("dialog");
+    fireEvent.keyDown(large, { key: "ArrowRight" });
+    await click(within(large).getByRole("button", { name: "Not this kind" }));
+    fireEvent.keyDown(large, { key: "Escape" });
+    expect([1, 7].map((one) => card(one).dataset.choice)).toEqual(["out", "wrong"]);
   });
 
   it("does not show an answer that comes after the next question", async () => {

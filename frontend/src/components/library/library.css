@@ -662,9 +662,13 @@
     border-color: #2b7a4b;
     color: #fff;
   }
-  .hit .bt[aria-pressed="true"] {
+  .hit .bt[aria-pressed="true"],
+  .bt.no[aria-pressed="true"] {
     background: #b3432b;
     border-color: #b3432b;
+  }
+  .page:focus {
+    outline: none;
   }
   .source {
     font-size: 12px;

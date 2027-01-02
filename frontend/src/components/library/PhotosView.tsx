@@ -139,8 +139,9 @@ export function PhotosView() {
   const isWorking = isMaking || isPreparing;
   const canFind = useSearch((s) => s.status !== null && s.status.on && s.status.model.state === "ready");
   const isSearchOpen = useSearch((s) => s.clue !== null);
-  const allLookedAt = useSearch((s) => (s.status !== null && s.status.on && isSearchDone(s.status) ? s.status.photos.all : 0));
+  const lookedAt = useSearch((s) => (s.status !== null && s.status.on && isSearchDone(s.status) ? s.status.photos.whole : 0));
   const timeline = useRef<TimelineHandle>(null);
+  const top = useRef<number | null>(null);
   const [open, setOpen] = useState<number | null>(null);
 
   useEffect(() => {
@@ -185,8 +186,8 @@ export function PhotosView() {
         {photos !== null && (
           <span className="kept">
             <Lock />
-            {allLookedAt > 0
-              ? t("web.search.all_looked", "All {n} can be searched. They stay on this computer.", { n: count(allLookedAt) })
+            {lookedAt > 0 && lookedAt >= photos.length
+              ? t("web.search.all_looked", "All {n} can be searched. They all stay on your own devices.", { n: count(photos.length) })
               : t("web.library.kept", "Photos and videos: {n}. They all stay on your own devices.", { n: count(photos.length) })}
           </span>
         )}
@@ -211,7 +212,7 @@ export function PhotosView() {
       {photos?.length === 0 && (
         <p className="empty">{t("web.library.empty", "There are no photos here yet. Look for copies once, and they all show up here.")}</p>
       )}
-      {photos !== null && photos.length > 0 && !isSearchOpen && <Timeline ref={timeline} photos={photos} onOpen={move} />}
+      {photos !== null && photos.length > 0 && !isSearchOpen && <Timeline ref={timeline} photos={photos} top={top} onOpen={move} />}
       {photos !== null && at >= 0 && (
         <PhotoView
           photos={photos}

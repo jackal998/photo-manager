@@ -4,7 +4,27 @@ import { create } from "zustand";
 
 import * as api from "@/api/search";
 import type { Answer, SearchStatus } from "@/api/search";
-import { choose, clueOf, isAsking, questionOf, seenBefore, settle, unfold, type Changes, type Choice, type Clue } from "@/lib/library/rounds";
+import {
+  choose,
+  clueOf,
+  isAsking,
+  questionOf,
+  seenBefore,
+  settle,
+  unfold,
+  unfoldChanges,
+  withLine,
+  type Changes,
+  type Choice,
+  type Clue,
+} from "@/lib/library/rounds";
+
+/** What was on the screen before a step, with what was picked and not used yet. ``found`` is null when it never came. */
+interface Step {
+  clue: Clue;
+  found: Answer | null;
+  changes: Changes;
+}
 
 interface SearchState {
   /** Null until it is known. */
@@ -16,10 +36,13 @@ interface SearchState {
   before: ReadonlySet<number> | null;
   /** What was picked since the last answer. */
   changes: Changes;
-  /** The steps to go back to. */
-  past: readonly Clue[];
+  past: readonly Step[];
+  /** What stands in the field for one more line. */
+  adding: string;
   isFinding: boolean;
   hasFailed: boolean;
+  /** The photos behind the last one did not come. */
+  isMoreMissing: boolean;
 
   look(): Promise<void>;
   start(): Promise<void>;
@@ -27,7 +50,7 @@ interface SearchState {
   /** Somebody is about to type. */
   prepare(): void;
 
-  /** Another topic. */
+  /** Another topic. The year, the kind and the colour stand beside the field, so they stay as they are. */
   begin(text: string): void;
   /** The next round: what was picked counts, and ``change`` is made as well. */
   step(change?: (clue: Clue) => Partial<Clue>): void;
@@ -36,6 +59,7 @@ interface SearchState {
   choose(photo: number, choice: Choice): void;
   forget(): void;
   unfold(lead: number): void;
+  add(typed: string): void;
   more(): Promise<void>;
 }
 
@@ -45,8 +69,10 @@ const NOTHING = {
   before: null,
   changes: new Map<number, Choice>(),
   past: [],
+  adding: "",
   isFinding: false,
   hasFailed: false,
+  isMoreMissing: false,
 };
 
 export const useSearch = create<SearchState>()((set, get) => {
@@ -54,11 +80,11 @@ export const useSearch = create<SearchState>()((set, get) => {
   let turn = 0;
   let isReadingMore = false;
 
-  async function find(clue: Clue, past: readonly Clue[]): Promise<void> {
+  async function find(clue: Clue, past: readonly Step[], isSameTopic: boolean, changes: Changes = new Map()): Promise<void> {
     const mine = ++turn;
     const last = get().found;
-    const before = past.length > 0 && last !== null ? seenBefore(last.groups, clue) : null;
-    set({ clue, past, changes: new Map(), hasFailed: false, isFinding: isAsking(clue) });
+    const before = isSameTopic && last !== null ? seenBefore(last.groups, clue) : null;
+    set({ clue, past, changes, hasFailed: false, isMoreMissing: false, isFinding: isAsking(clue) });
     if (!isAsking(clue)) return set({ found: null, before: null });
     try {
       const found = await api.findPhotos(questionOf(clue));
@@ -75,6 +101,11 @@ export const useSearch = create<SearchState>()((set, get) => {
     const status = await ask().catch(() => null);
     if (status !== null && mine === stateTurn) set({ status });
   };
+  /** The steps to go back to, once another one is made. One that failed showed nothing. */
+  function pastNow(): readonly Step[] {
+    const { clue, found, changes, past, isFinding, hasFailed } = get();
+    return clue === null || hasFailed ? past : [...past, { clue, found: isFinding ? null : found, changes }];
+  }
   const shown = () => [...(get().found?.around ?? []), ...(get().found?.groups ?? [])];
 
   return {
@@ -86,19 +117,30 @@ export const useSearch = create<SearchState>()((set, get) => {
     pause: (isPaused) => told(() => api.pauseSearch(isPaused)),
     prepare: () => void told(api.prepareSearch),
 
-    begin: (text) => void find(clueOf(text), []),
+    begin(text) {
+      const { clue, adding } = get();
+      const fresh = clueOf(text);
+      const kept = clue === null ? {} : { year: clue.year, kind: clue.kind, colour: clue.colour };
+      void find({ ...fresh, ...kept, more: withLine(fresh, adding.trim()) }, pastNow(), false);
+      set({ adding: "" });
+    },
 
     step(change = () => ({})) {
-      const { clue, changes, past } = get();
+      const { clue, changes, adding } = get();
       if (clue === null) return;
       const settled = settle(clue, changes, shown());
-      void find({ ...settled, ...change(settled) }, [...past, clue]);
+      const next = { ...settled, more: withLine(settled, adding.trim()) };
+      void find({ ...next, ...change(next) }, pastNow(), true);
+      set({ adding: "" });
     },
 
     back() {
       const past = [...get().past];
-      const clue = past.pop();
-      if (clue !== undefined) void find(clue, past);
+      const step = past.pop();
+      if (step === undefined) return;
+      if (step.found === null) return void find(step.clue, past, false, step.changes);
+      turn += 1;
+      set({ ...NOTHING, ...step, past });
     },
 
     close() {
@@ -107,22 +149,38 @@ export const useSearch = create<SearchState>()((set, get) => {
     },
 
     choose(photo, choice) {
-      const { clue, changes } = get();
-      if (clue !== null) set({ changes: choose(photo, choice, clue, changes, shown()) });
+      const { clue } = get();
+      if (clue === null) return;
+      // A photo of which something else is said than of the one before it has to be seen.
+      const lead = shown().find((group) => group.includes(photo))?.[0];
+      if (lead !== undefined && lead !== photo) get().unfold(lead);
+      set({ changes: choose(photo, choice, clue, get().changes, shown()) });
     },
 
     forget: () => set({ changes: new Map() }),
 
     unfold(lead) {
-      const { found } = get();
-      if (found !== null) set({ found: { ...found, groups: unfold(found.groups, lead) } });
+      const { found, changes } = get();
+      if (found === null) return;
+      set({
+        changes: unfoldChanges(changes, shown(), lead),
+        found: {
+          ...found,
+          groups: unfold(found.groups, lead),
+          around: unfold(found.around, lead),
+          minutes: found.around.flatMap((group, at) => (group[0] === lead ? group : [lead]).map(() => found.minutes[at])),
+        },
+      });
     },
 
+    add: (adding) => set({ adding }),
+
     async more() {
-      const { clue, found, isFinding } = get();
-      if (isReadingMore || isFinding || clue === null || found === null || found.next >= found.left) return;
+      const { clue, found, isFinding, hasFailed } = get();
+      if (isReadingMore || isFinding || hasFailed || clue === null || found === null || found.next >= found.left) return;
       const mine = turn;
       isReadingMore = true;
+      set({ isMoreMissing: false });
       try {
         const next = await api.findPhotos(questionOf(clue, found.next));
         const now = get().found;
@@ -131,7 +189,7 @@ export const useSearch = create<SearchState>()((set, get) => {
           set({ found: { ...now, groups, next: next.next, unknown_place: [...now.unknown_place, ...next.unknown_place] } });
         }
       } catch {
-        // The end of the page asks again when it comes near.
+        if (mine === turn) set({ isMoreMissing: true });
       } finally {
         isReadingMore = false;
       }

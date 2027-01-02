@@ -32,6 +32,12 @@ export function questionOf({ text, more, year, ...others }: Clue, start = 0): Qu
   return { ...others, said: [text, ...more, year].filter((line) => line !== ""), start };
 }
 
+/** So many lines can be added to what was typed. With the year beside them the server takes no more. */
+export const MOST_LINES = 10;
+
+export const withLine = (clue: Clue, line: string): string[] =>
+  line === "" || clue.more.includes(line) || clue.more.length >= MOST_LINES ? clue.more : [...clue.more, line];
+
 /** Is there anything to look for? */
 export const isAsking = (clue: Clue): boolean =>
   questionOf(clue).said.length + clue.right.length + clue.wrong.length + clue.days.length > 0 ||
@@ -110,3 +116,10 @@ export const newInFront = (groups: readonly number[][], seen: ReadonlySet<number
 /** The photo stands alone from now on, and so does each that was folded behind it. */
 export const unfold = (groups: readonly number[][], lead: number): number[][] =>
   groups.flatMap((group) => (group[0] === lead ? group.map((one) => [one]) : [[...group]]));
+
+/** What was said of a photo goes for each that was folded behind it, now that they stand alone. */
+export function unfoldChanges(changes: Changes, groups: readonly number[][], lead: number): Changes {
+  const said = changes.get(lead);
+  const group = groups.find(([first]) => first === lead);
+  return said === undefined || group === undefined ? changes : new Map([...group.map((one) => [one, said] as const), ...changes]);
+}

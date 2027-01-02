@@ -127,6 +127,26 @@ def test_a_word_added_after_many_picks_still_changes_what_comes_first(kinds: Ran
     assert len(set(before) & wanted) < 25 and len(set(after) & wanted) > 50  # a quarter of the wide kind are wanted ones
 
 
+def test_a_refused_photo_sends_its_kind_to_the_back(kinds: Ranking) -> None:
+    unwanted = set(range(601, 751))
+    without, with_it = (len(unwanted & set(kinds.rank(Clue(right=[610, 800], wrong=wrong))[:300])) for wrong in ([], [650, 700]))
+    assert without > 100 and with_it < without / 2
+
+
+def test_picks_are_also_compared_by_what_is_in_their_parts(world: Places) -> None:
+    dice = np.random.default_rng(3)
+    whole, parts = dice.normal(size=(60, WIDTH)), np.repeat(dice.normal(size=(2, WIDTH)), 30, axis=0)
+    photos = [(np.stack([_unit(one[None])[0], *_unit(part + 0.3 * dice.normal(size=(5, WIDTH)))]), {}) for one, part in zip(whole, parts)]
+    found = _ranking(world, photos).rank(Clue(right=[31, 32, 33]))[:30]
+    assert sum(photo > 30 for photo in found) >= 24
+
+
+def test_several_words_count_more_than_one_against_the_same_picks(kinds: Ranking) -> None:
+    sentence, wanted = 0.03 * _unit(kinds._mean[:150].mean(axis=0, keepdims=True))[0], set(range(1, 151))
+    one, several = (len(wanted & set(kinds.rank(Clue(sentence, names, right=list(range(601, 1201, 30))))[:150])) for names in (["a"], ["a", "b"]))
+    assert several > one + 30
+
+
 # --- Times ------------------------------------------------------------------------------------
 
 

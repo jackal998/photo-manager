@@ -9,7 +9,7 @@ Fixture: 30 made-up photos of one day in 1996, one of them twice. The server may
   1. As it is installed: the page offers the search with its size, has no field, and fetches nothing. The server finds nothing.
   2. With the model there is a field. The photos that were found come with their pictures, and the bar for the next round
      stays in view.
-  3. Two photos are picked and one is refused. The next question has all three, and one step back none.
+  3. Two photos are picked and one is refused. The next question has all three. One step back they are where they were, still picked.
   4. Who scrolls comes to the last photo, each once.
   5. A photo opens large. Escape leads back to it, with the focus, and then the page leads back to all photos.
 """
@@ -76,7 +76,7 @@ def _answer_for(page: Page, numbers: list[int]) -> list[dict[str, Any]]:
         route.fulfill(json={
             "groups": [[one] for one in numbers[question["start"]:then] if one not in hidden], "next": min(then, len(numbers)),
             "left": len(numbers), "all": len(numbers), "around": [], "minutes": [], "places": [], "unknown_place": [],
-            "is_timed": False, "is_newest": False, "undated": 0, "days": [], "on_days": 0})
+            "is_timed": False, "is_newest": False, "undated_out": 0, "undated_last": 0, "days": [], "on_days": 0})
 
     page.route("**/api/search/*", lambda route: route.fulfill(json=ready))
     page.route("**/api/search/find", find)
@@ -103,7 +103,7 @@ def _search_in_rounds(page: Page, questions: list[dict[str, Any]], numbers: list
     assert (last["right"], last["wrong"]) == ([[numbers[0]], [numbers[2]]], [[numbers[1]]]), last
     page.get_by_test_id(SEARCH_BACK).click()
     expect(page.get_by_test_id(SEARCH_KEPT)).to_have_count(0)
-    expect(page.get_by_test_id(SEARCH_VIEW)).to_have_attribute("aria-busy", "false")  # the answer is here as well
+    assert [cards.nth(at).get_attribute("data-choice") for at in range(3)] == ["right", "wrong", "right"]
 
 
 def _scroll_to_the_last(page: Page, numbers: list[int]) -> None:

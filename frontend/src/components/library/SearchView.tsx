@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Glyph } from "@/components/simple/parts";
 import type { Photo } from "@/lib/library/layout";
-import { choiceOf, countOf, newInFront, type Choice, type Clue } from "@/lib/library/rounds";
+import { choiceOf, countOf, MOST_LINES, newInFront, withLine, type Choice, type Clue } from "@/lib/library/rounds";
 import { useLibrary } from "@/store/library";
 import { useSearch } from "@/store/search";
 import {
@@ -17,6 +17,7 @@ import {
   SEARCH_COLOUR,
   SEARCH_KEPT,
   SEARCH_KIND,
+  SEARCH_MORE,
   SEARCH_NONE,
   SEARCH_SPREAD,
   SEARCH_TOLD,
@@ -47,21 +48,22 @@ const NO_PHOTOS: readonly Photo[] = [];
 /** The next photos are asked for so long before the end is in view. */
 const AHEAD = "2000px";
 
+/** And in the large view so many photos before the last one. */
+const NEAR_END = 30;
+
 const without = (lines: readonly string[], at: number) => lines.filter((_, one) => one !== at);
 
 function AddLine() {
   const { t } = useLibraryText();
-  const [typed, setTyped] = useState("");
-  const { step } = useSearch.getState();
+  const typed = useSearch((s) => s.adding);
+  const isFull = useSearch((s) => (s.clue?.more.length ?? 0) >= MOST_LINES);
+  const { step, add } = useSearch.getState();
   return (
     <form
       className="add"
       onSubmit={(event) => {
         event.preventDefault();
-        const line = typed.trim();
-        if (line === "") return;
-        setTyped("");
-        step((clue) => ({ more: clue.more.includes(line) ? clue.more : [...clue.more, line] }));
+        if (typed.trim() !== "") step();
       }}
     >
       <label>
@@ -71,9 +73,14 @@ function AddLine() {
           value={typed}
           maxLength={300}
           autoComplete="off"
-          placeholder={t("web.search.add_hint", "For example: 2012, lab coat, the name of a school")}
+          disabled={isFull}
+          placeholder={
+            isFull
+              ? t("web.search.add_full", "No more fits. Take something out first.")
+              : t("web.search.add_hint", "For example: 2012, lab coat, the name of a school")
+          }
           data-testid={SEARCH_ADD}
-          onChange={(event) => setTyped(event.target.value)}
+          onChange={(event) => add(event.target.value)}
         />
       </label>
     </form>
@@ -201,7 +208,7 @@ function Clues({ clue }: { clue: Clue }) {
           onClick={() => step(() => ({ days: clue.days.length > 0 ? [] : (found?.days ?? []) }))}
         >
           {clue.days.length > 0 && <Glyph name="tick" />}
-          {t("web.search.only_days", "Only the days of the picked photos ({n})", { n: count(clue.days.length || (found?.days.length ?? 0)) })}
+          {t("web.search.only_days", "Only the days of the picked photos: {n}", { n: count(clue.days.length || (found?.days.length ?? 0)) })}
         </button>
       )}
     </>
@@ -211,51 +218,54 @@ function Clues({ clue }: { clue: Clue }) {
 /** What the last step brought. */
 function useTold(): string {
   const { t, count } = useLibraryText();
-  const { found, before, hasFailed } = useSearch();
+  const { found, before, hasFailed, isFinding } = useSearch();
+  const inLibrary = useLibrary((s) => s.photos?.length ?? 0);
   if (hasFailed) return t("web.search.failed", "That did not work just now. Try it once more.");
-  if (found === null) return t("web.search.wait", "Looking…");
+  if (found === null) {
+    return isFinding ? t("web.search.wait", "Looking…") : t("web.search.idle", "Nothing yet. Type what you are looking for.");
+  }
   const news = before === null ? null : newInFront(found.groups, before).size;
   return [
     ...(news === null
       ? []
       : [
           news > 0
-            ? t("web.search.brought", "This step brought {n} new ones to the front", { n: count(news) })
+            ? t("web.search.brought", "New in front after this step: {n}", { n: count(news) })
             : t("web.search.brought_none", "This step brought nothing new to the front"),
         ]),
     found.is_newest
-      ? t("web.search.newest_first", "{n} photos, the latest that fit first", { n: count(found.left) })
-      : t("web.search.closest_first", "{n} photos, the closest first", { n: count(found.left) }),
-    ...(found.undated > 0
-      ? [
-          found.is_newest
-            ? t("web.search.undated_last", "{n} without a date come last", { n: count(found.undated) })
-            : t("web.search.undated_out", "{n} without a date are left out", { n: count(found.undated) }),
-        ]
-      : []),
+      ? t("web.search.newest_first", "Found: {n}, the latest that fit first", { n: count(found.left) })
+      : t("web.search.closest_first", "Found: {n}, the closest first", { n: count(found.left) }),
+    ...(found.undated_last > 0 ? [t("web.search.undated_last", "without a date, so last: {n}", { n: count(found.undated_last) })] : []),
+    ...(found.undated_out > 0 ? [t("web.search.undated_out", "without a date, so left out: {n}", { n: count(found.undated_out) })] : []),
+    ...(found.all < inLibrary ? [t("web.search.not_yet", "cannot be searched yet: {n}", { n: count(inLibrary - found.all) })] : []),
   ].join(t("web.search.between", " · "));
 }
 
 export function SearchView() {
-  const { t, count } = useLibraryText();
-  const { clue, found, before, changes, past, isFinding } = useSearch();
+  const { t, count, date } = useLibraryText();
+  const { clue, found, before, changes, past, isFinding, hasFailed, isMoreMissing } = useSearch();
   const { step, back, close, choose, forget, more } = useSearch.getState();
   const photos = useLibrary((s) => s.photos) ?? NO_PHOTOS;
   const byNumber = useMemo(() => new Map(photos.map((photo) => [photo.number, photo])), [photos]);
   const [isSpread, setSpread] = useState(false);
-  const [large, setLarge] = useState<{ among: readonly Photo[]; number: number } | null>(null);
+  /** The photo that is open large, from what was found or from the picked ones. */
+  const [large, setLarge] = useState<{ number: number; isPicked: boolean } | null>(null);
   const page = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const grid = useRef<GridHandle>(null);
 
   // A new round begins at the top, and nobody has to look for it.
-  const rounds = past.length;
   useEffect(() => {
     page.current?.scrollTo?.(0, 0);
+    // What was clicked may be gone or off now. Then the keyboard goes on from the top of the page.
+    const at = document.activeElement;
+    if (at === null || at === document.body || at.matches(":disabled")) page.current?.focus({ preventScroll: true });
   }, [clue]);
+  const hasKept = clue !== null && clue.right.length + clue.wrong.length > 0;
   useEffect(() => {
-    if (rounds === 0) setSpread(false);
-  }, [rounds]);
+    if (!hasKept) setSpread(false);
+  }, [hasKept]);
 
   const isMore = found !== null && found.next < found.left;
   const next = found?.next;
@@ -267,12 +277,19 @@ export function SearchView() {
   }, [isMore, next, more]);
 
   const groups = useMemo(() => [...(found?.around ?? []), ...(found?.groups ?? [])], [found]);
-  const openLarge = useCallback(
-    (among: readonly number[], number: number) =>
-      setLarge({ among: among.flatMap((one) => byNumber.get(one) ?? []), number }),
-    [byNumber]
-  );
-  const openFound = useCallback((number: number) => openLarge(groups.flat(), number), [openLarge, groups]);
+  const openFound = useCallback((number: number) => setLarge({ number, isPicked: false }), []);
+  const openPicked = useCallback((number: number) => setLarge({ number, isPicked: true }), []);
+  const isLargePicked = large?.isPicked ?? null;
+  const among = useMemo(() => {
+    if (isLargePicked === null || clue === null) return NO_PHOTOS;
+    return (isLargePicked ? [...clue.right, ...clue.wrong] : groups).flat().flatMap((one) => byNumber.get(one) ?? []);
+  }, [isLargePicked, clue, groups, byNumber]);
+  const largeAt = large === null ? -1 : among.findIndex((photo) => photo.number === large.number);
+  // Who goes through them large comes to the last one too.
+  const isNearEnd = isLargePicked === false && largeAt >= among.length - NEAR_END;
+  useEffect(() => {
+    if (isNearEnd) void more();
+  }, [isNearEnd, next, more]);
   const told = useTold();
   if (clue === null) return null;
 
@@ -301,14 +318,13 @@ export function SearchView() {
   const taken = countOf(changes, groups, "right");
   const refused = countOf(changes, groups, "wrong");
   const isChanged = changes.size > 0;
-  const largeAt = large === null ? -1 : large.among.findIndex((photo) => photo.number === large.number);
 
   return (
     <div className="search" data-testid={SEARCH_VIEW} aria-busy={isFinding}>
-      <div ref={page} className="page">
+      <div ref={page} className="page" tabIndex={-1}>
         <div className="above">
           <div className="fields">
-            <SearchField key={clue.text} text={clue.text} />
+            <SearchField text={clue.text} />
             <AddLine />
           </div>
           <Filters clue={clue} photos={photos} />
@@ -351,7 +367,7 @@ export function SearchView() {
                 <div className="hits">
                   {all.map((number) => {
                     const photo = byNumber.get(number);
-                    return photo && <SearchCard key={number} photo={photo} choice={say(number)} onLarger={(one) => openLarge(all, one)} />;
+                    return photo && <SearchCard key={number} photo={photo} choice={say(number)} onLarger={openPicked} />;
                   })}
                 </div>
               ) : (
@@ -365,8 +381,11 @@ export function SearchView() {
                           type="button"
                           className={isRight ? "right" : "wrong"}
                           title={t("web.search.drop", "Take this out")}
-                          aria-label={t("web.search.drop", "Take this out")}
-                          onClick={() => {
+                          aria-label={`${t("web.search.drop", "Take this out")}: ${isRight ? t("web.search.want", "This kind") : t("web.search.not", "Not this kind")}, ${
+                            photo.day === "" ? t("web.library.undated", "No date") : date(photo.day)
+                          }`}
+                          onClick={(event) => {
+                            if (event.detail > 1) return; // a double click: another one has moved under the pointer
                             for (const one of group) choose(one, "out");
                             step();
                           }}
@@ -392,6 +411,14 @@ export function SearchView() {
         {found !== null && found.groups.length === 0 && (
           <p className="empty">{t("web.search.nothing", "Nothing fits all of that. Take one part out and try again.")}</p>
         )}
+        {isMoreMissing && (
+          <p className="empty" role="status">
+            {t("web.search.no_more", "The next photos did not come.")}{" "}
+            <button type="button" className="bt" data-testid={SEARCH_MORE} onClick={() => void more()}>
+              {t("web.library.again", "Try again")}
+            </button>
+          </p>
+        )}
         <div ref={end} />
         <p className="source">
           {t("web.search.source", "Names of places")}: <a href="https://www.geonames.org">GeoNames</a>,{" "}
@@ -416,7 +443,7 @@ export function SearchView() {
             {t("web.search.none", "Clear these")}
           </button>
         )}
-        <button type="button" className="bt big" data-testid={SEARCH_AGAIN} disabled={!isChanged} onClick={() => step()}>
+        <button type="button" className="bt big" data-testid={SEARCH_AGAIN} disabled={!isChanged && !hasFailed} onClick={() => step()}>
           {taken > 0
             ? t("web.search.again_like", "Find again with these {n}", { n: count(taken) })
             : refused > 0
@@ -426,10 +453,10 @@ export function SearchView() {
       </div>
       {large !== null && largeAt >= 0 && (
         <PhotoView
-          photos={large.among}
+          photos={among}
           at={largeAt}
           back={t("web.search.back_to_found", "Back to what was found")}
-          onMove={(to) => setLarge({ ...large, number: large.among[to].number })}
+          onMove={(to) => setLarge({ ...large, number: among[to].number })}
           onClose={() => {
             setLarge(null);
             const shot = page.current?.querySelector<HTMLElement>(`[data-number="${large.number}"] .shot`);
@@ -438,7 +465,7 @@ export function SearchView() {
           }}
           onSameDay={(day) => {
             setLarge(null);
-            step((now) => ({ more: now.more.includes(day) ? now.more : [...now.more, day] }));
+            step((now) => ({ more: withLine(now, day) }));
           }}
         >
           <LargeChoice choice={say(large.number)} onChoose={(choice) => choose(large.number, choice)} />
@@ -455,7 +482,7 @@ function LargeChoice({ choice, onChoose }: { choice: Choice; onChoose(choice: Ch
       <button type="button" className="bt" aria-pressed={choice === "right"} onClick={() => onChoose(choice === "right" ? "out" : "right")}>
         {choice === "right" ? t("web.search.picked", "✓ Picked") : t("web.search.want", "This kind")}
       </button>
-      <button type="button" className="bt" aria-pressed={choice === "wrong"} onClick={() => onChoose(choice === "wrong" ? "out" : "wrong")}>
+      <button type="button" className="bt no" aria-pressed={choice === "wrong"} onClick={() => onChoose(choice === "wrong" ? "out" : "wrong")}>
         {t("web.search.not", "Not this kind")}
       </button>
     </>

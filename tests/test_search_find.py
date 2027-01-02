@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import threading
 
 from fastapi.testclient import TestClient
 import pytest
@@ -144,6 +145,65 @@ def test_a_photo_from_taiwan_is_not_offered_beside_a_picked_one_when_japan_was_a
 
     assert number["b"] in around("red")
     assert number["b"] not in around("日本的 red beach")
+
+
+def _add(client: TestClient, tmp_path: Path, **photos) -> dict[str, int]:
+    """More photos in the folder, looked at and ready to be found."""
+    for name, known in photos.items():
+        _photo(tmp_path / "photos" / f"{name}.jpg", **known)
+    _scan(tmp_path / "photos")
+    client.app.state.search.look_again()
+    client.app.state.picture_maker.look_again()
+    _until(lambda: client.get("/api/search/state").json()["photos"]["parts"] == 4 + len(photos))
+    client.app.state.search._finder._make(is_again=True)
+    return _numbers()
+
+
+def _shown(found: dict, where: str = "groups") -> set[int]:
+    return {photo for group in found[where] for photo in group}
+
+
+def test_it_is_told_what_became_of_the_photos_without_a_date(client: TestClient, tmp_path: Path) -> None:
+    undated = _add(client, tmp_path, scan={"seed": 21, "second": None})["scan"]
+
+    def told(*said: str, **more) -> tuple[int, int, bool]:
+        found = _find(client, said=said, **more)
+        return found["undated_out"], found["undated_last"], undated in _shown(found)
+    assert told("2021") == told("最近的 red", "2021") == (1, 0, False)
+    assert told("最近的 red") == (0, 1, True)
+    assert told("red") == told("2021", is_loose=True) == (0, 0, True)
+
+
+def test_a_refused_photo_goes_with_all_that_look_the_same_until_one_is_let_go(client: TestClient, tmp_path: Path) -> None:
+    number = _add(client, tmp_path, twin={"seed": 1, "quality": 60})
+    assert not {number["dinner"], number["street"]} & _shown(_find(client, wrong=[[number["dinner"], number["street"]]]))
+    assert number["twin"] not in _shown(_find(client, wrong=[[number["sea"]]]))
+    assert number["twin"] in _shown(_find(client, wrong=[[number["sea"]]], let_go=[number["twin"]]))
+
+
+def test_photos_from_the_same_time_stand_in_a_row_of_their_own_and_only_there(client: TestClient, tmp_path: Path, monkeypatch) -> None:
+    number = _add(client, tmp_path, a={"seed": 11, "second": 1}, b={"seed": 12, "second": 2}, c={"seed": 13, "second": 3})
+    monkeypatch.setattr(search_find, "_AROUND", 1)
+    found = _find(client, said=["red"], right=[[number["a"]]])
+    assert len(_shown(found, "around")) == 1 and len(found["minutes"]) == 1
+    assert {number["b"], number["c"]} == {number["b"], number["c"]} & (_shown(found) | _shown(found, "around"))
+    assert not _shown(found) & _shown(found, "around")
+
+
+def test_a_photo_that_is_gone_is_not_found_any_more(client: TestClient, tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(search_find, "_LOOK_AGAIN_S", 0.05)
+    assert _find(client, said=["red"])["all"] == 4
+    client.app.state.search._finder._wake.set()
+    client.app.state.search._finder._wake.clear()
+    (tmp_path / "photos" / "street.jpg").unlink()
+    _scan(tmp_path / "photos")
+    _until(lambda: _find(client, said=["red"])["all"] == 3)
+
+
+def test_nothing_goes_on_after_the_app_was_closed(client: TestClient) -> None:
+    _find(client, said=["red"])
+    client.__exit__(None, None, None)
+    _until(lambda: not any(thread.name == "search" and thread.is_alive() for thread in threading.enumerate()))
 
 
 def test_when_the_traces_are_gone_they_are_made_again_and_then_found(client: TestClient) -> None:

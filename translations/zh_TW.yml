@@ -1057,7 +1057,7 @@ web:
     hint: "想到什麼就打什麼，模糊也可以"
     anew: "當成新主題找"
     go: "找"
-    keep: "換成這個詞，選的照片留著"
+    keep: "換成這幾個字，其他的留著"
     example_1: "實驗"
     example_2: "日本的風景"
     example_3: "最近的聚餐"
@@ -1087,7 +1087,12 @@ web:
     looking_n: "已看過 {done} / {all} 張"
     looking_why: "只讀照片，不會改動任何檔案。可以關掉，下次會接著看。"
     stopped_looking: "有些照片還不能搜尋"
-    all_looked: "{n} 張都看過了，全部留在這台電腦"
+    add_full: "加不下了，先拿掉一些"
+    idle: "還沒有要找的東西，先打幾個字"
+    not_yet: "還有 {n} 張不能搜尋"
+    no_more: "後面的照片沒有出來。"
+    no_room_looking: "這台電腦的硬碟太滿了。空出一些空間後，會自己接著看。"
+    all_looked: "{n} 張都看過了，全部留在你自己的裝置上"
   # The simple way (frontend/src/components/simple).
   simple:
     top_title: "簡單清理"

@@ -338,6 +338,7 @@ export const SEARCH_PROGRESS = "search-progress";
 export const SEARCH_ADD = "search-add";
 export const SEARCH_YEAR = "search-year";
 export const SEARCH_KIND = "search-kind";
+export const SEARCH_MORE = "search-more";
 export const SEARCH_COLOUR = "search-colour";
 export const SEARCH_CHIP = "search-chip";
 export const SEARCH_TOLD = "search-told";

@@ -167,8 +167,10 @@ class Ranking:
         inside, elsewhere = self._bound_to(places)
         return set(self.numbers[~inside & ~elsewhere].tolist())
 
-    def undated(self) -> int:
-        return int((self._days == 0).sum())
+    def undated(self, among: Sequence[int] | None = None) -> int:
+        """How many have no date, of all photos or of these."""
+        days = self._days if among is None else self._days[self._rows(among)]
+        return int((days == 0).sum())
 
     def days_of(self, photos: Iterable[int]) -> list[int]:
         """The days they were taken, such as 20120503."""

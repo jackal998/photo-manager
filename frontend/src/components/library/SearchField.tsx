@@ -1,4 +1,4 @@
-// Where a clue is typed. With photos picked already, other words can be another topic, or take the place of the old ones.
+// Where a clue is typed. After some rounds, other words can be another topic, or take the place of the old ones.
 
 import { useState } from "react";
 
@@ -21,10 +21,18 @@ export function Lens() {
 export function SearchField({ text = "" }: { text?: string }) {
   const { t } = useLibraryText();
   const [typed, setTyped] = useState(text);
+  // One step back, and other words, also show in the field. It stays the same one, so the focus stays in it.
+  const [shown, setShown] = useState(text);
+  if (shown !== text) {
+    setShown(text);
+    setTyped(text);
+  }
   const { begin, step, prepare } = useSearch.getState();
-  const hasPicks = useSearch((s) => s.changes.size + (s.clue?.right.length ?? 0) + (s.clue?.wrong.length ?? 0) > 0);
+  const hasMore = useSearch(
+    (s) => s.changes.size + (s.clue?.right.length ?? 0) + (s.clue?.wrong.length ?? 0) + (s.clue?.more.length ?? 0) > 0
+  );
   const wanted = typed.trim();
-  const isOther = hasPicks && wanted !== "" && wanted !== text;
+  const isOther = hasMore && wanted !== "" && wanted !== text;
   return (
     <form
       className="find"
@@ -32,7 +40,7 @@ export function SearchField({ text = "" }: { text?: string }) {
       onSubmit={(event) => {
         event.preventDefault();
         if (wanted === "") return;
-        if (hasPicks && wanted === text) step();
+        if (wanted === text) step();
         else begin(wanted);
       }}
     >
@@ -55,7 +63,7 @@ export function SearchField({ text = "" }: { text?: string }) {
       </button>
       {isOther && (
         <button type="button" className="bt" data-testid={SEARCH_KEEP} onClick={() => step(() => ({ text: wanted }))}>
-          {t("web.search.keep", "Use these words, keep the picked photos")}
+          {t("web.search.keep", "Use these words, keep the rest")}
         </button>
       )}
     </form>
