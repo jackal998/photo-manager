@@ -142,6 +142,10 @@ def _serve_uvicorn(port: int):
         reload=False,
         workers=1,
         log_level="info",
+        # Without it uvicorn waits for good for a connection that never ends, and on
+        # Windows for one that a browser reset. Shorter than run_web waits for it, so
+        # that a running scan is still told to stop.
+        timeout_graceful_shutdown=2,
     )
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, name="uvicorn", daemon=True)

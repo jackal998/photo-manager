@@ -269,4 +269,5 @@ if __name__ == "__main__":  # pragma: no cover - script entry; uvicorn.run needs
         host="127.0.0.1",
         port=8765,
         reload=False,
+        timeout_graceful_shutdown=2,  # see launcher.py
     )

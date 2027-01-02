@@ -37,6 +37,7 @@ def main() -> None:  # pragma: no cover - script entry; uvicorn.run needs a live
         host="127.0.0.1",
         port=port,
         reload=False,
+        timeout_graceful_shutdown=2,  # see launcher.py
     )
 
 
