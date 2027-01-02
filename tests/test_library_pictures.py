@@ -21,6 +21,7 @@ from infrastructure.image_service import ImageService
 from infrastructure.library import Library
 from infrastructure.made_pictures import Made, MadePictures
 from tests.test_library import _app_data, _numbers, _photo, _scan, photos  # noqa: F401 - fixtures
+from tests.waits import until
 
 
 @pytest.fixture
@@ -39,10 +40,11 @@ def start(tmp_path):
 
 
 def _wait(maker: PictureMaker, state: str) -> dict:
-    until = time.monotonic() + 15
-    while maker.status()["state"] != state or (state == READY and maker.status()["done"] < maker.status()["all"]):
-        assert time.monotonic() < until, maker.status()
-        time.sleep(0.01)
+    def is_there() -> bool:
+        now = maker.status()
+        return now["state"] == state and (state != READY or now["done"] >= now["all"])
+
+    until(is_there, maker.status)
     return maker.status()
 
 
@@ -204,10 +206,7 @@ def test_a_drive_that_is_back_is_taken_up_although_another_one_stays_away(photos
     photos.with_name("one.jpg").rename(photos / "one.jpg")
     maker.drives_are_away({"E:"})
 
-    until = time.monotonic() + 10
-    while maker.status()["done"] < 1:
-        assert time.monotonic() < until, maker.status()
-        time.sleep(0.01)
+    until(lambda: maker.status()["done"] >= 1, maker.status)
 
 
 def test_a_photo_that_is_exchanged_while_it_is_read_is_not_kept_as_the_old_one(photos):
@@ -482,10 +481,7 @@ def test_a_changed_file_is_not_read_in_the_background(photos, start):
 
 
 def _until_done(maker: PictureMaker, number: int) -> None:
-    until = time.monotonic() + 10
-    while maker.status()["done"] < number:
-        assert time.monotonic() < until, maker.status()
-        time.sleep(0.01)
+    until(lambda: maker.status()["done"] >= number, maker.status)
 
 
 def test_the_room_of_pictures_that_go_is_given_back(tmp_path):
