@@ -1,0 +1,183 @@
+"""Looks at every photo once with the search model, in the background, the newest first.
+
+It opens no photo: it looks at the small pictures that are there already (``core/app_service/library_pictures.py``). First at
+each one as a whole, so that all can be found soon, then once more at its parts, for what is small in it. It can be paused,
+stands back while a scan runs or small pictures are made, and goes on after a restart where it was.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+import io
+import os
+import threading
+
+from loguru import logger
+import numpy as np
+from PIL import Image
+
+from core.app_service.library_pictures import FULL, PAUSED, READY, WAITING, WORKING, stand_back
+from infrastructure.library import Library, NewerLibrary
+from infrastructure.made_file import DiskFull
+from infrastructure.made_pictures import MadePictures
+from infrastructure.model_files import PICTURES, ModelFiles
+from infrastructure.search_model import SearchModel
+from infrastructure.traces import PARTS, WHOLE, Trace, Traces
+
+COLOURS = ("red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "brown", "black", "grey", "white")
+# Left and top of each part, as a share of the picture: the four corners and the middle.
+_PART_SIDE = 0.6
+_PARTS = ((0, 0), (0.4, 0), (0, 0.4), (0.4, 0.4), (0.2, 0.2))
+# Each looks at one picture on one core. They only get what others leave, and one core stays free for the rest of the app.
+AT_ONCE = max(1, (os.cpu_count() or 2) - 1)
+# So many are kept at once, and lost at most when the computer stops.
+_TOGETHER = 32
+_STAND_BACK_S = 2.0
+_LOOK_AGAIN_S = 300.0
+
+
+class TraceMaker:
+    def __init__(
+        self, library: Library, pictures: MadePictures, traces: Traces, files: ModelFiles, model: SearchModel,
+        is_busy: Callable[[], bool] = lambda: False,
+    ) -> None:
+        self._library, self._pictures, self._traces = library, pictures, traces
+        self._files, self._model, self._is_busy = files, model, is_busy
+        self._wake = threading.Event()
+        self._lock = threading.Lock()
+        self._is_ending = self._is_paused = self._has_more = False
+        self._state, self._all, self._left = WAITING, 0, {WHOLE: 0, PARTS: 0}
+        self._thread: threading.Thread | None = None
+
+    def status(self) -> dict[str, int | str]:
+        """``whole``: so many can be found. ``parts``: so many were also looked at closely."""
+        return {"state": PAUSED if self._is_paused and self._state != READY else self._state, "all": self._all,
+                "whole": self._all - self._left[WHOLE], "parts": self._all - self._left[PARTS]}
+
+    def pause(self, is_paused: bool) -> None:
+        self._is_paused = is_paused
+        self._wake.set()
+
+    def look_again(self) -> None:
+        """When the user wants to search, and when there may be new small pictures."""
+        self._has_more = True
+        with self._lock:
+            if not self._is_ending and (self._thread is None or not self._thread.is_alive()):
+                self._thread = threading.Thread(target=self._run, name="traces", daemon=True)
+                self._thread.start()
+        self._wake.set()
+
+    def end(self) -> None:
+        """Ends after the pictures it is at."""
+        self._is_ending = True
+        self._wake.set()
+        if self._thread is not None:
+            self._thread.join(timeout=5.0)
+
+    # --- In the background -----------------------------------------------------------------
+
+    def _run(self) -> None:
+        while not self._is_ending:
+            self._has_more = False
+            try:
+                self._state = self._round()
+            except DiskFull:
+                self._state = FULL
+            except NewerLibrary:
+                self._state = READY
+            except Exception as error:  # noqa: BLE001 - the page must still be served
+                logger.exception("The photos are not looked at now: {}", error)
+                self._state = WAITING
+            if not self._has_more:
+                self._model.let_go()
+            self._wake.clear()
+            if not self._has_more and not self._is_ending:
+                self._wake.wait(None if self._state == READY else _LOOK_AGAIN_S)
+
+    def _round(self) -> str:
+        """Everything that is missing now."""
+        if not self._library.is_there:
+            return READY
+        self._wait_for_my_turn()
+        wanted = list(dict.fromkeys(sha256 for _, sha256 in self._library.pictures_wanted()))
+        self._traces.forget_others(set(wanted))
+        there, looks = self._pictures.sizes(), self._traces.looks()
+        pictures = [sha256 for sha256 in wanted if sha256 in there]
+        left = {look: [one for one in pictures if looks.get(one, 0) < look] for look in (WHOLE, PARTS)}
+        self._all, self._left = len(pictures), {look: len(some) for look, some in left.items()}
+        for look, some in left.items():
+            while some:
+                self._wait_for_my_turn()
+                if self._is_ending or self._has_more:  # new photos come before the parts of the old ones
+                    return WAITING
+                self._state = WORKING
+                traces, untouched = self._look_at(some[:_TOGETHER], look)
+                some = untouched + some[_TOGETHER:]
+                if traces:
+                    self._traces.keep(traces)
+                self._left[look] -= len(traces)
+        return READY
+
+    def _look_at(self, pictures: Sequence[str], look: int) -> tuple[list[Trace], list[str]]:
+        """The traces, and the pictures whose turn did not come because something else went first."""
+        waiting, found = list(pictures)[::-1], []
+
+        def work() -> None:
+            stand_back()
+            while not self._is_ending and not self._must_wait():
+                try:
+                    sha256 = waiting.pop()
+                except IndexError:  # another one took the last
+                    return
+                try:
+                    found.append(self._look_at_one(sha256, look))
+                except Exception as error:  # noqa: BLE001 - one picture must not hold up the others
+                    logger.warning("A small picture cannot be looked at: {}", error)
+
+        threads = [threading.Thread(target=work, name="trace", daemon=True) for _ in range(AT_ONCE)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        return found, waiting[::-1]
+
+    def _look_at_one(self, sha256: str, look: int) -> Trace:
+        with Image.open(io.BytesIO(self._pictures.get(sha256) or b"")) as file:
+            image = file.convert("RGB")
+        if look == WHOLE:
+            return Trace(sha256, WHOLE, colour_shares(image), self._model.pictures([image]))
+        known = self._traces.whole_of(sha256)
+        colours, whole = known or (colour_shares(image), self._model.pictures([image])[0])
+        # One after the other: together they are no faster, and need more memory.
+        return Trace(sha256, PARTS, colours, np.stack([whole, *(self._model.pictures([part])[0] for part in parts_of(image))]))
+
+    def _must_wait(self) -> bool:
+        return self._is_paused or self._is_busy() or not self._files.has(PICTURES)
+
+    def _wait_for_my_turn(self) -> None:
+        while not self._is_ending and self._must_wait():
+            self._state = WAITING
+            self._wake.clear()
+            if not self._is_ending:
+                self._wake.wait(_STAND_BACK_S)
+
+
+def parts_of(image: Image.Image) -> list[Image.Image]:
+    width, height = image.size
+    return [
+        image.crop((round(x * width), round(y * height),
+                    max(1, round((x + _PART_SIDE) * width)), max(1, round((y + _PART_SIDE) * height))))
+        for x, y in _PARTS
+    ]
+
+
+def colour_shares(image: Image.Image) -> np.ndarray:
+    """How much of the picture has each of :data:`COLOURS`, as shares that add up to one."""
+    hsv = np.asarray(image.convert("RGB").resize((64, 64), Image.Resampling.BOX).convert("HSV"), np.float32)
+    hue, strength, light = hsv[..., 0] * 360 / 255, hsv[..., 1] / 255, hsv[..., 2] / 255
+    names = np.select(
+        [light < 0.2, (strength < 0.15) & (light > 0.8), strength < 0.15,
+         ((hue < 45) | (hue >= 345)) & (light < 0.65) & (hue >= 12) & (hue < 345),
+         ((hue >= 330) | (hue < 12)) & (strength < 0.5) & (light > 0.6),
+         (hue < 12) | (hue >= 345), hue < 45, hue < 70, hue < 160, hue < 195, hue < 255, hue < 290],
+        [9, 11, 10, 8, 7, 0, 1, 2, 3, 4, 5, 6], 7)
+    return np.bincount(names.ravel(), minlength=len(COLOURS)) / names.size

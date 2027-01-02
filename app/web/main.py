@@ -34,12 +34,15 @@ from app.web.routes.library import PhotosAnswer, router as library_router
 from app.web.routes.media import router as media_router
 from app.web.routes.review import router as review_router
 from app.web.routes.scan import router as scan_router
+from app.web.routes.search import router as search_router
 from app.web.routes.settings import router as settings_router
-from core.app_service.library_pictures import PictureMaker
+from core.app_service.library_pictures import WORKING, PictureMaker
+from core.app_service.search import Search
 from infrastructure.housekeeping import clean_up, trim_logs
 from infrastructure.library import Library
 from infrastructure.logging import get_delete_log_directory, get_log_directory
 from infrastructure.made_pictures import MadePictures
+from infrastructure.model_files import ModelFiles
 from infrastructure.settings import load_settings
 
 
@@ -106,6 +109,11 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.picture_maker = PictureMaker(
         library, small_pictures, image_service.make,
         is_busy=lambda: registry.running_count() > 0, is_deleting=app.state.execute_lock.locked,
+        tell=lambda: app.state.search.look_again(),
+    )
+    app.state.search = Search(
+        library, small_pictures, ModelFiles(),
+        is_busy=lambda: registry.running_count() > 0 or app.state.picture_maker.status()["state"] == WORKING,
     )
     app.state.picture_maker.look_again()
     app.state.photos_answer = PhotosAnswer(library, small_pictures)
@@ -141,6 +149,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         if cleaning is not None:
             cleaning.stop.set()
 
+        app.state.search.end()
         app.state.picture_maker.end()
 
         # Shutdown: graceful scan cancel + join ---------------------------------
@@ -234,6 +243,7 @@ def create_app(frontend_dist: Optional[Path] = None) -> FastAPI:
     app.include_router(image_router)
     app.include_router(media_router)
     app.include_router(library_router)
+    app.include_router(search_router)
     app.include_router(review_router)
     app.include_router(settings_router)
     app.include_router(fs_router)

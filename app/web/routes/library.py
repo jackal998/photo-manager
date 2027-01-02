@@ -28,7 +28,7 @@ from infrastructure.library import Library, NewerLibrary, SeenFile
 from infrastructure.made_pictures import MadePictures
 
 
-async def _only_this_computer(request: Request) -> None:  # async: no thread for each small picture
+async def only_this_computer(request: Request) -> None:  # async: no thread for each small picture
     """Also for reading: the numbers are easy to guess, and a page of somebody else that gives its own name to this
     computer (DNS rebinding) could look at every photo."""
     reason = rejection_reason(request.headers.get("host"), None, None, dev_mode=False)
@@ -36,7 +36,7 @@ async def _only_this_computer(request: Request) -> None:  # async: no thread for
         raise HTTPException(status_code=403, detail=reason)
 
 
-router = APIRouter(dependencies=[Depends(_only_this_computer)])
+router = APIRouter(dependencies=[Depends(only_this_computer)])
 
 # About so many files of each drive are looked for before it counts as away.
 _FILES_ASKED = 20

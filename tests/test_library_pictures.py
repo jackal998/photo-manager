@@ -16,7 +16,7 @@ import pytest
 
 from core.app_service import library_pictures
 from core.app_service.library_pictures import AWAY, FULL, PAUSED, READY, PictureMaker
-from infrastructure import made_pictures
+from infrastructure import made_file, made_pictures
 from infrastructure.image_service import ImageService
 from infrastructure.library import Library
 from infrastructure.made_pictures import Made, MadePictures
@@ -351,7 +351,7 @@ def test_what_nobody_can_make_is_not_tried_all_the_time(photos, start, monkeypat
 def test_the_disk_is_not_filled(photos, start, monkeypatch):
     _scan(photos)
     _forget_all()
-    monkeypatch.setattr(made_pictures, "_ROOM_LEFT", 2**62)
+    monkeypatch.setattr(made_file, "ROOM_LEFT", 2**62)
 
     _wait(start(), FULL)
 

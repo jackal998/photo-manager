@@ -19,7 +19,8 @@ from loguru import logger
 
 from infrastructure.image_service import NoLongerWanted
 from infrastructure.library import Library, NewerLibrary, SeenFile
-from infrastructure.made_pictures import DiskFull, Made, MadePictures
+from infrastructure.made_file import DiskFull
+from infrastructure.made_pictures import Made, MadePictures
 from scanner.thumbnail import THUMBNAIL_SIDE
 
 # ``(path, side, is it still wanted?) -> JPEG``, None when nobody here can read the file.
@@ -102,9 +103,11 @@ class PictureMaker:
     def __init__(
         self, library: Library, pictures: MadePictures, make: MakePicture,
         is_busy: Callable[[], bool] = lambda: False, is_deleting: Callable[[], bool] = lambda: False,
+        tell: Callable[[], None] = lambda: None,
     ) -> None:
+        """``tell`` is called when all that can be made now is made."""
         self._library, self._pictures, self._make = library, pictures, make
-        self._is_busy, self._is_deleting = is_busy, is_deleting
+        self._is_busy, self._is_deleting, self._tell = is_busy, is_deleting, tell
         self._files = threading.Condition()
         self._in_hand = 0
         self._for_page, self._page_was_here = 0, float("-inf")
@@ -207,6 +210,7 @@ class PictureMaker:
             except Exception as error:  # noqa: BLE001 - the page must still be served
                 logger.exception("The small pictures are not made now: {}", error)
                 self._state = WAITING
+            self._tell()
             self._wake.clear()
             if not self._has_more and not self._is_ending:
                 self._wake.wait(None if self._state == READY else pause)
@@ -246,7 +250,7 @@ class PictureMaker:
         waiting = list(enumerate(jobs))[::-1]
 
         def work() -> None:
-            _stand_back()
+            stand_back()
             while waiting:
                 self._let_page_go_first()
                 if self._is_ending or self._must_wait():
@@ -377,7 +381,7 @@ def _can_be_read(path: str) -> bool:
     return True
 
 
-def _stand_back() -> None:
+def stand_back() -> None:
     """This thread gets the processor and the disk when nobody else wants them."""
     if sys.platform == "win32":  # pragma: no cover - the coverage gate runs on every system
         import ctypes
