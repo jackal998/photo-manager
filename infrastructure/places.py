@@ -25,7 +25,8 @@ _LARGE = 100_000
 # they are there and nowhere else, while 日本料理 is also eaten in Taiwan.
 _BEFORE = re.compile(r"(?:在|去|到|從|从|住|\b(?:in|to|at|from|near)\s)\s*$", re.IGNORECASE)
 _AFTER = re.compile(r"\s*(?:$|(?:附近|旁邊|旁边|拍的|拍|玩的|裡的|裡|里的|的)|[,，、。;；/]|\s|(?=旅[行遊游]|之[旅行]|自由行|[風风街夜雪海]景|景色|海[邊边灘滩]))")
-_AND = re.compile(r"\s*(?:以及|還有|还有|或者|或是|[和跟與与及或&]|\b(?:and|or)\b)\s*", re.IGNORECASE)
+_JOINED = re.compile(
+    r"\s*(?:以及|還有|还有|或者|或是|[和跟與与及或到至、，,&/]|[-~～–]|\b(?:and|or|to)\b)\s*", re.IGNORECASE)
 # So many bits that two of the 380,000 names, or a typed word and one of them, have the same number about never.
 _BITS = 44
 
@@ -89,46 +90,69 @@ class Places:
         clue = "".join(sign if len(sign.casefold()) == 1 else sign.casefold() for sign in clue)
         typed, kept, found, at = self.plain(clue), "", [], 0
         while at < len(clue):
-            end = self._place_at(clue, typed, at)
-            place = self._place(clue, typed, at, end, kept) if end else None
-            if place is None or not (been_there(place) or self._is_sure_country(place, clue, at, kept)):
+            joined = self._joined(clue, typed, at, kept, been_there)
+            if not joined or joined[0][1] is None:
                 kept, at = kept + clue[at], at + 1
                 continue
-            place = replace(place, is_strict=(decided or {}).get(place.name, place.is_strict))
-            found.append(place)
-            at = self._other_behind(clue, typed, end) or end
-            if not place.is_strict:
-                kept += place.name + clue[end:at]
-                continue
-            before, after = _BEFORE.search(kept), _AFTER.match(clue, end)
-            # "住" says something of the picture, "在" does not.
-            if before and before[0].strip() != "住":
-                kept = kept[: before.start()]
-            kept += " "
+            was_bound = False
+            for (start, end), place, is_large in joined:
+                if place is None:
+                    kept += ("" if was_bound else clue[at:start]) + clue[start:end]
+                    at, was_bound = end, False
+                    continue
+                said = (decided or {}).get(place.name)
+                place = replace(place, is_strict=place.is_strict if said is None else said)
+                found.append(place)
+                if place.is_strict:
+                    # "住" says something of the picture, "在" does not.
+                    before = _BEFORE.search(kept)
+                    if before and before[0].strip() != "住":
+                        kept = kept[: before.start()]
+                    # A small place beside a large one: 高山 in 日本和高山 is a town, and high mountains too.
+                    kept += f" {place.name if not is_large and not said else ''} "
+                else:
+                    kept += ("" if was_bound else clue[at:start]) + place.name
+                at, was_bound = end, place.is_strict
+            after = _AFTER.match(clue, at) if was_bound else None
             at = max(at, after.end()) if after else at
         return " ".join(kept.split()), found
 
-    def _is_sure_country(self, place: Place, clue: str, at: int, kept: str) -> bool:
-        """In Latin letters only after "in" or the like: Turkey dinner, China cup."""
-        return place.is_strict and any(self._land[area] == area for area in place.areas) and (
-            not clue[at].isascii() or bool(_BEFORE.search(kept)))
+    def _joined(
+        self, clue: str, typed: str, at: int, kept: str, been_there: Callable[[Place], bool],
+    ) -> list[tuple[tuple[int, int], Place | None, bool]]:
+        """The place whose name begins here and those joined to it, and whether each is large. None for a name that is none here.
 
-    def _place(self, clue: str, typed: str, at: int, end: int, kept: str) -> Place:
-        owners = self._owners_of(typed[at:end])
-        areas, towns = owners[owners >= 0].tolist(), (-1 - owners[owners < 0]).tolist()
-        large = max([*self._people[areas], *self._town_people[towns]]) >= _LARGE
-        other = self._other_behind(clue, typed, end)
-        if other:  # 日本和台灣的夜景: what is said of the last is meant of both
-            spoken_of = _BEFORE.search(kept) or self._place(clue, typed, other, self._place_at(clue, typed, other) or other, "").is_strict
-        else:
-            spoken_of = _BEFORE.search(kept) or _AFTER.match(clue, end) or self._place_at(clue, typed, end)
-        return Place(clue[at:end], bool(large and spoken_of), frozenset(areas), tuple(sorted(towns)))
+        They are spoken of as places together or not at all: in 去日本和韓國玩, 去 is said of both, and in 日本和台灣的夜景 what
+        stands behind the last.
+        """
+        names, end = [], self._place_at(clue, typed, at)
+        while end:
+            names.append((at, end))
+            at, end = self._other_behind(clue, typed, end) or (0, None)
+        if not names:
+            return []
+        last = names[-1][1]
+        is_behind_word = bool(_BEFORE.search(kept))
+        is_spoken_of = is_behind_word or bool(_AFTER.match(clue, last) or self._place_at(clue, typed, last))
+        out: list[tuple[tuple[int, int], Place | None, bool]] = []
+        for start, end in names:
+            owners = self._owners_of(typed[start:end])
+            areas, towns = owners[owners >= 0].tolist(), (-1 - owners[owners < 0]).tolist()
+            is_large = bool(max([*self._people[areas], *self._town_people[towns]]) >= _LARGE)
+            place = Place(clue[start:end], is_large and is_spoken_of, frozenset(areas), tuple(sorted(towns)))
+            # A country counts unseen. In Latin letters only after "in" or the like: Turkey dinner, China cup.
+            is_sure = place.is_strict and any(self._land[area] == area for area in areas) and (
+                not clue[start].isascii() or is_behind_word)
+            out.append(((start, end), place if is_sure or been_there(place) else None, is_large))
+        if any(place and place.is_strict for _, place, _ in out):
+            return [(name, place and replace(place, is_strict=True), is_large) for name, place, is_large in out]
+        return out
 
-    def _other_behind(self, clue: str, typed: str, at: int) -> int | None:
-        """Where another place begins that is joined to the one that ended here. 日本和歌山 has none: 和 is the first sign of the other."""
-        joined = _AND.match(clue, at)
+    def _other_behind(self, clue: str, typed: str, at: int) -> tuple[int, int] | None:
+        """The name of another place that is joined to the one that ended here. 日本和歌山 has none: 和 is the first sign of the other."""
+        joined = _JOINED.match(clue, at)
         end = self._place_at(clue, typed, joined.end()) if joined else None
-        return joined.end() if joined and end and end > (self._place_at(clue, typed, at) or 0) else None
+        return (joined.end(), end) if joined and end and end > (self._place_at(clue, typed, at) or 0) else None
 
     def _place_at(self, clue: str, typed: str, at: int) -> int | None:
         """Where the longest name that begins here ends."""

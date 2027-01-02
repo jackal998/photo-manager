@@ -181,7 +181,9 @@ def _anywhere(_place) -> bool:
     ("和歌山", "", ["和歌山"]), ("住日本", "住", ["日本"]), ("日本的風景", "風景", ["日本"]), ("在花蓮拍的海", "海", ["花蓮"]),
     ("東京 夜景", "夜景", ["東京"]), ("韓國首爾", "", ["韓國", "首爾"]), ("冲绳", "", ["冲绳"]), ("food in Osaka", "food", ["Osaka"]),
     ("日本旅行", "旅行", ["日本"]), ("日本海邊", "海邊", ["日本"]), ("日本神社", "日本神社", []), ("日本遊戲", "日本遊戲", []),
-    # Of two places that are joined, what is said of the last is meant of both. 和 can also begin the next word.
+    # Places that are joined are meant as places together or not at all. 和 can also begin the next word.
+    ("去日本和韓國玩", "玩", ["日本", "韓國"]), ("在日本和韓國吃拉麵", "吃拉麵", ["日本", "韓國"]), ("日本到韓國", "", ["日本", "韓國"]),
+    ("from Tokyo to Kyoto", "", ["Tokyo", "Kyoto"]), ("日本、韓國料理", "日本、韓國料理", []), ("日本和高山", "高山", ["日本", "高山"]),
     ("日本和台灣", "", ["日本", "台灣"]), ("日本與台灣的夜景", "夜景", ["日本", "台灣"]), ("京都或大阪的寺廟", "寺廟", ["京都", "大阪"]),
     ("日本、韓國和台灣", "", ["日本", "韓國", "台灣"]), ("temples in Kyoto and Osaka", "temples", ["Kyoto", "Osaka"]),
     ("日本和歌山", "", ["日本", "和歌山"]), ("日本和服", "日本和服", []), ("日本和牛", "日本和牛", []), ("東京與海", "東京與海", []),
@@ -201,6 +203,11 @@ def test_the_user_decides_whether_a_place_binds(world: Places) -> None:
 def test_a_name_of_a_place_where_no_photo_was_taken_is_an_ordinary_word(world: Places) -> None:
     for clue in ("萬博", "Turkey dinner", "a China cup", "日本料理"):
         assert world.named(clue, lambda _: False) == (clue, [])
+
+
+def test_an_unseen_town_beside_a_country_is_a_word_and_the_country_still_binds(world: Places) -> None:
+    words, found = world.named("日本和高山", lambda place: place.name == "日本")
+    assert (words, [(place.name, place.is_strict) for place in found]) == ("高山", [("日本", True)])
 
 
 @pytest.mark.parametrize("clue, words", [("日本的風景", "風景"), ("scenery in Japan", "scenery")])
