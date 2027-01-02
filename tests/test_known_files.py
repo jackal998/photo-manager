@@ -27,7 +27,7 @@ from core.app_service.dtos import ScanConfig
 from core.app_service.scan_runner import run_pipeline
 from infrastructure import read_files
 from infrastructure.image_service import ImageService
-from infrastructure.read_files import ReadFiles
+from infrastructure.read_files import ReadFile, ReadFiles
 from qa.web._small_copy import write_same_pixels, write_small_copy
 from scanner import dedup, hasher, media, walker
 from scanner.exif import ExiftoolProcess
@@ -628,6 +628,28 @@ def test_files_that_no_scan_asks_for_are_forgotten(library, app_data, monkeypatc
     assert "one.jpg" in names and "alone.jpg" not in names
     assert 0 < compared() < before
     assert len(counts) == 1
+
+
+def test_the_room_of_what_is_forgotten_is_given_back(app_data, monkeypatch):
+    memory, real = ReadFiles("recipe"), read_files._today()
+    photos = [
+        ReadFile(f"{number}.jpg", "stamp", "jpeg", "{}", "{}", os.urandom(3 * 32 * 32), os.urandom(128 * 128))
+        for number in range(40)
+    ]
+    assert memory.keep(photos)
+
+    def pages() -> int:
+        with closing(sqlite3.connect(app_data / "read_files.sqlite")) as conn:
+            return conn.execute("PRAGMA page_count").fetchone()[0]
+
+    full = pages()
+    in_use = [(one.path, one.stamp) for one in photos[:2]]
+    monkeypatch.setattr(read_files, "_today", lambda: real + 60)
+    assert list(memory.find(in_use)) == photos[:2]
+    assert pages() == full
+    monkeypatch.setattr(read_files, "_today", lambda: real + 100)
+    assert list(memory.find(in_use)) == photos[:2]
+    assert pages() < full / 4
 
 
 def test_pictures_that_the_review_threw_away_are_not_made_from_all_photos(library, read, tmp_path):

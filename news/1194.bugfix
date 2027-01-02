@@ -1,0 +1,1 @@
+Give the disk space back when a scan forgets what it no longer needs; with Python 3.11 nearly all of it stayed taken.
