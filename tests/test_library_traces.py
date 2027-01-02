@@ -514,6 +514,20 @@ def test_in_the_app_the_parts_wait_for_the_moments_of_videos(model, photos, page
         assert photos_now()["parts"] == photos_now()["all"]
 
 
+def test_letter_files_that_did_not_come_are_asked_for_again_after_the_next_scan(page, photos, monkeypatch):  # noqa: F811
+    """Catches: who had no network on the first day never finds a photo by its letters, and is not told."""
+    asked = []
+    monkeypatch.setattr(model_files.ModelFiles, "_fetch", lambda _self, file, _stop: asked.append(file) and False)
+    _scan(photos)
+    with page() as client:
+        client.post("/api/search/start")
+        _until(lambda: LETTERS_FIND.name in [file.name for file in asked])
+        _until(lambda: client.app.state.picture_maker.status()["state"] == READY)
+        asked.clear()
+        client.app.state.picture_maker.look_again()  # as the end of a scan does
+        _until(lambda: LETTERS_FIND.name in [file.name for file in asked])
+
+
 def test_the_app_reads_letters_once_all_photos_can_be_found_and_not_in_a_pause(model, photos, page, monkeypatch, tmp_path):  # noqa: F811
     """Catches: nobody starts it when the model for it arrives last, or it goes on in a pause."""
     seen = []

@@ -275,7 +275,13 @@ class PictureMaker:
         try:
             # The letters of the photos do not wait for the videos, which can take hours. Then those of the new moments.
             for more in (self._letters_round, self._moments_round, self._letters_round):
-                is_all_read = more(paths) and is_all_read
+                try:
+                    is_all_read = more(paths) and is_all_read
+                except (DiskFull, NewerLibrary):
+                    raise
+                except Exception as error:  # noqa: BLE001 - one of them must not keep the others from being made
+                    logger.warning("Letters or moments cannot be had now: {!r}", error)
+                    is_all_read = False
             return READY if is_all_read else AWAY
         finally:
             self._is_at_extras = False
@@ -418,7 +424,7 @@ class PictureMaker:
             return type(why)
         except NoLongerWanted:
             return _NotNow
-        except _NotThere:
+        except (_NotThere, MemoryError):  # neither says anything about the photo
             return _NotThere
         except Exception as error:  # noqa: BLE001 - a damaged photo can raise anything
             logger.debug("No picture of photo {}: {}", job[0], error)

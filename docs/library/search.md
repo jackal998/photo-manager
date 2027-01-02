@@ -98,9 +98,9 @@ read, `core/app_service/library_pictures.py` opens them, `infrastructure/letter_
   moments bring more than parts do, and a slow video holds up no photo. New photos come before the letters of old ones.
 - **It stands back** as all work here does, and waits during a scan, a deletion, a pause, and while the page needs a picture. An original
   is held only while it is opened, not while it is read for letters.
-- **How long:** 1.2 to 1.3 photos a second on the owner's computer in the trial, so 5 to 6 hours for 25,000. It goes on after a restart; at most 64
+- **How long:** 2.9 photos a second on the owner's computer with 6 cores (3,081 photos in 18 minutes), so about 2.5 hours for 25,000. It goes on after a restart; at most 64
   photos are read again.
-- **Memory:** about 600 MB while it reads three at once, given back at the end. It was 1 GB before the model was told not to keep memory for
+- **Memory:** about 600 MB for the reader alone with three at once (the whole app and its helpers were at 1.4 GB on the owner's computer), given back at the end. It was 1 GB before the model was told not to keep memory for
   each length of a line; that did not make it slower.
 - The text lies in `letters.sqlite` beside the library and stays on the computer. It can be made again, so it is in no copy.
 
