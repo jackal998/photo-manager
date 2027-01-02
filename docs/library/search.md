@@ -1,7 +1,7 @@
 # The search by words
 
 State on 2027-01-02: in the code are the model and how it comes, looking at the photos in the background, moments of videos,
-finding, and the screen. What the screen does is described in [the feature list](../features/web-ui.md#web--find-photos-by-words).
+reading the letters in the photos in the background, finding, and the screen. What the screen does is described in [the feature list](../features/web-ui.md#web--find-photos-by-words).
 Browsing works without all of this.
 
 ![What was found for "a sailing boat by the sea" (drawn pictures)](search-found.png)
@@ -82,6 +82,28 @@ year takes 80 to 110 ms without it, and 95 to 155 ms while it looks.
 
 `GET /api/search/state` tells how far all is, `POST /api/search/start` switches it on, `POST /api/search/pause/{true|false}` pauses
 the download and the looking. It is on from the moment the folder `search-model` is there.
+
+## Reading the letters
+
+What is written on a sign or in a document is kept as text: `core/app_service/library_letters.py` says which photos are still to be
+read, `core/app_service/library_pictures.py` opens them, `infrastructure/letter_model.py` reads, `infrastructure/letters.py` keeps.
+
+- **The model** is PP-OCRv5 in its small form (PaddlePaddle, Apache 2.0), for Traditional and Simplified Chinese, English and Japanese.
+  It is three files, 21.5 MB together, fetched from Hugging Face after the user switched the search on, with a fixed version and SHA-256.
+  They are fetched apart from the search model: when they cannot be had, everything else of the search works.
+- **The originals are opened once more,** and only read. In the small pictures of 512 px only a third of the letters is found, so
+  each photo is read with a longest side of 960 px. A video is read from its moments, so its file is not opened for this.
+- **The order** is: small pictures, every photo as a whole, the moments of videos, letters, then the parts of the photos. Letters bring more than
+  parts do. New photos come before the letters of old ones.
+- **It stands back** as all work here does, and waits during a scan, a deletion, a pause, and while the page needs a picture. An original
+  is held only while it is opened, not while it is read for letters.
+- **How long:** 1.2 to 1.3 photos a second on the owner's computer in the trial, so 5 to 6 hours for 25,000. It goes on after a restart; at most 64
+  photos are read again.
+- **Memory:** about 600 MB while it reads three at once, given back at the end. It was 1 GB before the model was told not to keep memory for
+  each length of a line; that did not make it slower.
+- The text lies in `letters.sqlite` beside the library and stays on the computer. It can be made again, so it is in no copy.
+
+On 80 public pictures with 694 lines the app read the same as the trial, letter by letter.
 
 ## Finding
 

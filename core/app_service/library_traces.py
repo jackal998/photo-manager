@@ -40,8 +40,13 @@ _LOOK_AGAIN_S = 300.0
 class TraceMaker:
     def __init__(
         self, library: Library, pictures: MadePictures, traces: Traces, files: ModelFiles, model: SearchModel,
-        is_busy: Callable[[], bool] = lambda: False,
+        is_busy: Callable[[], bool] = lambda: False, others_first: Callable[[], bool] = lambda: False,
+        tell: Callable[[], None] = lambda: None,
     ) -> None:
+        """``others_first``: something brings more than the parts of the photos, which wait for it. ``tell`` is called when all
+        can be found."""
+        self._others_first, self._tell, self._has_seen_all = others_first, tell, False
+        self._bad: set[str] = set()  # cannot be looked at
         self._library, self._pictures, self._traces = library, pictures, traces
         self._files, self._model, self._is_busy = files, model, is_busy
         self._wake = threading.Event()
@@ -57,6 +62,10 @@ class TraceMaker:
             self.look_again()
         return {"state": PAUSED if self._is_paused and self._state != READY else self._state, "all": self._all,
                 "whole": self._all - self._left[WHOLE], "parts": self._all - self._left[PARTS]}
+
+    def has_seen_all(self) -> bool:
+        """Each photo that has a small picture was looked at as a whole."""
+        return self._has_seen_all
 
     def _has_lost_them(self) -> bool:
         """The file was deleted or damaged after the work was done."""
@@ -120,19 +129,26 @@ class TraceMaker:
         self._videos = {one.sha256 for one in self._library.facts_of_all() if one.is_video}
         to_come = self._sort_out_videos(left, pictures)
         self._all, self._left = len(pictures), {WHOLE: len(left[WHOLE]), PARTS: len(left[PARTS]) + to_come}
+        if not self._bad.issuperset(left[WHOLE]):
+            self._has_seen_all = False
+        self._bad.clear()
         for look, some in left.items():
+            if look == PARTS and not self._has_seen_all:
+                self._has_seen_all = True
+                self._tell()
             while some:
-                self._wait_for_my_turn()
+                self._wait_for_my_turn(look)
                 if self._is_ending or self._has_more:  # new photos come before the parts of the old ones
                     return WAITING
                 self._state = WORKING
                 self._model.be_ready()  # when it cannot be, that is not the fault of a picture
                 traces, untouched = self._look_at(some[:_TOGETHER], look)
                 # One that cannot be looked at is not waited for. The next round tries it again.
-                failed = len(some[:_TOGETHER]) - len(untouched) - len(traces)
+                bad = {*some[:_TOGETHER]}.difference(untouched, [one.sha256 for one in traces])
                 some = untouched + some[_TOGETHER:]
                 if look == WHOLE:
-                    self._all, self._left = self._all - failed, {which: count - failed for which, count in self._left.items()}
+                    self._bad |= bad
+                    self._all, self._left = self._all - len(bad), {which: count - len(bad) for which, count in self._left.items()}
                 if traces:
                     self._traces.keep(traces)
                 self._left[look] -= len(traces)
@@ -157,7 +173,7 @@ class TraceMaker:
 
         def work() -> None:
             stand_back()
-            while not self._is_ending and not self._must_wait():
+            while not self._is_ending and not self._must_wait(look):
                 try:
                     sha256 = waiting.pop()
                 except IndexError:  # another one took the last
@@ -191,11 +207,11 @@ class TraceMaker:
         return Trace(sha256, PARTS, np.mean(list(map(colour_shares, images)), axis=0),
                      np.stack([self._model.pictures([image])[0] for image in images]))
 
-    def _must_wait(self) -> bool:
-        return self._is_paused or self._is_busy() or not self._files.has(PICTURES)
+    def _must_wait(self, look: int = WHOLE) -> bool:
+        return self._is_paused or self._is_busy() or not self._files.has(PICTURES) or (look == PARTS and self._others_first())
 
-    def _wait_for_my_turn(self) -> None:
-        while not self._is_ending and self._must_wait():
+    def _wait_for_my_turn(self, look: int = WHOLE) -> None:
+        while not self._is_ending and self._must_wait(look) and not (look == PARTS and self._has_more):
             self._state = WAITING
             self._model.let_go()
             self._wake.clear()

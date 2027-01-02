@@ -20,9 +20,10 @@ from core.app_service.library_pictures import FULL, PAUSED, READY, WAITING
 from core.app_service.library_traces import COLOURS, TraceMaker, colour_shares, parts_of
 from infrastructure import made_file, model_files
 from infrastructure.app_data import app_data_root
+from infrastructure.letters import Letters
 from infrastructure.library import Library
 from infrastructure.made_pictures import Made, MadePictures
-from infrastructure.model_files import PICTURES, ModelFiles
+from infrastructure.model_files import LETTERS_FIND, PICTURES, ModelFiles
 from infrastructure.search_model import SearchModel
 from infrastructure.traces import PARTS, WHOLE, Trace, Traces
 from tests.test_library import _app_data, _numbers, _photo, _scan, photos  # noqa: F401 - fixtures
@@ -56,9 +57,9 @@ def start(model, tmp_path):
     """Starts a maker over the library, as the app does."""
     made = []
 
-    def _start(is_busy=lambda: False, seen=None) -> TraceMaker:
+    def _start(is_busy=lambda: False, seen=None, **others) -> TraceMaker:
         files = _Here(tmp_path)
-        made.append(TraceMaker(Library(), MadePictures(), Traces("tiny"), files, seen or _Counting(files), is_busy))
+        made.append(TraceMaker(Library(), MadePictures(), Traces("tiny"), files, seen or _Counting(files), is_busy, **others))
         made[-1].look_again()
         return made[-1]
 
@@ -168,6 +169,44 @@ def test_new_photos_come_before_the_parts_of_the_old_ones(photos, start, tmp_pat
     _until(lambda: Traces("tiny").looks().get(new) == WHOLE)
     model.may_go_on.release(10**6)
     _ready(maker)
+
+
+def test_the_parts_wait_for_what_brings_more_but_the_photos_as_a_whole_do_not(photos, start, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(library_traces, "_STAND_BACK_S", 0.01)
+    _scan(photos)
+    first = [True]
+    maker = start(others_first=lambda: first[0])
+    _until(lambda: maker.has_seen_all() and maker.status()["state"] == WAITING)
+    assert set(Traces("tiny").looks().values()) == {WHOLE}
+
+    first[0] = False
+    _ready(maker)
+    assert set(Traces("tiny").looks().values()) == {PARTS}
+
+
+def test_it_is_told_once_that_all_can_be_found_and_again_after_new_photos(photos, start):  # noqa: F811
+    """Catches: the letters are never read, or a picture that cannot be looked at makes two threads wake each other without end."""
+    library = _scan(photos)
+    bad = library.files_of(_numbers(library)["one.jpg"])[0]
+    MadePictures().keep([Made(bad, _picture(1))])
+    with MadePictures()._open() as db, db:
+        db.execute("UPDATE picture SET jpeg = ? WHERE sha256 = ?", (b"no picture", bad))
+    told = []
+
+    def tell() -> None:
+        told.append(maker.has_seen_all())
+        maker.look_again()  # what the other one does when it is told
+
+    maker = start(tell=lambda: tell())
+    _ready(maker)
+    time.sleep(0.2)
+    assert told == [True]
+
+    _photo(photos / "new.jpg", 8, second=8)
+    _scan(photos)
+    maker.look_again()
+    _until(lambda: len(told) == 2)
+    assert maker.has_seen_all()
 
 
 def test_a_video_is_known_by_its_moments_once_they_are_there(photos, start, tmp_path):  # noqa: F811
@@ -357,7 +396,8 @@ def test_traces_come_back_as_they_were_kept():
 def page(tmp_path, monkeypatch, _app_data):  # noqa: F811
     """Starts the app. Nothing can be fetched: nobody listens at that address."""
     nobody = [PICTURES._replace(source="http://127.0.0.1:9/")]
-    monkeypatch.setattr(model_files.ModelFiles.__init__, "__defaults__", (None, nobody))
+    monkeypatch.setattr(model_files.ModelFiles.__init__, "__defaults__", (None, nobody, lambda: None))
+    monkeypatch.setattr("core.app_service.search.LETTERS", [LETTERS_FIND._replace(source="http://127.0.0.1:9/")])
     monkeypatch.setattr(model_files, "_TRY_AGAIN_S", ())
     return lambda: TestClient(create_app(frontend_dist=tmp_path / "none"))
 
@@ -437,6 +477,30 @@ def test_no_video_is_read_unless_the_search_is_on_and_not_paused(model, photos, 
         assert asked == []
         client.post("/api/search/pause/false")
         _until(lambda: asked == [str(photos / "film.mp4")])
+
+
+def test_the_app_reads_letters_once_all_photos_can_be_found_and_not_in_a_pause(model, photos, page, monkeypatch, tmp_path):  # noqa: F811
+    """Catches: nobody starts it when the model for it arrives last, or it goes on in a pause."""
+    seen = []
+    monkeypatch.setattr("infrastructure.letter_model.LetterModel.be_ready", lambda _self: None)
+    monkeypatch.setattr("infrastructure.letter_model.LetterModel.read", lambda _self, image, _wanted: seen.append(image.size) or ["read"])
+    monkeypatch.setattr(model_files.ModelFiles, "has", _Here.has)
+    there = app_data_root() / "search-model"
+    there.mkdir(parents=True)
+    (there / PICTURES.name).write_bytes((tmp_path / PICTURES.name).read_bytes())
+    _scan(photos)
+    with page() as client:
+        _until(lambda: client.get("/api/search/state").json()["photos"]["state"] == READY)
+        assert seen == [] and client.get("/api/search/state").json()["model"]["state"] == "ready"
+
+        (there / LETTERS_FIND.name).write_bytes(b"the model")
+        client.post("/api/search/pause/true")
+        client.app.state.picture_maker.look_again()
+        time.sleep(0.2)
+        assert seen == []
+
+        client.post("/api/search/pause/false")
+        _until(lambda: len(Letters().all()) == len(Library().pictures_wanted()))
 
 
 def test_a_page_from_elsewhere_cannot_start_it(page):

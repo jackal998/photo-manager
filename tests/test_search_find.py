@@ -12,7 +12,7 @@ from core.app_service import search_find
 from core.app_service.library_traces import COLOURS
 from infrastructure.app_data import app_data_root
 from infrastructure.library import Library
-from infrastructure.model_files import PICTURES, SENTENCES, WORDS
+from infrastructure.model_files import LETTERS_FIND, PICTURES, SENTENCES, WORDS
 from tests.test_library import _app_data, _photo, _scan  # noqa: F401 - fixture
 from tests.test_library_traces import _until
 from tests.test_search_model import _model  # noqa: F401 - fixture
@@ -33,6 +33,7 @@ def client(model, tmp_path, monkeypatch):  # noqa: F811
     for file in (PICTURES, WORDS, SENTENCES):
         (there / file.name).write_bytes((tmp_path / file.name).read_bytes())
     monkeypatch.setattr("infrastructure.model_files.ModelFiles.has", lambda self, file: self.path(file).exists())
+    monkeypatch.setattr("core.app_service.search.LETTERS", [LETTERS_FIND._replace(source="http://127.0.0.1:9/")])
     with TestClient(create_app(), base_url="http://127.0.0.1") as browser:
         _until(lambda: browser.get("/api/search/state").json()["photos"]["parts"] == 4)
         yield browser
