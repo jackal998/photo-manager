@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import socket
+import struct
 import sys
 import threading
 import time
@@ -397,6 +398,10 @@ def test_the_smoke_start_fails_when_no_helper_can_be_started(monkeypatch):
     assert launcher.run_web_smoke(port=8765) == 1
 
 
+# A close that the other side hears as a reset. Windows takes two shorts, the others two ints.
+_RESET = struct.pack("hh" if sys.platform == "win32" else "ii", 1, 0)
+
+
 class _Served:
     """An app on a real server. ``/`` goes on until the browser is gone, a POST works for three seconds."""
 
@@ -418,6 +423,8 @@ class _Served:
             self.was_closed = True
             await send({"type": "lifespan.shutdown.complete"})
             return
+        if scope["path"] == "/busy":
+            time.sleep(1)  # the whole server: nobody who knocks meanwhile is let in
         if scope["method"] == "POST":
             while (await receive()).get("more_body"):
                 pass
@@ -466,6 +473,22 @@ def test_what_changes_files_is_finished_and_answered_before_the_app_closes(monke
     assert served.close(within=10.0)
     assert page.recv(1000).startswith(b"HTTP/1.1 200")
     page.close()
+
+
+def test_pages_that_are_gone_before_they_are_let_in_do_not_shut_the_door_for_the_next(monkeypatch):
+    """Catches: on Windows the app runs on, and refuses every page until it is started again."""
+    served = _Served(monkeypatch)
+    busy = socket.create_connection(("127.0.0.1", served.port))
+    busy.sendall(b"GET /busy HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+    time.sleep(0.3)
+    for _ in range(20):
+        page = socket.create_connection(("127.0.0.1", served.port))
+        page.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, _RESET)
+        page.close()
+    busy.close()
+    time.sleep(1.5)
+    assert launcher._wait_for_health(served.port, timeout=5)
+    assert served.close(within=5.0)
 
 
 def test_an_app_that_is_opened_while_the_old_one_ends_does_not_take_the_old_one_for_its_own(monkeypatch):
