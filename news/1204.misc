@@ -1,0 +1,1 @@
+Stay below Pillow 13.1, which reads over damaged photo details without a word, so that such a file is still never taken for an exact copy (#1204)
