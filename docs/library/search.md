@@ -92,7 +92,7 @@ No photo is cut off: the best come first, and who scrolls comes to the last. The
   only prefers it. "Recent" means the last times that this happened, not a number of days. Of two times that exclude each other
   any will do (去年和今年), and two that can be true together both have to be (May, 2015), also on two lines. Chinese has no space
   between words, so short words of time count only where a word can begin: 日本周遊 is not this week, and the 約 in 紐約 is no
-  "about". The price is that 台北上週 without a space is not understood as a time, while 台北 上週 is.
+  "about". The price is that 上週四川菜 reads as last Thursday and that 台北上週 without a space is not understood as a time, while 台北 上週 is.
 - **Places** come from the coordinates of the photos. A place that is spoken of as a place binds: who asks for
   日本, 日本的風景, 日本旅行 or 日本海邊 gets no photo that is known to be from Taiwan, also when there is none from Japan, and not in
   the row beside the picked ones either. In 日本料理 or 日本神社 it is a kind of thing: those from Japan come first, those from
