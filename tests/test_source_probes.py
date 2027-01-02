@@ -1690,6 +1690,7 @@ _OPENS_NO_LIST = {
     "infrastructure/list_file.py": "it is the one way",
     "infrastructure/two_shots_facts.py": "a file of its own in the app data folder",
     "infrastructure/read_files.py": "a file of its own in the app data folder",
+    "infrastructure/library.py": "a file of its own in the app data folder",
 }
 
 
