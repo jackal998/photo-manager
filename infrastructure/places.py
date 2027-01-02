@@ -80,13 +80,16 @@ class Places:
 
         Many words are the name of some place too: 萬博 is a region of Angola. So a name counts only
         when there are photos from there, and binds only when the place is large and spoken of as a place, or
-        when the user ``decided`` so.
+        when the user ``decided`` so. A country that is spoken of as a place counts always: who never took a photo in Japan
+        and looks for Japan does not want Taiwan.
         """
+        # A few signs become two when they are made small ("Straße"). Both texts have to stay equally long.
+        clue = "".join(sign if len(sign.casefold()) == 1 else sign.casefold() for sign in clue)
         typed, kept, found, at = self.plain(clue), "", [], 0
         while at < len(clue):
             end = self._place_at(clue, typed, at)
             place = self._place(clue, typed, at, end, kept) if end else None
-            if place is None or not been_there(place):
+            if place is None or not (been_there(place) or self._is_sure_country(place, clue, at, kept)):
                 kept, at = kept + clue[at], at + 1
                 continue
             place = replace(place, is_strict=(decided or {}).get(place.name, place.is_strict))
@@ -102,6 +105,11 @@ class Places:
             kept += " "
             at = max(at, after.end()) if after else at
         return " ".join(kept.split()), found
+
+    def _is_sure_country(self, place: Place, clue: str, at: int, kept: str) -> bool:
+        """In Latin letters only after "in" or the like: Turkey dinner, China cup."""
+        return place.is_strict and any(self._land[area] == area for area in place.areas) and (
+            not clue[at].isascii() or bool(_BEFORE.search(kept)))
 
     def _place(self, clue: str, typed: str, at: int, end: int, kept: str) -> Place:
         owners = self._owners_of(typed[at:end])
@@ -143,7 +151,7 @@ def on_ball(lat: np.ndarray, lon: np.ndarray) -> np.ndarray:
 def between(time: np.ndarray, codes: np.ndarray, known: np.ndarray, near: float, far: float) -> np.ndarray:
     """The areas of photos without a coordinate, as far as the photos before and after agree on them.
 
-    ``time`` is in days, NaN without one. A photo close in time (``near``) is enough by itself; with one on both sides it
+    ``time`` is in days, NaN without one. A photo close in time (``near``) is enough by itself. With one on both sides they
     may be further away (``far``), and only what both share is taken: the same country, perhaps not the same town.
     """
     out = np.where(known[:, None], codes, -1)
@@ -157,8 +165,9 @@ def between(time: np.ndarray, codes: np.ndarray, known: np.ndarray, near: float,
     apart = np.abs(time[sides] - time[asked])
     apart[0, after == 0] = apart[1, after == len(order)] = np.inf
     first, second = codes[sides[0]], codes[sides[1]]
+    shared = np.where(first == second, first, -1)
     nearest = np.where((apart[0] <= apart[1])[:, None], first, second)
     out[asked] = np.select(
-        [(apart.max(axis=0) <= far)[:, None], (apart.min(axis=0) <= near)[:, None]],
-        [np.where(first == second, first, -1), nearest], -1)
+        [(apart.max(axis=0) <= near)[:, None], (apart.min(axis=0) <= near)[:, None], (apart.max(axis=0) <= far)[:, None]],
+        [shared, nearest, shared], -1)
     return out

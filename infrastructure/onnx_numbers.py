@@ -3,7 +3,7 @@
 The half of the model that reads sentences is 1,129 MB. 786 MB of it are one table with a row for each of 256,000 pieces of words,
 of which a sentence needs 64. So that table is taken out and becomes an input: the rows of the sentence are read from the file.
 Of the other numbers the model is only told where in the file they are, and the system reads them from there and may drop them
-again at any time. The model computes the same as before, needs 40 MB of its own in place of 690, and is loaded ten times faster.
+again at any time. What the model computes differs by less than a millionth. It needs 40 MB of its own in place of 690, and is loaded ten times faster.
 
 An ONNX file is a message of Protocol Buffers: a row of fields, each a number, a kind and a value. Only
 the few fields that matter here are looked at.

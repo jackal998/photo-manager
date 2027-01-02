@@ -148,8 +148,8 @@ class Ranking:
                 score += np.where(inside, 0, _UNKNOWN_PLACE + np.minimum(0, looks - np.quantile(looks, 0.99)))
         if clue.is_newest and len(score):
             score = self._newest(score)
-        # What fits equally well comes with the newest first.
-        order = np.lexsort((-self._days, -score))
+        # What fits equally well comes with the newest first, and always in the same order.
+        order = np.lexsort((self.numbers, np.nan_to_num(-self._time, nan=np.inf), -score))
         order = order[left[order]]
         for spans in clue.times:
             days = self._days[order]
@@ -193,8 +193,10 @@ class Ranking:
         groups: list[list[int]] = []
         for at in range(start, len(ranked)):
             photo = ranked[at]
+            if photo in done or photo not in self._row_of:
+                continue
             vector = self._mean[self._row_of[photo]]
-            if photo in done or len(refused) and photo not in let_go and (refused @ vector).max() >= _SAME_MOMENT:
+            if len(refused) and photo not in let_go and (refused @ vector).max() >= _SAME_MOMENT:
                 continue
             near = leads[:len(groups)] @ vector
             if len(near) and near.max() >= _SAME_MOMENT:
@@ -206,8 +208,8 @@ class Ranking:
                 groups.append([photo])
         return groups, len(ranked)
 
-    def around(self, wanted: Iterable[int], done: Collection[int] = ()) -> dict[int, int]:
-        """The photos from shortly before and after the ``wanted`` ones, and how many minutes lie between.
+    def around(self, wanted: Iterable[int], among: Collection[int], done: Collection[int] = ()) -> dict[int, int]:
+        """The photos ``among`` these from shortly before and after the ``wanted`` ones, and how many minutes lie between.
 
         First the nearest to each wanted photo, then the second nearest to each, so that one long series does not take
         all the places.
@@ -216,7 +218,7 @@ class Ranking:
         time = np.where(self._time % 1 == 0, np.nan, self._time)
         of = time[self._rows(wanted)]
         of = np.unique(of[~np.isnan(of)])
-        rows = np.flatnonzero(~np.isnan(time) & ~np.isin(self.numbers, list(done)))
+        rows = np.flatnonzero(~np.isnan(time) & np.isin(self.numbers, list(among)) & ~np.isin(self.numbers, list(done)))
         if not len(of) or not len(rows):
             return {}
         after = np.searchsorted(of, time[rows])

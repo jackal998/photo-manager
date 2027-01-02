@@ -85,7 +85,18 @@ def test_only_videos_or_only_photos(world: Places) -> None:
     ranking = _ranking(world, [(_look(0), {}), (_look(0), {"is_video": True}), (_look(1), {"is_video": True})])
     assert ranking.rank(Clue(0.1 * _look(0), ["a"], kind="video")) == [2, 3]
     assert ranking.rank(Clue(0.1 * _look(0), ["a"], kind="photo")) == [1]
-    assert ranking.rank(Clue(kind="video")) == [3, 2]
+    assert ranking.rank(Clue(kind="video")) == [2, 3]
+
+
+def test_what_fits_equally_well_comes_with_the_newest_first_whatever_was_looked_at_first(world: Places) -> None:
+    ranking = _of_times(world, "2020-05-01T10:00:00", "2020-05-01T18:00:00", None, "2020-05-01T12:00:00", "2020-04-30T20:00:00")
+    assert ranking.rank(Clue()) == [2, 4, 1, 5, 3]
+    assert ranking.rank(Clue(times=[[(20200000, 20209999)]])) == [2, 4, 1, 5]
+
+
+def test_two_photos_with_one_content_are_both_found(world: Places) -> None:
+    facts = [PhotoFacts(number, "same", None, None, None, False, ["/x"]) for number in (1, 2)]
+    assert Ranking(facts, [Trace("same", WHOLE, np.ones(12), _look(0)[None])], world).rank(Clue()) == [1, 2]
 
 
 # --- Picked photos ----------------------------------------------------------------------------
@@ -152,9 +163,11 @@ def test_photos_from_the_same_hour_are_offered_in_turn_for_each_picked_one(world
         "2020-05-01T10:00:00", "2020-05-01T10:01:00", "2020-05-01T10:02:00", "2020-05-01T09:57:00",  # a series around the first
         "2022-08-09T20:00:00", "2022-08-09T20:30:00",  # one photo beside another pick
         "2020-05-01T15:00:00", "2020-05-01T00:00:00", None)  # later that day, a day without a time, nothing at all
-    assert ranking.around([1, 5], [1, 5]) == {2: 1, 6: 30, 3: 2, 4: 3}
-    assert list(ranking.around([1, 5], [1, 5])) == [2, 6, 3, 4]
-    assert ranking.around([8, 9]) == ranking.around([]) == {}
+    everything = range(1, 10)
+    assert ranking.around([1, 5], everything, [1, 5]) == {2: 1, 6: 30, 3: 2, 4: 3}
+    assert ranking.around([1, 5], {1, 3, 6}, [1, 5]) == {6: 30, 3: 2}  # the rest is of another place, or another time
+    assert list(ranking.around([1, 5], everything, [1, 5])) == [2, 6, 3, 4]
+    assert ranking.around([8, 9], everything) == ranking.around([], everything) == {}
 
 
 # --- Places -----------------------------------------------------------------------------------
@@ -181,7 +194,34 @@ def test_the_user_decides_whether_a_place_binds(world: Places) -> None:
 
 
 def test_a_name_of_a_place_where_no_photo_was_taken_is_an_ordinary_word(world: Places) -> None:
-    assert world.named("萬博", lambda _: False) == ("萬博", [])
+    for clue in ("萬博", "Turkey dinner", "a China cup", "日本料理"):
+        assert world.named(clue, lambda _: False) == (clue, [])
+
+
+@pytest.mark.parametrize("clue, words", [("日本的風景", "風景"), ("scenery in Japan", "scenery")])
+def test_who_was_never_in_a_country_does_not_get_the_photos_of_another(world: Places, clue: str, words: str) -> None:
+    ranking = _ranking(world, [(_look(0), {"spot": "t"}), (_look(1), {})])
+    left, places = world.named(clue, lambda place: ranking.taken_in(place)[0].any())
+    assert (left, ranking.rank(Clue(places=[(places[0], _look(2))]))) == (words, [2])
+
+
+def test_a_photo_from_just_after_one_in_taiwan_is_not_of_an_unknown_place_because_the_next_is_from_japan(world: Places) -> None:
+    ranking = _ranking(world, [(_look(0), {"spot": spot, "taken": f"2020-01-01T{time}:00"}) for spot, time in (
+        ("t", "08:00"), ("", "08:05"), ("o", "20:00"), ("", "14:00"))])
+    japan = world.named("日本", _anywhere)[1]
+    assert ranking.unknown_place(japan) == {4}
+
+
+def test_a_place_is_found_behind_a_sign_that_becomes_two_when_it_is_made_small(world: Places) -> None:
+    assert world.named("Straße in Osaka", _anywhere)[0] == "Strasse"
+
+
+def test_a_folder_named_after_a_place_counts_unless_the_photo_itself_says_otherwise(world: Places) -> None:
+    ranking = _ranking(world, [(_look(0), {"paths": ["/大阪/1.jpg"]}), (_look(0), {"paths": ["/大阪/2.jpg"], "spot": "t"}),
+                               (_look(0), {}), (_look(0), {}), (_look(0), {})])
+    osaka = world.named("大阪", _anywhere)[1][0]
+    inside, elsewhere = ranking.taken_in(osaka)
+    assert (inside.tolist()[:2], elsewhere.tolist()[:2]) == ([True, False], [False, True])
 
 
 def test_scenery_of_japan_never_shows_a_photo_that_was_taken_in_taiwan(world: Places) -> None:

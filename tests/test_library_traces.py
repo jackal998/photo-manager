@@ -14,10 +14,12 @@ from PIL import Image
 import pytest
 
 from app.web.main import create_app
+from app.web.registry import registry
 from core.app_service import library_traces
 from core.app_service.library_pictures import FULL, PAUSED, READY, WAITING
 from core.app_service.library_traces import COLOURS, TraceMaker, colour_shares, parts_of
 from infrastructure import made_file, model_files
+from infrastructure.app_data import app_data_root
 from infrastructure.library import Library
 from infrastructure.made_pictures import Made, MadePictures
 from infrastructure.model_files import PICTURES, ModelFiles
@@ -132,20 +134,26 @@ def test_it_waits_while_it_is_paused_or_something_else_is_going_on(photos, start
     assert status["parts"] == status["all"] > 0
 
 
-def test_a_pause_in_the_middle_leaves_nothing_out(photos, start, tmp_path):  # noqa: F811
+def test_a_pause_in_the_middle_leaves_nothing_out_and_gives_the_memory_back(photos, start, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(library_traces, "AT_ONCE", 1)
     _scan(photos)
-    model = _Counting(_Here(tmp_path))
-    model.may_go_on = threading.Semaphore(1)
+    may_begin = threading.Event()
+
+    class Model(_Counting):
+        def pictures(self, images):
+            may_begin.wait(10)
+            if self.seen == 0:
+                maker.pause(True)
+            return super().pictures(images)
+
+    model = Model(_Here(tmp_path))
     maker = start(seen=model)
-    _until(lambda: model.seen == 1)
-    maker.pause(True)
-    model.may_go_on.release(10**6)
-    _until(lambda: maker.status()["state"] == PAUSED and 1 <= maker.status()["whole"])
-    time.sleep(0.1)
+    may_begin.set()
+    _until(lambda: maker.status()["state"] == PAUSED and maker.status()["whole"] == 1 and model._pictures is None)
     maker.pause(False)
 
     status = _ready(maker)
-    assert status["whole"] == status["parts"] == status["all"]
+    assert status["whole"] == status["parts"] == status["all"] == len(MadePictures().sizes()) > 1
 
 
 def test_new_photos_come_before_the_parts_of_the_old_ones(photos, start, tmp_path, monkeypatch):  # noqa: F811
@@ -219,16 +227,70 @@ def test_a_small_picture_that_cannot_be_opened_does_not_hold_up_the_others(photo
 
     status = _ready(start())
 
-    assert status["whole"] == status["all"] - 1 > 0
+    # It is not waited for: the page would say for ever that one photo is still to come.
+    assert status["whole"] == status["parts"] == status["all"] == len(MadePictures().sizes()) - 1 > 0
     assert sha256 not in Traces("tiny").looks()
 
 
-def test_the_disk_is_not_filled(photos, start, monkeypatch):  # noqa: F811
+def test_the_newest_photos_can_be_found_first(photos, start, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(library_traces, "AT_ONCE", 1)
+    for day in range(1, 6):
+        _photo(photos / f"{day}.jpg", day, second=day)
+    library = _scan(photos)
+    seen = []
+
+    class Model(_Counting):
+        def pictures(self, images):
+            seen.append(images[0].tobytes())
+            return super().pictures(images)
+
+    _ready(start(seen=Model(_Here(tmp_path))))
+    pictures = MadePictures()
+    newest_first = list(dict.fromkeys(sha256 for _, sha256 in library.pictures_wanted()))
+    assert seen[:len(newest_first)] == [Image.open(io.BytesIO(pictures.get(one))).convert("RGB").tobytes() for one in newest_first]
+
+
+def test_a_model_that_cannot_be_loaded_is_not_taken_for_bad_pictures(photos, start, tmp_path):  # noqa: F811
+    _scan(photos)
+    right = (tmp_path / PICTURES.name).read_bytes()
+    (tmp_path / PICTURES.name).write_bytes(bytes(len(right)))
+    maker = start()
+    _until(lambda: maker.status()["state"] == WAITING and maker.status()["all"] > 0)
+    assert maker.status()["whole"] == 0
+
+    (tmp_path / PICTURES.name).write_bytes(right)
+    maker.look_again()
+    assert _ready(maker)["whole"] > 0
+
+
+def test_the_disk_is_not_filled_and_when_there_is_room_it_goes_on(photos, start, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(library_traces, "_LOOK_AGAIN_S", 0.05)
     _scan(photos)
     monkeypatch.setattr(made_file, "ROOM_LEFT", 2**62)
     maker = start()
     _until(lambda: maker.status()["state"] == FULL)
     assert Traces("tiny").looks() == {}
+
+    monkeypatch.setattr(made_file, "ROOM_LEFT", 0)
+    assert _ready(maker)["whole"] > 0
+
+
+@pytest.mark.parametrize("damage", [lambda file: file.unlink(), lambda file: file.write_bytes(b"no file of SQLite" * 500)])
+def test_traces_that_are_lost_after_the_work_was_done_are_made_again(photos, start, damage):  # noqa: F811
+    library = _scan(photos)
+    maker = start()
+    count = _ready(maker)["all"]
+    damage(library.folder / "traces.sqlite")
+    _until(lambda: maker.status()["state"] == READY and not Traces("tiny").is_empty() and len(Traces("tiny").looks()) == count)
+
+
+def test_nothing_is_left_running_when_the_app_closes(photos, start, tmp_path):  # noqa: F811
+    _scan(photos)
+    model = _Counting(_Here(tmp_path))
+    maker = start(seen=model)
+    _until(lambda: model.seen > 0)
+    maker.end()
+    assert not [thread for thread in threading.enumerate() if thread.name in ("trace", "traces")]
 
 
 def test_a_damaged_file_is_made_again(photos, start):  # noqa: F811
@@ -285,6 +347,42 @@ def test_nothing_is_fetched_until_the_user_wants_it_and_then_it_goes_on_by_itsel
         assert client.get("/api/search/state").json()["on"] is True
         _until(lambda: client.get("/api/search/state").json()["model"]["state"] == "offline")
         assert client.post("/api/search/pause/true").json()["paused"] is True
+
+
+def test_the_app_looks_at_new_photos_by_itself_but_not_during_a_scan(model, photos, page, monkeypatch, tmp_path):  # noqa: F811
+    there = app_data_root() / "search-model"
+    there.mkdir(parents=True)
+    (there / PICTURES.name).write_bytes((tmp_path / PICTURES.name).read_bytes())
+    monkeypatch.setattr(model_files.ModelFiles, "has", _Here.has)
+    monkeypatch.setattr(library_traces, "_STAND_BACK_S", 0.01)
+    _scan(photos)
+    with page() as client:
+        photos_now = lambda: client.get("/api/search/state").json()["photos"]  # noqa: E731
+        _until(lambda: photos_now()["state"] == READY and photos_now()["whole"] > 0)
+        before = photos_now()["whole"]
+
+        scans = [1]
+        monkeypatch.setattr(type(registry), "running_count", lambda self: scans[0])
+        _photo(photos / "new.jpg", 8, second=8)
+        _scan(photos)
+        client.app.state.picture_maker.look_again()
+        time.sleep(0.2)
+        assert photos_now()["whole"] == before
+
+        scans[0] = 0
+        _until(lambda: photos_now()["state"] == READY and photos_now()["whole"] == before + 1)
+
+        client.post("/api/search/pause/true")
+        _photo(photos / "newer.jpg", 9, second=9)
+        _scan(photos)
+        client.app.state.picture_maker.look_again()
+        _until(lambda: client.app.state.picture_maker.status()["state"] == READY)
+        time.sleep(0.2)
+        assert photos_now()["whole"] == before + 1
+
+        client.post("/api/search/start")
+        _until(lambda: photos_now()["whole"] == before + 2)
+    assert not [thread for thread in threading.enumerate() if thread.name in ("trace", "traces")]
 
 
 def test_a_page_from_elsewhere_cannot_start_it(page):
