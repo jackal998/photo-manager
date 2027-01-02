@@ -1,7 +1,7 @@
 // One photo or video, as large as the window allows, with where it is.
 
 import * as Dialog from "@radix-ui/react-dialog";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { getPhoto, largeUrl, openFolder, videoUrl, type PhotoDetails } from "@/api/library";
 import { Glyph } from "@/components/simple/parts";
@@ -103,10 +103,15 @@ interface PhotoViewProps {
   at: number;
   onMove(at: number): void;
   onClose(): void;
-  onSameDay(day: string): void;
+  /** Without it there is no such button. */
+  onSameDay?(day: string): void;
+  /** Where the button at the top leads, when it is not to all photos. */
+  back?: string;
+  /** What else can be done with the photo. */
+  children?: ReactNode;
 }
 
-export function PhotoView({ photos, at, onMove, onClose, onSameDay }: PhotoViewProps) {
+export function PhotoView({ photos, at, onMove, onClose, onSameDay, back, children }: PhotoViewProps) {
   const { t, count, moment } = useLibraryText();
   const photo = photos[at];
   const next = useRef<HTMLButtonElement>(null);
@@ -144,7 +149,8 @@ export function PhotoView({ photos, at, onMove, onClose, onSameDay }: PhotoViewP
     return () => window.removeEventListener("keydown", onKey);
   }, [photos, at, onMove]);
 
-  const sameDay = photo.day === "" ? 0 : photos.reduce((sum, one) => sum + Number(one.day === photo.day), 0);
+  const all = useLibrary((s) => s.photos) ?? photos;
+  const sameDay = photo.day === "" ? 0 : all.reduce((sum, one) => sum + Number(one.day === photo.day), 0);
   const from = Math.max(0, Math.min(at - BESIDE, photos.length - 2 * BESIDE - 1));
   const [first, ...others] = known?.files ?? [];
 
@@ -166,7 +172,7 @@ export function PhotoView({ photos, at, onMove, onClose, onSameDay }: PhotoViewP
             <header>
               <button type="button" className="bt onDark" onClick={onClose}>
                 <Glyph name="left" />
-                {t("web.library.back", "Back to all photos")}
+                {back ?? t("web.library.back", "Back to all photos")}
               </button>
             </header>
             <div className="middle-row">
@@ -234,6 +240,7 @@ export function PhotoView({ photos, at, onMove, onClose, onSameDay }: PhotoViewP
               </dl>
             )}
             <div className="acts">
+              {children}
               <button
                 type="button"
                 className="bt"
@@ -246,7 +253,7 @@ export function PhotoView({ photos, at, onMove, onClose, onSameDay }: PhotoViewP
               {isFolderLost && (
                 <p role="status">{t("web.library.folder_lost", "The folder cannot be opened now. Is the drive switched on?")}</p>
               )}
-              {sameDay > 1 && (
+              {onSameDay && sameDay > 1 && (
                 <button type="button" className="bt" data-testid={LIBRARY_SAME_DAY} onClick={() => onSameDay(photo.day)}>
                   {t("web.library.same_day", "Same day: {n}", { n: count(sameDay) })}
                 </button>

@@ -343,6 +343,7 @@ def test_a_live_photo_and_its_clip_know_each_other(tmp_path):
     library = _scan(folder)
     rows = _rows(library, "SELECT kind, live FROM photo ORDER BY kind")
     assert [kind for kind, _ in rows] == ["photo", "video"]
+    assert sorted(photo.is_video for photo in library.facts_of_all()) == [False, True]
     assert rows[0][1] is not None
     if shutil.which("exiftool"):  # without it nobody reads the clip
         assert rows[0][1] == rows[1][1]

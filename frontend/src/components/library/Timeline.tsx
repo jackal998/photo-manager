@@ -1,13 +1,14 @@
 // All photos by day. Only the rows in view are built, so a library of any size scrolls alike.
 
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, type Ref, type RefObject } from "react";
 
 import { rowsOf, yearsOf, type Photo, type Row } from "@/lib/library/layout";
 import { IN_VIEW, NEAR, VIDEO_IN_VIEW, VIDEO_NEAR } from "@/lib/library/turns";
 import { LIBRARY_DAY, LIBRARY_ROWS, LIBRARY_TILE, LIBRARY_YEAR } from "@/testids";
 import { SmallPicture } from "./SmallPicture";
 import { useLibraryText } from "./useLibraryText";
+import { useWidth } from "./useWidth";
 
 const EMPTY_BELOW = 40;
 
@@ -19,6 +20,8 @@ export interface TimelineHandle {
 
 interface TimelineProps {
   photos: readonly Photo[];
+  /** The photo that is on top now, by its number. Kept by the page, so that one comes back to it from a search. */
+  top: RefObject<number | null>;
   onOpen(at: number): void;
   ref?: Ref<TimelineHandle>;
 }
@@ -29,20 +32,11 @@ const rowWith = (rows: readonly Row[], at: number) =>
 const rankOf = (photo: Photo, isInView: boolean) =>
   isInView ? (photo.isVideo ? VIDEO_IN_VIEW : IN_VIEW) : photo.isVideo ? VIDEO_NEAR : NEAR;
 
-export function Timeline({ photos, onOpen, ref }: TimelineProps) {
+export function Timeline({ photos, top, onOpen, ref }: TimelineProps) {
   const { t, day, items: itemsOf } = useLibraryText();
   const scroller = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(0);
-  useLayoutEffect(() => {
-    const element = list.current;
-    if (element === null) return;
-    const measure = () => setWidth(element.clientWidth);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
+  const width = useWidth(list);
 
   const rows = useMemo(() => (width === 0 ? [] : rowsOf(photos, width)), [photos, width]);
   const years = useMemo(() => yearsOf(rows), [rows]);
@@ -54,18 +48,18 @@ export function Timeline({ photos, onOpen, ref }: TimelineProps) {
     paddingEnd: EMPTY_BELOW,
   });
 
-  // Another width, or new photos: the heights are others, and the photo that was on top stays there.
-  const top = useRef<{ number: number; day: string } | null>(null);
+  // Another width, or new photos: the heights are others, and the photo that was on top stays there. It also comes back there
+  // when this is shown again.
   const shownRows = useRef(rows);
   useLayoutEffect(() => {
     if (shownRows.current === rows) return;
+    const isFirst = shownRows.current.length === 0;
     shownRows.current = rows;
     virtual.measure();
-    const before = top.current;
-    if (before === null || (scroller.current?.scrollTop ?? 0) === 0) return;
-    const at = photos.findIndex((photo) => photo.number === before.number);
-    if (at >= 0) virtual.scrollToIndex(rowWith(rows, at), { align: "start" });
-  }, [rows, photos, virtual]);
+    if (!isFirst && (scroller.current?.scrollTop ?? 0) === 0) return;
+    const at = photos.findIndex((photo) => photo.number === top.current);
+    if (at > 0) virtual.scrollToIndex(rowWith(rows, at), { align: "start" });
+  }, [rows, photos, virtual, top]);
 
   const items = virtual.getVirtualItems();
   const offset = virtual.scrollOffset ?? 0;
@@ -73,8 +67,10 @@ export function Timeline({ photos, onOpen, ref }: TimelineProps) {
   const first = items.find((item) => item.end > offset + 1);
   const firstRow = first === undefined ? undefined : rows[first.index];
   useEffect(() => {
-    if (firstRow?.kind === "photos") top.current = { number: firstRow.tiles[0].photo.number, day: firstRow.day };
-  }, [firstRow]);
+    // The line of a day stands for the photos below it.
+    const row = firstRow?.kind === "day" ? rows[rows.indexOf(firstRow) + 1] : firstRow;
+    if (row?.kind === "photos") top.current = row.tiles[0].photo.number;
+  }, [firstRow, rows, top]);
   const yearNow = firstRow?.day.slice(0, 4);
 
   const wanted = useRef<number | null>(null);
