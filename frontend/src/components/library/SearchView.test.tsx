@@ -197,7 +197,7 @@ describe("a search", () => {
     await act(async () => fireEvent.submit(screen.getByTestId(SEARCH_ADD)));
     expect(asked()).toMatchObject({ said: ["beach", "sunset"], right: [[2]], colour: "red" });
     await act(async () => fireEvent.change(screen.getByTestId(SEARCH_YEAR), { target: { value: "2013" } }));
-    expect(asked().said).toEqual(["beach", "sunset", "2013"]);
+    expect(asked()).toMatchObject({ said: ["beach", "sunset"], year: 2013 });
   });
 
   it("lets the user say whether other words are another topic", async () => {
@@ -220,7 +220,7 @@ describe("a search", () => {
     expect(screen.getByTestId(SEARCH_TOLD)).toHaveTextContent("did not work");
     fireEvent.change(screen.getByTestId(SEARCH_ADD), { target: { value: "sunset" } });
     await click(screen.getByTestId(SEARCH_GO));
-    expect(asked()).toMatchObject({ said: ["beach", "sunset", "2013"], colour: "red" });
+    expect(asked()).toMatchObject({ said: ["beach", "sunset"], year: 2013, colour: "red" });
     expect(screen.getByTestId(SEARCH_ADD)).toHaveValue("");
     await click(screen.getByTestId(SEARCH_BACK)); // the step that failed is none to go back to
     expect(screen.getByTestId(SEARCH_YEAR)).toHaveValue("");

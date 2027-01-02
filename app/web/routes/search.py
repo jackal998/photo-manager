@@ -27,13 +27,14 @@ Group = Annotated[list[int], Field(min_length=1, max_length=5000)]
 class Question(BaseModel):
     """See :class:`Asked`."""
 
-    said: list[Line] = Field([], max_length=12)
+    said: list[Line] = Field([], max_length=11)
     right: list[Group] = Field([], max_length=1000)
     wrong: list[Group] = Field([], max_length=1000)
     let_go: list[int] = Field([], max_length=5000)
     colour: str = Field("", pattern=f"^({'|'.join(COLOURS)})?$")
     kind: str = Field("", pattern=f"^({'|'.join(KINDS)})?$")
     places: dict[str, bool] = Field({}, max_length=20)
+    year: int = Field(0, ge=0, le=9999)
     days: list[int] = Field([], max_length=1000)
     is_loose: bool = False
     start: int = Field(0, ge=0)

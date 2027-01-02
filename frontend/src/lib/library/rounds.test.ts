@@ -14,9 +14,10 @@ const pick = (clue: Clue, ...said: [number, "right" | "wrong" | "out"][]) =>
 describe("a round", () => {
   it("asks for what was typed, added and set, and for nothing when all of it is taken out", () => {
     const clue = { ...clueOf("beach"), more: ["red"], year: "2012" };
-    expect(questionOf(clue, 120)).toMatchObject({ said: ["beach", "red", "2012"], start: 120, right: [] });
+    expect(questionOf(clue, 120)).toMatchObject({ said: ["beach", "red"], year: 2012, start: 120, right: [] });
     expect(questionOf(clue)).not.toHaveProperty("text");
     expect(isAsking(clueOf(""))).toBe(false);
+    expect(isAsking({ ...clueOf(""), year: "2012" })).toBe(true);
     expect(isAsking({ ...clueOf(""), kind: "video" })).toBe(true);
     expect(isAsking({ ...clueOf(""), right: [[1]] })).toBe(true);
   });

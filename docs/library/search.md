@@ -95,7 +95,8 @@ No photo is cut off: the best come first, and who scrolls comes to the last. The
   away that look nearly the same.
 - **Time** is read by rules (`search_when.py`) and not guessed from the picture: 2015, 去年, 3 days ago, in May. "Around 2015"
   only prefers it. "Recent" means the last times that this happened, not a number of days. Of two times that exclude each other
-  any will do (去年和今年), and two that can be true together both have to be (May, 2015), also on two lines. Chinese has no space
+  any will do (去年和今年), and two that can be true together both have to be (May, 2015), also on two lines. A year that is
+  chosen from the list beside the field always has to be true as well. Chinese has no space
   between words, so short words of time count only where a word can begin: 日本周遊 is not this week, and the 約 in 紐約 is no
   "about". The price is that 台北上週 without a space is not understood as a time, while 台北 上週 is.
 - **Places** come from the coordinates of the photos. A place that is spoken of as a place binds: who asks for

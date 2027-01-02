@@ -98,6 +98,15 @@ def test_each_part_of_a_question_is_heard(client: TestClient) -> None:
     assert (order(days=day), order(days=day, said=["2021"]), order(days=day, said=["2022"])) == ([number["sea"]], [number["sea"]], [])
 
 
+def test_a_year_from_the_list_holds_together_with_the_time_that_was_typed(client: TestClient) -> None:
+    """Catches: "dinner in 2022" and then 2021 from the list shows the photos of both years, as two typed years do."""
+    typed, both = _find(client, said=["2021"])["groups"], _find(client, said=["2021", "2022"])["groups"]
+    assert 0 < len(typed) < len(both)
+    assert _find(client, year=2021)["groups"] == typed
+    assert sorted(_find(client, said=["2021 2022"], year=2021)["groups"]) == sorted(typed)
+    assert _find(client, said=["2022"], year=2021)["groups"] == []
+
+
 def test_a_place_is_named_and_photos_from_elsewhere_are_left_out(client: TestClient) -> None:
     number = _numbers()
     found = _find(client, said=["日本的 red beach"])

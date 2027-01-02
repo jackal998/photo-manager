@@ -40,6 +40,7 @@ class Asked:
     kind: str = ""  # only photos or only videos, see search_rank.py
     # What the user decided about a place: only from there, or not only.
     places: dict[str, bool] = field(default_factory=dict)
+    year: int = 0  # only photos of this year, whatever times were typed; 0: of any
     days: Sequence[int] = ()  # only photos of these days, such as 20120503
     # The user is not sure of the time: photos from shortly before and after it are wanted too.
     is_loose: bool = False
@@ -117,6 +118,8 @@ class Finder:
 
     def _understand(self, asked: Asked, ranking: Ranking, places: Places) -> tuple[Clue, list[Place], bool]:
         lines, when = split_times(asked.said)
+        if asked.year:  # with what was typed, and not one of several that will do
+            when.times.append([(asked.year * 10000, asked.year * 10000 + 9999)])
         times, about = ([], when.times + when.about) if asked.is_loose else (when.times, when.about)
         names, found = [], []
         for words in lines:

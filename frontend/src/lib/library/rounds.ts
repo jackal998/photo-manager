@@ -7,7 +7,7 @@ import type { Question } from "@/api/search";
 export type Choice = "right" | "wrong" | "out";
 export type Changes = ReadonlyMap<number, Choice>;
 
-export interface Clue extends Omit<Question, "said" | "start"> {
+export interface Clue extends Omit<Question, "said" | "start" | "year"> {
   /** What was typed first, and what was added to it. */
   text: string;
   more: string[];
@@ -29,10 +29,10 @@ export const clueOf = (text: string): Clue => ({
 });
 
 export function questionOf({ text, more, year, ...others }: Clue, start = 0): Question {
-  return { ...others, said: [text, ...more, year].filter((line) => line !== ""), start };
+  return { ...others, said: [text, ...more].filter((line) => line !== ""), year: Number(year), start };
 }
 
-/** So many lines can be added to what was typed. With the year beside them the server takes no more. */
+/** So many lines can be added to what was typed. With it the server takes no more. */
 export const MOST_LINES = 10;
 
 export const withLine = (clue: Clue, line: string): string[] =>
@@ -41,6 +41,7 @@ export const withLine = (clue: Clue, line: string): string[] =>
 /** Is there anything to look for? */
 export const isAsking = (clue: Clue): boolean =>
   questionOf(clue).said.length + clue.right.length + clue.wrong.length + clue.days.length > 0 ||
+  clue.year !== "" ||
   clue.colour !== "" ||
   clue.kind !== "";
 
