@@ -233,7 +233,8 @@ class ReadFiles:
             for table in ("files", "pictures", "used"):
                 conn.executemany(f"DELETE FROM {table} WHERE id = ?", old)  # noqa: S608
         if old:
-            conn.execute("PRAGMA incremental_vacuum").fetchall()
+            # Not execute(): before Python 3.12 that gives back one page and stops.
+            conn.executescript("PRAGMA incremental_vacuum")
 
     def _give_up(self, what: str, error: Exception) -> None:
         logger.warning("{}: {}", what, error)

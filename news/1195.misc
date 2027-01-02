@@ -1,0 +1,1 @@
+Make the s13 scenario wait for the answer about the Recycle Bin before it reads the delete question, so a slow answer no longer fails the check
