@@ -252,6 +252,16 @@ describe("a search", () => {
     expect(asked()).toMatchObject({ right: [[2]], colour: "red" });
   });
 
+  it("takes out a whole group also while the next answer is on its way", async () => {
+    await find();
+    await pick(1);
+    api.findPhotos.mockReturnValueOnce(new Promise(() => {}));
+    await click(screen.getByTestId(SEARCH_AGAIN));
+    expect(asked()).toMatchObject({ right: [[1, 7]] });
+    await click(within(screen.getByTestId(SEARCH_KEPT)).getByTitle("Take this out"));
+    expect(asked()).toMatchObject({ right: [], let_go: [1, 7] });
+  });
+
   it("makes no step of the same once more", async () => {
     await find();
     await click(screen.getByTestId(SEARCH_GO));

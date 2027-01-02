@@ -139,11 +139,7 @@ export const useSearch = create<SearchState>()((set, get) => {
 
     step: (change = () => ({})) => goOn(get().changes, change),
 
-    drop(group) {
-      const { clue, changes } = get();
-      if (clue === null) return;
-      goOn(group.reduce((now, one) => choose(one, "out", clue, now, shown()), changes));
-    },
+    drop: (group) => goOn(new Map([...get().changes, ...group.map((one) => [one, "out"] as const)])),
 
     back() {
       const past = [...get().past];
