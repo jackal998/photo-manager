@@ -90,10 +90,13 @@ No photo is cut off: the best come first, and who scrolls comes to the last. The
   away that look nearly the same.
 - **Time** is read by rules (`search_when.py`) and not guessed from the picture: 2015, 去年, 3 days ago, in May. "Around 2015"
   only prefers it. "Recent" means the last times that this happened, not a number of days. Of two times that exclude each other
-  any will do (去年和今年), and two that can be true together both have to be (May, 2015). Chinese has no space between words, so short
-  words of time count only where a word can begin: 日本周遊 is not this week.
-- **Places** come from the coordinates of the photos. Who asks for scenery of Japan never gets a photo that is known to be from
-  Taiwan, also when there is none from Japan, and not in the row beside the picked ones either. Those of which nobody knows the place come after those that are surely from there, and are marked. A photo without a
+  any will do (去年和今年), and two that can be true together both have to be (May, 2015), also on two lines. Chinese has no space
+  between words, so short words of time count only where a word can begin: 日本周遊 is not this week, and the 約 in 紐約 is no
+  "about". The price is that 台北上週 without a space is not understood as a time, while 台北 上週 is.
+- **Places** come from the coordinates of the photos. A place that is spoken of as a place binds: who asks for
+  日本, 日本的風景, 日本旅行 or 日本海邊 gets no photo that is known to be from Taiwan, also when there is none from Japan, and not in
+  the row beside the picked ones either. In 日本料理 or 日本神社 it is a kind of thing: those from Japan come first, those from
+  elsewhere later, and the page offers to keep to Japan. Photos of which nobody knows the place come after those that are surely from there, and are marked. A photo without a
   coordinate gets the place from those before and after it. The list of places (`infrastructure/places.npz`, 4.6 MB, made from
   [GeoNames](https://www.geonames.org), CC BY 4.0, by `scripts/build_places.py`) works without a network. It has no sights such as 富士山.
 - **Around the same time:** up to 12 photos from two hours before or after the picked ones stand in a row of their own.

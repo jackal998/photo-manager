@@ -14,7 +14,7 @@ from typing import Any, NamedTuple
 from loguru import logger
 
 from core.app_service.search_rank import Clue, Ranking
-from core.app_service.search_when import split_time
+from core.app_service.search_when import split_times
 from infrastructure.library import Library
 from infrastructure.places import Place, Places
 from infrastructure.search_model import SearchModel
@@ -113,12 +113,10 @@ class Finder:
         }
 
     def _understand(self, asked: Asked, ranking: Ranking, places: Places) -> tuple[Clue, list[Place], bool]:
-        times, about, names, found, is_newest = [], [], [], [], False
-        for text in asked.said:
-            words, when = split_time(text)
-            (about if asked.is_loose else times).extend(when.times)
-            about += when.about
-            is_newest |= when.is_newest
+        lines, when = split_times(asked.said)
+        times, about = ([], when.times + when.about) if asked.is_loose else (when.times, when.about)
+        names, found = [], []
+        for words in lines:
             words, here = places.named(words, lambda place: ranking.taken_in(place)[0].any(), asked.places)
             found += here
             names += [words] if words else []
@@ -127,7 +125,7 @@ class Finder:
             times.append([(day, day) for day in asked.days])
         return Clue(
             sentence=self._model.sentence(" ".join(names)) if names else None, names=names, times=times, about=about,
-            is_newest=is_newest, right=[group[0] for group in asked.right], wrong=[group[0] for group in asked.wrong],
+            is_newest=when.is_newest, right=[group[0] for group in asked.right], wrong=[group[0] for group in asked.wrong],
             colour=asked.colour, places=[(place, self._model.sentence(place.name)) for place in found]), found, is_timed
 
     # --- In the background -----------------------------------------------------------------
@@ -137,7 +135,7 @@ class Finder:
             try:
                 if self._ranking is None or self._made_of != self._now():
                     self._make(is_again=True)
-                    self._model.sentence("a")  # so that the half of the model for sentences is there as well
+                    self._model.be_ready_for_sentences()
             except Exception as error:  # noqa: BLE001 - the next question tries again, and tells the page
                 logger.warning("The search is not ready: {!r}", error)
             self._wake.wait(_LOOK_AGAIN_S)
