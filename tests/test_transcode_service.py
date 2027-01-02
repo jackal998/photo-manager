@@ -1115,3 +1115,34 @@ def test_the_pictures_of_a_page_of_videos_are_made_side_by_side(tmp_path, monkey
     with ThreadPoolExecutor(at_once) as pool:
         pictures = list(pool.map(lambda at: svc.first_frame(f"{at}.mov", 512, lambda: True), range(at_once)))
     assert pictures == [b"picture"] * at_once
+
+
+@pytest.mark.parametrize(("length", "jumps", "is_exact"), [
+    (b"10.0\n", ["1.00", "5.00", "9.00"], True), (b"600.0\n", ["60.00", "300.00", "540.00"], False), (b"N/A\n", ["0.00"], True)])
+def test_moments_of_a_video_are_spread_over_its_length(tmp_path, monkeypatch, length, jumps, is_exact):
+    """Catches: three times the same picture of a short video, or seconds for each one of a long video."""
+    asked = []
+
+    def programs(command, **_):
+        if "format=duration" in command:
+            return MagicMock(stdout=length)
+        asked.append(command)
+        return MagicMock(stdout=b"picture")
+
+    svc = _make_service(tmp_path)
+    svc._ffprobe = "ffprobe"
+    monkeypatch.setattr(subprocess, "run", programs)
+    assert svc.moments("film.mp4", 512, lambda: True) == [b"picture"] * len(jumps)
+    assert [command[command.index("-ss") + 1] for command in asked] == jumps
+    assert all(command.index("-ss") < command.index("-i") for command in asked)  # else it decodes all that comes before
+    assert all(("-noaccurate_seek" not in command) == is_exact for command in asked)
+
+
+def test_no_more_moments_are_made_when_nobody_wants_them(tmp_path, monkeypatch):
+    answers = iter([True, False])
+    asked = []
+    svc = _make_service(tmp_path)
+    svc._ffprobe = "ffprobe"
+    monkeypatch.setattr(subprocess, "run", lambda command, **_: asked.append(command) or MagicMock(stdout=b"10"))
+    assert svc.moments("film.mp4", 512, lambda: next(answers)) == []
+    assert len(asked) == 2  # its length, and one picture

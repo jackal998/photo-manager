@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import closing
+import hashlib
 import io
 import sqlite3
 import threading
@@ -165,6 +166,28 @@ def test_new_photos_come_before_the_parts_of_the_old_ones(photos, start, tmp_pat
     _until(lambda: Traces("tiny").looks().get(new) == WHOLE)
     model.may_go_on.release(10**6)
     _ready(maker)
+
+
+def test_a_video_is_known_by_its_moments_once_they_are_there(photos, start, tmp_path):  # noqa: F811
+    """Catches: a film is known by its first picture only, which is often black or shows the floor."""
+    (photos / "film.mp4").write_bytes(b"a film")
+    _scan(photos)
+    sha256, pictures = hashlib.sha256(b"a film").hexdigest(), MadePictures()
+    pictures.keep([Made(sha256, _picture(1))])
+
+    maker = start()
+    status = _ready(maker)
+    assert (status["whole"], status["parts"]) == (status["all"], status["all"] - 1)
+    assert Traces("tiny").looks()[sha256] == WHOLE
+
+    moments = [_picture(seed) for seed in (2, 3, 4)]
+    pictures.keep_moments(sha256, moments)
+    maker.look_again()
+    _until(lambda: maker.status()["parts"] == status["all"])
+    found = next(trace for trace in Traces("tiny").all() if trace.sha256 == sha256)
+    images = [Image.open(io.BytesIO(one)).convert("RGB") for one in moments]
+    np.testing.assert_allclose(found.vectors, SearchModel(_Here(tmp_path)).pictures(images), atol=1e-3)
+    np.testing.assert_allclose(found.colours, np.mean([colour_shares(one) for one in images], axis=0), atol=1e-3)
 
 
 def test_the_traces_of_a_deleted_photo_go_and_the_others_stay(photos, start):  # noqa: F811

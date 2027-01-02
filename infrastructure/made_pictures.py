@@ -2,11 +2,12 @@
 
 Everything in here is made from the photos and can be made again, so it is in no copy. A picture is
 known by the SHA-256 of the file it was made from: it outlives a moved file and a library that was
-made again. About 36 KB for a photo, 1.1 GB for 31,000.
+made again. About 36 KB for a photo, 1.1 GB for 31,000. For the search by words there are also some moments of each video,
+about 100 KB together.
 """
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Sequence
 import io
 from pathlib import Path
 import time
@@ -22,6 +23,9 @@ _CREATE = (
     "CREATE INDEX IF NOT EXISTS picture_size ON picture (sha256, width, height)",
     # Files nobody here can make a picture of, and the day that was tried last.
     "CREATE TABLE IF NOT EXISTS without (sha256 TEXT PRIMARY KEY, day INTEGER NOT NULL) WITHOUT ROWID",
+    # Pictures from the course of a video. One that is empty: nobody here could make any on that day.
+    "CREATE TABLE IF NOT EXISTS moment (sha256 TEXT NOT NULL, number INTEGER NOT NULL, day INTEGER NOT NULL, jpeg BLOB NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS moment_of ON moment (sha256, number, day)",
 )
 # A drive that failed for a moment, or a new decoder on this computer.
 _TRY_AGAIN_DAYS = 3
@@ -73,11 +77,31 @@ class MadePictures(MadeFile):
                 db.executemany("DELETE FROM without WHERE sha256 = ?", [(row[0],) for row in rows])
                 db.executemany("INSERT OR REPLACE INTO without VALUES (?, ?)", [(one, _today()) for one in impossible])
 
+    def with_moments(self) -> set[str]:
+        """The videos whose moments are here, and those of which there can be none and that are not due to be tried again."""
+        with self._open() as db:
+            return {one for one, in db.execute(
+                "SELECT sha256 FROM moment INDEXED BY moment_of WHERE number > 0 OR day > ?", (_today() - _TRY_AGAIN_DAYS,))}
+
+    def moments(self, sha256: str) -> list[bytes]:
+        """In their order. Empty when there can be none."""
+        with self._open() as db:
+            return [jpeg for jpeg, in db.execute("SELECT jpeg FROM moment WHERE sha256 = ? AND number > 0 ORDER BY number", (sha256,))]
+
+    def keep_moments(self, sha256: str, jpegs: Sequence[bytes]) -> None:
+        """Raises :class:`DiskFull` before the disk is."""
+        rows = [(sha256, number, _today(), jpeg) for number, jpeg in enumerate(jpegs, 1)] or [(sha256, 0, _today(), b"")]
+        with self._open() as db:
+            self._leave_room()
+            with db:
+                db.execute("DELETE FROM moment WHERE sha256 = ?", (sha256,))
+                db.executemany("INSERT INTO moment VALUES (?, ?, ?, ?)", rows)
+
     def forget_others(self, wanted: Collection[str]) -> None:
         """Take away the pictures of photos that are gone."""
         with self._open() as db:
-            for table in ("picture", "without"):
-                old = [(one,) for one, in db.execute(f"SELECT sha256 FROM {table}") if one not in wanted]  # noqa: S608
+            for table in ("picture", "without", "moment"):
+                old = [(one,) for one, in db.execute(f"SELECT DISTINCT sha256 FROM {table}") if one not in wanted]  # noqa: S608
                 with db:
                     db.executemany(f"DELETE FROM {table} WHERE sha256 = ?", old)  # noqa: S608
             # Not execute(): before Python 3.12 that gives back one page and stops.

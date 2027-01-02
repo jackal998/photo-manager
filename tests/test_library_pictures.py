@@ -504,3 +504,99 @@ def test_the_room_of_pictures_that_go_is_given_back(tmp_path):
     full = pages()
     pictures.forget_others({"0"})
     assert pages() < full / 4
+
+
+# --- Moments of videos, for the search by words ------------------------------------------------
+
+
+@pytest.fixture
+def film(photos):  # noqa: F811
+    """A file that is a video by its name. What it shows is made up in each test."""
+    path = photos / "film.mp4"
+    path.write_bytes(b"a film")
+    _scan(photos)
+    return path
+
+
+def _moments_maker(make_moments, is_deleting=lambda: False, wants=lambda: True) -> PictureMaker:
+    return PictureMaker(
+        Library(), MadePictures(), lambda *_: _jpeg(), is_deleting=is_deleting, make_moments=make_moments, wants_moments=wants)
+
+
+def _run_once(maker: PictureMaker) -> None:
+    maker.look_again()
+    _until(lambda: maker.status()["state"] == READY)
+    maker.end()
+
+
+def _until(is_so) -> None:
+    end = time.monotonic() + 15
+    while not is_so():
+        assert time.monotonic() < end, "it did not come to that"
+        time.sleep(0.01)
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_only_a_video_gets_moments_once_and_only_when_somebody_wants_to_search(film):
+    asked = []
+
+    def make(path, _side, _is_wanted):
+        asked.append(path)
+        return [b"start", b"middle", b"end"]
+
+    _run_once(_moments_maker(make, wants=lambda: False))
+    assert asked == []
+
+    for _ in range(2):
+        _run_once(_moments_maker(make))
+    assert asked == [str(film)]
+    assert MadePictures().moments(_sha(film)) == [b"start", b"middle", b"end"]
+    assert MadePictures().with_moments() == {_sha(film)}
+
+
+def test_a_video_is_let_go_for_a_clearing_and_its_moments_are_made_afterwards(film, monkeypatch):
+    """Catches: Windows cannot delete a video that is being read, or what was broken off is taken for all there is."""
+    monkeypatch.setattr(library_pictures, "_STAND_BACK_S", 0.05)
+    is_deleting, is_reading, rounds = threading.Event(), threading.Event(), []
+
+    def make(_path, _side, is_wanted):
+        rounds.append(1)
+        is_reading.set()
+        if len(rounds) == 1:
+            _until(lambda: not is_wanted())
+            return [b"only the start"]
+        return [b"start", b"end"]
+
+    maker = _moments_maker(make, is_deleting=is_deleting.is_set)
+    maker.look_again()
+    assert is_reading.wait(15)
+    is_deleting.set()
+    before = time.monotonic()
+    maker.let_go()
+    assert time.monotonic() - before < 5
+    assert MadePictures().moments(_sha(film)) == []
+    is_deleting.clear()
+    _until(lambda: maker.status()["state"] == READY)
+    maker.end()
+    assert MadePictures().moments(_sha(film)) == [b"start", b"end"]
+
+
+def test_a_video_that_nobody_can_read_is_tried_again_after_some_days(film, monkeypatch):
+    asked = []
+    for day in (100, 101, 104):
+        monkeypatch.setattr(made_pictures, "_today", lambda day=day: day)
+        _run_once(_moments_maker(lambda *_: asked.append(1) or []))
+    assert len(asked) == 2
+    assert MadePictures().moments(_sha(film)) == []
+
+
+def test_the_moments_of_a_video_that_is_gone_are_not_kept(film, photos):  # noqa: F811
+    sha256 = _sha(film)
+    _run_once(_moments_maker(lambda *_: [b"start"]))
+    film.unlink()
+    _scan(photos)
+    _run_once(_moments_maker(lambda *_: [b"start"]))
+    assert MadePictures().moments(sha256) == []

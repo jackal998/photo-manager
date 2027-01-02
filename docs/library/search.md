@@ -1,7 +1,7 @@
 # The search by words
 
 State on 2027-01-02: being built, in small steps. In the code: the model and how it comes, looking at the photos in the
-background, and finding them. Not yet: several moments of a video, the search field. So nobody can switch it on from the screen. Browsing works without all of this.
+background, moments of videos, and finding. Not yet: the search field. So nobody can switch it on from the screen. Browsing works without all of this.
 
 ## The model
 
@@ -49,8 +49,14 @@ finds counts more than the space (2027-01-02).
 picture as a whole and for each of five parts of it, and how much of the picture has which colour. A trace is no
 picture, and none can be made from it.
 
-- **It opens no photo.** It looks at the small pictures that are there already. So it works with the NAS switched off, and no
-  file can be kept from being deleted by it.
+A video is known by three moments of it, at 10, 50 and 90 percent of its length, and until they are there by its first picture. They
+are made from the videos themselves, after all small pictures and only while the search is on (`core/app_service/library_pictures.py`),
+and are kept beside the small pictures: about 100 KB for a video. Six made-up films that begin in black were not found at all
+by what they show later, and with their moments all six were among the first five of 46. It takes 0.3 to 0.6 s for a
+4K video on a fast disk. A video is let go at once when files are deleted.
+
+- **It opens no photo.** It looks at the small pictures and moments that are there already. So it works with the NAS switched off, and
+  no file can be kept from being deleted by it.
 - **In two rounds, the newest first:** all photos as a whole, so that everything can be found soon; then their parts, which
   take five times as long and find what is small in a picture.
 - **It stands back:** at the lowest priority of Windows, one picture on each core but one, and not while a scan runs or small

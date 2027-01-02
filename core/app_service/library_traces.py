@@ -1,7 +1,8 @@
 """Looks at every photo once with the search model, in the background, the newest first.
 
 It opens no photo: it looks at the small pictures that are there already (``core/app_service/library_pictures.py``). First at
-each one as a whole, so that all can be found soon, then once more at its parts, for what is small in it. It can be paused,
+each one as a whole, so that all can be found soon, then once more at its parts, for what is small in it, or at some moments
+from the course of a video. It can be paused,
 stands back while a scan runs or small pictures are made, and goes on after a restart where it was.
 """
 from __future__ import annotations
@@ -46,6 +47,7 @@ class TraceMaker:
         self._lock = threading.Lock()
         self._is_ending = self._is_paused = self._has_more = False
         self._state, self._all, self._left = WAITING, 0, {WHOLE: 0, PARTS: 0}
+        self._videos: set[str] = set()
         self._thread: threading.Thread | None = None
 
     def status(self) -> dict[str, int | str]:
@@ -104,6 +106,8 @@ class TraceMaker:
         pictures = [sha256 for sha256 in wanted if sha256 in there]
         left = {look: [one for one in pictures if looks.get(one, 0) < look] for look in (WHOLE, PARTS)}
         self._all, self._left = len(pictures), {look: len(some) for look, some in left.items()}
+        self._videos, with_moments = {one.sha256 for one in self._library.facts_of_all() if one.is_video}, self._pictures.with_moments()
+        left[PARTS] = [one for one in left[PARTS] if one not in self._videos or one in with_moments]
         for look, some in left.items():
             while some:
                 self._wait_for_my_turn()
@@ -141,14 +145,21 @@ class TraceMaker:
         return found, waiting[::-1]
 
     def _look_at_one(self, sha256: str, look: int) -> Trace:
-        with Image.open(io.BytesIO(self._pictures.get(sha256) or b"")) as file:
-            image = file.convert("RGB")
+        if look == PARTS and sha256 in self._videos:
+            return self._look_at_moments(sha256)
+        image = _opened(self._pictures.get(sha256) or b"")
         if look == WHOLE:
             return Trace(sha256, WHOLE, colour_shares(image), self._model.pictures([image]))
         known = self._traces.whole_of(sha256)
         colours, whole = known or (colour_shares(image), self._model.pictures([image])[0])
         # One after the other: together they are no faster, and need more memory.
         return Trace(sha256, PARTS, colours, np.stack([whole, *(self._model.pictures([part])[0] for part in parts_of(image))]))
+
+    def _look_at_moments(self, sha256: str) -> Trace:
+        """They take the place of its first picture, which often shows little. Without any, that one stays."""
+        images = list(map(_opened, self._pictures.moments(sha256) or [self._pictures.get(sha256) or b""]))
+        return Trace(sha256, PARTS, np.mean(list(map(colour_shares, images)), axis=0),
+                     np.stack([self._model.pictures([image])[0] for image in images]))
 
     def _must_wait(self) -> bool:
         return self._is_paused or self._is_busy() or not self._files.has(PICTURES)
@@ -159,6 +170,11 @@ class TraceMaker:
             self._wake.clear()
             if not self._is_ending:
                 self._wake.wait(_STAND_BACK_S)
+
+
+def _opened(jpeg: bytes) -> Image.Image:
+    with Image.open(io.BytesIO(jpeg)) as file:
+        return file.convert("RGB")
 
 
 def parts_of(image: Image.Image) -> list[Image.Image]:

@@ -36,7 +36,7 @@ from app.web.routes.review import router as review_router
 from app.web.routes.scan import router as scan_router
 from app.web.routes.search import router as search_router
 from app.web.routes.settings import router as settings_router
-from core.app_service.library_pictures import WORKING, PictureMaker
+from core.app_service.library_pictures import PictureMaker
 from core.app_service.search import Search
 from infrastructure.housekeeping import clean_up, trim_logs
 from infrastructure.library import Library
@@ -110,10 +110,12 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         library, small_pictures, image_service.make,
         is_busy=lambda: registry.running_count() > 0, is_deleting=app.state.execute_lock.locked,
         tell=lambda: app.state.search.look_again(),
+        make_moments=transcode_service.moments, wants_moments=lambda: app.state.search.wants_moments,
     )
     app.state.search = Search(
         library, small_pictures, ModelFiles(),
-        is_busy=lambda: registry.running_count() > 0 or app.state.picture_maker.status()["state"] == WORKING,
+        is_busy=lambda: registry.running_count() > 0 or app.state.picture_maker.is_behind(),
+        ask_for_moments=app.state.picture_maker.look_again,
     )
     app.state.picture_maker.look_again()
     app.state.photos_answer = PhotosAnswer(library, small_pictures)

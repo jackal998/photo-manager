@@ -25,19 +25,26 @@ class NotReady(Exception):
 class Search:
     def __init__(
         self, library: Library, pictures: MadePictures, files: ModelFiles, is_busy: Callable[[], bool] = lambda: False,
+        ask_for_moments: Callable[[], None] = lambda: None,
     ) -> None:
-        self.files = files
+        """``ask_for_moments`` is called when :attr:`wants_moments` may have become true."""
+        self.files, self._ask_for_moments = files, ask_for_moments
         traces, model = Traces(NAME), SearchModel(self.files, threads=1)
         self._maker = TraceMaker(library, pictures, traces, self.files, model, is_busy)
         self._finder = Finder(library, traces, model)
         self._is_paused = False
         if self.is_on:
-            self.start()
+            self._go_on()
 
     @property
     def is_on(self) -> bool:
         """The folder of the model is there from the moment the user wanted it. So without the app's data it is off again."""
         return self.files.folder.exists()
+
+    @property
+    def wants_moments(self) -> bool:
+        """Of the videos. They are made from the originals, and nobody else needs them."""
+        return self.is_on and not self._is_paused
 
     def status(self) -> dict[str, Any]:
         return {"on": self.is_on, "paused": self._is_paused, "model": self.files.status(), "photos": self._maker.status()}
@@ -62,18 +69,24 @@ class Search:
         """The user wants it. Also to try again what failed."""
         with suppress(OSError):  # the files say then that they cannot be kept
             self.files.folder.mkdir(parents=True, exist_ok=True)
-        self.files.start()
-        self.pause(False)
-        self.look_again()
+        self._go_on()
+        self._ask_for_moments()
 
     def pause(self, is_paused: bool) -> None:
         """Until the user goes on, or the app starts again."""
-        self._is_paused = is_paused
-        self._maker.pause(is_paused)
         if is_paused:
+            self._is_paused = True
+            self._maker.pause(True)
             self.files.stop()
-        elif self.is_on and not self.files.is_ready:
-            self.files.start()
+        elif self.is_on:
+            self._go_on()
+            self._ask_for_moments()
+
+    def _go_on(self) -> None:
+        self._is_paused = False
+        self._maker.pause(False)
+        self.files.start()
+        self.look_again()
 
     def look_again(self) -> None:
         """There may be new photos."""
