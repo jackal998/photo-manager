@@ -713,19 +713,26 @@ _EXIF_SUBSEC_TIME_ORIGINAL_TAG = 0x9291
 _EXIF_OFFSET_TIME_ORIGINAL_TAG = 0x9011
 
 
+def _field(fields, tag_id: int):
+    """The value of ``tag_id``, or None. Since 13.1 Pillow also lists a damaged field: it
+    gives an empty value for it, or raises when it is asked for one."""
+    try:
+        value = fields.get(tag_id)
+    except Exception:  # pylint: disable=broad-exception-caught
+        return None  # one damaged field must not cost the photo its place in the list
+    return None if value in ((), b"") else value
+
+
 def _pil_tag_present(exif, exif_ifd, tag_id: int) -> bool:
     """True if ``tag_id`` is set on either the ExifIFD sub-block or IFD0."""
-    return exif_ifd.get(tag_id) is not None or exif.get(tag_id) is not None
+    return _pil_tag_value(exif, exif_ifd, tag_id) is not None
 
 
 def _pil_tag_value(exif, exif_ifd, tag_id: int):
     """Return ``tag_id``'s raw value from the ExifIFD sub-block, or IFD0
-    if absent there — same both-locations check as ``_pil_tag_present``,
-    but returning the value instead of a presence flag."""
-    raw = exif_ifd.get(tag_id)
-    if raw is None:
-        raw = exif.get(tag_id)
-    return raw
+    if absent there."""
+    raw = _field(exif_ifd, tag_id)
+    return _field(exif, tag_id) if raw is None else raw
 
 
 def _xmp_has_local_name(xmp_bytes: Optional[bytes], local_name: str) -> bool:
@@ -859,7 +866,7 @@ def extract_pil_scoring_signals(img: "Image.Image") -> dict:
             exif_date_tag = tag_name
             break
 
-    gps_present = gps_ifd.get(2) is not None or gps_ifd.get(4) is not None
+    gps_present = _field(gps_ifd, 2) is not None or _field(gps_ifd, 4) is not None
 
     xmp_derived = _xmp_has_local_name(xmp_bytes, "DerivedFrom")
     xmp_rating_present = _xmp_has_local_name(xmp_bytes, "Rating")

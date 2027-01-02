@@ -169,9 +169,24 @@ class TestJpeg:
         + struct.pack(">HHHII", 1, 29, 2, 11, 9_999) + bytes(4),
     ], ids=["its header", "where the dates are", "where the date is", "where the day of the satellites is"])
     def test_an_exif_block_that_cannot_be_read_leaves_no_fingerprint(self, scanned, broken):
-        """Pillow reports it as empty, so the file looked as if it had no date to lose."""
+        """Pillow says nothing, or lists it as empty: it looked as if there was no date to lose."""
         assert broken != _exif(date="2020:05:01 10:00:00")
         assert scanned(self._with(_segment(0xE1, broken)), "jpeg") is None
+
+    def test_a_date_two_fields_share_is_never_lost_without_a_word(self, scanned):
+        """Two fields may point to the same text. Pillow 13.0 reads it twice, 13.1 gives an
+        empty text for both. Catches: the file then counts as one that has no date."""
+        block = struct.pack(">2sHIH", b"MM", 42, 8, 1) + struct.pack(">HHII", 0x8769, 4, 1, 26) + bytes(4)
+        block += struct.pack(">HHHIIHHII", 2, 0x9003, 2, 20, 56, 0x9004, 2, 20, 56) + bytes(4) + b"2020:05:01 10:00:00\0"
+        found = scanned(self._with(_segment(0xE1, b"Exif\0\0" + block)), "jpeg")
+        assert found is None or any(kind == "date" for kind, _ in found.facts)
+
+    def test_an_empty_text_is_no_damage(self, scanned):
+        """A camera writes an emptied field as a single zero. Catches: its copies all stay."""
+        block = struct.pack(">2sHIH", b"MM", 42, 8, 1) + struct.pack(">HHII", 0x8769, 4, 1, 26) + bytes(4)
+        block += struct.pack(">HHHII", 1, 0x9003, 2, 1, 0) + bytes(4)
+        found = scanned(self._with(_segment(0xE1, b"Exif\0\0" + block)), "jpeg")
+        assert found is not None and found.facts == frozenset()
 
     def test_a_phone_with_its_location_off_writes_an_empty_directory(self, scanned):
         """Catches: every photo of such a phone counts as damaged and its copies all stay."""
@@ -265,8 +280,8 @@ class TestJpeg:
     ], ids=["the first field", "the orientation", "before the other directories", "the date beside them", "where the place is", "before the colour space", "the maker note", "the colour space",
             "before the mark of Adobe RGB", "the mark of Adobe RGB", "where that mark is"])
     def test_a_look_that_cannot_be_read_leaves_no_fingerprint(self, scanned, damaged, fields):
-        """Pillow stops at the first damaged field, so an Adobe RGB file looked like one that
-        names no colour space, and could go for an sRGB one."""
+        """Pillow leaves it out, up to 13.0 with all behind it, so an Adobe RGB file looked like
+        one that names no colour space, and could go for an sRGB one."""
         exif = Image.Exif()
         exif[0x010E], exif[0x0112], exif[0x0131] = "a title", 6, "camera"
         if damaged == 0x9003:

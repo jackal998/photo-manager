@@ -33,6 +33,9 @@ SCAN_ONLY = b"scan-only"
 # this much under the cap.
 DRAFT_UNDERSHOOT = 0.02
 
+# What Pillow says of a fault in the pixel data that leaves a picture; not of data that ends too early.
+_FAULTY_SPOT = "when reading image file"
+
 
 def draft_target(size: tuple[int, int], cap: int) -> tuple[int, int]:
     """The box to hand ``Image.draft`` for an image of ``size`` at ``cap``.
@@ -66,14 +69,22 @@ def turn_upright(image: Image.Image) -> None:
 
     The ``load()`` after the guard keeps a truncated picture a decode failure:
     it raises again on every call. It must not come first. Pillow raises only
-    once for a damaged spot in the pixel data, or in a PNG chunk behind it,
-    and then holds what it decoded; that photo is kept, as it always was.
+    once for a damaged spot in a PNG chunk behind the pixel data, and up to
+    13.0 also for one in the pixel data, and then holds what it decoded; that
+    photo is kept, as it always was. Since 13.1 it would decode the same
+    damaged data again and again, so here it is told that this is done.
     """
     try:
         ImageOps.exif_transpose(image, in_place=True)
     except Exception:  # pylint: disable=broad-exception-caught  # noqa: BLE001
         pass
-    image.load()
+    try:
+        image.load()
+    except OSError as error:
+        if _FAULTY_SPOT not in str(error):
+            raise
+        image.tile = []
+        image.load()
 
 
 def with_transparency(image: Image.Image) -> Image.Image:

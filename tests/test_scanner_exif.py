@@ -2033,6 +2033,28 @@ class TestExtractPilScoringSignalsRobustness:
         assert signals["gps_present"] is False
 
 
+    def test_a_field_that_points_beyond_the_block_is_not_there(self, tmp_path):
+        """Pillow 13.1 lists such a field: a place as an empty one, an orientation as an
+        error for whoever asks. Catches: the photo counts as one with a place, or falls out
+        of the scan."""
+        import struct
+        from scanner.hasher import compute_hashes
+        path = tmp_path / "a.jpg"
+        _synthetic_jpeg(path, main_ifd={271: "Maker"})
+        plain = path.read_bytes()
+        block = struct.pack(">2sHIH", b"MM", 42, 8, 2) + struct.pack(">HHIIHHII", 0x8825, 4, 1, 38, 0x0112, 3, 9, 9_999)
+        block += bytes(4) + struct.pack(">HHHII", 1, 2, 5, 3, 9_999) + bytes(4)
+        body = b"Exif\0\0" + block
+        exif_at = plain.index(b"\xff\xe1")
+        after = exif_at + 2 + int.from_bytes(plain[exif_at + 2:exif_at + 4], "big")
+        path.write_bytes(plain[:exif_at] + b"\xff\xe1" + struct.pack(">H", len(body) + 2) + body + plain[after:])
+
+        signals = _open_and_extract(path)
+        assert signals["gps_present"] is False
+        assert signals["exif_tag_count"] == 0
+        assert compute_hashes(path, "jpeg")[1]  # the photo is in the scan
+
+
 class TestExtractPilScoringSignalsDateChain:
     """Date fallback chain — EXACT exiftool precedence order (_JSON_DATE_KEYS'
     EXIF portion): EXIF:DateTimeOriginal -> XMP:DateTimeOriginal ->

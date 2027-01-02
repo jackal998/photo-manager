@@ -222,14 +222,15 @@ def _exif_facts(data: bytes, opened: Image.Image | None) -> Iterator[Part]:
 
 def _check_all_read(block: bytes, exif: Image.Exif, looked_up: dict[int, frozenset[int]]) -> None:
     """Raise when a directory lists a field that is looked up and Pillow did not read it,
-    or lists it twice: what is lost with the file is then not known. Pillow drops every
-    field after the first damaged one, so a date, a colour space or a whole directory would
-    seem not to be there. The key 0 is the first directory, any other one the field that
-    points to it."""
+    or lists it twice: what is lost with the file is then not known. Pillow says nothing of a
+    damaged field, and a date, a colour space or a whole directory would seem not to be
+    there. Up to 13.0 it leaves out that field and all behind it, later it shows that one as
+    empty. Here nothing behind a damaged field counts as read, with any version. The key 0 is
+    the first directory, any other one the field that points to it."""
     order = "<" if block[:2] == b"II" else ">"
     for directory, tags in looked_up.items():
         if directory == 0:
-            at, found = struct.unpack_from(order + "I", block, 4)[0], set(exif)
+            at, fields = struct.unpack_from(order + "I", block, 4)[0], exif
             # The next one describes the thumbnail. Pillow does not read it.
             after = at + 2 + 12 * len(_listed(block, at))
             thumbnail = int.from_bytes(block[after:after + 4], "little" if order == "<" else "big")
@@ -237,10 +238,20 @@ def _check_all_read(block: bytes, exif: Image.Exif, looked_up: dict[int, frozens
                 raise ValueError("a second EXIF block")
         else:
             at = (exif.get_ifd(_TIFF_EXIF) if directory == _INTEROP else exif).get(directory)
-            found = set(exif.get_ifd(directory)) if at is not None else set()
-        listed = [tag for tag in _listed(block, at) if tag in tags] if at is not None else []
-        if len(listed) > len(found.intersection(listed)):
-            raise ValueError("EXIF cannot be read")
+            if at is None:
+                continue
+            fields = exif.get_ifd(directory)
+        listed, damaged = _listed(block, at), False
+        for number, tag in enumerate(listed):
+            kind, count, start = struct.unpack_from(order + "HII", block, at + 4 + 12 * number)
+            size = count * _TIFF_SIZES.get(kind, 1)
+            apart = size > 4  # the value stands elsewhere in the block
+            damaged = damaged or (apart and start + size > len(block))
+            if tag not in tags:
+                continue
+            # A short text may be empty. One that stands apart never is, so Pillow did not read it.
+            if damaged or tag not in fields or listed.count(tag) > 1 or (apart and fields[tag] in ("", b"", ())):
+                raise ValueError("EXIF cannot be read")
 
 
 def _listed(block: bytes, at: int) -> list[int]:

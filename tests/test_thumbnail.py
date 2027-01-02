@@ -171,6 +171,20 @@ class TestTurnUpright:
                 assert image.convert("RGB").size == (400, 300)
         assert tried, "no seed produced a broken data stream: the test proves nothing"
 
+    def test_damaged_png_pixels_keep_the_photo_and_a_cut_off_one_is_none(self):
+        """Pillow names the fault of a PNG otherwise than that of a JPEG. Catches: with
+        another version of Pillow such a photo falls out of the scan."""
+        buf = io.BytesIO()
+        Image.fromarray(np.random.default_rng(1).integers(0, 256, (60, 80, 3), np.uint8)).save(buf, "PNG")
+        whole = buf.getvalue()
+        start, size = whole.index(b"IDAT") + 4, int.from_bytes(whole[whole.index(b"IDAT") - 4:whole.index(b"IDAT")], "big")
+        data = whole[:start] + b"\xff" * 20 + whole[start + 20:]
+        with Image.open(io.BytesIO(data)) as image:
+            turn_upright(image)
+            assert image.convert("RGB").size == (80, 60)
+        with Image.open(io.BytesIO(whole[:start + size // 2])) as image, pytest.raises(OSError, match="truncated"):
+            turn_upright(image)
+
     def test_a_damaged_png_chunk_behind_the_pixels_keeps_the_photo(self):
         """PNG metadata may follow the pixel data; Pillow parses it inside
         ``load()``. Damage there is metadata damage too."""
