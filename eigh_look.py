@@ -1,7 +1,7 @@
 import sys, threading, time, faulthandler
 import numpy as np
 faulthandler.enable()
-mode = sys.argv[1]; until = time.monotonic() + 60; lock = threading.Lock(); n = [0]
+mode = sys.argv[1]; until = time.monotonic() + 30; lock = threading.Lock(); n = [0]
 def eigh():
     d = np.random.default_rng(); 
     while time.monotonic() < until:
@@ -17,5 +17,5 @@ def products():
 def small():
     d = np.random.default_rng(); k = d.normal(size=(300, 6)); w = d.normal(size=(300, 2)); q = np.eye(4, dtype=np.float32) * 2
     while time.monotonic() < until: np.linalg.lstsq(k, w, rcond=None); np.linalg.solve(q, q[0])
-ts = [threading.Thread(target=small) for _ in range(4 if mode == "with a scan" else 0)] + [threading.Thread(target=eigh) for _ in range(3)] + [threading.Thread(target=products) for _ in range(2 if mode != "together" else 0)]
+ts = [threading.Thread(target=small) for _ in range(4 if mode == "with a scan" else 0)] + [threading.Thread(target=eigh) for _ in range(0 if mode == "only products" else 1 if mode == "one and products" else 3)] + [threading.Thread(target=products) for _ in range(2 if mode != "together" else 0)]
 [t.start() for t in ts]; [t.join() for t in ts]; print(mode, "ended well,", n[0])

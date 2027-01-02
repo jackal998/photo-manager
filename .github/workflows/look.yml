@@ -1,5 +1,5 @@
 name: look
-# Temporary, never to be merged: does numpy end the program when two threads call eigh at once on Windows?
+# Temporary, never to be merged: when does numpy end or stop the program on Windows?
 on:
   push:
     branches: [claude/look-pulled-disk]
@@ -8,7 +8,12 @@ permissions:
 jobs:
   look:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        how: [together, in turn, with a scan, one and products, only products]
+        threads: ["", "1"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -17,7 +22,7 @@ jobs:
       - shell: bash
         run: |
           pip install -q numpy
-          python -c "import numpy; print(numpy.__version__); numpy.show_config()" | grep -i "^[0-9]\|openblas\|version" | head
           set +e
-          for i in 1 2 3; do for how in together "in turn" "with a scan"; do python eigh_look.py "$how" 2>&1 | head -2; echo "$how exit ${PIPESTATUS[0]}"; done; done
+          [ -n "${{ matrix.threads }}" ] && export OPENBLAS_NUM_THREADS=${{ matrix.threads }}
+          for i in 1 2 3; do timeout -k 5 75 python eigh_look.py "${{ matrix.how }}" > out.txt 2>&1; echo "RESULT ${{ matrix.how }} [${{ matrix.threads }}] exit $? $(grep -a 'ended\|fatal' out.txt | head -1)"; done
           exit 0
