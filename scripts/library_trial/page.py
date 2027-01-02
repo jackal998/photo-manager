@@ -111,15 +111,13 @@ def build(folder: Path, db: sqlite3.Connection, library: Library, model, cards: 
         if asked.days:
             times.append([(day, day) for day in asked.days])
         with one_at_a_time:
-            # All that was typed, as one sentence, and by half what its words can mean: the model reads English better.
+            # All that was typed, as one sentence. Nothing is added to it.
             sentences, weights = one_sentence(names, bool(meant))
             clue = Clue([model.sentence(sentence) for sentence in sentences], names, times, newest,
                         [Answer(said.photo, said.kind) for said in asked.answers], asked.colour,
                         [(place, model.sentence(place.name)) for place in places],
                         weights=weights, about=about,
-                        meant=[[(meaning, model.sentence(meaning.english)) for meaning in chosen] for chosen in meant.values()],
-                        can_mean=[[model.sentence(meaning.english) for meaning in meanings]
-                                  for word, meanings in offered.items() if word not in meant])
+                        meant=[[(meaning, model.sentence(meaning.english)) for meaning in chosen] for chosen in meant.values()])
             ranked = library.rank(clue)
             written = set().union(*map(library.showing, names))
             if asked.written:

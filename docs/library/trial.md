@@ -420,7 +420,7 @@ Each photo is looked for by clues from people's words (700) and by cards of the 
   draws together (198): four words 70 nearer and 35 further away, one word 49 and 68, and as many in the first 24 as before.
 - **On the owner's library it did not pass** (`b6a74d0` against `938543c`, a third draw, 109 cards). Of the 55 kept back, all words bring 40% in place of 38% into the first 24, but all words with the years
   54% in place of 56%, and both had to rise. Over both halves more cards come nearer than go further away (all words 41 and 34, all words and years 40 and 28, two words 40 and 18), so the
-  small gain may be real, but a draw of this size cannot show it. The owner's page stays on `938543c`. It stays in for the next version, see the larger model below.
+  small gain may be real, but a draw of this size cannot show it. So it is taken out again, and the page ranks as `938543c` does.
 - It costs time: one more sentence for the model for each meaning, in the middle 1 for one word and 7 for four, 13 in one of ten. That was 0.04 s each here. What was asked before is remembered.
 - **Tried and left out:** leaving one word out in turn, so that a wrong one does less harm. It was worse in both sets (three words 59% to 56-57%).
 
