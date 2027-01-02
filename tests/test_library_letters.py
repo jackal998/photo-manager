@@ -163,6 +163,16 @@ def test_the_letters_of_the_photos_do_not_wait_for_a_slow_video(library):
         maker.end()
 
 
+def test_a_reader_that_cannot_be_loaded_keeps_no_video_from_its_moments(library, start):
+    class Broken(_Model):
+        def be_ready(self):
+            raise RuntimeError("no such model")
+
+    start(Broken())
+    until(lambda: MadePictures().with_moments() == {_sha(library / "film.mp4")})
+    assert not Letters().how_many_pictures()
+
+
 def test_a_photo_that_cannot_be_read_now_holds_up_no_other_and_is_tried_again_next_time(library, start):
     """Catches: for want of memory on one day a photo counts as one without letters for ever."""
     def say(image):
