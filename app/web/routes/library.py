@@ -22,7 +22,7 @@ from app.web.routes.execute import open_folder_of
 from app.web.routes.image import _is_waited_for
 from app.web.routes.media import serve_video
 from app.web.security import rejection_reason
-from core.app_service.library_pictures import PictureMaker
+from core.app_service.library_pictures import PictureMaker, is_as_scanned
 from infrastructure.image_service import NoLongerWanted
 from infrastructure.library import Library, NewerLibrary, SeenFile
 from infrastructure.made_pictures import MadePictures
@@ -41,6 +41,9 @@ router = APIRouter(dependencies=[Depends(_only_this_computer)])
 # About so many files of each drive are looked for before it counts as away.
 _FILES_ASKED = 20
 _LARGEST = 2560
+# The address of a picture holds its version. When the file was changed since the scan, the answer is another picture
+# than that, and a browser that kept it would show it long after the next scan.
+_NOT_KEPT = {"Cache-Control": "no-store"}
 
 
 def _library(request: Request) -> Library:
@@ -169,47 +172,56 @@ def get_small(number: int, request: Request, v: str = "") -> Response:
     try:
         if not _is_waited_for(request):  # scrolled past while it stood in the queue
             return Response(status_code=503)
-        sha256 = request.app.state.photos_answer.content(number, v)
-        jpeg = request.app.state.small_pictures.get(sha256) if sha256 else None
-        if jpeg is None:
+        jpeg = kept = _small_of(request, number, v)
+        if kept is None:
             jpeg = _maker(request).picture_of(number, lambda: _is_waited_for(request))
+            kept = _small_of(request, number, v) if jpeg else None
     except NoLongerWanted:
         return Response(status_code=503)
     if not jpeg:
         raise HTTPException(status_code=503 if jpeg is None else 404)
-    # The address holds the version of the picture, so the browser need not ask again.
-    return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=604800, immutable"})
+    headers = {"Cache-Control": "private, max-age=604800, immutable"} if kept else _NOT_KEPT
+    return Response(kept or jpeg, media_type="image/jpeg", headers=headers)
+
+
+def _small_of(request: Request, number: int, version: str) -> bytes | None:
+    """The one that is kept for just this version."""
+    sha256 = request.app.state.photos_answer.content(number, version)
+    return request.app.state.small_pictures.get(sha256) if sha256 else None
 
 
 @router.get("/api/library/photo/{number}/large")
-def get_large(number: int, request: Request, side: int = 1600) -> Response:
+def get_large(number: int, request: Request, side: int = 1600, v: str = "") -> Response:
     """The picture for the whole window, made from the original."""
-    path, stat = _reachable(request, number)
+    sha256, file, stat = _reachable(request, number)
     try:
         jpeg = request.app.state.image_service.get_image_bytes(
-            str(path), min(max(side, 1), _LARGEST), source_mtime_ns=stat.st_mtime_ns, is_wanted=lambda: _is_waited_for(request))
+            file.path, min(max(side, 1), _LARGEST), source_mtime_ns=stat.st_mtime_ns, is_wanted=lambda: _is_waited_for(request))
     except NoLongerWanted:
         return Response(status_code=503)
     if not jpeg:
         raise HTTPException(status_code=404)
-    return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+    # Asked after it was read: it may have been exchanged meanwhile.
+    is_this_version = request.app.state.photos_answer.content(number, v) == sha256 and is_as_scanned(file)
+    headers = {"Cache-Control": "private, max-age=86400"} if is_this_version else _NOT_KEPT
+    return Response(jpeg, media_type="image/jpeg", headers=headers)
 
 
 @router.get("/api/library/photo/{number}/video")
 def get_video(number: int, request: Request, transcode: str = "") -> Response:
     """A video to play, as it is, or as H.264 for a browser that cannot play it."""
-    return serve_video(_reachable(request, number)[0], transcode, request)
+    return serve_video(Path(_reachable(request, number)[1].path), transcode, request)
 
 
 @router.post("/api/library/photo/{number}/folder")
 def post_folder(number: int, request: Request) -> dict[str, str]:
     """Show the file in the window of Windows that shows folders."""
-    open_folder_of(_reachable(request, number)[0], request)
+    open_folder_of(Path(_reachable(request, number)[1].path), request)
     return {"status": "ok"}
 
 
-def _reachable(request: Request, number: int) -> tuple[Path, os.stat_result]:
-    """A file of the photo that is there now. One that shows what the library shows comes first."""
+def _reachable(request: Request, number: int) -> tuple[str | None, SeenFile, os.stat_result]:
+    """The content of the photo, and a file of it that is there now. One with just this content comes first."""
     sha256, files = _library(request).files_of(number)
     if not files:
         raise HTTPException(status_code=404)
@@ -219,7 +231,7 @@ def _reachable(request: Request, number: int) -> tuple[Path, os.stat_result]:
 
     for file in sorted(files, key=other):
         try:
-            return Path(file.path), os.stat(file.path)
+            return sha256, file, os.stat(file.path)
         except OSError as error:
             logger.debug("Not there now: photo {}: {}", number, error)
     raise HTTPException(status_code=503, detail={"code": "away"})

@@ -58,6 +58,12 @@ five minutes, then less and less often, and at once when a drive is back. It sto
 3 GB are free on the disk. What nobody here can make a picture of is tried again after three days. The
 pictures of photos that are gone are removed at the next start or scan.
 
+When a file was changed since the scan, its photo shows what the file holds now, and the browser is told not to keep that
+(`Cache-Control: no-store`): it keeps only a picture that is the one of the version in its address.
+
+Known and left: while very many pictures are removed at once (15,000 take about 20 s), none can be read. And after a
+drive has woken up late, those in view can take up to 30 s to appear.
+
 ## The screen of all photos
 
 ![All photos, by day (drawn pictures)](all-photos.png)

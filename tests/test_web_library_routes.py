@@ -85,8 +85,7 @@ def test_one_photo_small_large_and_where_it_is(client, photos):  # noqa: F811
     assert photo["taken"] == "2024-05-05T10:00:01"
     assert [(Path(one["folder"]).name, one["name"]) for one in photo["files"]] == [
         ("photos", "one.jpg"), ("trip", "again.jpg")]
-    small = client.get(f"/api/library/photo/{number}/small?v=1")
-    assert _size(small.content) == (400, 300) and "immutable" in small.headers["cache-control"]
+    assert _size(client.get(f"/api/library/photo/{number}/small").content) == (400, 300)
     assert _size(client.get(f"/api/library/photo/{number}/large?side=200").content) == (200, 150)
 
 
@@ -110,6 +109,34 @@ def test_a_small_picture_that_the_page_asks_for_by_its_old_version_is_the_right_
 
     assert now != before
     assert client.get(f"/api/library/photo/{number}/small?v=00000000").content == now
+
+
+@pytest.mark.parametrize("size", ["small", "large"])
+def test_the_browser_keeps_a_picture_only_when_it_is_the_one_of_its_address(client, photos, size):  # noqa: F811
+    _photo(photos / "other.jpg", 8, second=8)
+    numbers = _numbers(_scan(photos))
+    MadePictures().forget_others(())
+    days = client.get("/api/library/photos").json()["days"]
+    versions = {row[0]: row[2] for _, rows in days for row in rows}
+
+    def kept(name: str) -> bool:
+        answer = client.get(f"/api/library/photo/{numbers[name]}/{size}?v={versions[numbers[name]]}")
+        assert answer.status_code == 200
+        assert ("max-age" in answer.headers["cache-control"]) != (answer.headers["cache-control"] == "no-store")
+        return "max-age" in answer.headers["cache-control"]
+
+    one, two = photos / "one.jpg", photos / "other.jpg"
+    one.rename(photos / "aside")
+    two.rename(one)
+    (photos / "aside").rename(two)
+    assert not kept("one.jpg") and not kept("other.jpg")  # each shows the other one now
+
+    two.rename(photos / "aside")
+    one.rename(two)
+    (photos / "aside").rename(one)
+    assert kept("one.jpg") and kept("other.jpg")
+    other = client.get(f"/api/library/photo/{numbers['one.jpg']}/{size}?v=00000000")
+    assert other.headers["cache-control"] == "no-store"
 
 
 def test_while_the_drive_is_away_the_small_picture_is_there_and_the_page_can_say_so(client, photos):  # noqa: F811

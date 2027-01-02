@@ -253,12 +253,10 @@ class PictureMaker:
         for file in sorted(files, key=lambda one: one.sha256 != sha256):
             if not self._drives.answers(file.path):
                 continue
-            try:
-                found = os.stat(file.path)
-            except OSError:
+            if not os.path.exists(file.path):
                 continue
             jpeg = self._make(file.path, THUMBNAIL_SIDE, is_wanted)
-            if (found.st_size, found.st_mtime_ns) != (file.size, file.mtime_ns):
+            if not is_as_scanned(file):  # asked afterwards: it may have been exchanged while it was read
                 raise _Changed(jpeg)
             if jpeg is None and not _can_be_read(file.path):
                 continue
@@ -271,6 +269,14 @@ class PictureMaker:
             self._wake.clear()
             if not self._is_ending:
                 self._wake.wait(_STAND_BACK_S)
+
+
+def is_as_scanned(file: SeenFile) -> bool:
+    try:
+        found = os.stat(file.path)
+    except OSError:
+        return False
+    return (found.st_size, found.st_mtime_ns) == (file.size, file.mtime_ns)
 
 
 def _can_be_read(path: str) -> bool:
