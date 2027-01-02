@@ -24,20 +24,14 @@ from infrastructure.app_data import ensure_isolated_app_data  # noqa: E402
 
 
 def main() -> None:  # pragma: no cover - script entry; uvicorn.run needs a live server
-    import uvicorn
-
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8765)
     port = parser.parse_args().port
     data_dir = ensure_isolated_app_data()
     print(f"qa serve: app data -> {data_dir}", flush=True)
-    uvicorn.run(
-        "app.web.main:create_app",
-        factory=True,
-        host="127.0.0.1",
-        port=port,
-        reload=False,
-    )
+    from app.web.server import run
+
+    run(port)
 
 
 if __name__ == "__main__":  # pragma: no cover
