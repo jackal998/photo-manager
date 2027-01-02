@@ -54,8 +54,12 @@ picture, and none can be made from it.
   take five times as long and find what is small in a picture.
 - **It stands back:** at the lowest priority of Windows, one picture on each core but one, and not while a scan runs or small
   pictures are made. It can be paused, and after a restart it goes on where it was.
+  While it waits, it gives back the memory of the model.
 - **The traces lie in** `traces.sqlite` beside the library: about 9 KB for a photo, 290 MB for 31,000. They are known by the
   SHA-256 of the file, like the small pictures. Those of photos that are gone are removed, and those of another model are not used.
+  When the file is deleted or damaged, all of it is made again.
+- **A small picture that cannot be opened** is left out, and each round tries it again. A model that cannot be loaded is no fault
+  of the pictures: everything waits and is tried again after five minutes.
 
 Measured on 2027-01-02 in the cloud with 31,000 made-up photos on four cores, without the priority of Windows: a jump to another
 year takes 80 to 110 ms without it, and 95 to 155 ms while it looks.

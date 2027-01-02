@@ -48,6 +48,10 @@ class Traces(MadeFile):
                     db.execute("INSERT INTO about VALUES (?)", (self._model,))
             return dict(db.execute("SELECT sha256, look FROM trace INDEXED BY trace_look"))
 
+    def is_empty(self) -> bool:
+        with self._open() as db:
+            return db.execute("SELECT NOT EXISTS (SELECT 1 FROM trace)").fetchone()[0] == 1
+
     def keep(self, traces: Iterable[Trace]) -> None:
         rows = [(one.sha256, one.look, one.colours.astype(np.float16).tobytes(), one.vectors.astype(np.float16).tobytes()) for one in traces]
         with self._open() as db:
@@ -63,9 +67,12 @@ class Traces(MadeFile):
 
     def all(self) -> Iterator[Trace]:
         with self._open() as db:
-            rows = db.execute("SELECT sha256, look, colours, vectors FROM trace")
-            while some := rows.fetchmany(_ROWS):
-                for sha256, look, colours, vectors in some:
+            # Not as one long question: nothing could be kept until its end. One that is kept anew meanwhile may come twice.
+            last = 0
+            while some := db.execute(
+                "SELECT rowid, sha256, look, colours, vectors FROM trace WHERE rowid > ? ORDER BY rowid LIMIT ?", (last, _ROWS)).fetchall():
+                last = some[-1][0]
+                for _, sha256, look, colours, vectors in some:
                     yield Trace(sha256, look, np.frombuffer(colours, np.float16), np.frombuffer(vectors, np.float16).reshape(-1, WIDTH))
 
     def forget_others(self, wanted: Collection[str]) -> None:
