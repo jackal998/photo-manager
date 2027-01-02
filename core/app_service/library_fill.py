@@ -1,4 +1,5 @@
-"""Hands what a scan learned to the library (infrastructure/library.py). Opens no photo or video."""
+"""Hands what a scan learned to the library (infrastructure/library.py), and the small pictures it made
+(infrastructure/made_pictures.py). Opens no photo or video."""
 from __future__ import annotations
 
 from collections import defaultdict
@@ -9,7 +10,9 @@ from pathlib import Path
 
 from loguru import logger
 
+from core.app_service.thumbnail_handover import picture_of_scan
 from infrastructure.library import Library, NewerLibrary, SeenFile
+from infrastructure.made_pictures import DiskFull, Made, MadePictures
 from scanner.dedup import HashResult
 from scanner.facts import RECORDED, Fact
 from scanner.hasher import HASH_RECIPE_VERSION
@@ -18,14 +21,17 @@ from scanner.media_extract import MediaExtract
 _VIDEOS = frozenset({"mp4", "mov"})
 # About a kilometre. A file whose notes name two places says nothing about its own.
 _ONE_PLACE = 0.01
+# So many small pictures are written together.
+_TOGETHER = 200
 
 
 class FillLibrary:
     """A ``KeepFacts`` of a scan over the folders ``sources``. Whatever goes wrong here, the scan goes on."""
 
-    def __init__(self, sources: Iterable[Path], library: Library | None = None) -> None:
+    def __init__(self, sources: Iterable[Path]) -> None:
         self._sources = list(sources)
-        self._library = library or Library()
+        self._library = Library()
+        self._pictures = MadePictures()
 
     def __call__(self, results: list[HashResult], extracts: dict[Path, MediaExtract]) -> None:
         try:
@@ -44,10 +50,28 @@ class FillLibrary:
             now_at = {path: as_scanned for path, as_scanned in here.items() if path != as_scanned and as_scanned in seen}
             self._library.keep(files, [path for path, as_scanned in here.items() if as_scanned in gone], now_at)
             self._library.copy()
+            self._keep_pictures(results)
+        except DiskFull:
+            logger.warning("The disk is too full to keep the small pictures that this scan made")
         except NewerLibrary:
             logger.warning("A newer version of the app made the library; this scan is not in it")
         except Exception as error:  # noqa: BLE001 - a scan that took an hour must not fail for it
             logger.exception("The library did not take over this scan: {}", error)
+
+    def _keep_pictures(self, results: list[HashResult]) -> None:
+        """Those the scan had to make anyway. The others are made later (``library_pictures``)."""
+        wanted = {sha256 for _, sha256 in self._library.pictures_wanted()} - self._pictures.sizes().keys()
+        here = list({one.sha256: one for one in results if one.sha256 in wanted and one.thumb is not None}.values())
+        for at in range(0, len(here), _TOGETHER):
+            some = here[at:at + _TOGETHER]
+            self._pictures.keep([Made(one.sha256, jpeg) for one in some if (jpeg := _small_picture(one)) is not None])
+
+
+def _small_picture(result: HashResult) -> bytes | None:
+    try:
+        return picture_of_scan(result)
+    except (OSError, IndexError, RuntimeError, ValueError):  # the file of the scan that holds them had a fault
+        return None
 
 
 def seen_file(result: HashResult, extract: MediaExtract | None) -> SeenFile:

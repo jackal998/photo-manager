@@ -25,7 +25,7 @@ KeepThumbnail = Callable[[str, int, Callable[[], bytes | None]], bool]
 _AT_ONCE = 50
 
 
-def _picture(hashed: HashResult) -> bytes | None:
+def picture_of_scan(hashed: HashResult) -> bytes | None:
     """None: the review makes it itself. So it does for a photo that this scan did not read
     and whose picture was removed after weeks without use: to read thousands of photos here
     would cost what the scan has just saved."""
@@ -95,7 +95,7 @@ def hand_over_thumbnails(
             failed += 1
             continue
         try:
-            stored += keep(str(folder / record.path.name), record.mtime_ns, partial(_picture, hashed))
+            stored += keep(str(folder / record.path.name), record.mtime_ns, partial(picture_of_scan, hashed))
         except (OSError, ValueError, IndexError, RuntimeError):
             failed += 1
     return stored, failed

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import closing
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -29,6 +30,7 @@ from core.services.auto_select import SMALLER_COPY_REASON, copies_of_kept
 from infrastructure import copies_facts, delete_service, deleted_places, list_file
 from infrastructure.copies_facts import SAME_FILE, SAME_PHOTO, SMALLER, Copy
 from infrastructure.deleted_places import AWAY, BIN, GONE, NAS_BIN, DriveBin, bin_used, drive_bin
+from infrastructure.library import Library, SeenFile
 from infrastructure.manifest_repository import DeleteSession, ManifestRepository
 from infrastructure.to_bin import GoneForGood, NoBinForIt
 from scanner.dedup import ManifestRow
@@ -1377,6 +1379,53 @@ def test_the_way_through_the_routes(client, make):
         "running": False, "list_path": shelf.list, "total": 1, "done": 1, "bytes": 50, "error": None,
     }
     assert shelf.on_disk() == {"a.jpg", "b.jpg"}
+
+
+@pytest.mark.parametrize("way", ["clear", "execute"])
+def test_no_small_picture_is_made_while_files_are_deleted(client, make, monkeypatch, way):
+    """Catches: Windows does not let a file go that is being read, so a copy stays as "in use"."""
+    copies = {f"copy {n}.jpg": (f"photo {n}.jpg", SAME_FILE) for n in range(6)}
+    shelf = make(copies)
+    client.get("/api/cleaning", params={"list_path": shelf.list})
+    send, reading, refused = delete_service.send2trash, [], []
+    picture = io.BytesIO()
+    Image.new("RGB", (40, 30)).save(picture, "JPEG")
+
+    def read(path: str, side: int, is_wanted) -> bytes:
+        reading.append(path)
+        time.sleep(0.1)
+        reading.remove(path)
+        return picture.getvalue()
+
+    def trash(path: str, *agreed) -> None:
+        refused.extend(reading)
+        send(path, *agreed)
+        time.sleep(0.02)
+
+    monkeypatch.setattr(delete_service, "send2trash", trash)
+    maker = client.app.state.picture_maker
+    monkeypatch.setattr(maker, "_make", read)
+    Library().keep([SeenFile(path, os.stat(path).st_size, os.stat(path).st_mtime_ns, path, None, "photo")
+                    for path in map(shelf.full, sorted(shelf.on_disk()))])
+    maker.look_again()
+    _until(lambda: reading)
+
+    if way == "clear":
+        client.post("/api/cleaning/clear", json=_yes(shelf, *copies))
+        assert _until_done(client)["done"] == 6
+    else:
+        assert len(client.post("/api/execute", json={"manifest_path": shelf.list}).json()["success_paths"]) == 6
+
+    assert refused == []
+    small = client.app.state.small_pictures
+    _until(lambda: all(small.get(shelf.full(photo)) for photo, _ in copies.values()))  # it goes on by itself
+
+
+def _until(is_so) -> None:
+    until = time.monotonic() + 10
+    while not is_so():
+        assert time.monotonic() < until
+        time.sleep(0.005)
 
 
 def test_a_clip_on_a_share_goes_with_its_photo_also_when_their_originals_are_apart(client, make, monkeypatch):

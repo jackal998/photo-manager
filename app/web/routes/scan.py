@@ -267,9 +267,17 @@ async def start_scan(req: WebScanRequest, request: Request) -> JSONResponse:
     image_service = getattr(request.app.state, "image_service", None)
     keep_thumbnail = image_service.thumbnail_keeper() if image_service is not None else None
 
+    maker = getattr(request.app.state, "picture_maker", None)
+
+    def run() -> None:
+        try:
+            _run_scan(config, cancel_token, bus, keep_thumbnail)
+        finally:
+            if maker is not None:  # it stood back while the scan ran
+                maker.look_again()
+
     thread = threading.Thread(
-        target=_run_scan,
-        args=(config, cancel_token, bus, keep_thumbnail),
+        target=run,
         name=f"scan-{task_id[:8]}",
         daemon=True,
     )

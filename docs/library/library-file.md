@@ -11,6 +11,7 @@ this computer. It holds paths, dates and places, so do not publish it. Nothing i
 | `library.sqlite` | photos, their files, and the names people gave them. About 30 MB for 40,000 files | from a copy, and the names from `said.jsonl` |
 | `said.jsonl` | what people said, one line each. Lines are only ever added | no. This is the one to keep |
 | `copies/library-2027-01-02.sqlite` | a copy of each day on which the library changed, looked through when it was made. The newest five stay, and of the six months before them the newest one each | yes |
+| `pictures.sqlite` | the small pictures, 512 pixels on the long side. About 36 KB each, 1.1 GB for 31,000 | yes, from the photos |
 | `damaged.sqlite` | the last library that could not be read, if there ever was one | |
 
 **Written by:** `infrastructure/library.py`. **Filled by:** every normal scan, `core/app_service/library_fill.py`. It
@@ -45,6 +46,16 @@ not empty. So neither a NAS that is switched off nor the empty place of a stick 
 that could not be read is still there. A photo without any file is not shown, and keeps its number and its names: when
 the file comes back, so do they. Another stick under the letter of the first one does make the photos of the first one
 disappear, until that one is scanned again.
+
+## Small pictures
+
+`pictures.sqlite` (`infrastructure/made_pictures.py`) knows a picture by the SHA-256 of the file it was made from, so it
+outlives a moved file and a library that was made again. A scan puts in those it had to make anyway.
+`core/app_service/library_pictures.py` makes the others in the background: the newest first, two at a time, at the
+lowest priority of Windows, not while a scan runs or files are deleted (Windows refuses to delete a file that is being read). It can be paused, and after a restart it goes on where it was. When many
+photos in a row cannot be reached, the drive is away: it looks again every five minutes. It stops while less than
+3 GB are free on the disk. What nobody here can make a picture of is tried again after three days. The
+pictures of photos that are gone are removed at the next start or scan.
 
 ## Tables
 
