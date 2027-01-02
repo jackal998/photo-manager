@@ -6,7 +6,7 @@ made again. A picture that the page asks for before its turn is made at once.
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 import os
 from pathlib import Path
 import sqlite3
@@ -50,7 +50,9 @@ class _Drives:
     """Which drives answer. Each is asked once for all its photos, and nobody waits long for it: a disk that
     wakes up slowly counts from the moment it answers."""
 
-    def __init__(self) -> None:
+    def __init__(self, is_back: Callable[[], None]) -> None:
+        """``is_back`` is called when one answers that had been given up."""
+        self._is_back = is_back
         self._lock = threading.Lock()
         self._known: dict[str, tuple[bool, float]] = {}
         self._asked: dict[str, threading.Thread] = {}
@@ -74,8 +76,11 @@ class _Drives:
     def _ask(self, drive: str) -> None:
         answer = os.path.exists(drive)
         with self._lock:
+            was_given_up = drive in self._known and not self._known[drive][0]
             self._known[drive] = answer, time.monotonic() + _ASK_AGAIN_S
             del self._asked[drive]
+        if answer and was_given_up:
+            self._is_back()
 
     def forget(self) -> None:
         with self._lock:
@@ -87,7 +92,8 @@ class PictureMaker:
         self, library: Library, pictures: MadePictures, make: MakePicture, is_busy: Callable[[], bool] = lambda: False
     ) -> None:
         self._library, self._pictures, self._make, self._is_busy = library, pictures, make, is_busy
-        self._drives = _Drives()
+        self._drives = _Drives(self._go_on)
+        self._away: set[str] = set()
         self._wake = threading.Event()
         self._lock = threading.Lock()
         self._is_ending = self._is_paused = self._has_more = False
@@ -128,6 +134,15 @@ class PictureMaker:
     def look_again(self) -> None:
         """After a scan, or when a drive may be back."""
         self._drives.forget()
+        self._go_on()
+
+    def drives_are_away(self, away: Collection[str]) -> None:
+        """Somebody has looked. When one of them is back, or all are there, what is missing can be made."""
+        was_away, self._away = self._away, set(away)
+        if not away or was_away - self._away:
+            self.look_again()
+
+    def _go_on(self) -> None:
         self._has_more = True
         if self._thread is None or not self._thread.is_alive():
             with self._lock:
