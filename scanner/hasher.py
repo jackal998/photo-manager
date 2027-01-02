@@ -156,11 +156,13 @@ except ImportError:
 # "8" — the fingerprint also holds what people wrote (scanner/written.py). No hash VALUE
 # changes. Facts that were kept for scripts/scan_replay.py without it are refused: they
 # would say that nothing is lost.
+# "9" — a damaged EXIF field counts as not read with Pillow 13.1 too. With 13.0 nothing
+# changes, but what 13.1 read before this is wrong for such a file and must not be used.
 #
 # Since R-SCAN-26 a scan does not read an unchanged file again, and what an earlier one read
 # is thrown away when this number changes. Count it up whenever a file can give another
 # answer; tests/test_read_recipe.py asks for that.
-HASH_RECIPE_VERSION = "8"
+HASH_RECIPE_VERSION = "9"
 
 # Shrink-on-load target shared by every pixel path, so RAW and JPEG hash at the
 # same working resolution (#569 chose it; #826 pointed the RAW path at it).

@@ -46,8 +46,8 @@ def fingerprint(content: bytes, facts: set[Fact]) -> Fingerprint:
 
 
 EXIF_DATES = frozenset({36867, 36868})
-# Latitude, longitude, and the day the satellites gave.
-EXIF_PLACE = frozenset({2, 4, 29})
+# Latitude and longitude, each behind its side, and the time and day the satellites gave.
+EXIF_PLACE = frozenset({1, 2, 3, 4, 7, 29})
 # Tools round the coordinates; this is about 50 metres.
 _PLACE_TOLERANCE = 0.0005
 # In a video: when the file was written, and when a phone recorded what is in it.
@@ -167,15 +167,32 @@ def exif_facts(exif: Image.Exif) -> Iterator[Fact]:
     values = [gps.get(2), gps.get(4)]
     if all(value is None for value in values):
         return
+    marks = [_letter(gps.get(1)), _letter(gps.get(3))]
     try:
-        lat, lon = (sum(float(part) / 60**n for n, part in enumerate(value)) for value in values)
+        sides = [_side(marks[0], "NS"), _side(marks[1], "EW")]
+        lat, lon = (side * sum(float(part) / 60**n for n, part in enumerate(value)) for side, value in zip(sides, values))
         if not math.isfinite(lat + lon):
             raise ValueError("no number")
     except (TypeError, ValueError, ZeroDivisionError):  # x/0 is an error or no number: it depends on the version
         if not _NOTHING.fullmatch(re.sub(r"nan|[(),]", "", repr(values))):
-            yield "text", repr(values)
+            yield "text", repr((*marks, *values))
         return
-    yield from _place_facts(-lat if gps.get(1) == "S" else lat, -lon if gps.get(3) == "W" else lon)
+    yield from _place_facts(lat, lon)
+
+
+def _letter(mark: object) -> str:
+    """The side of a place. Some programs write it as bytes, or with more zeros behind it."""
+    if isinstance(mark, bytes):
+        mark = mark.decode("latin-1")
+    return str(mark or "").strip(" \0").upper()
+
+
+def _side(letter: str, known: str) -> int:
+    """1 for north and east, also when nothing is said; -1 for south and west."""
+    letter = letter or known[0]
+    if letter not in tuple(known):
+        raise ValueError("a place on no side")
+    return -1 if letter == known[1] else 1
 
 
 def _satellite_date(gps: dict) -> Iterator[Fact]:
