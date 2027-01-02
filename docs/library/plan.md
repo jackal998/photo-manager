@@ -149,6 +149,97 @@ computer was not found either. Both are measured before the model is built in.
 | Labels in the photos | Changes originals; a stop in the middle can damage one |
 | The full-text index of SQLite for Chinese | It finds [nothing for fewer than three letters](https://sqlite.org/fts5.html), and most Chinese words have two. Tried here: 0 hits for a word of two letters |
 
+## The licence of the list of meanings
+
+`meanings.xz` of the trial says what a Chinese word can mean. It is made from the Chinese entries of the English Wiktionary,
+by way of kaikki.org. It is not in the app, and this part does not put it there.
+
+**This is a reading for the owner to decide on, not legal advice.** All pages quoted here were opened and read on 2027-01-02.
+
+**In short:** the list may ship in an app that is sold. The app names the source, says that the list was changed, and leaves the
+list under CC BY-SA 4.0. As read here, the app's own code stays under its own terms, as long as the list stays a file of its own.
+
+### 1. Which licence covers what
+
+| What | Licence | The passage |
+|---|---|---|
+| The text of Wiktionary | CC BY-SA 4.0 and GFDL | "The original texts of Wiktionary entries are dual-licensed to the public under both the Creative Commons Attribution-ShareAlike 4.0 International License (CC-BY-SA) and the GNU Free Documentation License (GFDL)." ([Wiktionary:Copyrights](https://en.wiktionary.org/wiki/Wiktionary:Copyrights)) |
+| The data of kaikki.org | the same two | "This data is made available under the same licenses as Wiktionary - both CC-BY-SA and GFDL." ([kaikki.org, "Copyright and license"](https://kaikki.org/dictionary/)) |
+| The program that extracts it, wiktextract | MIT. It covers the program, which the app would not contain | "It is licensed under the MIT license." ([PyPI](https://pypi.org/project/wiktextract/)) |
+
+- The page of Wiktionary calls itself "outdated" and "a draft proposal". The binding text is that of the
+  [Terms of Use, part 7](https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use), and it says the same: contributors license
+  their text under both, and "Reusers may comply with either license or both."
+- **CC BY-SA 4.0 is the one to take.** Imported text may be under CC BY-SA and not under the GFDL, and the Terms ask that changed text is licensed
+  "under CC BY-SA 4.0 or later".
+- kaikki.org names no version of CC BY-SA. It points to the page of Wiktionary, which says 4.0.
+- **One open point.** kaikki.org says of the file that was used: "additional data merged from other sources", without naming them,
+  and marks it "DEPRECATED", to "be removed in the near future" ([page of the Chinese data](https://kaikki.org/dictionary/Chinese/)).
+  Before a sale, build the list anew from the [raw data](https://kaikki.org/dictionary/rawdata.html), which the site calls
+  "the unprocessed wiktextract data".
+
+### 2. May it ship in an app that is sold?
+
+**Yes.** The Terms of Use: "these licenses do allow commercial uses of your contributions, as long as such uses are compliant with
+the terms of the respective licenses." The [summary of the licence](https://creativecommons.org/licenses/by-sa/4.0/deed.en) allows
+to share and adapt "for any purpose, even commercially".
+
+**What has to be named** ([licence, section 3(a)](https://creativecommons.org/licenses/by-sa/4.0/legalcode.en#s3)):
+
+| To name | The passage | Here |
+|---|---|---|
+| Who made it | "identification of the creator(s)" | The contributors of Wiktionary. The Terms accept a link "to the page or pages that you are reusing (since each page has a history page that lists all contributors, authors and editors)" |
+| Where it is from | "a URI or hyperlink to the Licensed Material" | en.wiktionary.org; the page of a word is `en.wiktionary.org/wiki/` and the word |
+| That it was changed | "indicate if You modified the Licensed Material" | selected, shortened, rearranged |
+| The licence | "include the text of, or the URI or hyperlink to, this Public License" | the link to CC BY-SA 4.0 |
+| No warranty | "a notice that refers to the disclaimer of warranties" | a few words: it comes without warranty |
+
+kaikki.org asks for a citation in academic work only, and says that a link "would also be greatly appreciated". Naming it costs nothing.
+
+**Where:** "in any reasonable manner based on the medium, means, and context". Three places fit: the "About" page, `THIRD_PARTY_NOTICES.md`, and the
+first lines of the list itself, so that a copy of the list keeps them. The list of the trial has such lines already; the warranty and the
+history pages are missing there.
+
+**How far share-alike reaches:**
+
+- **The list: yes.** It is the text of Wiktionary "altered, arranged, transformed" (section 1, "Adapted Material"). So it must be under
+  "a Creative Commons license with the same License Elements, this version or later" or a compatible one (section 3(b)).
+- **The app: no, as read here.** Share-alike binds what is "derived from or based upon" the text. The code that looks a word up is not.
+  Creative Commons says of works put side by side: "You may choose a license for the collection, however this does not change the
+  license applicable to the original material" ([FAQ on collections](https://creativecommons.org/faq/#if-i-create-a-collection-that-includes-a-work-offered-under-a-cc-license-which-licenses-may-i-choose-for-the-collection)).
+  And of a database with such content: the licences "do not require the collection or the compilation itself to be made available under
+  an SA license" ([FAQ on databases](https://creativecommons.org/faq/#if-cc-sa-licensed-content-is-included-in-a-database-does-the-entire-database-have-to-be-licensed-under-an-sa-license)).
+- **This is the least certain point.** No passage speaks of a list inside a program that is sold, and the FAQ says that what counts as an
+  adaptation "depends on applicable law". It is the one question worth putting to a lawyer before a sale.
+
+**What keeps the app on the safe side:**
+
+- The list stays a file of its own that the app reads. It is not written into the code.
+- It is not mixed with another list, such as the owner's own words or the places. A mixed list may fall under CC BY-SA as a whole
+  (section 4(b) says so for databases protected by database rights).
+- The terms of sale do not forbid copying the list, and no copy protection locks it: "You may not offer or impose any additional or
+  different terms or conditions on, or apply any Effective Technological Measures to, Adapted Material" that restrict these rights
+  (section 3(b)). So a buyer may pass the list on, also for free. A shop that locks every file it sells needs a look first.
+- Nothing suggests that Wiktionary stands behind the app (section 2(a)(6)). The name as the source is enough; no logo.
+- A mistake can be repaired: the rights end with a breach, and come back when it is "cured within 30 days of Your discovery" (section 6(b)).
+
+### 3. What the app would show
+
+For the "About" page, with the addresses as links:
+
+> **English:** The meanings of Chinese words come from Wiktionary (https://en.wiktionary.org), by its contributors, who are listed in the
+> history of each word's page, and were extracted by kaikki.org (https://kaikki.org); we selected, shortened and rearranged them. This list, but not the
+> app, is licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/): you may copy and change it under that licence. It comes without warranty.
+
+> **繁體中文：** 中文詞義取自英文版維基詞典 Wiktionary（https://en.wiktionary.org），作者為其貢獻者，列於各詞頁面的編輯歷史；資料由
+> kaikki.org（https://kaikki.org）擷取，再經我們挑選、縮短並重新編排。這份詞義清單（不包含本程式）採用「創用 CC 姓名標示─相同方式分享 4.0 國際」授權
+> （https://creativecommons.org/licenses/by-sa/4.0/deed.zh-hant），你可以依該授權複製和修改；清單不附任何保證。
+
+### For the owner to decide
+
+1. Whether the list goes into the app at all, on these terms. Nothing is built before that.
+2. If yes: build it anew from the raw data, and ask a lawyer about the app's own code before the first sale.
+
 ## Speed
 
 Measured on a made-up library in the cloud container (SQLite 3.55, 3,000 labels, 3 for each photo):
