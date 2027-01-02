@@ -1,8 +1,9 @@
 // The groups that free the most come first, and the ones that are left can all be kept in
 // one step when they are not worth a look.
 
+import { cpuUsage } from "node:process";
 import { fireEvent, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Group } from "@/api/types";
 import {
@@ -286,13 +287,13 @@ describe("keep the rest", () => {
   it("answers at once in a long list", async () => {
     const list = Array.from({ length: 7600 }, (_, at) => group(at + 1, 3));
     await show(list);
-    const workSince = (start: NodeJS.CpuUsage) => process.cpuUsage(start).user / 1000;
-    let started = process.cpuUsage();
+    const workSince = (start: ReturnType<typeof cpuUsage>) => cpuUsage(start).user / 1000;
+    let started = cpuUsage();
     fireEvent.click(byId(DECIDE_KEEP_REST));
     expect(byId(DECIDE_SUMMARY)).toBeInTheDocument();
     expect(workSince(started)).toBeLessThan(6000);
     await look();
-    started = process.cpuUsage();
+    started = cpuUsage();
     fireEvent.click(byId(DECIDE_MESSAGE_UNDO));
     expect(byId(DECIDE_LEFT)).toHaveTextContent("7600 left to look at");
     expect(workSince(started)).toBeLessThan(6000);
