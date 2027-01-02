@@ -99,8 +99,11 @@ def _go_on_to(page: Page, folder: Path, name: str) -> None:
     """From photo to photo, until it is this one."""
     photo = page.get_by_test_id(LIBRARY_PHOTO)
     for _ in range(200):
-        where = photo.locator("dd").nth(1).inner_text()
-        if where.splitlines()[:2] == [str(folder), name]:
+        where = photo.locator("dd").nth(1)
+        # The film may be in the folders of other scenarios too, and then the tip names them all.
+        others = where.locator("[title]")
+        tip = others.get_attribute("title") if others.count() else ""
+        if f"{folder}\n{name}" in f"{where.inner_text()}\n{tip}":
             return
         page.keyboard.press("ArrowRight")
         page.wait_for_timeout(50)

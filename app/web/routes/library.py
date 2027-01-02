@@ -64,6 +64,12 @@ class PhotosAnswer:
         self._pictures = pictures
         self._lock = threading.Lock()
         self._made: tuple[tuple[int, int], bytes] | None = None
+        self._contents: dict[int, str] = {}
+
+    def content(self, number: int, version: str) -> str | None:
+        """Of a photo in the answer that the page has: without asking the library for each small picture."""
+        sha256 = self._contents.get(number)
+        return sha256 if version and sha256 is not None and sha256[:8] == version else None
 
     def get(self) -> bytes:
         if not self._library.is_there:
@@ -84,6 +90,7 @@ class PhotosAnswer:
     def _make(self) -> bytes:
         changes, photos = self._library.timeline()
         sizes = self._pictures.sizes()
+        self._contents = {row[0]: row[1] for row in photos}
 
         def line(row: tuple) -> list[Any]:
             number, sha256, kind, _, width, height = row
@@ -138,8 +145,7 @@ def get_away(request: Request) -> dict[str, list[str]]:
     for path in library.paths() if library.is_there else []:
         drives.setdefault(os.path.splitdrive(path)[0], []).append(path)
     away = [drive for drive, paths in drives.items() if not _answers(Path(drive).anchor if drive else "", paths)]
-    if not away:
-        _maker(request).look_again()
+    _maker(request).drives_are_away(away)
     return {"away": away}
 
 
@@ -149,6 +155,8 @@ def get_photo(number: int, request: Request) -> dict[str, Any]:
     _, files = _library(request).files_of(number)
     if not files:
         raise HTTPException(status_code=404)
+    if len(files) > 1:  # one that was moved since the scan does not come first
+        files.sort(key=lambda one: not _maker(request).is_there(one.path))
     return {
         "taken": _library(request).taken(number),
         "files": [{"folder": os.path.dirname(one.path), "name": os.path.basename(one.path), "size": one.size} for one in files],
@@ -156,12 +164,15 @@ def get_photo(number: int, request: Request) -> dict[str, Any]:
 
 
 @router.get("/api/library/photo/{number}/small")
-def get_small(number: int, request: Request) -> Response:
+def get_small(number: int, request: Request, v: str = "") -> Response:
     """The small picture, also while the drive is away. 404: nobody here can make one; 503: not now."""
     try:
         if not _is_waited_for(request):  # scrolled past while it stood in the queue
             return Response(status_code=503)
-        jpeg = _maker(request).picture_of(number, lambda: _is_waited_for(request))
+        sha256 = request.app.state.photos_answer.content(number, v)
+        jpeg = request.app.state.small_pictures.get(sha256) if sha256 else None
+        if jpeg is None:
+            jpeg = _maker(request).picture_of(number, lambda: _is_waited_for(request))
     except NoLongerWanted:
         return Response(status_code=503)
     if not jpeg:

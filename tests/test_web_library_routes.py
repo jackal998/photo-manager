@@ -79,6 +79,28 @@ def test_one_photo_small_large_and_where_it_is(client, photos):  # noqa: F811
     assert _size(client.get(f"/api/library/photo/{number}/large?side=200").content) == (200, 150)
 
 
+def test_a_file_that_is_still_there_is_named_first(client, photos):  # noqa: F811
+    shutil.copy(photos / "one.jpg", photos / "trip" / "again.jpg")
+    number = _numbers(_scan(photos))["one.jpg"]
+    (photos / "one.jpg").rename(photos / "another name.jpg")
+
+    assert [one["name"] for one in client.get(f"/api/library/photo/{number}").json()["files"]] == ["again.jpg", "one.jpg"]
+
+
+def test_a_small_picture_that_the_page_asks_for_by_its_old_version_is_the_right_one(client, photos):  # noqa: F811
+    number = _numbers(_scan(photos))["one.jpg"]
+    client.get("/api/library/photos")
+    before = client.get(f"/api/library/photo/{number}/small?v=").content
+    _photo(photos / "one.jpg", 9, second=1)
+    assert _numbers(_scan(photos))["one.jpg"] == number
+    row = next(one for _, rows in client.get("/api/library/photos").json()["days"] for one in rows if one[0] == number)
+
+    now = client.get(f"/api/library/photo/{number}/small?v={row[2]}").content
+
+    assert now != before
+    assert client.get(f"/api/library/photo/{number}/small?v=00000000").content == now
+
+
 def test_while_the_drive_is_away_the_small_picture_is_there_and_the_page_can_say_so(client, photos):  # noqa: F811
     number = _numbers(_scan(photos))["one.jpg"]
     assert client.get(f"/api/library/photo/{number}/small").status_code == 200
