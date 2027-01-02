@@ -1,7 +1,8 @@
 # Browse, search and labels: the plan (second version of 2026-12-28, decisions up to 2027-01-02)
 
 Status: the [search trial](https://github.com/jackal998/photo-manager/blob/claude/dazzling-bardeen-bc5ws0/docs/library/trial.md) is a page of its own on a branch of its own.
-Steps 1 to 3 of "Order of work" are being built; [library-file.md](library-file.md) is step 1. The de-dup part does not change.
+Of "Order of work", step 1 ([library-file.md](library-file.md)) and the browsing part of step 3 are in use since 2027-01-02.
+The search, which is step 2 and the rest of step 3, is being built ([search.md](search.md)). The de-dup part does not change.
 
 The first version put folder names, labels and time first and the content of the pictures sixth. The
 owner turned that around: nobody can list beforehand what they will look for (a scene, a waterfall, a
@@ -21,6 +22,8 @@ knows no technical setting. Every photo stays where it is.
 - The library file and the browsing screen are built now, and do not wait for the bars in "When it is good enough"
   (2027-01-02). Browsing must be fully usable without any search. Steps 4 to 7 come after the owner has used
   steps 1 to 3.
+- The search is installed in full: SigLIP 2 with the large text half, `onnxruntime`, `tokenizers`, and the list of places of
+  GeoNames (2027-01-02).
 - Labels are not written into the originals. An export may come later.
 
 ## What the code has today

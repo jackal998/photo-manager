@@ -56,6 +56,16 @@ for `ffmpeg\ffmpeg.exe` next to `photo-manager.exe` before the bundled copy
 and before PATH, so a complete replacement set dropped in that directory
 wins.
 
+## SigLIP 2 (the model of the search)
+
+Not part of the release: the app fetches it from Hugging Face when the user wants to search by words, and checks each file
+against the SHA-256 in `infrastructure/model_files.py`.
+
+- **Model:** SigLIP 2, `google/siglip2-base-patch16-224`, by Google
+- **Form:** ONNX, by onnx-community
+  (<https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX>, version `dedd1e35000301332db9d8d769b3c0f9d5af72ad`)
+- **Licence:** Apache License 2.0 (<https://www.apache.org/licenses/LICENSE-2.0>)
+
 ---
 
 ## GNU Lesser General Public License v3 — as shipped in the FFmpeg build above

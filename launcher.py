@@ -20,6 +20,7 @@ pywebview dependency.
 
 from __future__ import annotations
 
+import importlib
 import os
 import sys
 import time
@@ -223,16 +224,24 @@ def run_web_smoke(port: Optional[int] = None) -> int:
     """Boot the embedded server, wait for ``/api/health``, shut down. No window.
 
     Packaging smoke for the frozen bundle (release.yml): proves the FastAPI
-    app, its bundled ``frontend/dist``, uvicorn and the helper processes of a
-    scan all survive freezing — without needing a display or the WebView2
-    runtime on the CI runner. The
+    app, its bundled ``frontend/dist``, uvicorn, the packages of the search and
+    the helper processes of a scan all survive freezing — without needing a
+    display or the WebView2 runtime on the CI runner. The
     exit code is the verdict; the windowed exe has no visible stdout.
     """
     from loguru import logger
 
     from infrastructure.logging import init_logging
+    from infrastructure.quiet_onnxruntime import onnxruntime
 
     init_logging()
+    # Loaded only when somebody searches, so the server would be healthy without them.
+    try:
+        onnxruntime()
+        importlib.import_module("tokenizers")
+    except ImportError as error:
+        logger.error("web smoke: the search cannot run here: {}", error)
+        return 1
     resolved_port = port if port is not None else _web_port()
     server, thread = _serve_uvicorn(resolved_port)
     # BOTH conditions: /api/health answering 200 is not enough on its own —
