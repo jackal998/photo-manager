@@ -15,6 +15,7 @@ from loguru import logger
 
 from core.app_service.search_rank import Clue, Ranking
 from core.app_service.search_when import split_times
+from infrastructure.letters import Letters
 from infrastructure.library import Library
 from infrastructure.places import Place, Places
 from infrastructure.search_model import SearchModel
@@ -60,11 +61,11 @@ class _Answer(NamedTuple):
 
 
 class Finder:
-    def __init__(self, library: Library, traces: Traces, model: SearchModel) -> None:
-        self._library, self._traces, self._model = library, traces, model
+    def __init__(self, library: Library, traces: Traces, letters: Letters, model: SearchModel) -> None:
+        self._library, self._traces, self._letters, self._model = library, traces, letters, model
         self._places: Places | None = None
         self._ranking: Ranking | None = None
-        self._made_of: tuple[int, tuple[int, int, int]] | None = None
+        self._made_of: tuple[int, tuple[int, int, int], int] | None = None
         self._last: _Answer | None = None
         self._asked_at = 0.0
         self._making, self._starting = threading.Lock(), threading.Lock()
@@ -162,15 +163,15 @@ class Finder:
         if self._ranking is None or self._made_of != self._now():
             self._make(is_again=True).be_ready_for_picks()
 
-    def _now(self) -> tuple[int, tuple[int, int, int]]:
+    def _now(self) -> tuple[int, tuple[int, int, int], int]:
         """Another one when there is something new to compare."""
-        return self._library.changes(), self._traces.looked()
+        return self._library.changes(), self._traces.looked(), self._letters.last()
 
     def _make(self, is_again: bool = False) -> Ranking:
         with self._making:
             if self._ranking is None or is_again:
                 now = self._now()
                 self._places = self._places or Places()
-                self._ranking = Ranking(self._library.facts_of_all(), self._traces.all(), self._places)
+                self._ranking = Ranking(self._library.facts_of_all(), self._traces.all(), self._places, self._letters.all())
                 self._made_of = now
             return self._ranking

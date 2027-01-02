@@ -112,6 +112,11 @@ No photo is cut off: the best come first, and who scrolls comes to the last. The
 
 - **The words** are compared with the picture as a whole and with its best part, half and half. Several lines are one sentence.
   Words in the name of a folder or a file count as well, unless most files have them.
+- **Letters in the photos** (`search_letters.py`): a photo gains only by words that are written in it, and no photo loses by them. A word gains the more, the
+  fewer photos have it and the larger its part of all that is written there, so a name on a sign counts for much and one word
+  in a page of text for little. When several of the typed words are in the same page, the page counts again, for half at
+  most. Chinese words are compared by every two signs that stand together, so one misread sign does no harm, and 臺 and 台 are the same.
+  Words in Latin letters of fewer than five signs have to stand alone. Texts that are read while somebody searches are taken in like new photos.
 - **Picked photos** say what is meant better than words do. What they share, and few other photos have, counts; together never
   more than twice as much as a sentence, so that a word which is added later is still heard. "Not this" counts half, and takes those
   away that look nearly the same.
@@ -136,7 +141,18 @@ No photo is cut off: the best come first, and who scrolls comes to the last. The
 The rules and every number in them come from the search trial (`docs/library/trial.md` on the branch `claude/dazzling-bardeen-bc5ws0`),
 which the owner used on the real library. They were set on random sets of public photos that people had described, and checked on others.
 On 263 random questions with public photos the first 24 of the app and of the trial were the same to 99%. What the trial
-also has and the app does not: it reads the letters in the pictures, and knows slang words.
+also has and the app does not: it knows slang words.
+
+**What the letters bring** (four random draws of 4,454 public photos, 1,144 of them with letters; a right photo is among the first 24):
+
+| | Without letters | As in the trial | As in the app |
+|---|---|---|---|
+| What a picture shows (1,200 clues) | 54% | 47% | 52% |
+| The same, of pictures with letters in them (764) | 51% | 45% | 50% |
+| With one word that is written in it (744) | 60% | 92% | 88% |
+| Two words that are written in it (1,198) | 7% | 90% | 90% |
+
+The trial counted a word of the clue in a page of text for half even when nothing else of the clue was there, and that pushed scenes down.
 
 **What looking at the parts brings** (4,752 questions, 1,179 public photos, all with their parts; a right photo is among the first):
 
@@ -158,4 +174,4 @@ the large one was not enough: 12 of 12 tries of 30 seconds failed, 15 of 15 went
 60 ms more for a new sentence. Everything is read 3 s after the photos are shown, or at once when somebody opens the search before that. This takes about 2 s, and 3 s when nothing of it is in the memory of the system yet: the photos and the model at the same time, and one sentence is computed, for only that brings the numbers from the disk. The app then has about 800 MB of memory of its
 own: 300 MB are what is compared, 270 MB the file that cuts sentences into pieces, and the rest is left over from reading and
 not returned by Linux. While it is read again because photos were added, it is up to 1.3 GB for a moment. 15 minutes after the last
-question all of it is given up. Linux takes back only a part of that at once; Windows is not measured yet.
+question all of it is given up. The letters of 14,000 photos (1.5 million signs, made up) add 0.2 s to the reading and 1 to 6 ms to an answer. Linux takes back only a part of that at once; Windows is not measured yet.

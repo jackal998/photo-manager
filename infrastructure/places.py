@@ -172,7 +172,7 @@ class Places:
 
 
 def plain(text: str, same: Mapping[str, str]) -> str:
-    return "".join(same.get(sign, sign) for sign in text.casefold())
+    return text.casefold().translate(str.maketrans(dict(same)))
 
 
 def key_of(name: str) -> int:

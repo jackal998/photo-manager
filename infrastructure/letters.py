@@ -34,6 +34,11 @@ class Letters(MadeFile):
         with self._open() as db:
             return dict(db.execute("SELECT sha256, pictures FROM written INDEXED BY written_of"))
 
+    def last(self) -> int:
+        """Another one whenever a text was kept."""
+        with self._open() as db:
+            return db.execute("SELECT coalesce(max(number), 0) FROM written").fetchone()[0]
+
     def keep(self, some: Iterable[Written]) -> None:
         with self._open() as db:
             self._leave_room()

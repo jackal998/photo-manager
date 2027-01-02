@@ -8,9 +8,10 @@ from fastapi.testclient import TestClient
 import pytest
 
 from app.web.main import create_app
-from core.app_service import search_find
+from core.app_service import search_find, search_rank
 from core.app_service.library_traces import COLOURS
 from infrastructure.app_data import app_data_root
+from infrastructure.letters import Letters, Written
 from infrastructure.library import Library
 from infrastructure.model_files import LETTERS_FIND, PICTURES, SENTENCES, WORDS
 from tests.test_library import _app_data, _photo, _scan  # noqa: F401 - fixture
@@ -274,3 +275,18 @@ def test_nobody_can_search_before_the_model_is_here(client: TestClient) -> None:
 def test_a_page_of_somebody_else_cannot_search(client: TestClient) -> None:
     assert client.post("/api/search/find", json={}, headers={"Host": "photos.example"}).status_code == 403
     assert client.post("/api/search/find", json={"colour": "plaid"}).status_code == 422
+
+
+def test_a_word_that_is_written_in_a_photo_finds_it_and_new_texts_are_taken_in(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Catches: letters that were read after the first search are never found."""
+    monkeypatch.setattr(search_find, "_LOOK_AGAIN_S", 0.05)
+    monkeypatch.setattr(search_find, "_REST", 0)
+    monkeypatch.setattr(search_rank, "_WORDS", 1e6)  # a tiny model says anything of a picture; here only the letters count
+    number = _numbers()
+    sha256 = dict(Library().pictures_wanted())
+    _find(client, said=["山田食堂"])
+
+    for name in ("street", "dinner"):
+        Letters().keep([Written(sha256[number[name]], 1, "山田食堂")])
+        _until(lambda name=name: _find(client, said=["山田食堂"])["groups"][0][0] == number[name])
+        Letters().keep([Written(sha256[number[name]], 1, "")])

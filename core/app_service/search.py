@@ -38,10 +38,11 @@ class Search:
         self.files, self._ask_for_more = files, ask_for_more
         # By themselves: the search works without them, and must not seem to miss something while they come.
         self._letter_files = ModelFiles(files.folder, LETTERS, tell=ask_for_more)
-        self.letters = LetterReading(pictures, Letters(), LetterModel(self._letter_files), self._wants_letters)
+        letters = Letters()
+        self.letters = LetterReading(pictures, letters, LetterModel(self._letter_files), self._wants_letters)
         traces, model = Traces(NAME), SearchModel(self.files, threads=1)
         self._maker = TraceMaker(library, pictures, traces, self.files, model, is_busy, letters_first, ask_for_more)
-        self._finder = Finder(library, traces, model)
+        self._finder = Finder(library, traces, letters, model)
         self._is_paused = False
 
     def resume(self) -> None:

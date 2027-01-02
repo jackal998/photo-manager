@@ -10,15 +10,17 @@ alike, and checked on others. docs/library/search.md says how.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 import re
 import threading
+from types import MappingProxyType
 
 import numpy as np
 
 from core.app_service.library_traces import COLOURS
+from core.app_service.search_letters import Lettered
 from core.app_service.search_when import Span
 from infrastructure.library import PhotoFacts
 from infrastructure.places import Place, Places, between, on_ball
@@ -59,7 +61,8 @@ _OFF, _MOST_OFF, _UNDATED_OFF = 1.0, 4.0, 1.5
 
 @dataclass(frozen=True)
 class Clue:
-    """``sentence`` is all that was typed, as the model understands it. ``names`` are the same words, for the names of folders and files."""
+    """``sentence`` is all that was typed, as the model understands it. ``names`` are the same words, for the names of folders and files
+    and for the letters in the photos."""
 
     sentence: np.ndarray | None = None
     names: Sequence[str] = ()
@@ -78,7 +81,10 @@ class Clue:
 class Ranking:
     """All photos that were looked at, in memory, so that a clue is compared with every one of them."""
 
-    def __init__(self, photos: Iterable[PhotoFacts], traces: Iterable[Trace], places: Places) -> None:
+    def __init__(
+        self, photos: Iterable[PhotoFacts], traces: Iterable[Trace], places: Places, texts: Mapping[str, str] = MappingProxyType({}),
+    ) -> None:
+        """``texts``: what is written in them, by the SHA-256 of the file."""
         of = defaultdict(list)
         for photo in photos:
             of[photo.sha256].append(photo)
@@ -109,6 +115,8 @@ class Ranking:
 
         self.numbers = np.array([photo.number for photo in known], np.int64)
         self._row_of = {photo.number: row for row, photo in enumerate(known)}
+        written = {row: texts[photo.sha256] for row, photo in enumerate(known) if photo.sha256 in texts}
+        self._letters = Lettered(written, len(known), places.plain)
         self._is_video = np.array([photo.is_video for photo in known], bool)
         self._paths = ["\n".join(photo.paths).casefold() for photo in known]
         self._days = np.array([_day(photo.taken) for photo in known], np.int64)
@@ -141,6 +149,7 @@ class Ranking:
             score += np.log(self._colours[:, COLOURS.index(clue.colour)] + 0.02)
         for name in clue.names:
             score += _NAME * self._named(name)
+        score += self._letters.told(clue.names)
         score += self._alike(clue.right, clue.wrong)
         for spans in clue.about:
             score -= _OFF * np.minimum(self._years_off(spans), _MOST_OFF)
