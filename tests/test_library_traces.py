@@ -261,6 +261,24 @@ def test_traces_that_are_lost_after_the_work_was_done_are_made_again(photos, sta
     _until(lambda: maker.status()["state"] == READY and not Traces("tiny").is_empty() and len(Traces("tiny").looks()) == count)
 
 
+def test_a_damaged_file_that_is_still_open_elsewhere_is_no_error_for_the_page(photos, start, monkeypatch):  # noqa: F811
+    """Catches: on Windows the page gets a 500 once, because the file cannot be thrown away at that moment."""
+    _scan(photos)
+    maker = start()
+    count = _ready(maker)["all"]
+    asked = []
+
+    def is_empty(_self) -> bool:
+        asked.append(1)
+        if len(asked) == 1:
+            raise PermissionError(13, "The process cannot access the file because it is being used by another process")
+        return False
+
+    monkeypatch.setattr(Traces, "is_empty", is_empty)
+    maker.status()
+    assert _ready(maker)["whole"] == count
+
+
 def test_nothing_is_left_running_when_the_app_closes(photos, start, tmp_path):  # noqa: F811
     _scan(photos)
     model = _Counting(_Here(tmp_path))
