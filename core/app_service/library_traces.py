@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 import io
 import os
+import sqlite3
 import threading
 
 from loguru import logger
@@ -52,8 +53,19 @@ class TraceMaker:
 
     def status(self) -> dict[str, int | str]:
         """``whole``: so many can be found. ``parts``: so many were also looked at closely."""
+        if self._has_lost_them():
+            self.look_again()
         return {"state": PAUSED if self._is_paused and self._state != READY else self._state, "all": self._all,
                 "whole": self._all - self._left[WHOLE], "parts": self._all - self._left[PARTS]}
+
+    def _has_lost_them(self) -> bool:
+        """The file was deleted or damaged after the work was done."""
+        if self._state != READY or self._all == self._left[WHOLE]:
+            return False
+        try:
+            return self._traces.is_empty()
+        except sqlite3.Error:
+            return True
 
     def pause(self, is_paused: bool) -> None:
         self._is_paused = is_paused
@@ -114,8 +126,13 @@ class TraceMaker:
                 if self._is_ending or self._has_more:  # new photos come before the parts of the old ones
                     return WAITING
                 self._state = WORKING
+                self._model.be_ready()  # when it cannot be, that is not the fault of a picture
                 traces, untouched = self._look_at(some[:_TOGETHER], look)
+                # One that cannot be looked at is not waited for. The next round tries it again.
+                failed = len(some[:_TOGETHER]) - len(untouched) - len(traces)
                 some = untouched + some[_TOGETHER:]
+                if look == WHOLE:
+                    self._all, self._left = self._all - failed, {which: count - failed for which, count in self._left.items()}
                 if traces:
                     self._traces.keep(traces)
                 self._left[look] -= len(traces)
@@ -167,6 +184,7 @@ class TraceMaker:
     def _wait_for_my_turn(self) -> None:
         while not self._is_ending and self._must_wait():
             self._state = WAITING
+            self._model.let_go()
             self._wake.clear()
             if not self._is_ending:
                 self._wake.wait(_STAND_BACK_S)

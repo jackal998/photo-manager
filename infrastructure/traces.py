@@ -22,7 +22,7 @@ _CREATE = (
     "CREATE TABLE IF NOT EXISTS trace (sha256 TEXT PRIMARY KEY, look INTEGER NOT NULL, colours BLOB NOT NULL, vectors BLOB NOT NULL)",
     "CREATE INDEX IF NOT EXISTS trace_look ON trace (sha256, look)",
 )
-_ROWS = 2000
+_ROWS = 200
 
 
 class Trace(NamedTuple):
@@ -48,10 +48,14 @@ class Traces(MadeFile):
                     db.execute("INSERT INTO about VALUES (?)", (self._model,))
             return dict(db.execute("SELECT sha256, look FROM trace INDEXED BY trace_look"))
 
-    def looked(self) -> int:
-        """Another number whenever pictures were looked at, or looked at more closely."""
+    def looked(self) -> tuple[int, int, int]:
+        """Something else whenever pictures were looked at, or looked at more closely."""
         with self._open() as db:
-            return db.execute("SELECT coalesce(sum(look), 0) FROM trace INDEXED BY trace_look").fetchone()[0]
+            return db.execute("SELECT coalesce(max(rowid), 0), count(*), coalesce(sum(look), 0) FROM trace INDEXED BY trace_look").fetchone()
+
+    def is_empty(self) -> bool:
+        with self._open() as db:
+            return db.execute("SELECT NOT EXISTS (SELECT 1 FROM trace)").fetchone()[0] == 1
 
     def keep(self, traces: Iterable[Trace]) -> None:
         rows = [(one.sha256, one.look, one.colours.astype(np.float16).tobytes(), one.vectors.astype(np.float16).tobytes()) for one in traces]
@@ -69,9 +73,13 @@ class Traces(MadeFile):
     def all(self) -> Iterator[Trace]:
         """Those of this model."""
         with self._open() as db:
-            rows = db.execute("SELECT sha256, look, colours, vectors FROM trace WHERE EXISTS (SELECT 1 FROM about WHERE model = ?)", (self._model,))
-            while some := rows.fetchmany(_ROWS):
-                for sha256, look, colours, vectors in some:
+            # Not as one long question: nothing could be kept until its end. One that is kept anew meanwhile may come twice.
+            last = 0
+            while some := db.execute(
+                "SELECT rowid, sha256, look, colours, vectors FROM trace WHERE rowid > ? AND EXISTS (SELECT 1 FROM about WHERE model = ?)"
+                " ORDER BY rowid LIMIT ?", (last, self._model, _ROWS)).fetchall():
+                last = some[-1][0]
+                for _, sha256, look, colours, vectors in some:
                     yield Trace(sha256, look, np.frombuffer(colours, np.float16), np.frombuffer(vectors, np.float16).reshape(-1, WIDTH))
 
     def forget_others(self, wanted: Collection[str]) -> None:

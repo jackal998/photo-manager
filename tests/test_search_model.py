@@ -322,6 +322,7 @@ def test_the_numbers_of_the_model_stay_in_its_file(model: SearchModel, tmp_path:
 
 def test_the_file_of_the_model_may_be_a_link(model: SearchModel, tmp_path: Path) -> None:
     before = model.sentence("red beach")
+    model.let_go_of_sentences()  # Windows neither moves nor deletes a file that is in use
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     for file in (WORDS, SENTENCES):

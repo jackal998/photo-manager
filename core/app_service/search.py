@@ -7,11 +7,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import suppress
+import sqlite3
 from typing import Any
+
+from loguru import logger
 
 from core.app_service.library_traces import TraceMaker
 from core.app_service.search_find import Asked, Finder
-from infrastructure.library import Library
+from infrastructure.library import Library, NewerLibrary
 from infrastructure.made_pictures import MadePictures
 from infrastructure.model_files import SENTENCES, WORDS, ModelFiles
 from infrastructure.search_model import NAME, SearchModel
@@ -56,14 +59,20 @@ class Search:
 
     def prepare(self) -> None:
         """Somebody is about to search."""
+        self._maker.status()  # it notices when what it made is gone
         if self.can_find:
             self._finder.prepare()
 
     def find(self, asked: Asked) -> dict[str, Any]:
-        """Raises :class:`NotReady` while the model is not here."""
+        """Raises :class:`NotReady` while the model is not here, or what it saw is being made again."""
         if not self.can_find:
             raise NotReady
-        return self._finder.find(asked)
+        self._maker.status()
+        try:
+            return self._finder.find(asked)
+        except (sqlite3.DatabaseError, NewerLibrary) as error:
+            logger.warning("No search now: {!r}", error)
+            raise NotReady from error
 
     def start(self) -> None:
         """The user wants it. Also to try again what failed."""

@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 
 from app.web.routes.library import only_this_computer
 from core.app_service.library_traces import COLOURS
@@ -14,7 +14,12 @@ from core.app_service.search_find import Asked
 router = APIRouter(dependencies=[Depends(only_this_computer)])
 
 
-Line = Annotated[str, Field(max_length=300)]
+def _whole_signs(text: Any) -> Any:
+    """A field that is full can cut a small picture such as 🎂 in half, and half of it is no text."""
+    return text.encode(errors="ignore").decode() if isinstance(text, str) else text
+
+
+Line = Annotated[str, BeforeValidator(_whole_signs), Field(max_length=300)]
 Group = Annotated[list[int], Field(min_length=1, max_length=5000)]
 
 

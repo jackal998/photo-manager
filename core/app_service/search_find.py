@@ -1,15 +1,15 @@
 """Answers a search: what was typed and picked goes in, groups of photos come out, the best first.
 
-What is compared lies in memory, about 400 MB for 31,000 photos. It is read when somebody is about to search, and given back when
+What is compared lies in memory, 300 MB for 31,000 photos. It is read when somebody is about to search, and given back when
 nobody has searched for a while.
 """
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import threading
 import time
-from typing import Any
+from typing import Any, NamedTuple
 
 from loguru import logger
 
@@ -45,12 +45,23 @@ class Asked:
     start: int = 0
 
 
+class _Answer(NamedTuple):
+    """What the next photos for the same question are taken from: otherwise some would come twice and others never, for photos are
+    added all the time while they are looked at."""
+
+    asked: Asked
+    ranked: list[int]
+    around: list[list[int]]
+    minutes: list[int]
+
+
 class Finder:
     def __init__(self, library: Library, traces: Traces, model: SearchModel) -> None:
         self._library, self._traces, self._model = library, traces, model
         self._places: Places | None = None
         self._ranking: Ranking | None = None
-        self._made_of: tuple[int, int] | None = None
+        self._made_of: tuple[int, tuple[int, int, int]] | None = None
+        self._last: _Answer | None = None
         self._asked_at = 0.0
         self._making, self._starting = threading.Lock(), threading.Lock()
         self._wake = threading.Event()
@@ -75,12 +86,15 @@ class Finder:
         places = self._places
         assert places is not None
         clue, found_places, is_timed = self._understand(asked, ranking, places)
-        ranked = ranking.rank(clue)
-
         done = {photo for group in (*asked.right, *asked.wrong) for photo in group}
+        question, last = replace(asked, start=0), self._last
+        if not asked.start or last is None or last.asked != question:
+            ranked = ranking.rank(clue)
+            minutes = ranking.around((photo for group in asked.right for photo in group), ranked, done.union(asked.let_go))
+            around, _ = ranking.moments(list(minutes), _AROUND, done, clue.wrong)
+            self._last = last = _Answer(question, ranked, around, [minutes[group[0]] for group in around])
+        _, ranked, around, minutes_apart = last
         # What stands in the row of photos from the same time does not come a second time below it.
-        minutes = ranking.around((photo for group in asked.right for photo in group), done.union(asked.let_go))
-        around, _ = ranking.moments(list(minutes), _AROUND, done, clue.wrong)
         done.update(photo for group in around for photo in group)
         groups, then = ranking.moments(ranked, _SHOWN, done, clue.wrong, asked.start, set(asked.let_go))
 
@@ -89,7 +103,7 @@ class Finder:
         days = ranking.days_of(clue.right)
         return {
             "groups": groups, "next": then, "left": len(ranked), "all": len(ranking),
-            "around": around, "minutes": [minutes[group[0]] for group in around],
+            "around": around, "minutes": minutes_apart,
             "places": [{"name": place.name, "only": place.is_strict, "photos": int(ranking.taken_in(place)[0].sum())}
                        for place in found_places],
             "unknown_place": [photo for group in groups for photo in group if photo in unknown],
@@ -129,11 +143,12 @@ class Finder:
             self._wake.wait(_LOOK_AGAIN_S)
             with self._starting:
                 if time.monotonic() - self._asked_at > _KEPT_S:
-                    self._ranking = None
+                    self._ranking = self._last = None
+                    self._model.let_go_of_sentences()
                     self._thread = None
                     return
 
-    def _now(self) -> tuple[int, int]:
+    def _now(self) -> tuple[int, tuple[int, int, int]]:
         """Another one when there is something new to compare."""
         return self._library.changes(), self._traces.looked()
 
