@@ -1,12 +1,13 @@
 """Makes the small pictures of the library in the background, one after the other, the newest first.
 
 It reads the originals and writes only into ``infrastructure/made_pictures.py``. It can be paused,
-stands back while a scan runs, and goes on after a restart where it was, because what is there is not
+stands back while a scan runs or files are deleted, and goes on after a restart where it was, because what is there is not
 made again. A picture that the page asks for before its turn is made at once.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterator
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import sqlite3
@@ -36,10 +37,16 @@ _LOOK_AGAIN_AT_MOST_S = 3600.0
 _PATIENCE_S = 3.0
 _ASK_AGAIN_S = 30.0
 _STAND_BACK_S = 2.0
+# A large photo on a slow drive takes about a second. One that hangs must not hold up a clearing for good.
+_LET_GO_S = 10.0
 
 
 class _NotThere(Exception):
     """No file of this photo can be reached now."""
+
+
+class _NotNow(Exception):
+    """Files are being deleted."""
 
 
 class _Changed(Exception):
@@ -89,9 +96,13 @@ class _Drives:
 
 class PictureMaker:
     def __init__(
-        self, library: Library, pictures: MadePictures, make: MakePicture, is_busy: Callable[[], bool] = lambda: False
+        self, library: Library, pictures: MadePictures, make: MakePicture,
+        is_busy: Callable[[], bool] = lambda: False, is_deleting: Callable[[], bool] = lambda: False,
     ) -> None:
-        self._library, self._pictures, self._make, self._is_busy = library, pictures, make, is_busy
+        self._library, self._pictures, self._make = library, pictures, make
+        self._is_busy, self._is_deleting = is_busy, is_deleting
+        self._files = threading.Condition()
+        self._in_hand = 0
         self._drives = _Drives(self._go_on)
         self._away: set[str] = set()
         self._wake = threading.Event()
@@ -108,7 +119,7 @@ class PictureMaker:
 
     def picture_of(self, photo: int, is_wanted: Callable[[], bool] = lambda: True) -> bytes | None:
         """The small picture of a photo, made now when it is not there yet. Empty when there can be
-        none, None when none of its files can be reached."""
+        none, None when none of its files can be read now."""
         sha256, files = self._library.files_of(photo)
         if sha256 is None:
             return None
@@ -117,7 +128,7 @@ class PictureMaker:
             return known
         try:
             jpeg = self._made_from(sha256, files, is_wanted)
-        except _NotThere:
+        except (_NotThere, _NotNow):
             return None
         except _Changed as now:
             return now.args[0] or b""
@@ -155,6 +166,13 @@ class PictureMaker:
                 self._thread = threading.Thread(target=self._run, name="small-pictures", daemon=True)
                 self._thread.start()
         self._wake.set()
+
+    def let_go(self) -> None:
+        """To be called before files are deleted, when ``is_deleting`` is true already: Windows does not delete
+        a file that is being read. None is taken up from then on, and this waits for those in hand."""
+        with self._files:
+            if not self._files.wait_for(lambda: self._in_hand == 0, _LET_GO_S):
+                logger.warning("A photo is still being read for its small picture")
 
     def end(self) -> None:
         """Ends after the pictures it is at."""
@@ -196,13 +214,14 @@ class PictureMaker:
         paths = self._library.paths_of_all()
         jobs = [job for job in left if any(map(self._drives.answers, paths.get(job[0], ())))]
         is_all_read = len(jobs) == len(left)
-        for at in range(0, len(jobs), _TOGETHER):
+        while jobs:
             self._wait_for_my_turn()
             if self._is_ending:
                 return WAITING
             self._state = WORKING
-            some = jobs[at:at + _TOGETHER]
+            some, jobs = jobs[:_TOGETHER], jobs[_TOGETHER:]
             results = self._attempt_all(some)
+            jobs = [job for job, result in zip(some, results, strict=True) if result is _NotNow] + jobs
             made = [Made(sha256, jpeg) for (_, sha256), jpeg in zip(some, results, strict=True) if isinstance(jpeg, bytes)]
             without = [sha256 for (_, sha256), jpeg in zip(some, results, strict=True) if jpeg is None]
             if made or without:
@@ -213,12 +232,12 @@ class PictureMaker:
 
     def _attempt_all(self, jobs: list[tuple[int, str]]) -> list[bytes | None | type[Exception]]:
         """At the same time, on threads that do not keep the app open: a drive that went away can hold them for minutes."""
-        results: list[bytes | None | type[Exception]] = [_NotThere] * len(jobs)
+        results: list[bytes | None | type[Exception]] = [_NotNow] * len(jobs)
         waiting = list(enumerate(jobs))[::-1]
 
         def work() -> None:
             _stand_back()
-            while waiting and not self._is_ending:
+            while waiting and not self._is_ending and not self._must_wait():
                 try:
                     at, job = waiting.pop()
                 except IndexError:  # the other one took the last
@@ -240,8 +259,8 @@ class PictureMaker:
             return _NotThere
         try:
             return self._made_from(job[1], files, lambda: not self._is_ending)
-        except _Changed:
-            return _Changed
+        except (_Changed, _NotNow) as why:
+            return type(why)
         except (_NotThere, NoLongerWanted):
             return _NotThere
         except Exception as error:  # noqa: BLE001 - a damaged photo can raise anything
@@ -253,18 +272,35 @@ class PictureMaker:
         for file in sorted(files, key=lambda one: one.sha256 != sha256):
             if not self._drives.answers(file.path):
                 continue
-            if not os.path.exists(file.path):
-                continue
-            jpeg = self._make(file.path, THUMBNAIL_SIDE, is_wanted)
-            if not is_as_scanned(file):  # asked afterwards: it may have been exchanged while it was read
-                raise _Changed(jpeg)
-            if jpeg is None and not _can_be_read(file.path):
-                continue
-            return jpeg
+            with self._one_in_hand():
+                if not os.path.exists(file.path):
+                    continue
+                jpeg = self._make(file.path, THUMBNAIL_SIDE, is_wanted)
+                if not is_as_scanned(file):  # asked afterwards: it may have been exchanged while it was read
+                    raise _Changed(jpeg)
+                if jpeg is None and not _can_be_read(file.path):
+                    continue
+                return jpeg
         raise _NotThere
 
+    @contextmanager
+    def _one_in_hand(self) -> Iterator[None]:
+        with self._files:
+            if self._is_deleting():
+                raise _NotNow
+            self._in_hand += 1
+        try:
+            yield
+        finally:
+            with self._files:
+                self._in_hand -= 1
+                self._files.notify_all()
+
+    def _must_wait(self) -> bool:
+        return self._is_paused or self._is_busy() or self._is_deleting()
+
     def _wait_for_my_turn(self) -> None:
-        while not self._is_ending and (self._is_paused or self._is_busy()):
+        while not self._is_ending and self._must_wait():
             self._state = WAITING
             self._wake.clear()
             if not self._is_ending:

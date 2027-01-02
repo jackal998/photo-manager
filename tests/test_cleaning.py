@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import closing
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -1401,6 +1402,53 @@ def test_what_the_full_view_deletes_is_gone_from_the_library_too(client, make):
     library = _in_the_library(shelf)
     assert client.post("/api/execute", json={"manifest_path": shelf.list}).json()["success_paths"] == [shelf.full("b.jpg")]
     _until_it_knows_only(library, shelf.full("a.jpg"))
+
+
+@pytest.mark.parametrize("way", ["clear", "execute"])
+def test_no_small_picture_is_made_while_files_are_deleted(client, make, monkeypatch, way):
+    """Catches: Windows does not let a file go that is being read, so a copy stays as "in use"."""
+    copies = {f"copy {n}.jpg": (f"photo {n}.jpg", SAME_FILE) for n in range(6)}
+    shelf = make(copies)
+    client.get("/api/cleaning", params={"list_path": shelf.list})
+    send, reading, refused = delete_service.send2trash, [], []
+    picture = io.BytesIO()
+    Image.new("RGB", (40, 30)).save(picture, "JPEG")
+
+    def read(path: str, side: int, is_wanted) -> bytes:
+        reading.append(path)
+        time.sleep(0.1)
+        reading.remove(path)
+        return picture.getvalue()
+
+    def trash(path: str, *agreed) -> None:
+        refused.extend(reading)
+        send(path, *agreed)
+        time.sleep(0.02)
+
+    monkeypatch.setattr(delete_service, "send2trash", trash)
+    maker = client.app.state.picture_maker
+    monkeypatch.setattr(maker, "_make", read)
+    Library().keep([SeenFile(path, os.stat(path).st_size, os.stat(path).st_mtime_ns, path, None, "photo")
+                    for path in map(shelf.full, sorted(shelf.on_disk()))])
+    maker.look_again()
+    _until(lambda: reading)
+
+    if way == "clear":
+        client.post("/api/cleaning/clear", json=_yes(shelf, *copies))
+        assert _until_done(client)["done"] == 6
+    else:
+        assert len(client.post("/api/execute", json={"manifest_path": shelf.list}).json()["success_paths"]) == 6
+
+    assert refused == []
+    small = client.app.state.small_pictures
+    _until(lambda: all(small.get(shelf.full(photo)) for photo, _ in copies.values()))  # it goes on by itself
+
+
+def _until(is_so) -> None:
+    until = time.monotonic() + 10
+    while not is_so():
+        assert time.monotonic() < until
+        time.sleep(0.005)
 
 
 def test_a_clip_on_a_share_goes_with_its_photo_also_when_their_originals_are_apart(client, make, monkeypatch):

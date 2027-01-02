@@ -105,10 +105,10 @@ def test_it_goes_on_where_it_was_and_pausing_holds_it(photos, start):
     first.pause(True)
     held.set()
     _wait(first, PAUSED)
-    while first.status()["done"] < 16:  # those it was at
+    while first.status()["done"] < 2:  # those it was at
         time.sleep(0.01)
     time.sleep(0.2)
-    assert len(asked) == 16
+    assert len(asked) == 2
     first.end()
 
     _wait(start(make), READY)
@@ -308,6 +308,33 @@ def test_a_damaged_file_of_pictures_is_made_again(tmp_path):
     assert pictures.get("a") is None
     pictures.keep([Made("a", _jpeg(50, 20))])
     assert pictures.sizes() == {"a": (50, 20)}
+
+
+def test_reading_does_not_write(tmp_path):
+    """Catches: each of a hundred pictures on the page waits for the disk, as its read writes the file."""
+    pictures = MadePictures(tmp_path)
+    pictures.keep([Made("a", _jpeg())], ["b"])
+    before = _changes_of(tmp_path)
+
+    assert pictures.get("a") == _jpeg() and pictures.get("b") == b"" and pictures.get("c") is None
+    assert (pictures.sizes(), pictures.without()) == ({"a": (40, 30)}, {"b"})
+
+    assert _changes_of(tmp_path) == before
+
+
+def _changes_of(folder: Path) -> bytes:
+    """SQLite counts there how often the file was written."""
+    return (folder / "pictures.sqlite").read_bytes()[24:28]
+
+
+def test_a_file_of_pictures_that_was_deleted_while_the_app_runs_is_made_again(tmp_path):
+    pictures = MadePictures(tmp_path)
+    pictures.keep([Made("a", _jpeg())])
+    (tmp_path / "pictures.sqlite").unlink()
+
+    assert pictures.get("a") is None and pictures.sizes() == {}
+    pictures.keep([Made("a", _jpeg())])
+    assert pictures.get("a") == _jpeg()
 
 
 def test_the_room_of_pictures_that_go_is_given_back(tmp_path):

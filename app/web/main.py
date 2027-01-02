@@ -89,11 +89,23 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.transcode_service = transcode_service
     image_service = _img_svc_mod.ImageService(settings, first_frame=transcode_service.first_frame)
     app.state.image_service = image_service
+    # asyncio.Lock for POST /api/execute — prevents concurrent destructive
+    # operations from racing on the same manifest.  Created during startup
+    # (not at import time) so it is always bound to the running event loop.
+    #
+    # SINGLE-WORKER REQUIREMENT: asyncio.Lock is per-process.  If the app
+    # were run with multiple uvicorn workers (workers > 1), each worker
+    # process would have its own independent lock and concurrent executes
+    # across processes would NOT be serialised.  This app MUST run with a
+    # single worker (uvicorn default; no --workers flag).  Do not add a
+    # workers= argument to uvicorn.run() below unless it is kept at 1.
+    app.state.execute_lock = asyncio.Lock()
     library, small_pictures = Library(), MadePictures()
     app.state.library = library
     app.state.small_pictures = small_pictures
     app.state.picture_maker = PictureMaker(
-        library, small_pictures, image_service.make, is_busy=lambda: registry.running_count() > 0
+        library, small_pictures, image_service.make,
+        is_busy=lambda: registry.running_count() > 0, is_deleting=app.state.execute_lock.locked,
     )
     app.state.picture_maker.look_again()
     app.state.photos_answer = PhotosAnswer(library, small_pictures)
@@ -113,17 +125,6 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.allowed_roots = []
     # The list files opened since the start; see _path_guard.validate_manifest.
     app.state.opened_lists = set()
-    # asyncio.Lock for POST /api/execute — prevents concurrent destructive
-    # operations from racing on the same manifest.  Created during startup
-    # (not at import time) so it is always bound to the running event loop.
-    #
-    # SINGLE-WORKER REQUIREMENT: asyncio.Lock is per-process.  If the app
-    # were run with multiple uvicorn workers (workers > 1), each worker
-    # process would have its own independent lock and concurrent executes
-    # across processes would NOT be serialised.  This app MUST run with a
-    # single worker (uvicorn default; no --workers flag).  Do not add a
-    # workers= argument to uvicorn.run() below unless it is kept at 1.
-    app.state.execute_lock = asyncio.Lock()
 
     # Prevent double-drain: we own the drain explicitly in the finally block.
     # The atexit.register in image_service.py is the safety net for the Qt

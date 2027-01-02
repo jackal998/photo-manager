@@ -162,6 +162,8 @@ async def post_execute(body: ExecuteRequest, request: Request) -> ExecuteResult:
         )
 
     async with execute_lock:
+        if (maker := getattr(request.app.state, "picture_maker", None)) is not None:
+            await loop.run_in_executor(None, maker.let_go)
         try:
             result = await loop.run_in_executor(
                 None,

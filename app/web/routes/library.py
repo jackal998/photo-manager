@@ -28,7 +28,7 @@ from infrastructure.library import Library, NewerLibrary, SeenFile
 from infrastructure.made_pictures import MadePictures
 
 
-def _only_this_computer(request: Request) -> None:
+async def _only_this_computer(request: Request) -> None:  # async: no thread for each small picture
     """Also for reading: the numbers are easy to guess, and a page of somebody else that gives its own name to this
     computer (DNS rebinding) could look at every photo."""
     reason = rejection_reason(request.headers.get("host"), None, None, dev_mode=False)
@@ -170,10 +170,10 @@ def get_photo(number: int, request: Request) -> dict[str, Any]:
 def get_small(number: int, request: Request, v: str = "") -> Response:
     """The small picture, also while the drive is away. 404: nobody here can make one; 503: not now."""
     try:
-        if not _is_waited_for(request):  # scrolled past while it stood in the queue
-            return Response(status_code=503)
         jpeg = kept = _small_of(request, number, v)
         if kept is None:
+            if not _is_waited_for(request):  # scrolled past while it stood in the queue
+                return Response(status_code=503)
             jpeg = _maker(request).picture_of(number, lambda: _is_waited_for(request))
             kept = _small_of(request, number, v) if jpeg else None
     except NoLongerWanted:

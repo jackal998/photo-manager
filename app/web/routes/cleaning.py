@@ -141,6 +141,7 @@ async def post_clear(body: ClearRequest, request: Request) -> dict[str, Any]:
 
     async def run() -> None:
         try:
+            await loop.run_in_executor(None, state.picture_maker.let_go)
             await loop.run_in_executor(
                 None, cleaning.clear, body.list_path, [str(root) for root in state.allowed_roots],
                 progress, body.paths, body.for_good, body.away,
