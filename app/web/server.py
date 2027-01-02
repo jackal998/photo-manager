@@ -11,6 +11,7 @@ import asyncio
 import sys
 from typing import Any
 
+from loguru import logger
 import uvicorn
 
 from app.web.security import SAFE_METHODS
@@ -30,6 +31,11 @@ class Server(uvicorn.Server):
         await super().startup(sockets=sockets)
 
     async def shutdown(self, sockets: Any = None) -> None:
+        # At once, so that an app that is opened meanwhile gets the port, and does not take this one for its own.
+        for listening in self.servers:
+            listening.close()
+        if self._changing:
+            logger.info("The app closes as soon as the files that it is working on are done")
         while self._changing:
             await asyncio.sleep(0.05)
         await super().shutdown(sockets=sockets)
@@ -39,14 +45,24 @@ class Server(uvicorn.Server):
         async def watched(scope: Any, receive: Any, send: Any) -> None:
             if scope["type"] != "http" or scope["method"] in SAFE_METHODS:
                 return await app(scope, receive, send)
-            at_work = object()
+            at_work, is_answered = object(), False
             self._changing.add(at_work)
 
+            async def received() -> Any:
+                # Nothing is at work while the page still sends, and a page that is gone never ends that.
+                self._changing.discard(at_work)
+                message = await receive()
+                if not is_answered:
+                    self._changing.add(at_work)
+                return message
+
             async def sent(message: Any) -> None:
+                nonlocal is_answered
+                is_answered = True
                 self._changing.discard(at_work)
                 await send(message)
             try:
-                await app(scope, receive, sent)
+                await app(scope, received, sent)
             finally:
                 self._changing.discard(at_work)
         return watched

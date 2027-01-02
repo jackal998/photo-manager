@@ -15,6 +15,7 @@ import asyncio
 import socket
 import sys
 import threading
+import time
 
 import httpx
 import pytest
@@ -418,6 +419,8 @@ class _Served:
             await send({"type": "lifespan.shutdown.complete"})
             return
         if scope["method"] == "POST":
+            while (await receive()).get("more_body"):
+                pass
             self.is_at_work.set()
             await asyncio.sleep(3)
         await send({"type": "http.response.start", "status": 200, "headers": []})
@@ -433,9 +436,9 @@ class _Served:
         gone.cancel()
         await send({"type": "http.response.body", "body": b"ok"})
 
-    def leave_a_page(self, method: str = "GET") -> socket.socket:
+    def leave_a_page(self, method: str = "GET", more: str = "") -> socket.socket:
         page = socket.create_connection(("127.0.0.1", self.port))
-        page.sendall(f"{method} / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".encode())
+        page.sendall(f"{method} / HTTP/1.1\r\nHost: 127.0.0.1\r\n{more}\r\n".encode())
         return page
 
     def close(self, within: float) -> bool:
@@ -462,4 +465,26 @@ def test_what_changes_files_is_finished_and_answered_before_the_app_closes(monke
     # Its answer is never read to the end either.
     assert served.close(within=10.0)
     assert page.recv(1000).startswith(b"HTTP/1.1 200")
+    page.close()
+
+
+def test_an_app_that_is_opened_while_the_old_one_ends_does_not_take_the_old_one_for_its_own(monkeypatch):
+    """Catches: its window shows the app that is closing, and is dead as soon as that one ends."""
+    served = _Served(monkeypatch)
+    page = served.leave_a_page("POST")
+    assert served.is_at_work.wait(5)
+    served.server.should_exit = True
+    time.sleep(1)
+    assert served.thread.is_alive()
+    with pytest.raises(OSError):
+        socket.create_connection(("127.0.0.1", served.port), timeout=5)
+    assert served.close(within=10.0)
+    page.close()
+
+
+def test_a_page_that_never_sent_the_rest_of_its_request_does_not_keep_the_app_open(monkeypatch):
+    served = _Served(monkeypatch)
+    page = served.leave_a_page("POST", more="Content-Length: 10\r\n")
+    time.sleep(0.5)
+    assert served.close(within=5.0)
     page.close()
