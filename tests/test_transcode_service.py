@@ -1171,6 +1171,7 @@ def test_a_program_that_reads_a_video_is_ended_when_nobody_wants_it_any_more_or_
     monkeypatch.setattr(subprocess, "Popen", lambda *args, real=subprocess.Popen, **more: started.append(real(*args, **more)) or started[-1])
     before = time.monotonic()
     assert transcode_service._run_while(lambda: not (tmp_path / "runs").exists(), hangs) is None
+    assert time.monotonic() - before < transcode_service._FRAME_TIMEOUT_S - 2
     monkeypatch.setattr(transcode_service, "_FRAME_TIMEOUT_S", 0.2)
     assert transcode_service._run_while(lambda: True, hangs) is None
     assert time.monotonic() - before < 30
