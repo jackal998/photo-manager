@@ -7,7 +7,10 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os
 from pathlib import Path
+import subprocess
+import sys
 import threading
 import time
 
@@ -17,7 +20,7 @@ import pytest
 from tokenizers import Tokenizer, models, pre_tokenizers
 
 from infrastructure import model_files
-from infrastructure.model_files import BROKEN, MISSING, NO_ROOM, OFFLINE, PICTURES, READY, SENTENCES, WORDS, ModelFile, ModelFiles
+from infrastructure.model_files import BROKEN, MISSING, NO_PLACE, NO_ROOM, OFFLINE, PICTURES, READY, SENTENCES, WORDS, ModelFile, ModelFiles
 from infrastructure.onnx_table import _field, _number, without_table
 from infrastructure.search_model import WIDTH, SearchModel
 
@@ -29,6 +32,8 @@ class _Server:
         self.content, self.asked = content, []
         self.ends_after: list[int] = []  # so many bytes, then the line is cut; one number for each request
         self.knows_ranges = True
+        self.instead = b""  # a page that is sent in place of everything
+        self.moved: dict[str, str] = {}
         self.holds: threading.Event | None = None  # waits for it after the first half
         outer = self
 
@@ -36,11 +41,17 @@ class _Server:
             def do_GET(self) -> None:  # noqa: N802 - named by http.server
                 name, asked_range = self.path[1:], self.headers.get("Range")
                 outer.asked.append((name, asked_range))
-                whole = outer.content.get(name)
+                if name in outer.moved:
+                    self.send_response(302)
+                    self.send_header("Location", outer.moved[name])
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                whole = outer.instead or outer.content.get(name)
                 if whole is None:
                     self.send_error(404)
                     return
-                start = int(asked_range[6:-1]) if asked_range and outer.knows_ranges else 0
+                start = int(asked_range[6:-1]) if asked_range and outer.knows_ranges and not outer.instead else 0
                 body = whole[start:]
                 self.send_response(206 if start else 200)
                 self.send_header("Content-Length", str(len(body)))
@@ -155,6 +166,53 @@ def test_without_the_file_or_the_network_it_says_so_and_can_be_tried_again(serve
     assert _ended(files)["state"] == READY
 
 
+def test_the_page_of_a_network_that_wants_a_login_first_spoils_nothing(server: _Server, tmp_path: Path) -> None:
+    (tmp_path / "one.part").write_bytes(server.content["one"][:900_000])
+    files = ModelFiles(tmp_path, [server.file("one")])
+    server.instead = b"<html>Welcome! Please log in.</html>"
+    assert _ended(files) == {"state": OFFLINE, "done": 900_000, "all": 1_024_000}
+
+    server.instead = b""
+    assert _ended(files)["state"] == READY
+    assert server.asked[-1] == ("one", "bytes=900000-")
+
+
+def test_the_file_may_lie_elsewhere_and_a_part_that_is_too_long_is_not_used(server: _Server, tmp_path: Path) -> None:
+    file = server.file("one")
+    server.moved["old"] = server.address + "one"
+    (tmp_path / "one.part").write_bytes(bytes(file.size + 1))
+
+    assert _ended(ModelFiles(tmp_path, [file._replace(source=server.address + "old")]))["state"] == READY
+    assert (tmp_path / "one").read_bytes() == server.content["one"]
+
+
+def test_a_stop_and_a_start_right_after_it_give_one_whole_file(server: _Server, tmp_path: Path) -> None:
+    server.holds = threading.Event()
+    files = ModelFiles(tmp_path, [server.file("one")])
+    files.start()
+    _until(lambda: files.status()["done"] > 0)
+    for _ in range(3):
+        files.stop()
+        files.start()
+    server.holds.set()
+    _until(lambda: files.status()["state"] != "fetching")
+
+    assert files.status()["state"] == READY
+    assert (tmp_path / "one").read_bytes() == server.content["one"]
+
+
+def test_a_proxy_that_cannot_be_used_and_a_folder_that_cannot_be_made_are_told(
+    server: _Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (tmp_path / "file").write_text("")
+    assert _ended(ModelFiles(tmp_path / "file" / "model", [server.file("one")]))["state"] == NO_PLACE
+
+    # Windows hands on a SOCKS proxy of its settings in this form, and httpx knows no such kind.
+    monkeypatch.setenv("http_proxy", "socks4://127.0.0.1:9")
+    monkeypatch.setenv("no_proxy", "")
+    assert _ended(ModelFiles(tmp_path / "model", [server.file("one")]))["state"] == OFFLINE
+
+
 def test_a_full_disk_is_not_filled_up(server: _Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(model_files, "_ROOM_LEFT", 1 << 60)
 
@@ -202,7 +260,7 @@ def _model(tmp_path: Path) -> SearchModel:
         + _tensor("sides", np.array([2, 3])) + _tensor("weights", _COLOURS)
         + _place(11, "pixel_values", 1, 4) + _place(12, "pooler_output", 1, 2)))
     words = Tokenizer(models.WordLevel({"[pad]": 0, "[end]": 1, "[start]": 2, "red": 7, "beach": 9, "海": 11}, "[pad]"))
-    words.pre_tokenizer = pre_tokenizers.Whitespace()
+    words.pre_tokenizer = pre_tokenizers.WhitespaceSplit()
     words.save(str(tmp_path / WORDS.name))
     return SearchModel(ModelFiles(tmp_path))
 
@@ -218,6 +276,23 @@ def test_a_sentence_is_computed_as_by_the_whole_model(model: SearchModel) -> Non
 
     sea = _unit((_TABLE[11] + _TABLE[1] + 62 * _TABLE[0]) / 64)
     np.testing.assert_allclose(model.sentence("海"), sea - other, atol=1e-6)
+
+
+def test_what_marks_the_ends_of_a_sentence_is_no_word(model: SearchModel) -> None:
+    np.testing.assert_array_equal(model.sentence("[start] red [end] beach [pad]"), model.sentence("red beach"))
+
+
+def test_the_package_that_computes_reports_to_nobody(tmp_path: Path) -> None:
+    """As it comes, it writes a number for this computer into the user's folder as soon as it is loaded."""
+    home = {name: str(tmp_path) for name in ("HOME", "XDG_CACHE_HOME", "LOCALAPPDATA", "USERPROFILE")}
+    env = {name: value for name, value in os.environ.items() if name != "ORT_DISABLE_TELEMETRY"} | home
+    root = Path(model_files.__file__).parents[1]
+    done = subprocess.run(
+        [sys.executable, "-c", "from infrastructure.quiet_onnxruntime import onnxruntime as load; load().SessionOptions()"],
+        cwd=root, env=env, check=False, timeout=60)
+
+    assert done.returncode == 0
+    assert list(tmp_path.rglob("*")) == []
 
 
 def test_a_very_long_sentence_keeps_its_beginning(model: SearchModel) -> None:

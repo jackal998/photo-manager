@@ -20,7 +20,7 @@ required will show up as missing-module errors at runtime.
 
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_all, collect_dynamic_libs
+from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_dynamic_libs, copy_metadata
 
 # The web shell serves the built SPA from inside the bundle; a missing
 # build here would otherwise surface only as a dead page at runtime.
@@ -97,6 +97,11 @@ heif_datas, heif_binaries, heif_hiddenimports = collect_all("pillow_heif")
 # DLL without dragging in the entire site-packages tree.
 rawpy_binaries = collect_dynamic_libs("rawpy")
 
+# The licences of the two packages that compute the search have to come with them.
+search_licences = collect_data_files(
+    "onnxruntime", includes=["LICENSE", "ThirdPartyNotices.txt"]
+) + copy_metadata("tokenizers")
+
 block_cipher = None
 
 
@@ -108,7 +113,7 @@ a = Analysis(
     ["launcher.py"],
     pathex=[],
     binaries=heif_binaries + rawpy_binaries,
-    datas=heif_datas + ffmpeg_datas + [
+    datas=heif_datas + ffmpeg_datas + search_licences + [
         # Bundled read-only assets, resolved under sys._MEIPASS at
         # runtime (writable state goes next to the exe instead — see
         # infrastructure/settings.py, #882). translations/ holds the YAML
