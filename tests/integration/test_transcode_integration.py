@@ -19,6 +19,7 @@ via apt-get and runs this test there (advisory, continue-on-error: true).
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import shutil
@@ -27,7 +28,10 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
+from PIL import Image
 import pytest
+
+from infrastructure.transcode_service import TranscodeService
 
 # Skip the entire module if ffmpeg or ffprobe are absent.
 _FFMPEG = shutil.which("ffmpeg")
@@ -120,8 +124,6 @@ def _is_faststart(path: Path) -> bool:
 class TestTranscodeIntegration:
     def test_transcode_produces_h264(self, hevc_clip_path: Path, tmp_path: Path) -> None:
         """get_transcoded_path on an HEVC source produces H.264 output."""
-        from infrastructure.transcode_service import TranscodeService
-
         cache_dir = str(tmp_path / "transcodes")
 
         class _Settings:
@@ -146,8 +148,6 @@ class TestTranscodeIntegration:
         self, hevc_clip_path: Path, tmp_path: Path
     ) -> None:
         """The -movflags +faststart flag puts moov before mdat."""
-        from infrastructure.transcode_service import TranscodeService
-
         cache_dir = str(tmp_path / "transcodes_fs")
 
         class _Settings:
@@ -168,8 +168,6 @@ class TestTranscodeIntegration:
         self, hevc_clip_path: Path, tmp_path: Path
     ) -> None:
         """A second call returns the same path (cache hit, no re-transcode)."""
-        from infrastructure.transcode_service import TranscodeService
-
         cache_dir = str(tmp_path / "transcodes_hit")
 
         class _Settings:
@@ -184,3 +182,18 @@ class TestTranscodeIntegration:
 
         assert r1 == r2
         assert r1.exists()
+
+
+def test_a_long_video_shows_the_whole_picture_before_each_moment(tmp_path: Path) -> None:
+    """Catches: ffmpeg jumps, and then decodes all the same up to the exact moment: 2.4 seconds instead of 0.07 for each
+    moment of a 4K video. It can be seen in what it shows: here the only whole picture is the red one at the start."""
+    _skip_if_no_ffmpeg()
+    film = tmp_path / "film.mp4"
+    subprocess.run(
+        [_FFMPEG, "-v", "error", "-f", "lavfi", "-i", "color=red:size=64x64:rate=2:duration=5", "-f", "lavfi",
+         "-i", "color=blue:size=64x64:rate=2:duration=65", "-filter_complex", "concat", "-c:v", "libx264", "-g", "999",
+         "-sc_threshold", "0", str(film)], check=True, timeout=60)
+    moments = TranscodeService({"video_transcode_cache_dir": str(tmp_path)}).moments(str(film), 512, lambda: True)
+    colours = [Image.open(io.BytesIO(jpeg)).convert("RGB").getpixel((32, 32)) for jpeg in moments]
+    assert len(colours) == 3
+    assert all(red > 200 > 60 > blue for red, _, blue in colours), colours

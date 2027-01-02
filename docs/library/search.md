@@ -53,8 +53,11 @@ picture, and none can be made from it.
 A video is known by three moments of it, at 10, 50 and 90 percent of its length, and until they are there by its first picture. They
 are made from the videos themselves, after all small pictures and only while the search is on (`core/app_service/library_pictures.py`),
 and are kept beside the small pictures: about 100 KB for a video. Six made-up films that begin in black were not found at all
-by what they show later, and with their moments all six were among the first five of 46. It takes 0.3 to 0.6 s for a
-4K video on a fast disk. A video is let go at once when files are deleted.
+by what they show later, and with their moments all six were among the first five of 46. It takes 0.3 s for a
+4K video on a fast disk: of one longer than a minute, each moment is the nearest whole picture before it, so that nothing between
+has to be decoded. When files are deleted and when the app closes, a video that is being read is let go
+within a tenth of a second, and read again later. When a moment cannot be had, the others are used, and the video is tried again
+after three days. What comes then is looked at too.
 
 - **It opens no photo.** It looks at the small pictures and moments that are there already. So it works with the NAS switched off, and
   no file can be kept from being deleted by it.

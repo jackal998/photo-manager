@@ -56,6 +56,7 @@ Cache design mirrors image_service.py:
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from contextlib import suppress
 import hashlib
 import json
 import math
@@ -64,6 +65,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -84,6 +86,8 @@ _TRANSCODE_SEM = threading.BoundedSemaphore(2)
 _FRAMES_AT_ONCE = min(6, max(2, os.cpu_count() or 2))
 _FRAME_SEM = threading.BoundedSemaphore(_FRAMES_AT_ONCE)
 _FRAME_TIMEOUT_S = 10
+# So often a program that reads a video is asked whether it is still wanted.
+_ASK_S = 0.1
 
 # Where in a video its moments are, as a share of its length. Not the ends: people lift and put away the camera there.
 MOMENTS = (0.1, 0.5, 0.9)
@@ -433,47 +437,45 @@ class TranscodeService:
             if not is_wanted():
                 return None
         try:
-            if not is_wanted():
-                return None
-            done = subprocess.run(
-                command, shell=False, timeout=_FRAME_TIMEOUT_S, check=False,
-                capture_output=True, creationflags=_CREATE_NO_WINDOW,
-            )
-        except (OSError, subprocess.SubprocessError) as ex:
-            logger.debug("No picture of {}: {}", source, ex)
-            return None
+            return (is_wanted() and _run_while(is_wanted, command)) or None
         finally:
             _FRAME_SEM.release()
-        return done.stdout or None
 
     def moments(self, source: str, side: int, is_wanted: Callable[[], bool]) -> list[bytes]:
         """Pictures from the course of a video, ``side`` px at most, one after the other. Empty when nobody here can
-        read it, or nobody wants them any more. For work in the background: they get only what others leave of the processor."""
-        length = self._length(source)
+        read it, or nobody wants them any more. One that did not come is empty itself, for another try may bring it.
+        For work in the background: they get only what others leave of the processor."""
+        length = self._length(source, is_wanted)
         # A long video jumps to the nearest whole picture: to compute the exact one takes seconds and shows the same.
         # A short one may have a whole picture at its start only.
-        jump = ["-noaccurate_seek"] if length > _LONG_VIDEO_S else []
+        jump = ["-noaccurate_seek"] if (length or 0) > _LONG_VIDEO_S else []
         found = []
         for share in MOMENTS if length else (0.0,):
             if self._ffmpeg is None or not is_wanted():
                 return []
-            found.append(_run_quietly(self._picture_command(source, side, [*jump, "-ss", f"{length * share:.2f}"])))
-        return [jpeg for jpeg in found if jpeg]
+            command = self._picture_command(source, side, [*jump, "-ss", f"{(length or 0) * share:.2f}"])
+            found.append(_run_while(is_wanted, command, _IN_THE_BACKGROUND) or b"")
+        if length is None:  # asked again, it may say more
+            found.append(b"")
+        return found if any(found) else []
 
-    def _length(self, source: str) -> float:
-        """In seconds, 0 when it is not known."""
+    def _length(self, source: str, is_wanted: Callable[[], bool]) -> float | None:
+        """In seconds, 0 when the video does not say, None when there was no answer."""
         if self._ffprobe is None:
             return 0.0
+        said = _run_while(is_wanted, [self._ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", source],
+                          _IN_THE_BACKGROUND)
         try:
-            length = float(_run_quietly([self._ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", source]))
+            length = None if said is None else float(said)
         except ValueError:
             return 0.0
-        return length if math.isfinite(length) else 0.0
+        return length if length is None or math.isfinite(length) else 0.0
 
     def _picture_command(self, source: str, side: int, start: Sequence[str] = ()) -> list[str]:
         """Gives one picture of a video as JPEG, ``side`` px at most (0: its own size)."""
-        # First to square pixels, as a player shows it.
-        size = "scale='trunc(iw*sar)':ih,setsar=1"
+        # Its time is counted from the first picture that comes: after a jump, ffmpeg throws away all that are before the moment
+        # asked for, and decodes up to 300 of them. Then to square pixels, as a player shows it.
+        size = "setpts=PTS-STARTPTS,scale='trunc(iw*sar)':ih,setsar=1"
         if side:
             size += f",scale='min({side},iw)':'min({side},ih)':force_original_aspect_ratio=decrease"
         # One thread: ffmpeg starts one for each core, and all but one decode frames nobody wants.
@@ -764,13 +766,21 @@ class TranscodeService:
             pass
 
 
-def _run_quietly(command: list[str]) -> bytes:
-    """What the program prints, when nobody else needs the processor. Nothing when it fails."""
+def _run_while(is_wanted: Callable[[], bool], command: list[str], flags: int = 0) -> bytes | None:
+    """What the program prints, None when it gave no answer in time. It is ended as soon as nobody wants it any more, for as
+    long as it runs the video cannot be deleted."""
     try:
-        return subprocess.run(
-            command, shell=False, timeout=_FRAME_TIMEOUT_S, check=False, stdin=subprocess.DEVNULL,
-            capture_output=True, creationflags=_CREATE_NO_WINDOW | _IN_THE_BACKGROUND,
-        ).stdout
-    except (OSError, subprocess.SubprocessError) as error:
-        logger.debug("No moment of a video: {}", error)
-        return b""
+        program = subprocess.Popen(  # pylint: disable=consider-using-with  # leaving "with" would wait for a program that hangs
+            command, shell=False, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            creationflags=_CREATE_NO_WINDOW | flags)
+    except OSError as error:
+        logger.debug("No picture of a video: {}", error)
+        return None
+    until = time.monotonic() + _FRAME_TIMEOUT_S
+    while is_wanted() and time.monotonic() < until:
+        with suppress(subprocess.TimeoutExpired):
+            return program.communicate(timeout=_ASK_S)[0]
+    program.kill()
+    with suppress(subprocess.TimeoutExpired):
+        program.communicate(timeout=1)
+    return None
