@@ -42,7 +42,7 @@ _YEAR = rf"((?:19|20)\d\d|民國\s?(?:[一二]?百[零〇]?[一二三四五六�
 _ALONE, _END = r"(?<![0-9A-Za-z_./])(?<![0-9A-Za-z_./\-]-)", r"(?![0-9A-Za-z_]|[\-/.]\d)"
 # Chinese puts no space between words. These short ones are also the end of one word and the beginning of the next (日本|周遊,
 # 晚上|月亮), so they count only where a word can begin, and not before a sign that makes another word of them.
-_FREE = r"(?:(?<![\u4e00-\u9fff])|(?<=[的在是和與与跟或及到至從从我們们者有約约概]))"
+_FREE = r"(?:(?<![\u4e00-\u9fff])|(?<=[的在是和與与跟或及到至從从我們们者約约概])|(?<=還有)|(?<=还有))"
 _FROM = r"(?:[從从]\s?|\bfrom\s)"
 _MONTH = r"月(?![亮光台臺球餅饼色子老曆历經经季圓圆夜])"
 # 年 that begins a word of its own: 過去年輕時 is not last year.
@@ -50,10 +50,12 @@ _OF_YEAR = r"年(?![輕轻紀纪級级齡龄]|代(?!表))"
 # Right behind a number, or behind 年 or 月 and a number, these are its unit. Else they can begin a word over a space:
 # 2015 年夜飯, 2015/5 月亮, 2015-05-03 日本.
 _Y = rf"(?:年|\s{_OF_YEAR}(?!夜[飯饭]|[糕貨货菜獸兽]))"
-_M, _D = rf"(?:月|\s{_MONTH})", r"(?:[日號号]|\s[號号]|\s日(?![本出落月式光常系語语文]))"
+_M, _D = rf"(?:月|\s{_MONTH})", r"\s?[日號号](?=$|[^\u4e00-\u9fff]|[的拍到至和與与跟及或以之前後后起])"
 _WEEKDAY = r"(?:([一二三四五六](?![個个起次樣样人張张場场手度]|直(?!到))|天(?![氣气空])|末|日(?!本))|(?![遊游圍围邊边遭年歲岁]))"
+# Up to a time. Between two times it is the same word as before one alone.
+_TILL, _TILL_EN = "(?:一?直)?到", r"(?:up\s)?(?:to|until|till)|through"
 # 從前 is a word, and 從 is only "from" when it goes on to somewhere: 從前年到今年.
-_FROM_HERE = r"(?<=[從从])(?=前[年天]\s?(?:直?到|[-~～–至起迄\d]|[以之][來来後后]|開始|开始))"
+_FROM_HERE = rf"(?<=[從从])(?=前[年天]\s?(?:{_TILL}|[-~～–至起迄\d]|[以之][來来後后]|開始|开始))"
 _MONTHS = "january february march april may june july august september october november december".split()
 _LAST = 99999999
 
@@ -108,9 +110,11 @@ def split_times(lines: Sequence[str], today: date | None = None) -> tuple[list[s
     def tied(match: re.Match) -> str:
         """Months and their year, whichever comes first. All that are joined have the year behind them: 3-5月、7-9月 2015."""
         if match[1]:
-            if len(match[1]) == 1 and (goes_on := _GOES_ON.match(match[2])):  # from May 2015 to 2017
-                both = _both(of(match[1]), of(goes_on[1]))
-                return f"{mark(both)}{match[2][1:]}" if both else match[0]
+            first, rest = of(match[2][0]), match[2][1:]
+            is_long = len(first.spans) == 1 and first.spans[0][1] - first.spans[0][0] > 9999
+            # From May 2015 to 2017, and May 2015-2017.
+            if len(match[1]) == 1 and (is_long or _GOES_ON.match(rest)) and (both := _both(of(match[1]), first)):
+                return mark(_through(_Found(both.spans[:1]), first) if is_long else both) + rest
             months, years = of(joined(match[1])), of(joined(match[2]))
             # As a whole: 11月到2月 2015 can be the winter before and the one after.
             return mark(_Found([span for span in months.spans if _common([span], years.spans)]))
@@ -274,7 +278,7 @@ def _since(found: re.Match, today: date) -> _Found:
 
 _RULES: list[tuple[re.Pattern, Callable[[re.Match, date], _Found | None]]] = [
     (re.compile(pattern, re.IGNORECASE), read) for pattern, read in (
-        (rf"{_FROM}?{_ALONE}{_YEAR}{_Y}?\s?(?:[-~～–至]|直?到)\s?{_YEAR}(?:{_Y}|{_END})", _years),
+        (rf"{_FROM}?{_ALONE}{_YEAR}{_Y}?\s?(?:[-~～–至]|{_TILL})\s?{_YEAR}(?:{_Y}|{_END})", _years),
         (rf"{_ALONE}{_YEAR}(?:{_Y}\s?|[-/.](?=\d))(\d{{1,2}})\s?月\s?(\d{{1,2}})\s?[日號号]", _date),
         (rf"{_ALONE}{_YEAR}(?:{_Y}\s?|[-/.](?=\d))(\d{{1,2}})(?:{_M}\s?|[-/.](?=\d))(\d{{1,2}})(?:{_D}|{_END}(?!{_M}))", _date),
         (rf"{_ALONE}{_YEAR}{_Y}\s?(\d{{1,2}})\s?月()", _date),
@@ -307,7 +311,7 @@ _RULES: list[tuple[re.Pattern, Callable[[re.Match, date], _Found | None]]] = [
         (r"(?<!\d)(\d{1,2})(?:月|\s月(?![亮光餅饼]))(?:份|(?!\s?\d))", lambda found, today: _of_any_year(int(found[1]), 0, today)),
         (rf"\b(?:in\s)?({'|'.join(_MONTHS)})\s(?:of\s)?(?={_MARK})", lambda found, today: _named_month(found[1], today)),
         (rf"(?:(?<=\bsince\s)|(?<=\buntil\s)|(?<=\bafter\s)|(?<=\bbefore\s))({'|'.join(_MONTHS)})\b"
-         rf"|\b({'|'.join(_MONTHS)})(?=\s(?:to|until|till)\snow\b)", lambda found, today: _named_month(found[1] or found[2], today)),
+         rf"|\b({'|'.join(_MONTHS)})(?=\s(?:{_TILL_EN})\snow\b)", lambda found, today: _named_month(found[1] or found[2], today)),
         (rf"\bin\s({'|'.join(_MONTHS)})\b", lambda found, today: _named_month(found[1], today)),
     )]
 _AND = "和跟與与及、"
@@ -315,7 +319,7 @@ _AND = "和跟與与及、"
 _SHORT_MONTHS = re.compile(rf"(?<![\d\-/.])(\d{{1,2}})\s?([-~～–到至{_AND}])\s?(?=\d{{1,2}}\s?月)")
 _SHORT_DAYS = re.compile(
     rf"(?<!\d)(\d{{1,2}})\s?月\s?(\d{{1,2}})\s?[日號号]?\s?([-~～–到至{_AND}])\s?(\d{{1,2}})\s?[日號号]")
-_TO = r"\s*(?:[-~～–至]|直?到|\b(?:to|until|through)\b)\s*"
+_TO = rf"\s*(?:[-~～–至]|{_TILL}|\b(?:{_TILL_EN})\b)\s*"
 _OR = rf"\s*(?:[{_AND}，,/&]|以及|還有|还有|或者|或是|或|還是|还是|\b(?:and|or)\b)\s*"
 # "May" is a word too, so the name of a month counts only beside another time: May to July, in May or June, 2015 March.
 _MONTH_BESIDE = [re.compile(pattern, re.IGNORECASE) for pattern in (
@@ -327,7 +331,7 @@ _BEGIN = re.compile(rf"(?:{_FROM}|\bsince\s)(?={_MARK}(?:\s*{_MARK})?{_TO}{_MARK
 _TIED = re.compile(
     rf"({_YEARLY}(?:(?:{_TO}|{_OR}){_YEARLY})*)\s*(?:of\s)?({_YEARS}(?:(?:{_TO}|{_OR}){_YEARS}(?!\s*{_YEARLY}))*)"
     rf"|((?!{_YEARLY}){_MARK})\s*({_YEARLY})", re.IGNORECASE)
-_GOES_ON = re.compile(rf"({_YEARS}){_TO}", re.IGNORECASE)
+_GOES_ON = re.compile(_TO, re.IGNORECASE)
 _RANGE = re.compile(rf"({_MARK}){_TO}({_MARK})", re.IGNORECASE)
 _EITHER = re.compile(rf"({_MARK}){_OR}({_MARK})", re.IGNORECASE)
 # 去年和今年5月或6月: the months are of the year beside them. Whether of the other one too is not said, so that is taken whole.
@@ -337,9 +341,9 @@ _ALONE_BEHIND = r"(?=\s|$|[的拍]|[^\u4e00-\u9fff])"
 _LAST_WORD = rf"(?=\s*(?:$|(?!{_MARK})[^\w\s]))"  # not 2015 and after dinner
 _OPEN = [(re.compile(pattern, re.IGNORECASE), which) for pattern, which in (
     (rf"({_MARK})\s?(?:[以之]前|前{_ALONE_BEHIND}|(?:and|or)\s(?:earlier|older|before{_LAST_WORD})\b)", "until"),
-    (rf"到({_MARK})\s?[為为]止|(?:\b(?:until|till|up\sto)\s|直到\s?)({_MARK})", "until"),
-    (rf"{_FROM}?({_MARK})\s?(?:以[來来]|[至迄]今|到(?:現在|现在|目前)|(?:to|until|till)\snow\b)", "up to now"),
-    (rf"{_FROM}?({_MARK})\s?(?:[以之][後后]|[後后起]{_ALONE_BEHIND}|開始|开始|onwards?\b|(?:and|or)\s(?:later|newer|after{_LAST_WORD})\b)", "since"),
+    (rf"到({_MARK})\s?[為为]止|(?:\b(?:until|till|up\s(?:to|until|till))\s|一?直到\s?)({_MARK})", "until"),
+    (rf"{_FROM}?({_MARK})\s?(?:以[來来]|[至迄]今|{_TILL}(?:現在|现在|目前)|(?:{_TILL_EN})\snow\b)", "up to now"),
+    (rf"{_FROM}?({_MARK})\s?(?:[以之][後后]|[後后起]{_ALONE_BEHIND}|(?:開始|开始)(?![以之]?前)|onwards?\b|(?:and|or)\s(?:later|newer|after{_LAST_WORD})\b)", "since"),
     (rf"\bsince\s({_MARK})", "up to now"),
     (rf"\bafter\s({_MARK})", "since"),
     (rf"\bbefore\s({_MARK})", "before"))]
