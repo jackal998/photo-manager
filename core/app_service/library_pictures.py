@@ -138,6 +138,10 @@ class PictureMaker:
             logger.debug("A small picture is not kept: {}", error)
         return jpeg or b""
 
+    def is_there(self, path: str) -> bool:
+        """Whether the file can be reached, without a long wait for its drive."""
+        return self._drives.answers(path) and os.path.exists(path)
+
     def pause(self, is_paused: bool) -> None:
         self._is_paused = is_paused
         self.look_again()

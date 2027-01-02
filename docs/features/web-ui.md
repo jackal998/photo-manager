@@ -2,10 +2,26 @@
 
 Entries for the **Web UI** area of the feature inventory. The index and the section schema are in [`../features.md`](../features.md).
 
+### Web — all photos
+- **Area:** Web UI
+
+- **Entry point:** The page the app opens on once a scan has found photos ([frontend/src/components/library/PhotosView.tsx](../../frontend/src/components/library/PhotosView.tsx)). **Clean up copies** / 「清理重複」 at its top leads to the [simple cleanup](#web--simple-cleanup-the-first-page), and **All photos** / 「所有照片」 there leads back. Loaded again, the page opens where the user was. Before the first scan the app opens on the simple cleanup.
+- **Trigger:** Every scan, from either of the other screens, adds what it finds. Nothing has to be switched on.
+- **Behaviour:** All photos and videos by day, the newest first, those without a date last. One picture is one photo, also when it is in several folders; the clip of a Live Photo is not shown beside its photo. At the right are the years; a click goes there. A click on a photo opens it large: the small picture at once, the sharp one over it when it is read. Beside it stand the time, the folder and the name, and in how many other places the same picture is. **Open folder** / 「打開資料夾」 shows the file in Windows; **Same day** / 「同一天」 leads to its day. The arrows and the strip below go on to other photos, Escape leads back to the photo looked at last. A video plays as it is, or as H.264 when the browser cannot play it.
+- **Conditions / variants:**
+  - After a scan the app makes a small picture of every photo in the background. Until all are there, a line says how many are, with **Pause** / 「先暫停」. It goes on after a restart, waits while a scan runs, and stops when the disk is almost full, which the page says. Photos without a small picture yet get theirs when they come into view.
+  - When a drive cannot be reached, the page names it and still shows the small pictures. **Try again** / 「再試一次」 asks the drive again. Once it answers, the small pictures that were missing come by themselves.
+  - While copies are being cleared or a search runs, a line on top says so and leads there. When the app was closed in the middle of a clearing, it says **The last clean-up stopped halfway** / 「上次清理到一半就停了」, and **See what was done** / 「看看處理到哪裡」 leads to what became of it.
+  - A file that the app has deleted is no longer named here, without another scan. One that was deleted outside the app goes with the next scan.
+  - Nothing on this screen deletes, moves, renames or changes a file.
+- **Related:** [docs/library/library-file.md](../library/library-file.md); `app/web/routes/library.py`; `frontend/src/store/library.ts`; `frontend/src/lib/library/layout.ts`. QA scenario `qa/web/scenarios/s94_all_photos.py`.
+
+---
+
 ### Web — simple cleanup, the first page
 - **Area:** Web UI
 
-- **Entry point:** The page the app opens on ([frontend/src/components/simple/SimpleView.tsx](../../frontend/src/components/simple/SimpleView.tsx), shown by [frontend/src/Root.tsx](../../frontend/src/Root.tsx)). **All tools** / 「完整功能」 at its top right opens the full window with the list, the menus and every setting; **‹ Simple cleanup** / 「‹ 簡單清理」, first in the menu bar there, leads back. Both stay as they were left. `/?all` opens the full window directly.
+- **Entry point:** The page the app opens on as long as the [library](#web--all-photos) is empty, later behind **Clean up copies** there ([frontend/src/components/simple/SimpleView.tsx](../../frontend/src/components/simple/SimpleView.tsx), shown by [frontend/src/Root.tsx](../../frontend/src/Root.tsx)). **All tools** / 「完整功能」 at its top right opens the full window with the list, the menus and every setting; **‹ Simple cleanup** / 「‹ 簡單清理」, first in the menu bar there, leads back. Both stay as they were left. `/?all` opens the full window directly.
 - **Trigger:** The user ticks where to look and presses **Start looking** / 「開始尋找」. No setting is asked for, and no place for the list.
 - **Behaviour:** One step after the other, each a page of its own:
   1. *Where to look.* Tiles for the user's own folders (Pictures, Desktop, Downloads), for each drive and for folders that were added. Pictures is ticked the first time, later what was ticked last. A folder inside another ticked one is searched once.

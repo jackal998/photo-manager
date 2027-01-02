@@ -574,3 +574,7 @@ scenarios:
     playwright_module: qa.web.scenarios.s93_largest_first
     status: done
     notes: "WEB-ONLY. No Qt driver: the desktop client was removed in #646. Six groups in a list file written by the scenario, the largest in the middle; the SQLite file is read after every step. (1) 'Decide one by one' opens the group that frees the most, and Enter goes on with the next largest. (2) At 1440, 1280, 1024 and 960 pixels nothing in the top bar is cut off. (3) 'Leave the rest as is' decides the five other groups in one request, marks nothing, and leaves the mark from before. (4) After a visit to the list, Undo opens them all again."
+  - scenario: s94_all_photos
+    playwright_module: qa.web.scenarios.s94_all_photos
+    status: done
+    notes: "WEB-ONLY. No Qt driver: the desktop client was removed in #646. 33 made-up photos and a short film, one of the photos in two folders, searched from the simple way. (1) Afterwards the app opens on all photos. (2) The days stand in order with their numbers, and a click on a year goes there. (3) A photo opens large with its time and its folder; the arrows go on, and Escape leads back to the photo looked at last. (4) 'Same day' leads to that day, and the film plays. (5) With the folder away the small picture is still there and the page says why it is small. (6) 'Clean up copies' leads to the result of the search, also when the page is loaded again. (7) Every file has the bytes it had before."

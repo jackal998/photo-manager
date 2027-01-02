@@ -113,6 +113,16 @@ def _place(facts: Collection[Fact]) -> tuple[float | None, float | None]:
     return (lats[0], lons[0]) if abs(lats[0]) <= 90 and abs(lons[0]) <= 180 else (None, None)
 
 
+def take_out_deleted(library: Library, deleted: Iterable[str]) -> None:
+    """Files that the app itself has just deleted: they are not shown until the next scan."""
+    try:
+        gone = [path for path in deleted if not os.path.lexists(path)]
+        if gone and library.is_there:
+            library.keep((), gone)
+    except Exception as error:  # noqa: BLE001 - the files are deleted all the same; the next scan sees it too
+        logger.warning("The library does not know yet which files were deleted: {}", error)
+
+
 def gone_from(sources: Iterable[Path], paths: Iterable[str]) -> list[str]:
     """Those of ``paths`` under ``sources`` that are not there any more. A folder is asked once. When its
     source does not answer, or is empty as the place of an unplugged disk is, nothing in it is gone."""

@@ -517,6 +517,7 @@ class Progress:
     is_running: bool = True
     error: str | None = None
     stop: threading.Event = field(default_factory=threading.Event)
+    deleted: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -849,6 +850,7 @@ class _Clearing:
         self._progress.done += 1
         if is_deleted:
             self._gone.add(path)
+            self._progress.deleted.append(path)
             self._progress.bytes += _size(self._going[path].copy)
 
     def _states(self, ids: Collection[int] = ()) -> dict[str, tuple]:

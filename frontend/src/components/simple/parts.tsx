@@ -4,8 +4,9 @@ import { useEffect, useRef, type ReactNode } from "react";
 
 import { useSimpleText } from "./useSimpleText";
 import type { Pair } from "@/lib/simple/types";
+import { useLibrary } from "@/store/library";
 import { useSimple, type Note } from "@/store/simple";
-import { SIMPLE_ALL_TOOLS, SIMPLE_HEADING, SIMPLE_NOTE } from "@/testids";
+import { SIMPLE_ALL_TOOLS, SIMPLE_HEADING, SIMPLE_NOTE, SIMPLE_PHOTOS } from "@/testids";
 
 /** Drawn by design in a box of 14 or 22. */
 const GLYPHS = {
@@ -62,9 +63,17 @@ export function Heading({ children, className = "h1" }: { children: ReactNode; c
 export function TopBar({ left, hasAll = true }: { left?: ReactNode; hasAll?: boolean }) {
   const { say } = useSimpleText();
   const toAll = useSimple((s) => s.toAll);
+  const hasPhotos = useLibrary((s) => s.hasPhotos);
+  const showLibrary = useLibrary((s) => s.show);
   return (
     <header className="top">
       {left ?? <b>{say("top_title")}</b>}
+      {hasPhotos && (
+        <button type="button" className="bt sm" data-testid={SIMPLE_PHOTOS} onClick={() => showLibrary(true)}>
+          <Glyph name="photos" size={16} />
+          {say("top_photos")}
+        </button>
+      )}
       <span className="sp" />
       {hasAll && (
         <button

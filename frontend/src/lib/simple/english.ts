@@ -3,6 +3,7 @@
 
 export const ENGLISH = {
   "web.simple.top_title": "Simple cleanup",
+  "web.simple.top_photos": "All photos",
   "web.simple.top_all": "All tools",
   "web.simple.top_all_tip": "Menus, the full table and every setting",
   "web.simple.full_back": "Simple cleanup",

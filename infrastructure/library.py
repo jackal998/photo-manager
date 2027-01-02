@@ -113,6 +113,13 @@ class NewerLibrary(Exception):
     """A newer version of the app made the library. It must not be changed by this one."""
 
 
+# A photo or video that is there. The clip of a Live Photo is not one of its own: its photo is.
+_SHOWN = (
+    "is_here = 1 AND NOT (kind = 'video' AND live IS NOT NULL AND live IN"
+    " (SELECT live FROM photo WHERE is_here = 1 AND kind = 'photo' AND live IS NOT NULL))"
+)
+
+
 class Library:
     def __init__(self, folder: Path | None = None) -> None:
         self.folder = folder or app_data_root() / "library"
@@ -182,7 +189,29 @@ class Library:
     def pictures_wanted(self) -> list[tuple[int, str]]:
         """Each photo that is there, the newest first, and the content its small picture shows."""
         with self._reading() as db:
-            return db.execute("SELECT id, sha256 FROM photo WHERE is_here = 1 ORDER BY taken DESC, id DESC").fetchall()
+            return db.execute(f"SELECT id, sha256 FROM photo WHERE {_SHOWN} ORDER BY taken DESC, id DESC").fetchall()  # noqa: S608
+
+    def timeline(self) -> tuple[int, list[tuple[int, str, str, str | None, int | None, int | None]]]:
+        """The number of changes, and every photo that is there: number, content, kind, date, width and height. The
+        newest first, those without a date last."""
+        with self._reading() as db:
+            return db.execute("SELECT changes FROM about").fetchone()[0], db.execute(
+                f"SELECT id, sha256, kind, taken, width, height FROM photo WHERE {_SHOWN}"  # noqa: S608
+                " ORDER BY taken DESC, id DESC").fetchall()
+
+    def changes(self) -> int:
+        with self._reading() as db:
+            return db.execute("SELECT changes FROM about").fetchone()[0]
+
+    def count(self) -> int:
+        """The photos and videos that are there."""
+        with self._reading() as db:
+            return db.execute(f"SELECT count(*) FROM photo WHERE {_SHOWN}").fetchone()[0]  # noqa: S608
+
+    def taken(self, photo: int) -> str | None:
+        with self._reading() as db:
+            row = db.execute("SELECT taken FROM photo WHERE id = ?", (photo,)).fetchone()
+            return row[0] if row else None
 
     def paths_of_all(self) -> dict[int, list[str]]:
         """The files of every photo."""

@@ -45,6 +45,7 @@ from app.web.models import (
     SaveResult,
 )
 from app.web.routes._path_guard import validate_manifest, validate_under_roots
+from core.app_service.library_fill import take_out_deleted
 from core.app_service.path_safety import below_by_name
 
 router = APIRouter()
@@ -189,6 +190,9 @@ async def post_execute(body: ExecuteRequest, request: Request) -> ExecuteResult:
         except Exception as exc:
             raise HTTPException(status_code=422, detail=f"Execute failed: {exc}") from exc
 
+    # The answer does not wait for it.
+    if (library := getattr(request.app.state, "library", None)) is not None:
+        loop.run_in_executor(None, take_out_deleted, library, result["success_paths"])
     return ExecuteResult(**result)
 
 
@@ -486,7 +490,13 @@ def post_reveal(body: RevealRequest, request: Request) -> RevealResult:
         501 non-Windows platform
         500 subprocess error
     """
-    # Localhost guard — reveal must only fire from the local machine.
+    _only_from_here(request)
+    open_folder_of(validate_under_roots(body.file_path, _allowed_roots(request)), request)
+    return RevealResult(status="ok")
+
+
+def _only_from_here(request: Request) -> None:
+    """Localhost guard — reveal must only fire from the local machine."""
     client_host = request.client.host if request.client else ""
     if client_host not in ("127.0.0.1", "::1", "localhost"):
         raise HTTPException(
@@ -494,9 +504,10 @@ def post_reveal(body: RevealRequest, request: Request) -> RevealResult:
             detail={"code": "permission_denied", "message": "reveal only allowed from localhost"},
         )
 
-    roots = _allowed_roots(request)
-    resolved = validate_under_roots(body.file_path, roots)
 
+def open_folder_of(resolved: Path, request: Request) -> None:
+    """Open Explorer on a file that the caller has found to be allowed."""
+    _only_from_here(request)
     # Platform guard.
     if not _is_windows():
         raise HTTPException(
@@ -513,5 +524,3 @@ def post_reveal(body: RevealRequest, request: Request) -> RevealResult:
             status_code=500,
             detail=f"Failed to launch Explorer: {exc}",
         ) from exc
-
-    return RevealResult(status="ok")

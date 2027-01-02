@@ -52,10 +52,38 @@ disappear, until that one is scanned again.
 `pictures.sqlite` (`infrastructure/made_pictures.py`) knows a picture by the SHA-256 of the file it was made from, so it
 outlives a moved file and a library that was made again. A scan puts in those it had to make anyway.
 `core/app_service/library_pictures.py` makes the others in the background: the newest first, two at a time, at the
-lowest priority of Windows, not while a scan runs or files are deleted (Windows refuses to delete a file that is being read). It can be paused, and after a restart it goes on where it was. When many
-photos in a row cannot be reached, the drive is away: it looks again every five minutes. It stops while less than
+lowest priority of Windows, not while a scan runs or files are deleted (Windows refuses to delete a file that is being
+read). It can be paused, and after a restart it goes on where it was. A drive is asked once whether it is there, and its
+photos wait when it is not. What could not be read is tried again after five minutes, then less and less often, and at
+once when a drive is back. It stops while less than
 3 GB are free on the disk. What nobody here can make a picture of is tried again after three days. The
 pictures of photos that are gone are removed at the next start or scan.
+
+When a file was changed since the scan, its photo shows what the file holds now, and the browser is told not to keep that
+(`Cache-Control: no-store`): it keeps only a picture that is the one of the version in its address.
+
+Known and left: while very many pictures are removed at once (15,000 take about 20 s), none can be read. And after a
+drive has woken up late, those in view can take up to 30 s to appear.
+A file that was changed since the scan is read again each time it comes into view, until the next scan. And a photo
+that somebody looks at in large, or a video that plays, can still keep its file from being deleted: it stays, and the
+clearing says that it is in use.
+
+## The screen of all photos
+
+![All photos, by day (drawn pictures)](all-photos.png)
+
+`GET /api/library/photos` gives the whole library in one answer, about 25 bytes a photo: number, shape and version. So the
+page knows its full height at once and only builds the rows in view. The server makes this answer when it starts and keeps it until
+something changes. A photo is asked for by its number (`/api/library/photo/{number}/small`, `/large`, `/video`), never by a path.
+
+Measured on 2027-01-02 in the cloud with 31,000 made-up photos, four cores, no graphics card, window of 1440 x 900:
+
+| | |
+|---|---|
+| Page opened until all photos in view are there | 0.20 to 0.27 s |
+| Scrolling, from picture to picture of the screen | 16.5 ms in the middle, 20 to 24 ms for the slowest 5 %, no empty screen |
+| Jump to another year | 0.13 s |
+| A photo opened | 0.09 s |
 
 ## Tables
 

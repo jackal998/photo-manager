@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import closing
+import hashlib
 import io
 import os
 from pathlib import Path
@@ -207,6 +208,21 @@ def test_a_drive_that_is_back_is_taken_up_although_another_one_stays_away(photos
     while maker.status()["done"] < 1:
         assert time.monotonic() < until, maker.status()
         time.sleep(0.01)
+
+
+def test_a_photo_that_is_exchanged_while_it_is_read_is_not_kept_as_the_old_one(photos):
+    library, one = _scan(photos), photos / "one.jpg"
+    _forget_all()
+    number, sha256 = _numbers(library)["one.jpg"], hashlib.sha256(one.read_bytes()).hexdigest()
+
+    other = _photo(photos / "other.jpg", 8, second=8)
+
+    def make(path: str, side: int, is_wanted) -> bytes | None:
+        os.replace(other, one)
+        return ImageService().make(path, side, is_wanted)
+
+    assert PictureMaker(library, MadePictures(), make, lambda: False).picture_of(number)
+    assert MadePictures().get(sha256) is None
 
 
 def test_a_file_that_another_program_holds_is_tried_again(photos, start, monkeypatch):

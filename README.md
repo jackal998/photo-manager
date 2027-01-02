@@ -188,9 +188,17 @@ is metric gaming, not engineering — see the testing rules in
 Launch with `run.bat`; the window that opens is the app. Everything below
 happens inside it.
 
+### All photos
+
+After the first search the app opens on all your photos and videos, day by day.
+Jump to a year at the right, or click a photo to see it large, with the folder
+it is in. The small pictures are kept on your computer, so you can look around
+while a drive or NAS is off. Nothing here changes a file.
+
 ### The short way — clear the copies
 
-The app opens on this page. It needs no settings.
+The app opens on this page the first time; later it is behind **Clean up copies**
+at the top. It needs no settings.
 
 1. Tick where to look (Pictures is ticked) and press **Start looking**.
 2. The page says how much space you can free and how many files can go. Only

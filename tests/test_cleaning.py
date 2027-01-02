@@ -1355,6 +1355,19 @@ def _yes(shelf: Shelf, *names: str) -> dict:
     return {"list_path": shelf.list, "files": len(names), "paths": [shelf.full(name) for name in names]}
 
 
+def _in_the_library(shelf: Shelf) -> Library:
+    library = Library()
+    library.keep([SeenFile(path, 1, 1, path, None, "photo") for path in map(shelf.full, shelf.on_disk())])
+    return library
+
+
+def _until_it_knows_only(library: Library, *paths: str) -> None:
+    until = time.monotonic() + 5
+    while set(library.paths()) != set(paths):
+        assert time.monotonic() < until, library.paths()
+        time.sleep(0.02)
+
+
 def _until_done(client) -> dict:
     for _ in range(200):
         progress = client.get("/api/cleaning/progress").json()
@@ -1374,11 +1387,21 @@ def test_the_way_through_the_routes(client, make):
     keep = {"list_path": shelf.list, "path": shelf.full("b.jpg"), "keep": True}
     assert client.post("/api/cleaning/keep", json=keep).status_code == 200
     assert client.post("/api/cleaning/keep", json={**keep, "path": "nothing"}).status_code == 404
+    library = _in_the_library(shelf)
     assert client.post("/api/cleaning/clear", json=_yes(shelf, "c.jpg")).status_code == 202
     assert _until_done(client) == {
         "running": False, "list_path": shelf.list, "total": 1, "done": 1, "bytes": 50, "error": None,
     }
     assert shelf.on_disk() == {"a.jpg", "b.jpg"}
+    _until_it_knows_only(library, shelf.full("a.jpg"), shelf.full("b.jpg"))
+
+
+def test_what_the_full_view_deletes_is_gone_from_the_library_too(client, make):
+    shelf = make({"b.jpg": ("a.jpg", SAME_FILE)})
+    client.get("/api/cleaning", params={"list_path": shelf.list})
+    library = _in_the_library(shelf)
+    assert client.post("/api/execute", json={"manifest_path": shelf.list}).json()["success_paths"] == [shelf.full("b.jpg")]
+    _until_it_knows_only(library, shelf.full("a.jpg"))
 
 
 @pytest.mark.parametrize("way", ["clear", "execute"])
