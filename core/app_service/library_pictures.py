@@ -2,7 +2,7 @@
 
 It reads the originals and writes only into ``infrastructure/made_pictures.py``. It can be paused,
 stands back while a scan runs or files are deleted, and goes on after a restart where it was, because what is there is not
-made again. A picture that the page asks for before its turn is made at once.
+made again. A picture that the page asks for before its turn is made at once, and the others wait meanwhile.
 """
 from __future__ import annotations
 
@@ -37,6 +37,10 @@ _LOOK_AGAIN_AT_MOST_S = 3600.0
 _PATIENCE_S = 3.0
 _ASK_AGAIN_S = 30.0
 _STAND_BACK_S = 2.0
+# The page asks for one picture after the other; only when it is quiet for so long it has what it wants.
+_PAGE_IS_QUIET_S = 1.0
+# One that hangs, on a drive that went away, must not hold up the photos on the others.
+_PAGE_HANGS_S = 30.0
 # A large photo on a slow drive takes about a second. One that hangs must not hold up a clearing for good.
 _LET_GO_S = 10.0
 
@@ -103,19 +107,21 @@ class PictureMaker:
         self._is_busy, self._is_deleting = is_busy, is_deleting
         self._files = threading.Condition()
         self._in_hand = 0
+        self._for_page, self._page_was_here = 0, float("-inf")
         self._drives = _Drives(self._go_on)
         self._away: set[str] = set()
         self._wake = threading.Event()
         self._lock = threading.Lock()
         self._is_ending = self._is_paused = self._has_more = False
-        self._state, self._done, self._all = WAITING, 0, 0
+        self._state, self._all = WAITING, 0
+        self._missing: set[str] = set()  # by their content; the page makes some of them before their turn
         self._thread: threading.Thread | None = None
 
     # --- For the page --------------------------------------------------------------------
 
     def status(self) -> dict[str, int | str]:
         return {"state": PAUSED if self._is_paused and self._state != READY else self._state,
-                "done": self._done, "all": self._all}
+                "done": self._all - len(self._missing), "all": self._all}
 
     def picture_of(self, photo: int, is_wanted: Callable[[], bool] = lambda: True) -> bytes | None:
         """The small picture of a photo, made now when it is not there yet. Empty when there can be
@@ -127,13 +133,15 @@ class PictureMaker:
         if known is not None:
             return known
         try:
-            jpeg = self._made_from(sha256, files, is_wanted, is_for_page=True)
+            with self._page_waits():
+                jpeg = self._made_from(sha256, files, is_wanted, is_for_page=True)
         except (_NotThere, _NotNow):
             return None
         except _Changed as now:
             return now.args[0] or b""
         try:
             self._pictures.keep([Made(sha256, jpeg)] if jpeg else [], [] if jpeg else [sha256])
+            self._missing.discard(sha256)
         except (DiskFull, OSError, sqlite3.Error) as error:
             logger.debug("A small picture is not kept: {}", error)
         return jpeg or b""
@@ -178,6 +186,8 @@ class PictureMaker:
         """Ends after the pictures it is at."""
         self._is_ending = True
         self._wake.set()
+        with self._files:
+            self._files.notify_all()
         if self._thread is not None:
             self._thread.join(timeout=5.0)
 
@@ -209,7 +219,7 @@ class PictureMaker:
         wanted = self._library.pictures_wanted()
         there, impossible = self._pictures.sizes(), self._pictures.without()
         left = [(photo, sha256) for photo, sha256 in wanted if sha256 not in there and sha256 not in impossible]
-        self._all, self._done = len(wanted), len(wanted) - len(left)
+        self._all, self._missing = len(wanted), {sha256 for _, sha256 in left}
         self._pictures.forget_others({sha256 for _, sha256 in wanted})
         paths = self._library.paths_of_all()
         jobs = [job for job in left if any(map(self._drives.answers, paths.get(job[0], ())))]
@@ -226,7 +236,7 @@ class PictureMaker:
             without = [sha256 for (_, sha256), jpeg in zip(some, results, strict=True) if jpeg is None]
             if made or without:
                 self._pictures.keep(made, without)
-            self._done += len(made) + len(without)
+            self._missing.difference_update([one.sha256 for one in made], without)
             is_all_read = is_all_read and _NotThere not in results
         return READY if is_all_read else AWAY
 
@@ -237,7 +247,10 @@ class PictureMaker:
 
         def work() -> None:
             _stand_back()
-            while waiting and not self._is_ending and not self._must_wait():
+            while waiting:
+                self._let_page_go_first()
+                if self._is_ending or self._must_wait():
+                    return
                 try:
                     at, job = waiting.pop()
                 except IndexError:  # the other one took the last
@@ -254,11 +267,14 @@ class PictureMaker:
     def _attempt(self, job: tuple[int, str]) -> bytes | None | type[Exception]:
         try:
             sha256, files = self._library.files_of(job[0])
+            known = self._pictures.get(job[1])
         except (sqlite3.Error, OSError, NewerLibrary) as error:
             logger.debug("The library cannot be read now: {}", error)
             return _NotThere
         if sha256 != job[1]:  # a scan took in an edit since this round began; the next round makes it
             return _Changed
+        if known is not None:  # the page was faster
+            return known or None
         try:
             return self._made_from(sha256, files, lambda: not self._is_ending)
         except (_Changed, _NotNow) as why:
@@ -274,9 +290,10 @@ class PictureMaker:
     ) -> bytes | None:
         """From any file of the photo that is as it was scanned: they all show the same picture. When there is none, the
         page gets the picture of one that was changed, in :class:`_Changed`."""
-        changed = None
+        changed, is_later = None, False
         for file in sorted(files, key=lambda one: one.sha256 != sha256):
             if not self._drives.answers(file.path):
+                is_later = True
                 continue
             with self._one_in_hand():
                 if is_as_scanned(file):
@@ -285,10 +302,11 @@ class PictureMaker:
                     if is_as_scanned(file):
                         if jpeg is not None or _can_be_read(file.path):
                             return jpeg
+                        is_later = True
                         continue
                 if os.path.exists(file.path):
                     changed = changed or file
-        if changed is None:
+        if changed is None or (is_later and not is_for_page):  # another copy may be read later
             raise _NotThere
         if not is_for_page:
             raise _Changed
@@ -307,6 +325,28 @@ class PictureMaker:
             with self._files:
                 self._in_hand -= 1
                 self._files.notify_all()
+
+    @contextmanager
+    def _page_waits(self) -> Iterator[None]:
+        with self._files:
+            self._for_page += 1
+            self._page_was_here = time.monotonic()
+        try:
+            yield
+        finally:
+            with self._files:
+                self._for_page -= 1
+                self._page_was_here = time.monotonic()
+                self._files.notify_all()
+
+    def _let_page_go_first(self) -> None:
+        """Somebody looks at an empty place now; the rest has time."""
+        with self._files:
+            while not self._is_ending:
+                left = self._page_was_here + (_PAGE_HANGS_S if self._for_page else _PAGE_IS_QUIET_S) - time.monotonic()
+                if left <= 0:
+                    return
+                self._files.wait(left)
 
     def _must_wait(self) -> bool:
         return self._is_paused or self._is_busy() or self._is_deleting()

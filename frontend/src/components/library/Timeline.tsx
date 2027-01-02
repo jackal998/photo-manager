@@ -4,6 +4,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 
 import { rowsOf, yearsOf, type Photo, type Row } from "@/lib/library/layout";
+import { IN_VIEW, NEAR, VIDEO_IN_VIEW, VIDEO_NEAR } from "@/lib/library/turns";
 import { LIBRARY_DAY, LIBRARY_ROWS, LIBRARY_TILE, LIBRARY_YEAR } from "@/testids";
 import { SmallPicture } from "./SmallPicture";
 import { useLibraryText } from "./useLibraryText";
@@ -24,6 +25,9 @@ interface TimelineProps {
 
 const rowWith = (rows: readonly Row[], at: number) =>
   rows.findIndex((row) => row.kind === "photos" && row.tiles[row.tiles.length - 1].at >= at);
+
+const rankOf = (photo: Photo, isInView: boolean) =>
+  isInView ? (photo.isVideo ? VIDEO_IN_VIEW : IN_VIEW) : photo.isVideo ? VIDEO_NEAR : NEAR;
 
 export function Timeline({ photos, onOpen, ref }: TimelineProps) {
   const { t, day, items: itemsOf } = useLibraryText();
@@ -65,6 +69,7 @@ export function Timeline({ photos, onOpen, ref }: TimelineProps) {
 
   const items = virtual.getVirtualItems();
   const offset = virtual.scrollOffset ?? 0;
+  const bottom = offset + (virtual.scrollRect?.height ?? 0);
   const first = items.find((item) => item.end > offset + 1);
   const firstRow = first === undefined ? undefined : rows[first.index];
   useEffect(() => {
@@ -109,6 +114,7 @@ export function Timeline({ photos, onOpen, ref }: TimelineProps) {
                 </div>
               );
             }
+            const isInView = item.end > offset && item.start < bottom;
             return (
               <div key={item.key} className="line" style={style}>
                 {row.tiles.map(({ photo, at, width: wide }) => (
@@ -125,7 +131,7 @@ export function Timeline({ photos, onOpen, ref }: TimelineProps) {
                     }
                     onClick={() => onOpen(at)}
                   >
-                    <SmallPicture photo={photo} />
+                    <SmallPicture photo={photo} rank={rankOf(photo, isInView)} />
                     {photo.isVideo && <span className="sign">▶</span>}
                   </button>
                 ))}

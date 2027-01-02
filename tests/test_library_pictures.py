@@ -249,6 +249,77 @@ def test_the_page_gets_a_picture_before_its_turn(photos, start):
     assert maker.picture_of(12345) is None
 
 
+def test_the_others_wait_while_the_page_waits_for_a_picture(photos):
+    library = _scan(photos)
+    _forget_all()
+    number = _numbers(library)["two.jpg"]
+    page_reads, go_on, read = threading.Event(), threading.Event(), []
+
+    def make(path: str, side: int, is_wanted) -> bytes:
+        read.append(Path(path).name)
+        if len(read) == 1:
+            page_reads.set()
+            go_on.wait(10)
+        return _jpeg()
+
+    maker = PictureMaker(library, MadePictures(), make)
+    page = threading.Thread(target=maker.picture_of, args=(number,))
+    page.start()
+    try:
+        assert page_reads.wait(10)
+        maker.look_again()
+        time.sleep(0.5)
+        assert read == ["two.jpg"]
+        before = maker.status()["done"]
+        go_on.set()
+        page.join()
+        assert maker.status()["done"] == before + 1  # before the others go on
+        _wait(maker, READY)
+        assert sorted(read) == ["one.jpg", "two.jpg"]
+    finally:
+        go_on.set()
+        page.join()
+        maker.end()
+
+
+def test_a_request_of_the_page_that_hangs_does_not_hold_up_the_others_for_good(photos, monkeypatch):
+    monkeypatch.setattr(library_pictures, "_PAGE_HANGS_S", 0.2)
+    library = _scan(photos)
+    _forget_all()
+    page_reads, go_on = threading.Event(), threading.Event()
+
+    def make(path: str, side: int, is_wanted) -> bytes:
+        if not page_reads.is_set():
+            page_reads.set()
+            go_on.wait(20)
+        return _jpeg()
+
+    maker = PictureMaker(library, MadePictures(), make)
+    page = threading.Thread(target=maker.picture_of, args=(_numbers(library)["two.jpg"],))
+    page.start()
+    try:
+        assert page_reads.wait(10)
+        maker.look_again()
+        _wait(maker, READY)
+        assert page.is_alive()
+    finally:
+        go_on.set()
+        page.join()
+        maker.end()
+
+
+def test_a_copy_that_is_held_is_tried_again_although_the_other_one_was_changed(photos, start, monkeypatch):
+    other = photos / "trip" / "again.jpg"
+    shutil.copy2(photos / "one.jpg", other)
+    _scan(photos)
+    _forget_all()
+    _photo(other, 9, second=1)
+    monkeypatch.setattr(library_pictures, "_can_be_read", lambda path: False)
+    maker = start(lambda path, side, wanted: None if Path(path).name == "one.jpg" else _jpeg())
+
+    _wait(maker, AWAY)
+
+
 def test_a_file_that_changed_since_the_scan_is_shown_but_not_kept(photos, start):
     number = _numbers(_scan(photos))["one.jpg"]
     _forget_all()

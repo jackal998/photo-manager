@@ -224,6 +224,7 @@ class Library:
     def files_of(self, photo: int) -> tuple[str | None, list[SeenFile]]:
         """The content its small picture shows, and the files of a photo that are there."""
         with self._reading() as db:
+            db.execute("BEGIN")  # both of the same moment, also while a scan is stored
             row = db.execute("SELECT sha256 FROM photo WHERE id = ?", (photo,)).fetchone()
             files = db.execute(f"SELECT {_COLUMNS} FROM file WHERE photo = ? ORDER BY path", (photo,))  # noqa: S608
             return (row[0] if row else None), [SeenFile._make(one) for one in files]
