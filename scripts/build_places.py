@@ -25,6 +25,7 @@ _KEPT = _CHINESE_OLD | _CHINESE_NEW | {"zh", "ja", "en"}
 # Here names are written in Chinese signs at home, so the old and the new writing differ in the signs alone.
 _AT_HOME = {"CN", "TW", "HK", "MO", "JP"}
 _HAN = re.compile(r"[\u4e00-\u9fff]{2,}")
+_HALF = re.compile(r"(?:North|South|East|West) (.+)")
 _KINDS_OF_AREA = "縣县県市省州府都道區区鄉乡郷鎮镇町村郡盟旗"
 
 
@@ -69,6 +70,17 @@ def main() -> int:
                     ways[number].add(part[3])
                     if land[number] in _AT_HOME and language in _CHINESE_OLD | _CHINESE_NEW:
                         twins[number][language in _CHINESE_NEW].add(part[3])
+    # Two countries that are halves of one: who types Korea means either.
+    halves = defaultdict(set)
+    for number in (number for number, at in area_of.items() if len(areas[at]) == 2):
+        for name in names[number]:
+            if half := _HALF.fullmatch(name):
+                halves[half[1]].add(number)
+    for whole, parts in halves.items():
+        if len(parts) > 1:
+            print(f"{whole}: {len(parts)} countries")
+            for number in parts:
+                names[number].add(whole)
     same = _same_signs(ways, twins)
     lead = {sign: group[0] for group in same for sign in group}
     kinds = plain(KINDS_OF_AREA, lead)

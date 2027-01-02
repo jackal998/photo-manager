@@ -93,14 +93,16 @@ No photo is cut off: the best come first, and who scrolls comes to the last. The
   any will do (去年和今年), and two that can be true together both have to be (May, 2015), also on two lines. Months that are joined
   share the year before or behind them (3-5月、7-9月 2015), and 1月到昨天 begins with the last January. 11月到2月 2015 brings both winters. Chinese has no space
   between words, so short words of time count only where a word can begin: 日本周遊 is not this week, and the 約 in 紐約 is no
-  "about". The price is that 上週四川菜 reads as last Thursday and that 台北上週 without a space is not understood as a time, while 台北 上週 is.
+  "about". The price is that 上週四川菜 reads as last Thursday and that 台北上週 without a space is not understood as a time, while 台北 上週 is. Chinese
+  numerals of months (五月) are not read. Where a clue can mean more or less, it is read as more: 去年和今年5月 is all of last year and May of this one.
 - **Places** come from the coordinates of the photos. A place that is spoken of as a place binds: who asks for
   日本, 日本的風景, 日本旅行 or 日本海邊 gets no photo that is known to be from Taiwan, also when there is none from Japan, and not in
   the row beside the picked ones either. In 日本料理 or 日本神社 it is a kind of thing: those from Japan come first, those from
   elsewhere later, and the page offers to keep to Japan. Joined places bind together or not at all: both in 去日本和韓國玩, none in
   日本和韓國料理. Photos of which nobody knows the place come after those that are surely from there, and are marked. A photo without a
   coordinate gets the place from those before and after it. The list of places (`infrastructure/places.npz`, 4.6 MB, made from
-  [GeoNames](https://www.geonames.org), CC BY 4.0, by `scripts/build_places.py`) works without a network. It has no sights such as 富士山.
+  [GeoNames](https://www.geonames.org), CC BY 4.0, by `scripts/build_places.py`) works without a network. Korea is both countries: a name that two countries
+  share as halves stands for either. It has no sights such as 富士山.
 - **Around the same time:** up to 12 photos from two hours before or after the picked ones stand in a row of their own.
 
 The rules and every number in them come from the search trial (`docs/library/trial.md` on the branch `claude/dazzling-bardeen-bc5ws0`),
