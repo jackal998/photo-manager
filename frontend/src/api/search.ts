@@ -37,7 +37,7 @@ export interface Answer {
   left: number;
   all: number;
   around: number[][];
-  minutes: number[];
+  minutes: number[][];
   places: { name: string; only: boolean; photos: number }[];
   unknown_place: number[];
   is_timed: boolean;

@@ -103,7 +103,8 @@ interface PhotoViewProps {
   at: number;
   onMove(at: number): void;
   onClose(): void;
-  onSameDay(day: string): void;
+  /** Without it there is no such button. */
+  onSameDay?(day: string): void;
   /** Where the button at the top leads, when it is not to all photos. */
   back?: string;
   /** What else can be done with the photo. */
@@ -252,7 +253,7 @@ export function PhotoView({ photos, at, onMove, onClose, onSameDay, back, childr
               {isFolderLost && (
                 <p role="status">{t("web.library.folder_lost", "The folder cannot be opened now. Is the drive switched on?")}</p>
               )}
-              {sameDay > 1 && (
+              {onSameDay && sameDay > 1 && (
                 <button type="button" className="bt" data-testid={LIBRARY_SAME_DAY} onClick={() => onSameDay(photo.day)}>
                   {t("web.library.same_day", "Same day: {n}", { n: count(sameDay) })}
                 </button>

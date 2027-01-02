@@ -241,6 +241,63 @@ describe("a search", () => {
     expect(screen.getByTestId(SEARCH_FIELD)).toHaveValue("beach");
   });
 
+  it("brings a photo back that was taken out by mistake", async () => {
+    await find();
+    await pick(2);
+    await click(screen.getByTestId(SEARCH_AGAIN));
+    await click(within(screen.getByTestId(SEARCH_KEPT)).getByTitle("Take this out"));
+    expect(asked()).toMatchObject({ right: [] });
+    await click(screen.getByTestId(SEARCH_BACK));
+    await click(screen.getAllByTestId(SEARCH_COLOUR)[0]);
+    expect(asked()).toMatchObject({ right: [[2]], colour: "red" });
+  });
+
+  it("makes no step of the same once more", async () => {
+    await find();
+    await click(screen.getByTestId(SEARCH_GO));
+    expect(api.findPhotos).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId(SEARCH_BACK)).toBeNull();
+  });
+
+  it("does not lose what is typed when another line is taken out", async () => {
+    await find();
+    for (const typed of ["sunset", "sand"]) {
+      fireEvent.change(screen.getByTestId(SEARCH_ADD), { target: { value: typed } });
+      if (typed === "sunset") await act(async () => fireEvent.submit(screen.getByTestId(SEARCH_ADD)));
+    }
+    await click(screen.getAllByTestId(SEARCH_CHIP).find((one) => one.textContent === "sunset")!);
+    expect(asked().said).toEqual(["beach", "sand"]);
+  });
+
+  it("keeps a photo open that is among the picked ones in the next answer, and closes one that is not there", async () => {
+    await find();
+    await pick(2);
+    let come: (found: Answer) => void = () => {};
+    const isOpen = () => screen.queryByRole("dialog") !== null;
+    const openWhileItLooks = async (number: number, go: string) => {
+      api.findPhotos.mockReturnValueOnce(new Promise((done) => (come = done)));
+      await click(screen.getByTestId(go));
+      await click(within(card(number)).getByTestId(SEARCH_LARGER));
+      expect(isOpen()).toBe(true);
+      await act(async () => come(answer([[1]])));
+    };
+    await openWhileItLooks(2, SEARCH_AGAIN);
+    expect(isOpen()).toBe(true);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await click(screen.getByTestId(SEARCH_BACK));
+    await openWhileItLooks(3, SEARCH_AGAIN);
+    expect(isOpen()).toBe(false);
+    await click(screen.getByTestId(SEARCH_BACK));
+    expect(isOpen()).toBe(false);
+  });
+
+  it("says of each photo of an opened group how far apart it was taken", async () => {
+    api.findPhotos.mockResolvedValue(answer([[1]], { around: [[4, 5], [6]], minutes: [[3, 40], [7]] }));
+    await find();
+    await click(within(card(4)).getByTestId(SEARCH_ALIKE));
+    expect([4, 5, 6].map((one) => /(\d+) min/.exec(card(one).textContent)?.[1])).toEqual(["3", "40", "7"]);
+  });
+
   it("does not wait for an answer when nothing is looked for any more", async () => {
     await find();
     fireEvent.change(screen.getByTestId(SEARCH_ADD), { target: { value: "sunset" } });

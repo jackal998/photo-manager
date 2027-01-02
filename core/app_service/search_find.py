@@ -53,7 +53,7 @@ class _Answer(NamedTuple):
     asked: Asked
     ranked: list[int]
     around: list[list[int]]
-    minutes: list[int]
+    minutes: list[list[int]]  # of each photo in "around"
 
 
 class Finder:
@@ -93,7 +93,7 @@ class Finder:
             ranked = ranking.rank(clue)
             minutes = ranking.around((photo for group in asked.right for photo in group), ranked, done.union(asked.let_go))
             around, _ = ranking.moments(list(minutes), _AROUND, done, clue.wrong)
-            self._last = last = _Answer(question, ranked, around, [minutes[group[0]] for group in around])
+            self._last = last = _Answer(question, ranked, around, [[minutes[photo] for photo in group] for group in around])
         _, ranked, around, minutes_apart = last
         # What stands in the row of photos from the same time does not come a second time below it.
         done.update(photo for group in around for photo in group)

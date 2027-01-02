@@ -185,7 +185,7 @@ def test_photos_from_the_same_time_stand_in_a_row_of_their_own_and_only_there(cl
     number = _add(client, tmp_path, a={"seed": 11, "second": 1}, b={"seed": 12, "second": 2}, c={"seed": 13, "second": 3})
     monkeypatch.setattr(search_find, "_AROUND", 1)
     found = _find(client, said=["red"], right=[[number["a"]]])
-    assert len(_shown(found, "around")) == 1 and len(found["minutes"]) == 1
+    assert len(_shown(found, "around")) == 1 and [len(apart) for apart in found["minutes"]] == [1]
     assert {number["b"], number["c"]} == {number["b"], number["c"]} & (_shown(found) | _shown(found, "around"))
     assert not _shown(found) & _shown(found, "around")
 

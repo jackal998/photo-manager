@@ -51,8 +51,6 @@ const AHEAD = "2000px";
 /** And in the large view so many photos before the last one. */
 const NEAR_END = 30;
 
-const without = (lines: readonly string[], at: number) => lines.filter((_, one) => one !== at);
-
 function AddLine() {
   const { t } = useLibraryText();
   const typed = useSearch((s) => s.adding);
@@ -173,7 +171,7 @@ function Clues({ clue }: { clue: Clue }) {
       <b>{t("web.search.clues", "You look for")}</b>
       {clue.text !== "" && !hasOthers && <span className="pill">{clue.text}</span>}
       {clue.text !== "" && hasOthers && chip("text", clue.text, () => step(() => ({ text: "" })))}
-      {clue.more.map((line, at) => chip(`more-${at}`, line, () => step(() => ({ more: without(clue.more, at) }))))}
+      {clue.more.map((line, at) => chip(`more-${at}`, line, () => step((now) => ({ more: now.more.filter((one) => one !== line) }))))}
       {found?.places.map(({ name, only, photos }) => (
         <button
           key={name}
@@ -245,7 +243,7 @@ function useTold(): string {
 export function SearchView() {
   const { t, count, date } = useLibraryText();
   const { clue, found, before, changes, past, isFinding, hasFailed, isMoreMissing } = useSearch();
-  const { step, back, close, choose, forget, more } = useSearch.getState();
+  const { step, drop, back, close, choose, forget, more } = useSearch.getState();
   const photos = useLibrary((s) => s.photos) ?? NO_PHOTOS;
   const byNumber = useMemo(() => new Map(photos.map((photo) => [photo.number, photo])), [photos]);
   const [isSpread, setSpread] = useState(false);
@@ -285,6 +283,11 @@ export function SearchView() {
     return (isLargePicked ? [...clue.right, ...clue.wrong] : groups).flat().flatMap((one) => byNumber.get(one) ?? []);
   }, [isLargePicked, clue, groups, byNumber]);
   const largeAt = large === null ? -1 : among.findIndex((photo) => photo.number === large.number);
+  // Another answer came while it was open: it stays open when it is among the picked ones now, and does not come back by itself.
+  if (large !== null && largeAt < 0) {
+    const isKept = !large.isPicked && clue !== null && [...clue.right, ...clue.wrong].flat().includes(large.number);
+    setLarge(isKept ? { number: large.number, isPicked: true } : null);
+  }
   // Who goes through them large comes to the last one too.
   const isNearEnd = isLargePicked === false && largeAt >= among.length - NEAR_END;
   useEffect(() => {
@@ -386,8 +389,7 @@ export function SearchView() {
                           }`}
                           onClick={(event) => {
                             if (event.detail > 1) return; // a double click: another one has moved under the pointer
-                            for (const one of group) choose(one, "out");
-                            step();
+                            drop(group);
                           }}
                         >
                           <SmallPicture photo={photo} isQuiet />
@@ -403,7 +405,7 @@ export function SearchView() {
           {found !== null && found.around.length > 0 && (
             <section className="around" data-testid={SEARCH_AROUND}>
               <h2>{t("web.search.around", "Taken around the same time. Perhaps you want these too.")}</h2>
-              <div className="lane">{found.around.map((group, at) => card(group, found.minutes[at]))}</div>
+              <div className="lane">{found.around.map((group, at) => card(group, found.minutes[at][0]))}</div>
             </section>
           )}
         </div>
@@ -463,10 +465,14 @@ export function SearchView() {
             if (shot) shot.focus();
             else grid.current?.goTo(large.number);
           }}
-          onSameDay={(day) => {
-            setLarge(null);
-            step((now) => ({ more: withLine(now, day) }));
-          }}
+          onSameDay={
+            clue.more.length >= MOST_LINES
+              ? undefined
+              : (day) => {
+                  setLarge(null);
+                  step((now) => ({ more: withLine(now, day) }));
+                }
+          }
         >
           <LargeChoice choice={say(large.number)} onChoose={(choice) => choose(large.number, choice)} />
         </PhotoView>

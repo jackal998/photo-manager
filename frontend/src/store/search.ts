@@ -54,6 +54,8 @@ interface SearchState {
   begin(text: string): void;
   /** The next round: what was picked counts, and ``change`` is made as well. */
   step(change?: (clue: Clue) => Partial<Clue>): void;
+  /** Photos that were picked earlier are taken out again, and the next round starts at once. */
+  drop(group: readonly number[]): void;
   back(): void;
   close(): void;
   choose(photo: number, choice: Choice): void;
@@ -107,6 +109,16 @@ export const useSearch = create<SearchState>()((set, get) => {
     return clue === null || hasFailed ? past : [...past, { clue, found: isFinding ? null : found, changes }];
   }
   const shown = () => [...(get().found?.around ?? []), ...(get().found?.groups ?? [])];
+  function goOn(changes: Changes, change: (clue: Clue) => Partial<Clue> = () => ({})): void {
+    const { clue, adding, past } = get();
+    if (clue === null) return;
+    const settled = settle(clue, changes, shown());
+    const next = { ...settled, more: withLine(settled, adding.trim()) };
+    const then = { ...next, ...change(next) };
+    // The same once more is no step: going back from it would show no difference.
+    void find(then, JSON.stringify(then) === JSON.stringify(clue) ? past : pastNow(), true);
+    set({ adding: "" });
+  }
 
   return {
     status: null,
@@ -125,13 +137,12 @@ export const useSearch = create<SearchState>()((set, get) => {
       set({ adding: "" });
     },
 
-    step(change = () => ({})) {
-      const { clue, changes, adding } = get();
+    step: (change = () => ({})) => goOn(get().changes, change),
+
+    drop(group) {
+      const { clue, changes } = get();
       if (clue === null) return;
-      const settled = settle(clue, changes, shown());
-      const next = { ...settled, more: withLine(settled, adding.trim()) };
-      void find({ ...next, ...change(next) }, pastNow(), true);
-      set({ adding: "" });
+      goOn(group.reduce((now, one) => choose(one, "out", clue, now, shown()), changes));
     },
 
     back() {
@@ -168,7 +179,7 @@ export const useSearch = create<SearchState>()((set, get) => {
           ...found,
           groups: unfold(found.groups, lead),
           around: unfold(found.around, lead),
-          minutes: found.around.flatMap((group, at) => (group[0] === lead ? group : [lead]).map(() => found.minutes[at])),
+          minutes: found.minutes.flatMap((apart, at) => (found.around[at][0] === lead ? apart.map((one) => [one]) : [apart])),
         },
       });
     },

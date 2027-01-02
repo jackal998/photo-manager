@@ -67,8 +67,10 @@ export function Timeline({ photos, top, onOpen, ref }: TimelineProps) {
   const first = items.find((item) => item.end > offset + 1);
   const firstRow = first === undefined ? undefined : rows[first.index];
   useEffect(() => {
-    if (firstRow?.kind === "photos") top.current = firstRow.tiles[0].photo.number;
-  }, [firstRow, top]);
+    // The line of a day stands for the photos below it.
+    const row = firstRow?.kind === "day" ? rows[rows.indexOf(firstRow) + 1] : firstRow;
+    if (row?.kind === "photos") top.current = row.tiles[0].photo.number;
+  }, [firstRow, rows, top]);
   const yearNow = firstRow?.day.slice(0, 4);
 
   const wanted = useRef<number | null>(null);
